@@ -498,15 +498,15 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     /* espada */
     if ((pressed & BTN_SQUARE) && pl.atk_t <= 0.0f && pl.cast_t <= 0.0f) {
         if (pl.sp >= 8.0f) {
-            pl.atk_t = 0.55f;
-            skin_play(&pl_sa, CLIP_ATTACK, 1, 0.83f / 0.55f);
+            pl.atk_t = 0.75f;
+            skin_play(&pl_sa, CLIP_ATTACK, 1, 1.53f / 0.75f);
             pl.hit_done = 0;
             pl.sp -= 8.0f;
         } else msg_push("SEM VIGOR");
     }
     if (pl.atk_t > 0.0f) {
         pl.atk_t -= dt;
-        if (!pl.hit_done && pl.atk_t < 0.3f) { pl.hit_done = 1; sword_hit(); }
+        if (!pl.hit_done && pl.atk_t < 0.42f) { pl.hit_done = 1; sword_hit(); }
     }
 
     /* magia */
@@ -514,7 +514,7 @@ static void update_player(const Input *in, unsigned pressed, float dt)
         if (pl.mp >= 20.0f) {
             pl.mp -= 20.0f;
             pl.cast_t = 0.5f;
-            skin_play(&pl_sa, CLIP_CAST, 1, 1.5f);
+            skin_play(&pl_sa, CLIP_CAST, 1, 1.0f);
             cast_fireball();
         } else msg_push("MAGIA INSUFICIENTE");
     }
@@ -567,7 +567,7 @@ static void update_enemies(float dt)
                 e->move = 1.0f;
             } else if (e->atk_cd <= 0.0f) {
                 e->atk_cd = cd;
-                e->atk_anim = wolf ? 0.35f : 0.6f;
+                e->atk_anim = wolf ? 0.35f : 0.9f;
                 e->pending = 1;
             }
         } else {
@@ -591,7 +591,7 @@ static void update_enemies(float dt)
         e->anim += e->move * dt * (wolf ? 12.0f : 6.0f);
 
         /* o golpe acerta no meio da animacao, se o jogador ainda estiver perto */
-        if (e->pending && e->atk_anim < (wolf ? 0.18f : 0.25f)) {
+        if (e->pending && e->atk_anim < (wolf ? 0.18f : 0.45f)) {
             e->pending = 0;
             if (dist2d(pl.x, pl.z, e->x, e->z) < range * 1.35f && state == ST_PLAY) player_damage(dmg);
         }
@@ -686,12 +686,13 @@ static void animate(float dt)
         /* clipe ja iniciado no golpe */
     } else if (pl_sa.clip == CLIP_HIT && !skin_finished(&pl_sa, &skin_hero) && pl.move < 0.2f) {
     } else if (pl.move > 0.15f && state == ST_PLAY) {
-        if (pl.sprinting) skin_play(&pl_sa, CLIP_RUN, 0, 1.35f);
-        else if (pl.move > 0.6f) skin_play(&pl_sa, CLIP_RUN, 0, 0.95f);
-        else skin_play(&pl_sa, CLIP_WALK, 0, 0.6f + pl.move);
+        if (pl.sprinting) skin_play(&pl_sa, CLIP_SPRINT, 0, 1.0f);
+        else if (pl.move > 0.6f) skin_play(&pl_sa, CLIP_RUN, 0, 1.0f);
+        else skin_play(&pl_sa, CLIP_WALK, 0, 0.7f + pl.move);
     } else skin_play(&pl_sa, CLIP_IDLE, 0, 1.0f);
     skin_update(&pl_sa, &skin_hero, dt);
 
+    skin_play(&npc_sa, state == ST_DIALOG ? CLIP_TALK : CLIP_IDLE, 0, 1.0f);
     skin_update(&npc_sa, &skin_elder, dt);
 
     for (i = 0; i < n_en; i++) {
@@ -699,9 +700,9 @@ static void animate(float dt)
         if (e->type != EN_DRAUGR) continue;
         if (e->alive) {
             if (e->atk_anim > 0.0f) {
-                if (e->sa.clip != CLIP_ATTACK) skin_play(&e->sa, CLIP_ATTACK, 1, 0.75f / 0.6f);
+                if (e->sa.clip != CLIP_ATTACK) skin_play(&e->sa, CLIP_ATTACK, 1, 1.53f / 0.9f);
             } else if (e->sa.clip == CLIP_HIT && !skin_finished(&e->sa, &skin_draugr)) {
-            } else if (e->move > 0.5f) skin_play(&e->sa, CLIP_WALK, 0, e->boss ? 1.1f : 1.25f);
+            } else if (e->move > 0.5f) skin_play(&e->sa, CLIP_WALK, 0, e->boss ? 0.95f : 1.05f);
             else if (e->move > 0.05f) skin_play(&e->sa, CLIP_WALK, 0, 0.7f);
             else skin_play(&e->sa, CLIP_IDLE, 0, 1.0f);
         }
@@ -825,22 +826,13 @@ static void draw_enemies(void)
         if (e->hurt > 0.0f) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(255, 60, 50), 0.5f);
         else if (e->boss) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(70, 40, 60), 0.35f);
         else skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(0, 0, 0), 0.0f);
-        if (e->alive && r_view_dist(o) < 25.0f) {
-            V3 eye[2];
-            for (k = 0; k < 2; k++) {
-                eye[k] = skin_anchor(&skin_draugr, &e->sa, k, o, e->yaw, sc);
-                r_box(v3(eye[k].x, eye[k].y - 0.025f * sc, eye[k].z), 0.03f * sc, 0.03f * sc, 0.05f * sc,
-                      e->yaw, col(140, 220, 255), RF_EMISSIVE);
-            }
-            if (e->boss) {
-                V3 top = v3((eye[0].x + eye[1].x) * 0.5f, (eye[0].y + eye[1].y) * 0.5f + 0.22f * sc,
-                            (eye[0].z + eye[1].z) * 0.5f);
-                top = r_local(top, e->yaw, 0, 0, -0.1f * sc);
-                for (k = 0; k < 5; k++) {
-                    float a = (float)k * 2.0f * PI_F / 5.0f;
-                    r_cone(v3(top.x + cosf(a) * 0.14f * sc, top.y, top.z + sinf(a) * 0.14f * sc),
-                           0.05f * sc, 0.28f * sc, 4, col(190, 150, 60), 0);
-                }
+        if (e->alive && e->boss && r_view_dist(o) < 30.0f) {
+            /* coroa do Senhor Draugr */
+            V3 top = skin_anchor(&skin_draugr, &e->sa, 4, o, e->yaw, sc);
+            for (k = 0; k < 5; k++) {
+                float a = (float)k * 2.0f * PI_F / 5.0f;
+                r_cone(v3(top.x + cosf(a) * 0.1f * sc, top.y - 0.12f * sc, top.z + sinf(a) * 0.1f * sc),
+                       0.04f * sc, 0.24f * sc, 4, col(196, 156, 64), 0);
             }
         }
     }

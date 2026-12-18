@@ -7,10 +7,12 @@
 typedef struct {
     int nverts, ntris;
     const float *pos;            /* nverts*3, pose de bind */
+    const signed char *nrm;      /* nverts*3 normais (x127) */
     const unsigned char *wb;     /* nverts*2 ossos */
     const unsigned char *ww;     /* nverts peso do 1o osso (0..255) */
     const unsigned short *tris;  /* ntris*3 */
     const unsigned char *cols;   /* ntris*3 */
+    const unsigned char *flags;  /* ntris: 1 plano, 2 dois lados, 4 emissivo */
 } SkinMesh;
 
 typedef struct {
@@ -26,10 +28,11 @@ typedef struct {
     int nbones;
     const SkinMesh *lod[2];
     const SkinClip *clips;       /* na ordem de SkinClipId */
-    const SkinAnchor *anchors;   /* 0,1 olhos; 2 mao esquerda; 3 mao direita */
+    const SkinAnchor *anchors;   /* 0,1 olhos; 2 mao esquerda; 3 mao direita; 4 topo da cabeca */
 } SkinModel;
 
-typedef enum { CLIP_IDLE, CLIP_WALK, CLIP_RUN, CLIP_ATTACK, CLIP_DEATH, CLIP_HIT, CLIP_CAST } SkinClipId;
+typedef enum { CLIP_IDLE, CLIP_WALK, CLIP_RUN, CLIP_ATTACK, CLIP_DEATH, CLIP_HIT, CLIP_CAST,
+               CLIP_SPRINT, CLIP_TALK } SkinClipId;
 
 /* estado de animacao de uma instancia, com transicao suave entre clipes */
 typedef struct {

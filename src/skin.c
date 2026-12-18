@@ -2,12 +2,13 @@
 #include "skin.h"
 #include "render.h"
 
-#define MAX_BONES 40
-#define MAX_VERTS 900
-#define LOD_FAR   11.0f
+#define MAX_BONES 72
+#define MAX_VERTS 2400
+#define LOD_FAR   10.0f
 
 static float bm[MAX_BONES][12];
 static V3 wpos[MAX_VERTS];
+static float vlight[MAX_VERTS];
 static VV vview[MAX_VERTS];
 
 void skin_init(SkinAnim *a, int clip)
@@ -107,8 +108,10 @@ void skin_draw(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float s
     for (i = 0; i < s->nverts; i++) {
         const float *p = s->pos + i * 3;
         int b0 = s->wb[i * 2], b1 = s->wb[i * 2 + 1];
-        float w0 = (float)s->ww[i] * (1.0f / 255.0f);
-        V3 q = xform(b0, p), w;
+        float w0 = (float)s->ww[i] * (1.0f / 255.0f), d;
+        const float *M = bm[b0];
+        float nx = (float)s->nrm[i * 3], ny = (float)s->nrm[i * 3 + 1], nz = (float)s->nrm[i * 3 + 2];
+        V3 q = xform(b0, p), w, n;
         if (b1 != b0 && w0 < 0.995f) {
             V3 q1 = xform(b1, p);
             q = v3add(v3scale(q, w0), v3scale(q1, 1.0f - w0));
@@ -118,29 +121,43 @@ void skin_draw(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float s
         wpos[i] = w;
         q = r_to_view(w);
         vview[i].x = q.x; vview[i].y = q.y; vview[i].z = q.z;
+        /* normal girada pelo osso principal e pelo giro do personagem; luz por vertice */
+        n = v3(M[0] * nx + M[1] * ny + M[2] * nz, M[4] * nx + M[5] * ny + M[6] * nz, M[8] * nx + M[9] * ny + M[10] * nz);
+        n = v3(n.x * cy + n.z * sy, n.y, -n.x * sy + n.z * cy);
+        d = v3dot(n, sun) / (v3len(n) + 1e-6f);
+        if (d < 0) d = 0;
+        vlight[i] = 0.55f + 0.62f * d;
     }
 
     for (i = 0; i < s->ntris; i++) {
         int i0 = s->tris[i * 3], i1 = s->tris[i * 3 + 1], i2 = s->tris[i * 3 + 2];
-        VV a0 = vview[i0], a1 = vview[i1], a2 = vview[i2];
-        V3 n;
-        float d, k;
+        int fl = s->flags[i];
+        VV a0 = vview[i0], a1 = vview[i1], a2 = vview[i2], tmp;
+        float k0, k1, k2;
         Col c = col(s->cols[i * 3], s->cols[i * 3 + 1], s->cols[i * 3 + 2]), f;
-        /* descarte de face traseira antes de iluminar */
         {
             V3 e1 = v3(a1.x - a0.x, a1.y - a0.y, a1.z - a0.z), e2 = v3(a2.x - a0.x, a2.y - a0.y, a2.z - a0.z);
             V3 nn = v3cross(e1, e2);
-            if (nn.x * a0.x + nn.y * a0.y + nn.z * a0.z <= 0.0f) continue;
+            if (nn.x * a0.x + nn.y * a0.y + nn.z * a0.z <= 0.0f) {
+                if (!(fl & 2)) continue;
+                tmp = a1; a1 = a2; a2 = tmp;      /* face de dois lados: desenha o verso */
+                { int t2 = i1; i1 = i2; i2 = t2; }
+            }
         }
-        n = v3norm(v3cross(v3sub(wpos[i1], wpos[i0]), v3sub(wpos[i2], wpos[i0])));
-        d = v3dot(n, sun);
-        if (d < 0) d = 0;
-        k = 0.55f + 0.6f * d + (n.y > 0 ? n.y * 0.08f : 0.0f);
         if (amt > 0.0f) c = colmix(c, tint, amt);
-        c = colscale(c, k);
-        f = r_apply_fog(c, a0.z); a0.r = f.r; a0.g = f.g; a0.b = f.b;
-        f = r_apply_fog(c, a1.z); a1.r = f.r; a1.g = f.g; a1.b = f.b;
-        f = r_apply_fog(c, a2.z); a2.r = f.r; a2.g = f.g; a2.b = f.b;
+        if (fl & 4) {
+            k0 = k1 = k2 = 1.0f;
+        } else if (fl & 1) {
+            V3 n = v3norm(v3cross(v3sub(wpos[i1], wpos[i0]), v3sub(wpos[i2], wpos[i0])));
+            float d = v3dot(n, sun);
+            if (d < 0) d = 0;
+            k0 = k1 = k2 = 0.55f + 0.62f * d;
+        } else {
+            k0 = vlight[i0]; k1 = vlight[i1]; k2 = vlight[i2];
+        }
+        f = r_apply_fog(colscale(c, k0), a0.z); a0.r = f.r; a0.g = f.g; a0.b = f.b;
+        f = r_apply_fog(colscale(c, k1), a1.z); a1.r = f.r; a1.g = f.g; a1.b = f.b;
+        f = r_apply_fog(colscale(c, k2), a2.z); a2.r = f.r; a2.g = f.g; a2.b = f.b;
         r_tri_view(&a0, &a1, &a2);
     }
 }

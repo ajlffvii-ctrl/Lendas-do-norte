@@ -39,20 +39,21 @@ Com o PS2SDK e o gsKit instalados (ou a imagem Docker `ps2dev/ps2dev`): `make`
 
 ## Personagens
 
-Herói (Warrior), Bjorn (Wizard) e draugr (Rogue recolorido) são do pacote **RPG Characters** de
-[Quaternius](https://quaternius.com), licença CC0 (domínio público). Os lobos e o cenário são gerados por código.
+Corpos humanos realistas do **Universal Base Characters** e animações da **Universal Animation Library**,
+ambos de [Quaternius](https://quaternius.com), licença CC0 (domínio público). Roupas, armaduras, espada,
+escudo, machado e manto são pintados/montados por código sobre o corpo. Os lobos e o cenário também são
+gerados por código.
 
-Os modelos foram convertidos com os scripts da pasta `tools/` (leitor de FBX próprio, redução de
-polígonos e conversão das animações). Para refazer: ajuste os caminhos em `tools/bake.py` e rode
-`python3 tools/bake.py src`, que regenera `src/skin_data.c`.
+Para refazer os dados: ajuste os caminhos no topo de `tools/human.py` e rode
+`python3 tools/build_humans.py src`, que regenera `src/skin_data.c`.
 
-Cada personagem tem duas versões: detalhada de perto e leve de longe.
+Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
 
 | Personagem | Perto | Longe | Animações |
 |---|---|---|---|
-| Herói | 1299 triângulos | 450 | parado, andar, correr, espada, magia, dano, morte |
-| Bjorn | 999 | 400 | parado |
-| Draugr / chefe | 850 | 350 | parado, andar, ataque, dano, morte |
+| Herói | 3562 triângulos | 1258 | guarda, andar, correr, sprint, espada, magia, dano, morte |
+| Bjorn | 2706 | 944 | parado, conversando |
+| Draugr / chefe | 2279 | 852 | guarda, andar, ataque, dano, morte |
 
 ## Estrutura
 
