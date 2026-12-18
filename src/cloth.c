@@ -56,6 +56,8 @@ void cloth_update(Cloth *c, const V3 anc[ANC_COUNT], float yaw, float scale, flo
 {
     V3 a = anc[ANC_CAPE_L], b = anc[ANC_CAPE_R];
     V3 back = v3(-sinf(yaw), 0, -cosf(yaw));
+    V3 fwd = v3(sinf(yaw), 0, cosf(yaw));
+    V3 top_mid = v3scale(v3add(anc[ANC_CAPE_L], anc[ANC_CAPE_R]), 0.5f);
     float top_w = v3len(v3sub(b, a)), vlen = c->length * scale / (CLOTH_H - 1);
     float steps, h;
     V3 wind, grav;
@@ -109,6 +111,11 @@ void cloth_update(Cloth *c, const V3 anc[ANC_COUNT], float yaw, float scale, flo
                     push_sphere(p, anc[ANC_THIGH_R], 0.11f * scale);
                     push_sphere(p, anc[ANC_CALF_L], 0.085f * scale);
                     push_sphere(p, anc[ANC_CALF_R], 0.085f * scale);
+                    /* parede nas costas: o tecido nunca passa para a frente do corpo */
+                    {
+                        float d = v3dot(v3sub(*p, top_mid), fwd) + 0.03f * scale;
+                        if (d > 0.0f) *p = v3sub(*p, v3scale(fwd, d));
+                    }
                     gy = world_height(p->x, p->z) + 0.03f;
                     if (p->y < gy) p->y = gy;
                 }
