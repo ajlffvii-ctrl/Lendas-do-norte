@@ -8,6 +8,7 @@
 #include <gsKit.h>
 #include <dmaKit.h>
 #include "platform.h"
+#include "vu1.h"
 
 static GSGLOBAL *gs;
 static char pad_buf[256] __attribute__((aligned(64)));
@@ -77,6 +78,7 @@ int plat_init(void)
     gsKit_set_test(gs, GS_ZTEST_ON);
 
     init_pad();
+    vu1_init();
     last_count = read_count();
     return 1;
 }
@@ -167,6 +169,10 @@ void plat_end(void)
     unsigned int now;
     gsKit_queue_exec(gs);
     prims = 0;
+    /* o GS termina o fundo e o HUD; depois a VU1 desenha a cena 3D (o Z-buffer ordena) */
+    dmaKit_wait_fast();
+    vu1_frame_kick();
+    vu1_frame_wait();
     now = read_count();
     work_ms = work_ms * 0.9f + 0.1f * ((float)(now - last_count) / 294912.0f);
     gsKit_sync_flip(gs);

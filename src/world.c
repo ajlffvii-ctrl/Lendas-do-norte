@@ -1,6 +1,7 @@
 /* Lendas do Norte - terreno procedural, objetos do cenario e colisao */
 #include "world.h"
 #include "render.h"
+#include "vu1.h"
 
 #define NV (W_CELLS + 1)
 #define CHUNK 8
@@ -9,6 +10,7 @@
 static float hgt[NV][NV];
 static Col   vcol[NV][NV];
 static float ch_minh[NCH][NCH], ch_maxh[NCH][NCH];
+static int ch_vu[NCH][NCH];   /* malha da VU1 de cada pedaco de terreno */
 
 Obj w_objs[MAX_OBJS];
 int w_nobjs;
@@ -173,6 +175,26 @@ void world_init(void)
             ch_maxh[i][j] = mx;
         }
 
+    /* pedacos de terreno prontos para a VU1 */
+    for (i = 0; i < NCH; i++)
+        for (j = 0; j < NCH; j++) {
+            int a, b, t;
+            ch_vu[i][j] = -1;
+            if (!vu1_ready() || !vu1_mesh_begin(CHUNK * CHUNK * 6)) continue;
+            for (a = 0; a < CHUNK; a++)
+                for (b = 0; b < CHUNK; b++) {
+                    int x0 = i * CHUNK + a, z0 = j * CHUNK + b;
+                    static const int tri[6][2] = { {0,0}, {1,1}, {1,0}, {0,0}, {0,1}, {1,1} };
+                    for (t = 0; t < 6; t++) {
+                        int xi = x0 + tri[t][0], zi = z0 + tri[t][1];
+                        Col c = vcol[xi][zi];
+                        vu1_mesh_vertex((float)xi * W_CELL, hgt[xi][zi], (float)zi * W_CELL, 1.0f,
+                                        0, 0, 0, 1.0f, c.r, c.g, c.b, 0, 0);
+                    }
+                }
+            ch_vu[i][j] = vu1_mesh_end();
+        }
+
     w_nobjs = 0;
 
     /* vila */
@@ -292,6 +314,14 @@ void world_draw_terrain(void)
             float rad = 11.4f + (mx - mn) * 0.5f;
             if (!r_sphere_visible(c, rad)) continue;
 
+            if (vu1_active() && ch_vu[ci][cj] >= 0) {
+                V3 cp = r_cam_pos();
+                if (dist2d(cp.x, cp.z, c.x, c.z) > 15.0f + (mx - mn) * 0.5f) {
+                    vu1_draw_static(ch_vu[ci][cj]);
+                    goto water;
+                }
+            }
+
             for (a = 0; a <= CHUNK; a++)
                 for (b = 0; b <= CHUNK; b++) {
                     int i = ci * CHUNK + a, j = cj * CHUNK + b;
@@ -308,6 +338,7 @@ void world_draw_terrain(void)
                     r_tri_view(&vv[a][b], &vv[a][b + 1], &vv[a + 1][b + 1]);
                 }
 
+        water:
             /* agua */
             if (mn < W_WATER) {
                 for (a = 0; a < CHUNK; a += 2)
@@ -492,17 +523,21 @@ static void bake_objects(void)
     for (i = 0; i < w_nobjs; i++) {
         Obj *o = &w_objs[i];
         o->bnt = o->lnt = 0;
+        o->vu_near = o->vu_far = -1;
         if (o->type == OB_FIRE) continue;          /* fogo e animado */
         r_capture_begin();
         if (o->type == OB_PINE) draw_pine(o, 0.0f, i);
         else if (o->type == OB_ROCK) draw_rock(o, i);
         else draw_obj(o, -1.0f, i);
         r_capture_end(&o->bv, &o->bnv, &o->bt, &o->bnt);
+        o->vu_near = r_captured_to_vu(o->bv, o->bnv, o->bt, o->bnt);
+        o->vu_far = -1;
         if (o->type == OB_PINE || o->type == OB_ROCK) {
             r_capture_begin();
             if (o->type == OB_PINE) draw_pine(o, 100.0f, i);
             else r_cone(v3(o->x, o->y - 0.3f, o->z), 1.05f * o->s, 1.3f * o->s, 5, col(118, 116, 110), 0);
             r_capture_end(&o->lv, &o->lnv, &o->lt, &o->lnt);
+            o->vu_far = r_captured_to_vu(o->lv, o->lnv, o->lt, o->lnt);
         }
     }
 }
@@ -526,9 +561,15 @@ void world_draw_objects(float time)
         V3 c = v3(o->x, o->y + bound * 0.6f, o->z);
         if (!r_sphere_visible(c, bound)) continue;
         if (o->bnt == 0) { draw_obj(o, time, i); continue; }
-        if (o->lnt && r_view_dist(c) > (o->type == OB_PINE ? 18.0f : 22.0f))
-            r_draw_captured(o->lv, o->lnv, o->lt, o->lnt);
-        else r_draw_captured(o->bv, o->bnv, o->bt, o->bnt);
+        {
+            float d = r_view_dist(c);
+            int far_ = o->lnt && d > (o->type == OB_PINE ? 18.0f : 22.0f);
+            /* longe da camera: VU1; colado na camera: EE (que sabe recortar) */
+            if (vu1_active() && d > bound + 3.0f && (far_ ? o->vu_far : o->vu_near) >= 0)
+                vu1_draw_static(far_ ? o->vu_far : o->vu_near);
+            else if (far_) r_draw_captured(o->lv, o->lnv, o->lt, o->lnt);
+            else r_draw_captured(o->bv, o->bnv, o->bt, o->bnt);
+        }
         if (o->type == OB_ALTAR) {
             V3 b = v3(o->x, o->y, o->z);
             r_box(r_local(b, o->yaw, 0, 1.12f, 0), 0.25f, 0.25f, 0.25f, o->yaw + time, col(110, 190, 255), RF_EMISSIVE);

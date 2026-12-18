@@ -1,0 +1,40 @@
+/* Lendas do Norte - caminho de desenho pela VU1 (microprograma vu1_draw.vsm)
+   Malhas ficam prontas na memoria; por quadro o EE so envia matrizes e chamadas. */
+#ifndef VU1_H
+#define VU1_H
+
+#define VU1_MAX_BONES 65
+
+int  vu1_init(void);                 /* 1 se a VU1 esta disponivel */
+int  vu1_ready(void);                /* microprograma carregado */
+int  vu1_active(void);               /* disponivel e ligada pelo jogador */
+void vu1_set_enabled(int on);
+int  vu1_enabled(void);
+
+/* ---- construcao de malhas (na carga do jogo) ----
+   cada vertice e um canto de triangulo (3 vertices por triangulo, em ordem) */
+int  vu1_mesh_begin(int max_verts);
+void vu1_mesh_vertex(float x, float y, float z, float w0,
+                     float nx, float ny, float nz, float amb,
+                     float r, float g, float b, int bone0, int bone1);
+int  vu1_mesh_end(void);             /* devolve o indice da malha, ou -1 */
+/* troca a cor de um vertice ja gravado (aparencia do heroi) */
+void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b);
+
+/* ---- por quadro ---- */
+void vu1_frame_begin(void);
+/* parametros de camera/neblina comuns a todas as chamadas do quadro */
+void vu1_set_camera(const float view[12], float fx, float fy, float cx, float cy,
+                    float near_, float fog_near, float fog_far, const float fog_rgb[3],
+                    const float light_view[3]);
+/* geometria estatica (terreno, cenario) ja iluminada: matriz = camera */
+void vu1_draw_static(int mesh);
+/* personagem: matrizes osso->camera (3x4 por linha) */
+void vu1_begin_skinned(const float (*bone_view)[12], int nbones, float kd,
+                       float tint_r, float tint_g, float tint_b, float tint_amt);
+void vu1_draw_skinned(int mesh);
+void vu1_frame_kick(void);           /* envia tudo para a VU1 */
+void vu1_frame_wait(void);
+int  vu1_tri_count(void);
+
+#endif

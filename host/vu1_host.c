@@ -1,0 +1,24 @@
+/* Sem VU1 no PC: tudo vai pelo caminho do EE */
+#include "../src/vu1.h"
+int vu1_init(void) { return 0; }
+int vu1_ready(void) { return 0; }
+int vu1_active(void) { return 0; }
+void vu1_set_enabled(int on) { (void)on; }
+int vu1_enabled(void) { return 0; }
+int vu1_mesh_begin(int max_verts) { (void)max_verts; return 0; }
+void vu1_mesh_vertex(float x, float y, float z, float w0, float nx, float ny, float nz, float amb,
+                     float r, float g, float b, int bone0, int bone1)
+{ (void)x; (void)y; (void)z; (void)w0; (void)nx; (void)ny; (void)nz; (void)amb; (void)r; (void)g; (void)b; (void)bone0; (void)bone1; }
+int vu1_mesh_end(void) { return -1; }
+void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b) { (void)mesh; (void)vertex; (void)r; (void)g; (void)b; }
+void vu1_frame_begin(void) {}
+void vu1_set_camera(const float view[12], float fx, float fy, float cx, float cy, float near_, float fog_near,
+                    float fog_far, const float fog_rgb[3], const float light_view[3])
+{ (void)view; (void)fx; (void)fy; (void)cx; (void)cy; (void)near_; (void)fog_near; (void)fog_far; (void)fog_rgb; (void)light_view; }
+void vu1_draw_static(int mesh) { (void)mesh; }
+void vu1_begin_skinned(const float (*bone_view)[12], int nbones, float kd, float tr, float tg, float tb, float ta)
+{ (void)bone_view; (void)nbones; (void)kd; (void)tr; (void)tg; (void)tb; (void)ta; }
+void vu1_draw_skinned(int mesh) { (void)mesh; }
+void vu1_frame_kick(void) {}
+void vu1_frame_wait(void) {}
+int vu1_tri_count(void) { return 0; }

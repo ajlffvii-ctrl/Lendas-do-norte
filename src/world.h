@@ -27,6 +27,7 @@ typedef struct {
     float radius;      /* raio de colisao (0 = sem colisao) */
     int bv, bnv, bt, bnt;   /* geometria pre-iluminada (perto) */
     int lv, lnv, lt, lnt;   /* versao simplificada (longe), so pinheiros */
+    int vu_near, vu_far;    /* malhas da VU1 (-1 = nenhuma) */
 } Obj;
 
 #define MAX_OBJS 320

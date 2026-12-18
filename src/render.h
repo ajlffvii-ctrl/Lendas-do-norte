@@ -26,6 +26,9 @@ float r_fog_factor(float z);
 void r_capture_begin(void);
 void r_capture_end(int *vstart, int *vcount, int *tstart, int *tcount);
 void r_draw_captured(int vstart, int vcount, int tstart, int tcount);
+/* converte geometria capturada em malha da VU1 (-1 se nao houver VU1) */
+int  r_captured_to_vu(int vstart, int vcount, int tstart, int tcount);
+V3   r_cam_pos(void);
 
 typedef struct {
     V3 pos;

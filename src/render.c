@@ -1,6 +1,7 @@
 /* Lendas do Norte - pipeline 3D por software no EE (transformacao, recorte, luz, neblina) */
 #include "render.h"
 #include "platform.h"
+#include "vu1.h"
 
 static V3 cam_pos, cam_r, cam_u, cam_f;
 static float CX, CY, FX, FY, GX, GY;
@@ -46,7 +47,19 @@ void r_begin(const Camera *cam, Col sky_top, Col fog)
     sky_top_col = sky_top;
     sun_dir = v3norm(v3(0.45f, 0.8f, -0.35f));
     r_tri_count = 0;
+
+    if (vu1_active()) {
+        float V[12], fog3[3], lv[3];
+        V3 l = r_sun_view();
+        r_view_matrix(V);
+        fog3[0] = fog.r; fog3[1] = fog.g; fog3[2] = fog.b;
+        lv[0] = l.x; lv[1] = l.y; lv[2] = l.z;
+        vu1_frame_begin();
+        vu1_set_camera(V, FX, FY, CX, CY, R_NEAR, R_FOG_NEAR, R_FOG_FAR, fog3, lv);
+    }
 }
+
+V3 r_cam_pos(void) { return cam_pos; }
 
 Col r_fog_color(void) { return fog_col; }
 
@@ -551,4 +564,19 @@ void r_draw_captured(int vstart, int vcount, int tstart, int tcount)
         d.r = c[6] + (fog_col.r - c[6]) * f; d.g = c[7] + (fog_col.g - c[7]) * f; d.b = c[8] + (fog_col.b - c[8]) * f;
         r_tri_view(&a, &b, &d);
     }
+}
+
+int r_captured_to_vu(int vstart, int vcount, int tstart, int tcount)
+{
+    int i, k;
+    (void)vstart; (void)vcount;
+    if (!vu1_ready() || tcount <= 0) return -1;
+    if (!vu1_mesh_begin(tcount * 3)) return -1;
+    for (i = 0; i < tcount; i++)
+        for (k = 0; k < 3; k++) {
+            const float *p = cap_pos[cap_tri[tstart + i][k]];
+            const unsigned char *c = cap_col[tstart + i] + k * 3;
+            vu1_mesh_vertex(p[0], p[1], p[2], 1.0f, 0, 0, 0, 1.0f, c[0], c[1], c[2], 0, 0);
+        }
+    return vu1_mesh_end();
 }

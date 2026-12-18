@@ -1,6 +1,8 @@
 /* Lendas do Norte - animacao por esqueleto (skinning) no EE */
 #include "skin.h"
 #include "render.h"
+#include "vu1.h"
+#include <string.h>
 
 #define MAX_BONES 72
 #define MAX_VERTS 2400
@@ -215,6 +217,100 @@ static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, cons
     }
 }
 
+/* ---------- VU1 ---------- */
+
+typedef struct { const SkinMesh *s; int vu; } VuMap;
+static VuMap vumap[48];
+static int nvumap;
+static const SkinModel *look_model[4];
+static SkinLook look_last[4];
+
+static int vu_of(const SkinMesh *s)
+{
+    int i;
+    for (i = 0; i < nvumap; i++) if (vumap[i].s == s) return vumap[i].vu;
+    return -1;
+}
+
+static Col tri_color(const SkinMesh *s, int i, const SkinLook *look)
+{
+    Col c = col(s->cols[i * 3], s->cols[i * 3 + 1], s->cols[i * 3 + 2]);
+    int fl = s->flags[i];
+    if (look) {
+        if (fl & 16) c = col(look->hair.r * c.r * (1.0f / 150.0f), look->hair.g * c.g * (1.0f / 150.0f),
+                             look->hair.b * c.b * (1.0f / 150.0f));
+        else if (fl & 8) c = col(c.r * look->skin.r, c.g * look->skin.g, c.b * look->skin.b);
+    }
+    return col(clampf(c.r, 0, 255), clampf(c.g, 0, 255), clampf(c.b, 0, 255));
+}
+
+static int build_vu_mesh(const SkinMesh *s, const SkinLook *look)
+{
+    int i, k;
+    if (!vu1_mesh_begin(s->ntris * 3)) return -1;
+    for (i = 0; i < s->ntris; i++) {
+        int fl = s->flags[i];
+        V3 fn = v3(0, 0, 0);
+        Col c = tri_color(s, i, look);
+        if (fl & 1) {
+            const float *p0 = s->pos + s->tris[i * 3] * 3, *p1 = s->pos + s->tris[i * 3 + 1] * 3;
+            const float *p2 = s->pos + s->tris[i * 3 + 2] * 3;
+            fn = v3norm(v3cross(v3(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]),
+                                v3(p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2])));
+        }
+        for (k = 0; k < 3; k++) {
+            int v = s->tris[i * 3 + k];
+            const float *p = s->pos + v * 3;
+            V3 n = fn;
+            float amb = 0.55f;
+            if (fl & 4) { n = v3(0, 0, 0); amb = 1.0f; }
+            else if (!(fl & 1)) n = v3((float)s->nrm[v * 3] / 127.0f, (float)s->nrm[v * 3 + 1] / 127.0f,
+                                       (float)s->nrm[v * 3 + 2] / 127.0f);
+            vu1_mesh_vertex(p[0], p[1], p[2], (float)s->ww[v] / 255.0f, n.x, n.y, n.z, amb,
+                            c.r, c.g, c.b, s->wb[v * 2], s->wb[v * 2 + 1]);
+        }
+    }
+    return vu1_mesh_end();
+}
+
+void skin_vu_prepare(const SkinModel *m, const SkinLook *look)
+{
+    int k, l, slot;
+    if (!vu1_ready()) return;
+    for (k = 0; k < m->nparts; k++)
+        for (l = 0; l < 2; l++) {
+            const SkinMesh *s = m->parts[k].lod[l];
+            if (vu_of(s) >= 0 || nvumap >= 48) continue;
+            vumap[nvumap].s = s;
+            vumap[nvumap].vu = build_vu_mesh(s, look);
+            nvumap++;
+        }
+    if (look) {
+        for (slot = 0; slot < 4 && look_model[slot] && look_model[slot] != m; slot++) {}
+        if (slot < 4) { look_model[slot] = m; look_last[slot] = *look; }
+    }
+}
+
+static void vu_recolor(const SkinModel *m, const SkinLook *look)
+{
+    int k, l, i, slot;
+    for (slot = 0; slot < 4; slot++) if (look_model[slot] == m) break;
+    if (slot == 4 || !memcmp(&look_last[slot], look, sizeof(SkinLook))) return;
+    look_last[slot] = *look;
+    for (k = 0; k < m->nparts; k++)
+        for (l = 0; l < 2; l++) {
+            const SkinMesh *s = m->parts[k].lod[l];
+            int vu = vu_of(s);
+            if (vu < 0) continue;
+            for (i = 0; i < s->ntris; i++) {
+                Col c = tri_color(s, i, look);
+                vu1_mesh_set_color(vu, i * 3, c.r, c.g, c.b);
+                vu1_mesh_set_color(vu, i * 3 + 1, c.r, c.g, c.b);
+                vu1_mesh_set_color(vu, i * 3 + 2, c.r, c.g, c.b);
+            }
+        }
+}
+
 void skin_draw(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale,
                Col tint, float amt, unsigned parts, const SkinLook *look)
 {
@@ -229,6 +325,20 @@ void skin_draw(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float s
     W[8] = -sy * scale; W[9] = 0;     W[10] = cy * scale; W[11] = pos.z;
     mul34(C, V, W);
     for (b = 0; b < m->nbones; b++) mul34(bv[b], C, bm[b]);
+
+    /* VU1: longe o bastante da camera e com malhas prontas */
+    if (vu1_active() && r_view_dist(pos) > 1.2f * scale) {
+        int ok = 1;
+        for (k = 0; k < m->nparts; k++)
+            if ((parts & (1u << k)) && vu_of(m->parts[k].lod[lod]) < 0) ok = 0;
+        if (ok) {
+            if (look) vu_recolor(m, look);
+            vu1_begin_skinned((const float (*)[12])bv, m->nbones, 0.62f / scale, tint.r, tint.g, tint.b, amt);
+            for (k = 0; k < m->nparts; k++)
+                if (parts & (1u << k)) vu1_draw_skinned(vu_of(m->parts[k].lod[lod]));
+            return;
+        }
+    }
     for (k = 0; k < m->nparts; k++)
         if (parts & (1u << k))
             draw_mesh(m->parts[k].lod[lod], scale, tint, amt, look);

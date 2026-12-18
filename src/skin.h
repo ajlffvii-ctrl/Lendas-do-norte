@@ -67,6 +67,9 @@ void skin_draw(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float s
 /* posicao no mundo de uma ancora (olhos, maos) no ultimo skin_draw desse modelo */
 V3 skin_anchor(const SkinModel *m, const SkinAnim *a, int idx, V3 pos, float yaw, float scale);
 /* todas as ancoras de uma vez (calcula a pose so uma vez) */
+/* prepara as malhas deste modelo para a VU1 (na carga do jogo) */
+void skin_vu_prepare(const SkinModel *m, const SkinLook *look);
+
 void skin_anchors(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale, V3 out[ANC_COUNT]);
 
 #endif

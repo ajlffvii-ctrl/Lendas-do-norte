@@ -9,6 +9,7 @@
 #include "models.h"
 #include "skin.h"
 #include "cloth.h"
+#include "vu1.h"
 #ifdef HOST_BUILD
 #include <time.h>
 double prof_acc[6]; static double prof_t;
@@ -248,6 +249,15 @@ static void reset_player(void)
 void game_init(void)
 {
     world_init();
+    {
+        SkinLook l0;
+        l0.skin = skin_vals[0];
+        l0.hair = hcol_vals[0];
+        skin_vu_prepare(&skin_hero_m, &l0);
+        skin_vu_prepare(&skin_hero_f, &l0);
+        skin_vu_prepare(&skin_elder, 0);
+        skin_vu_prepare(&skin_draugr, 0);
+    }
 
     memset(&pl, 0, sizeof(pl));
     pl.maxhp = 100; pl.maxmp = 60; pl.maxsp = 100;
@@ -954,6 +964,7 @@ void game_update(const Input *in, float dt)
     case ST_PAUSE:
         if (pressed & (BTN_START | BTN_CIRCLE)) state = ST_PLAY;
         if (pressed & BTN_TRIANGLE) show_perf ^= 1;
+        if ((pressed & BTN_SQUARE) && vu1_ready()) vu1_set_enabled(!vu1_enabled());
         return;
     case ST_DIALOG:
         if (pressed & (BTN_CROSS | BTN_CIRCLE)) {
@@ -1312,6 +1323,10 @@ static void draw_pause(void)
     {
         const char *t = show_perf ? "TRIÂNGULO: ESCONDER FPS" : "TRIÂNGULO: MOSTRAR FPS";
         font_draw(W - (float)font_width(t, 1) - 12, 22, 1, t, 240, 200, 90);
+        if (vu1_ready()) {
+            t = vu1_enabled() ? "QUADRADO: DESENHO PELA VU1 (LIGADO)" : "QUADRADO: DESENHO PELA VU1 (DESLIGADO)";
+            font_draw(W - (float)font_width(t, 1) - 12, 36, 1, t, 240, 200, 90);
+        }
     }
 }
 
@@ -1437,7 +1452,8 @@ void game_render(void)
 
     if (show_perf) {
         char pb[48];
-        sprintf(pb, "%d FPS  EE %d MS  %d TRI", (int)(fps_avg + 0.5f), (int)(plat_work_ms() + 0.5f), r_tri_count);
+        sprintf(pb, "%d FPS  EE %d MS  %d+%d TRI%s", (int)(fps_avg + 0.5f), (int)(plat_work_ms() + 0.5f), r_tri_count,
+                vu1_tri_count(), vu1_active() ? " VU1" : "");
         font_draw(W - (float)font_width(pb, 1) - 10, 46, 1, pb, 255, 255, 120);
     }
     plat_end();
