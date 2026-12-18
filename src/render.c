@@ -48,6 +48,15 @@ V3 r_to_view(V3 p)
 
 float r_view_dist(V3 p) { return r_to_view(p).z; }
 
+int r_project(V3 p, float *sx, float *sy)
+{
+    V3 v = r_to_view(p);
+    if (v.z < R_NEAR) return 0;
+    *sx = CX + FX * v.x / v.z;
+    *sy = CY - FY * v.y / v.z;
+    return 1;
+}
+
 int r_sphere_visible(V3 c, float radius)
 {
     V3 v = r_to_view(c);

@@ -9,6 +9,8 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 - Vida, magia e vigor, com subida de nível pela experiência
 - Lobos, draugr e o chefe Senhor Draugr
 - Missão completa com o NPC Bjorn, bússola com marcador de objetivo e inimigos, baú escondido
+- Criação de personagem: sexo, cabelo, cor do cabelo, tom de pele e barba
+- Câmera sobre o ombro e trava de mira estilo Dark Souls, com barra de vida do chefe
 - Textos em português com acentos (fonte própria)
 
 ## Controles
@@ -21,6 +23,7 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 | Quadrado | Espada |
 | Triângulo | Bola de fogo (20 de magia) |
 | Bola | Falar / abrir baú |
+| R3 (ou Select) | Travar mira no inimigo; analógico direito ou L2/R2 trocam de alvo |
 | R1 | Correr |
 | L1 | Beber poção |
 | Start | Pausa (status, objetivo, controles) |
@@ -49,11 +52,11 @@ Para refazer os dados: ajuste os caminhos no topo de `tools/human.py` e rode
 
 Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
 
-| Personagem | Perto | Longe | Animações |
-|---|---|---|---|
-| Herói | 3562 triângulos | 1258 | guarda, andar, correr, sprint, espada, magia, dano, morte |
-| Bjorn | 2706 | 944 | parado, conversando |
-| Draugr / chefe | 2279 | 852 | guarda, andar, ataque, dano, morte |
+| Personagem | Perto (corpo + cabelo) | Longe |
+|---|---|---|
+| Herói / heroína | ~2970 + 160 a 450 | ~900 + 60 a 130 |
+| Bjorn | ~2170 + 640 | ~800 + 180 |
+| Draugr / chefe | ~1890 + 480 | ~700 + 140 |
 
 ## Estrutura
 

@@ -24,9 +24,12 @@ typedef struct {
 
 typedef struct { int bone; float p[3]; } SkinAnchor;
 
+typedef struct { const SkinMesh *lod[2]; } SkinPart;   /* 0 = perto, 1 = longe */
+
 typedef struct {
     int nbones;
-    const SkinMesh *lod[2];
+    int nparts;                  /* parte 0 = corpo; demais = cabelos/barba */
+    const SkinPart *parts;
     const SkinClip *clips;       /* na ordem de SkinClipId */
     const SkinAnchor *anchors;   /* 0,1 olhos; 2 mao esquerda; 3 mao direita; 4 topo da cabeca */
 } SkinModel;
@@ -40,7 +43,11 @@ typedef struct {
     float t, prev_t, blend, speed;
 } SkinAnim;
 
-extern const SkinModel skin_hero, skin_elder, skin_draugr;
+/* aparencia escolhida pelo jogador: tom de pele (multiplicador 0..1) e cor do cabelo */
+typedef struct { Col skin; Col hair; } SkinLook;
+
+extern const SkinModel skin_hero_m, skin_hero_f, skin_elder, skin_draugr;
+#define SKIN_ALL_PARTS 0xFFFFu
 
 void skin_init(SkinAnim *a, int clip);
 /* troca de clipe (restart = recomeca mesmo se ja for o atual) */
@@ -50,7 +57,7 @@ int  skin_finished(const SkinAnim *a, const SkinModel *m);
 
 /* desenha; tint mistura uma cor (ex.: vermelho de dano) com quantidade amt */
 void skin_draw(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale,
-               Col tint, float amt);
+               Col tint, float amt, unsigned parts, const SkinLook *look);
 /* posicao no mundo de uma ancora (olhos, maos) no ultimo skin_draw desse modelo */
 V3 skin_anchor(const SkinModel *m, const SkinAnim *a, int idx, V3 pos, float yaw, float scale);
 

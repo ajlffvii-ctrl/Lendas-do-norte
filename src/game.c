@@ -13,7 +13,7 @@
 /* tipos                                                               */
 /* ------------------------------------------------------------------ */
 
-enum { ST_TITLE, ST_PLAY, ST_DIALOG, ST_PAUSE, ST_DEAD, ST_END };
+enum { ST_TITLE, ST_PLAY, ST_DIALOG, ST_PAUSE, ST_DEAD, ST_END, ST_CREATE };
 enum { EN_WOLF, EN_DRAUGR };
 
 typedef struct {
@@ -53,7 +53,51 @@ static Particle pt[MAX_PT];
 
 static int state;
 static float gtime;
-static float cam_yaw, cam_pitch, cam_dist, cam_dist_now = 6.2f;
+static float cam_yaw, cam_pitch, cam_dist, cam_dist_now = 3.4f;
+
+/* trava de mira */
+static int lock_t = -1;
+static float lock_flick;
+
+/* aparencia do heroi (tela de criacao) */
+static int hero_sex, hero_hair, hero_hcol, hero_skin, hero_beard = 1;
+static int create_row;
+static float preview_yaw = PI_F, prev_lx, prev_ly;
+static const char *hair_names[2][4] = {
+    { "LONGO", "REPARTIDO", "RASPADO", "CARECA" },
+    { "LONGO", "COQUE", "RASPADO", "REPARTIDO" }
+};
+static const char *hcol_names[6] = { "CASTANHO", "LOIRO", "RUIVO", "PRETO", "GRISALHO", "BRANCO" };
+static const Col hcol_vals[6] = {
+    { 112, 72, 40 }, { 206, 166, 92 }, { 168, 72, 32 }, { 42, 36, 32 }, { 150, 146, 140 }, { 236, 234, 228 }
+};
+static const char *skin_names[4] = { "CLARA", "BRONZEADA", "MORENA", "NEGRA" };
+static const Col skin_vals[4] = {
+    { 1.0f, 1.0f, 1.0f }, { 0.9f, 0.8f, 0.7f }, { 0.74f, 0.6f, 0.48f }, { 0.52f, 0.4f, 0.32f }
+};
+
+static const SkinModel *hero_model(void) { return hero_sex ? &skin_hero_f : &skin_hero_m; }
+
+static unsigned hero_parts(void)
+{
+    unsigned m = 1u;
+    if (hero_sex) m |= 1u << (1 + hero_hair);
+    else {
+        if (hero_hair < 3) m |= 1u << (1 + hero_hair);
+        if (hero_beard) m |= 1u << 4;
+    }
+    return m;
+}
+
+static SkinLook hero_look(void)
+{
+    SkinLook l;
+    l.skin = skin_vals[hero_skin];
+    l.hair = hcol_vals[hero_hcol];
+    return l;
+}
+
+static const char *heroi(void) { return hero_sex ? "heroína" : "herói"; }
 static unsigned prev_buttons;
 
 static char msgs[MAX_MSG][64];
@@ -177,7 +221,8 @@ static void reset_player(void)
     pl.hp = pl.maxhp; pl.mp = pl.maxmp; pl.sp = pl.maxsp;
     pl.atk_t = pl.cast_t = pl.hurt = 0.0f;
     cam_yaw = 0.0f;
-    cam_pitch = 0.38f;
+    cam_pitch = 0.2f;
+    lock_t = -1;
     skin_init(&pl_sa, CLIP_IDLE);
 }
 
@@ -189,7 +234,7 @@ void game_init(void)
     pl.maxhp = 100; pl.maxmp = 60; pl.maxsp = 100;
     pl.level = 1; pl.potions = 3;
     reset_player();
-    cam_dist = 6.2f;
+    cam_dist = 3.4f;
 
     npc_x = VILLAGE_X - 1.0f;
     npc_z = VILLAGE_Z + 3.5f;
@@ -258,11 +303,13 @@ static void talk_npc(void)
         break;
     case 4:
         dlg_lines[0] = "O Amuleto de Valdrun! Agora os mortos\nvoltarão a dormir.";
-        dlg_lines[1] = "Pedrafria lhe deve a vida, herói.\nAceite esta recompensa.";
+        sprintf(line, "Pedrafria lhe deve a vida, %s.\nAceite esta recompensa.", heroi());
+        dlg_lines[1] = line;
         dlg_n = 2; dialog_start(5);
         break;
     default:
-        dlg_lines[0] = "Volte sempre, herói.\nAs portas de Pedrafria estão abertas.";
+        sprintf(line, "Volte sempre, %s.\nAs portas de Pedrafria estão abertas.", heroi());
+        dlg_lines[0] = line;
         dlg_n = 1; dialog_start(0);
         break;
     }
@@ -428,6 +475,7 @@ static void cast_fireball(void)
         if ((ex * dx + ez * dz) / d < 0.85f) continue;
         if (d < bd) { bd = d; best = k; }
     }
+    if (lock_t >= 0 && en[lock_t].alive) best = lock_t;
     if (best >= 0) {
         V3 t = v3(en[best].x, en[best].y + 0.7f, en[best].z);
         V3 dir = v3norm(v3sub(t, start));
@@ -443,6 +491,70 @@ static void cast_fireball(void)
 /* atualizacao                                                         */
 /* ------------------------------------------------------------------ */
 
+static float target_height(const Enemy *e)
+{
+    return e->type == EN_WOLF ? 0.65f : (e->boss ? 1.65f : 1.25f);
+}
+
+/* escolhe alvo: dir 0 = melhor a frente; +1/-1 = proximo a direita/esquerda do atual */
+static int pick_target(int cur, int dir)
+{
+    int i, best = -1;
+    float bs = 1e9f, ca = 0.0f;
+    if (cur >= 0) ca = wrap_angle(atan2f(en[cur].x - pl.x, en[cur].z - pl.z) - cam_yaw);
+    for (i = 0; i < n_en; i++) {
+        float dx = en[i].x - pl.x, dz = en[i].z - pl.z, d = sqrtf(dx * dx + dz * dz);
+        float a = wrap_angle(atan2f(dx, dz) - cam_yaw), sc;
+        if (!en[i].alive || i == cur || d > 22.0f) continue;
+        if (dir == 0) {
+            if (fabsf(a) > 1.2f) continue;
+            sc = fabsf(a) * 8.0f + d;
+        } else {
+            float rel = wrap_angle(a - ca);       /* angulo negativo = a direita na tela */
+            if (dir > 0 && rel >= -0.01f) continue;
+            if (dir < 0 && rel <= 0.01f) continue;
+            sc = fabsf(rel) * 8.0f + d * 0.2f;
+        }
+        if (sc < bs) { bs = sc; best = i; }
+    }
+    return best;
+}
+
+static void update_lock(const Input *in, unsigned pressed, float dt)
+{
+    if (pressed & (BTN_R3 | BTN_SELECT)) {
+        if (lock_t >= 0) lock_t = -1;
+        else {
+            lock_t = pick_target(-1, 0);
+            if (lock_t < 0) { cam_yaw = pl.yaw; cam_pitch = 0.2f; }   /* sem alvo: centraliza a camera */
+        }
+    }
+    if (lock_t < 0) return;
+    if (!en[lock_t].alive) { lock_t = pick_target(-1, 0); if (lock_t < 0) return; }
+    if (dist2d(pl.x, pl.z, en[lock_t].x, en[lock_t].z) > 28.0f) { lock_t = -1; return; }
+
+    /* trocar de alvo com o analogico direito (movimento rapido) ou L2/R2 */
+    if (lock_flick > 0.0f) lock_flick -= dt;
+    if (fabsf(in->rx) < 0.3f) lock_flick = 0.0f;
+    if (fabsf(in->rx) > 0.75f && lock_flick <= 0.0f) {
+        int nt = pick_target(lock_t, in->rx > 0 ? 1 : -1);
+        if (nt >= 0) lock_t = nt;
+        lock_flick = 10.0f;
+    }
+    if (pressed & (BTN_L2 | BTN_R2)) {
+        int nt = pick_target(lock_t, (pressed & BTN_R2) ? 1 : -1);
+        if (nt >= 0) lock_t = nt;
+    }
+    {
+        const Enemy *e = &en[lock_t];
+        float d = dist2d(pl.x, pl.z, e->x, e->z);
+        float want = atan2f(e->x - pl.x, e->z - pl.z);
+        cam_yaw = turn_to(cam_yaw, want, 5.0f * dt);
+        cam_pitch = lerpf(cam_pitch, clampf(0.16f + atan2f(pl.y + 1.4f - (e->y + target_height(e)), d + 3.0f), 0.0f, 0.6f),
+                          clampf(4.0f * dt, 0.0f, 1.0f));
+    }
+}
+
 static void update_player(const Input *in, unsigned pressed, float dt)
 {
     float mx = in->lx, mz = -in->ly, len, speed;
@@ -456,10 +568,15 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     if (in->buttons & BTN_RIGHT) mx = 1.0f;
 
     /* camera */
-    cam_yaw = wrap_angle(cam_yaw + in->rx * 2.6f * dt);
-    if (in->buttons & BTN_L2) cam_yaw = wrap_angle(cam_yaw - 2.2f * dt);
-    if (in->buttons & BTN_R2) cam_yaw = wrap_angle(cam_yaw + 2.2f * dt);
-    cam_pitch = clampf(cam_pitch + in->ry * 1.6f * dt, -0.05f, 1.05f);
+    update_lock(in, pressed, dt);
+    if (lock_t < 0) {
+        cam_yaw = wrap_angle(cam_yaw + in->rx * 2.6f * dt);
+        if (in->buttons & BTN_L2) cam_yaw = wrap_angle(cam_yaw - 2.2f * dt);
+        if (in->buttons & BTN_R2) cam_yaw = wrap_angle(cam_yaw + 2.2f * dt);
+        cam_pitch = clampf(cam_pitch + in->ry * 1.6f * dt, -0.3f, 0.9f);
+    }
+    fx = sinf(cam_yaw); fz = cosf(cam_yaw);
+    rx = -cosf(cam_yaw); rz = sinf(cam_yaw);
 
     wx = fx * mz + rx * mx;
     wz = fz * mz + rz * mx;
@@ -472,7 +589,9 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     if (pl.y < W_WATER - 0.2f) speed *= 0.6f;
 
     if (len > 0.05f) {
-        pl.yaw = turn_to(pl.yaw, atan2f(wx, wz), 10.0f * dt);
+        if (lock_t >= 0 && !pl.sprinting)
+            pl.yaw = turn_to(pl.yaw, atan2f(en[lock_t].x - pl.x, en[lock_t].z - pl.z), 12.0f * dt);
+        else pl.yaw = turn_to(pl.yaw, atan2f(wx, wz), 10.0f * dt);
         move_body(&pl.x, &pl.z, wx * speed * dt, wz * speed * dt, 0.45f);
         pl.anim += speed * dt * 1.6f;
     }
@@ -531,6 +650,9 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     }
 
     if (pl.hurt > 0.0f) pl.hurt -= dt;
+    /* parado com alvo travado: continua de frente para ele */
+    if (lock_t >= 0 && len <= 0.05f)
+        pl.yaw = turn_to(pl.yaw, atan2f(en[lock_t].x - pl.x, en[lock_t].z - pl.z), 10.0f * dt);
 }
 
 static void update_enemies(float dt)
@@ -684,13 +806,13 @@ static void animate(float dt)
         if (pl_sa.clip != CLIP_DEATH) skin_play(&pl_sa, CLIP_DEATH, 1, 1.0f);
     } else if (pl.atk_t > 0.0f || pl.cast_t > 0.0f) {
         /* clipe ja iniciado no golpe */
-    } else if (pl_sa.clip == CLIP_HIT && !skin_finished(&pl_sa, &skin_hero) && pl.move < 0.2f) {
+    } else if (pl_sa.clip == CLIP_HIT && !skin_finished(&pl_sa, hero_model()) && pl.move < 0.2f) {
     } else if (pl.move > 0.15f && state == ST_PLAY) {
         if (pl.sprinting) skin_play(&pl_sa, CLIP_SPRINT, 0, 1.0f);
         else if (pl.move > 0.6f) skin_play(&pl_sa, CLIP_RUN, 0, 1.0f);
         else skin_play(&pl_sa, CLIP_WALK, 0, 0.7f + pl.move);
     } else skin_play(&pl_sa, CLIP_IDLE, 0, 1.0f);
-    skin_update(&pl_sa, &skin_hero, dt);
+    skin_update(&pl_sa, hero_model(), dt);
 
     skin_play(&npc_sa, state == ST_DIALOG ? CLIP_TALK : CLIP_IDLE, 0, 1.0f);
     skin_update(&npc_sa, &skin_elder, dt);
@@ -710,6 +832,45 @@ static void animate(float dt)
     }
 }
 
+/* ---------- tela de criacao de personagem ---------- */
+static void update_create(const Input *in, unsigned pressed, float dt)
+{
+    int up = (pressed & BTN_UP) || (in->ly < -0.6f && prev_ly >= -0.6f);
+    int down = (pressed & BTN_DOWN) || (in->ly > 0.6f && prev_ly <= 0.6f);
+    int left = (pressed & BTN_LEFT) || (in->lx < -0.6f && prev_lx >= -0.6f);
+    int right = (pressed & BTN_RIGHT) || (in->lx > 0.6f && prev_lx <= 0.6f);
+    int d = right ? 1 : (left ? -1 : 0);
+    prev_lx = in->lx; prev_ly = in->ly;
+
+    if (down) { create_row = (create_row + 1) % 6; if (create_row == 4 && hero_sex) create_row = 5; }
+    if (up) { create_row = (create_row + 5) % 6; if (create_row == 4 && hero_sex) create_row = 3; }
+    if (d) {
+        switch (create_row) {
+        case 0: hero_sex ^= 1; break;
+        case 1: hero_hair = (hero_hair + 4 + d) % 4; break;
+        case 2: hero_hcol = (hero_hcol + 6 + d) % 6; break;
+        case 3: hero_skin = (hero_skin + 4 + d) % 4; break;
+        case 4: hero_beard ^= 1; break;
+        default: break;
+        }
+    }
+    /* girar a previa: analogico direito ou L2/R2; sozinho gira devagar */
+    if (fabsf(in->rx) > 0.1f || (in->buttons & (BTN_L2 | BTN_R2))) {
+        preview_yaw += in->rx * 2.5f * dt;
+        if (in->buttons & BTN_L2) preview_yaw -= 2.0f * dt;
+        if (in->buttons & BTN_R2) preview_yaw += 2.0f * dt;
+    } else preview_yaw += 0.35f * dt;
+    pl.yaw = preview_yaw;
+
+    if ((pressed & BTN_START) || ((pressed & BTN_CROSS) && create_row == 5)) {
+        state = ST_PLAY;
+        pl.yaw = 0.0f;
+        cam_yaw = 0.0f;
+        cam_pitch = 0.2f;
+        notice_show("PEDRAFRIA");
+    }
+}
+
 void game_update(const Input *in, float dt)
 {
     unsigned pressed = in->buttons & ~prev_buttons;
@@ -725,11 +886,13 @@ void game_update(const Input *in, float dt)
     case ST_TITLE:
         cam_yaw = wrap_angle(cam_yaw + 0.12f * dt);
         if (pressed & (BTN_START | BTN_CROSS)) {
-            state = ST_PLAY;
-            cam_yaw = 0.0f;
-            notice_show("PEDRAFRIA");
+            state = ST_CREATE;
+            create_row = 0;
         }
         update_projectiles(dt);
+        return;
+    case ST_CREATE:
+        update_create(in, pressed, dt);
         return;
     case ST_PAUSE:
         if (pressed & (BTN_START | BTN_CIRCLE)) state = ST_PLAY;
@@ -787,9 +950,11 @@ void game_update(const Input *in, float dt)
 static void draw_player(void)
 {
     V3 o = v3(pl.x, pl.y, pl.z);
-    skin_draw(&skin_hero, &pl_sa, o, pl.yaw, 1.0f, col(255, 60, 50), pl.hurt > 0.0f ? 0.5f : 0.0f);
+    SkinLook look = hero_look();
+    skin_draw(hero_model(), &pl_sa, o, pl.yaw, 1.0f, col(255, 60, 50), pl.hurt > 0.0f ? 0.5f : 0.0f,
+              hero_parts(), &look);
     if (pl.cast_t > 0.0f) {
-        V3 h = skin_anchor(&skin_hero, &pl_sa, 2, o, pl.yaw, 1.0f);
+        V3 h = skin_anchor(hero_model(), &pl_sa, 2, o, pl.yaw, 1.0f);
         r_box(v3(h.x, h.y - 0.13f, h.z), 0.13f, 0.13f, 0.26f, gtime * 9.0f, col(255, 150, 40), RF_EMISSIVE);
         r_box(v3(h.x, h.y - 0.08f, h.z), 0.08f, 0.08f, 0.16f, -gtime * 11.0f, col(255, 235, 140), RF_EMISSIVE);
     }
@@ -799,7 +964,7 @@ static void draw_npc(void)
 {
     V3 o = v3(npc_x, world_height(npc_x, npc_z), npc_z);
     if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), 1.5f)) return;
-    skin_draw(&skin_elder, &npc_sa, o, npc_yaw, 1.0f, col(0, 0, 0), 0.0f);
+    skin_draw(&skin_elder, &npc_sa, o, npc_yaw, 1.0f, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
 }
 
 static void draw_enemies(void)
@@ -823,9 +988,9 @@ static void draw_enemies(void)
             mdl_wolf(o, e->yaw, &p, e->aggro, p.atk >= 0.0f ? sinf(p.atk * PI_F) : 0.0f);
             continue;
         }
-        if (e->hurt > 0.0f) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(255, 60, 50), 0.5f);
-        else if (e->boss) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(70, 40, 60), 0.35f);
-        else skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(0, 0, 0), 0.0f);
+        if (e->hurt > 0.0f) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(255, 60, 50), 0.5f, SKIN_ALL_PARTS, 0);
+        else if (e->boss) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(70, 40, 60), 0.35f, SKIN_ALL_PARTS, 0);
+        else skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
         if (e->alive && e->boss && r_view_dist(o) < 30.0f) {
             /* coroa do Senhor Draugr */
             V3 top = skin_anchor(&skin_draugr, &e->sa, 4, o, e->yaw, sc);
@@ -934,6 +1099,71 @@ static void draw_compass(float W)
     }
 }
 
+static void draw_create(void)
+{
+    float W = (float)plat_width(), H = (float)plat_height();
+    static const char *labels[6] = { "SEXO", "CABELO", "COR DO CABELO", "PELE", "BARBA", "COMEÇAR" };
+    char val[48];
+    float x = 24, y = 96;
+    int r;
+    font_draw_centered(W * 0.5f, 18, 3, "CRIE SEU PERSONAGEM", 245, 214, 120, 1);
+    panel(x, y - 16, 372, 252, 22, 20, 18);
+    for (r = 0; r < 6; r++) {
+        int sel = r == create_row, dim = (r == 4 && hero_sex);
+        unsigned char c1 = dim ? 90 : (sel ? 250 : 206), c2 = dim ? 86 : (sel ? 214 : 200), c3 = dim ? 80 : (sel ? 120 : 190);
+        float ry = y + (float)r * 38;
+        val[0] = 0;
+        switch (r) {
+        case 0: sprintf(val, "%s", hero_sex ? "FEMININO" : "MASCULINO"); break;
+        case 1: sprintf(val, "%s", hair_names[hero_sex][hero_hair]); break;
+        case 2: sprintf(val, "%s", hcol_names[hero_hcol]); break;
+        case 3: sprintf(val, "%s", skin_names[hero_skin]); break;
+        case 4: sprintf(val, "%s", hero_sex ? "-" : (hero_beard ? "SIM" : "NÃO")); break;
+        default: break;
+        }
+        if (sel) plat_rect(x + 6, ry - 6, 360, 32, 58, 48, 30);
+        font_draw(x + 16, ry, 2, labels[r], c1, c2, c3);
+        if (val[0]) {
+            char buf[64];
+            sprintf(buf, sel && !dim ? "< %s >" : "  %s", val);
+            font_draw(x + 186, ry, 2, buf, c1, c2, c3);
+        }
+    }
+    font_draw_centered(W * 0.5f, H - 46, 2, "DIRECIONAL: ESCOLHER E MUDAR   X: COMEÇAR", 220, 216, 206, 1);
+    font_draw_centered(W * 0.5f, H - 24, 1, "ANALÓGICO DIREITO OU L2/R2: GIRAR", 200, 196, 186, 1);
+}
+
+static void draw_lock_hud(void)
+{
+    float W = (float)plat_width(), H = (float)plat_height(), sx, sy;
+    int i;
+    /* barra do chefe, como nos jogos da From */
+    for (i = 0; i < n_en; i++) {
+        const Enemy *e = &en[i];
+        if (!e->boss || !e->alive || !e->aggro) continue;
+        if (dist2d(pl.x, pl.z, e->x, e->z) > 30.0f) continue;
+        font_draw(W * 0.5f - 200, H - 104, 2, "SENHOR DRAUGR", 236, 226, 196);
+        plat_rect(W * 0.5f - 202, H - 84, 404, 12, 20, 18, 16);
+        plat_rect(W * 0.5f - 200, H - 82, 400.0f * clampf(e->hp / e->maxhp, 0, 1), 8, 170, 30, 26);
+    }
+    if (lock_t < 0) return;
+    {
+        const Enemy *e = &en[lock_t];
+        V3 p = v3(e->x, e->y + target_height(e), e->z);
+        if (r_project(p, &sx, &sy)) {
+            plat_rect(sx - 6, sy - 6, 12, 12, 20, 20, 20);
+            plat_rect(sx - 4, sy - 4, 8, 8, 250, 250, 245);
+            plat_rect(sx - 2, sy - 2, 4, 4, 210, 40, 36);
+        }
+        if (!e->boss) {
+            const char *nm = e->type == EN_WOLF ? "LOBO" : "DRAUGR";
+            font_draw_centered(W * 0.5f, 70, 1, nm, 236, 226, 196, 1);
+            plat_rect(W * 0.5f - 61, 82, 122, 8, 20, 18, 16);
+            plat_rect(W * 0.5f - 60, 83, 120.0f * clampf(e->hp / e->maxhp, 0, 1), 6, 180, 34, 30);
+        }
+    }
+}
+
 static void draw_hud(void)
 {
     float W = (float)plat_width(), H = (float)plat_height();
@@ -964,8 +1194,8 @@ static void draw_hud(void)
         font_draw_centered(W * 0.5f, H * 0.32f, 3, notice, 245, 215, 120, 1);
 
     c = near_chest();
-    if (near_npc()) font_draw_centered(W * 0.5f, H - 100, 2, "[BOLA] FALAR COM BJORN", 255, 255, 255, 1);
-    else if (c >= 0) font_draw_centered(W * 0.5f, H - 100, 2, "[BOLA] ABRIR BAÚ", 255, 255, 255, 1);
+    if (near_npc()) font_draw_centered(W * 0.5f, H * 0.62f, 2, "[BOLA] FALAR COM BJORN", 255, 255, 255, 1);
+    else if (c >= 0) font_draw_centered(W * 0.5f, H * 0.62f, 2, "[BOLA] ABRIR BAÚ", 255, 255, 255, 1);
 
     if (pl.hurt > 0.15f) {
         plat_rect(0, 0, W, 6, 200, 20, 20);
@@ -1007,7 +1237,8 @@ static void draw_pause(void)
               "X: PULAR      QUADRADO: ESPADA\n"
               "TRIÂNGULO: BOLA DE FOGO\n"
               "BOLA: FALAR / ABRIR   R1: CORRER\n"
-              "L1: BEBER POÇÃO   START: VOLTAR", 200, 196, 186);
+              "L1: BEBER POÇÃO   R3: TRAVAR MIRA\n"
+              "START: VOLTAR", 200, 196, 186);
 }
 
 void game_render(void)
@@ -1031,6 +1262,11 @@ void game_render(void)
         cam.yaw = cam_yaw;
         cam.pos = v3(target.x - sinf(cam.yaw) * cosf(cam.pitch) * 22.0f, target.y + sinf(cam.pitch) * 22.0f,
                      target.z - cosf(cam.yaw) * cosf(cam.pitch) * 22.0f);
+    } else if (state == ST_CREATE) {
+        /* previa: heroi a direita da tela, vila ao fundo */
+        cam.yaw = 0.0f;
+        cam.pitch = 0.06f;
+        cam.pos = v3(pl.x + 1.0f, pl.y + 1.2f, pl.z - 2.9f);
     } else if (state == ST_DIALOG) {
         /* camera de conversa: enquadra o NPC por cima do ombro do jogador */
         float a = atan2f(npc_x - pl.x, npc_z - pl.z) + 0.55f;
@@ -1041,15 +1277,16 @@ void game_render(void)
     } else {
         float gh, hd, dist = cam_dist;
         int i;
-        target = v3(pl.x, pl.y + 1.5f, pl.z);
         cam.yaw = cam_yaw;
         cam.pitch = cam_pitch;
+        /* sobre o ombro direito */
+        target = v3(pl.x - cosf(cam.yaw) * 0.55f, pl.y + 1.55f, pl.z + sinf(cam.yaw) * 0.55f);
         /* aproxima a camera se houver arvore ou casa entre ela e o jogador */
         for (i = 0; i < w_nobjs; i++) {
             const Obj *o = &w_objs[i];
             float dx = -sinf(cam.yaw), dz = -cosf(cam.yaw), ox, oz, t, px, pz, r;
             if (o->type != OB_PINE && o->type != OB_HOUSE && o->type != OB_PILLAR && o->type != OB_ARCH) continue;
-            ox = o->x - pl.x; oz = o->z - pl.z;
+            ox = o->x - target.x; oz = o->z - target.z;
             if (fabsf(ox) > 10.0f || fabsf(oz) > 10.0f) continue;
             t = ox * dx + oz * dz;                       /* distancia ao longo do braco da camera */
             if (t < 0.5f || t > dist * cosf(cam.pitch) + 1.5f) continue;
@@ -1057,7 +1294,7 @@ void game_render(void)
             r = o->type == OB_PINE ? 1.5f * o->s : (o->type == OB_HOUSE ? 3.2f : 0.9f);
             if (px * px + pz * pz < r * r) {
                 float nd = (t - r * 0.8f) / cosf(cam.pitch);
-                if (nd < 1.6f) nd = 1.6f;
+                if (nd < 1.2f) nd = 1.2f;
                 if (nd < dist) dist = nd;
             }
         }
@@ -1082,6 +1319,7 @@ void game_render(void)
     draw_npc();
     draw_enemies();
     if (state != ST_TITLE) draw_player();
+    if (state == ST_CREATE) draw_create();
     draw_effects();
 
     switch (state) {
@@ -1092,7 +1330,7 @@ void game_render(void)
         if (((int)(gtime * 2.0f)) % 2 == 0)
             font_draw_centered(W * 0.5f, H * 0.72f, 2, "PRESSIONE START", 255, 255, 255, 1);
         break;
-    case ST_PLAY: draw_hud(); break;
+    case ST_PLAY: draw_hud(); draw_lock_hud(); break;
     case ST_DIALOG: draw_dialog(); break;
     case ST_DEAD:
         plat_rect(0, H * 0.35f, W, 110, 20, 8, 8);

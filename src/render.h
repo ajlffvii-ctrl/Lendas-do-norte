@@ -23,6 +23,8 @@ Col  r_fog_color(void);
 V3   r_to_view(V3 p);
 int  r_sphere_visible(V3 c, float radius);
 float r_view_dist(V3 p);
+/* projeta um ponto do mundo na tela; retorna 0 se estiver atras da camera */
+int  r_project(V3 p, float *sx, float *sy);
 Col  r_apply_fog(Col c, float z);
 
 /* triangulo em espaco de camera ja com cores (fog ja aplicado) */

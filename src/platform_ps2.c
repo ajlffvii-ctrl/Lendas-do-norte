@@ -119,6 +119,8 @@ void plat_input(Input *in)
     if (d & PAD_R2) in->buttons |= BTN_R2;
     if (d & PAD_START) in->buttons |= BTN_START;
     if (d & PAD_SELECT) in->buttons |= BTN_SELECT;
+    if (d & PAD_L3) in->buttons |= BTN_L3;
+    if (d & PAD_R3) in->buttons |= BTN_R3;
 
     if (padInfoMode(0, 0, PAD_MODECURID, 0) == PAD_TYPE_DUALSHOCK) {
         in->lx = axis(b.ljoy_h);

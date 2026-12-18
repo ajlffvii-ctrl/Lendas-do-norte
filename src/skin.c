@@ -93,17 +93,12 @@ static V3 xform(int b, const float *p)
               M[8] * p[0] + M[9] * p[1] + M[10] * p[2] + M[11]);
 }
 
-void skin_draw(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale,
-               Col tint, float amt)
+static void draw_mesh(const SkinMesh *s, V3 pos, float cy, float sy, float scale,
+                      Col tint, float amt, const SkinLook *look)
 {
-    const SkinMesh *s;
-    float cy = cosf(yaw), sy = sinf(yaw);
     int i;
     V3 sun = v3norm(v3(0.45f, 0.8f, -0.35f));
-
-    s = m->lod[r_view_dist(pos) > LOD_FAR * scale ? 1 : 0];
-    if (s->nverts > MAX_VERTS || m->nbones > MAX_BONES) return;
-    pose(m, a);
+    if (s->nverts > MAX_VERTS) return;
 
     for (i = 0; i < s->nverts; i++) {
         const float *p = s->pos + i * 3;
@@ -144,6 +139,11 @@ void skin_draw(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float s
                 { int t2 = i1; i1 = i2; i2 = t2; }
             }
         }
+        if (look) {
+            if (fl & 16) c = col(look->hair.r * c.r * (1.0f / 150.0f), look->hair.g * c.g * (1.0f / 150.0f),
+                                 look->hair.b * c.b * (1.0f / 150.0f));
+            else if (fl & 8) c = col(c.r * look->skin.r, c.g * look->skin.g, c.b * look->skin.b);
+        }
         if (amt > 0.0f) c = colmix(c, tint, amt);
         if (fl & 4) {
             k0 = k1 = k2 = 1.0f;
@@ -160,6 +160,18 @@ void skin_draw(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float s
         f = r_apply_fog(colscale(c, k2), a2.z); a2.r = f.r; a2.g = f.g; a2.b = f.b;
         r_tri_view(&a0, &a1, &a2);
     }
+}
+
+void skin_draw(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale,
+               Col tint, float amt, unsigned parts, const SkinLook *look)
+{
+    float cy = cosf(yaw), sy = sinf(yaw);
+    int lod = r_view_dist(pos) > LOD_FAR * scale ? 1 : 0, k;
+    if (m->nbones > MAX_BONES) return;
+    pose(m, a);
+    for (k = 0; k < m->nparts; k++)
+        if (parts & (1u << k))
+            draw_mesh(m->parts[k].lod[lod], pos, cy, sy, scale, tint, amt, look);
 }
 
 V3 skin_anchor(const SkinModel *m, const SkinAnim *a, int idx, V3 pos, float yaw, float scale)

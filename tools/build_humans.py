@@ -1,17 +1,24 @@
-"""Gera src/skin_data.c com personagens humanos realistas (Quaternius UBC + UAL, CC0).
+"""Gera src/skin_data.c com personagens humanos realistas e modulares
+(Quaternius Universal Base Characters + Universal Animation Library, CC0).
 Uso: python3 build_humans.py <dir_src> [--preview]"""
 import sys
 import numpy as np
 import human
-from human import box, cyl, xform, rot
+from human import box, cyl, xform
 import decimate
 
 FPS = 15.0
 SLOTS = ["IDLE", "WALK", "RUN", "ATTACK", "DEATH", "HIT", "CAST", "SPRINT", "TALK"]
 LOOP = {"IDLE", "WALK", "RUN", "SPRINT", "TALK"}
-F_FLAT, F_TWO, F_EMIS = 1, 2, 4
-
+F_FLAT, F_TWO, F_EMIS, F_SKIN, F_HAIR = 1, 2, 4, 8, 16
 LUM_SKIN = 150.0
+NEUTRAL = (150, 150, 150)      # cabelo neutro: a cor e aplicada no jogo
+
+
+# ---------------- utilitarios de geometria ----------------
+
+def J(ch, name):
+    return ch.bone_world(name)[:3, 3].copy()
 
 
 def world_part(ch, bone, vt, color, tag="gear"):
@@ -26,52 +33,85 @@ def two_sided(vt):
     return v, list(t) + [[a, c, b] for a, b, c in t]
 
 
-def plane_quad(p0, p1, p2, p3):
+def quad(p0, p1, p2, p3):
     return np.array([p0, p1, p2, p3], float), [[0, 1, 2], [0, 2, 3]]
 
 
-def eyes(ch, color, tag="eye"):
-    for sx in (-1, 1):
-        world_part(ch, "Head", box(sx * 0.032 - 0.013, 1.692, 0.071, sx * 0.032 + 0.013, 1.708, 0.083), color, tag)
+def boxc(c, h):
+    c = np.asarray(c, float); h = np.asarray(h, float)
+    return box(*(c - h), *(c + h))
+
+
+def body_pts(ch):
+    pos, tris, cols, wb, ww, tags = ch.arrays()
+    used = np.unique(tris[tags == "body"])
+    return pos[used]
+
+
+def surface_z(pts, y, front=True, xmax=0.07, dy=0.03):
+    sel = pts[(np.abs(pts[:, 0]) < xmax) & (np.abs(pts[:, 1] - y) < dy)]
+    if len(sel) == 0:
+        return 0.0
+    return sel[:, 2].max() if front else sel[:, 2].min()
+
+
+def eye_centers(ch):
+    g = ch.g
+    for mesh in g.j["meshes"]:
+        for p in mesh["primitives"]:
+            if g.j["materials"][p["material"]]["name"] == "MI_Eyes":
+                V = g.acc(p["attributes"]["POSITION"])
+                l, r = V[V[:, 0] > 0], V[V[:, 0] <= 0]
+                return [r.mean(0), l.mean(0)], (V[:, 1].max() - V[:, 1].min())
+    return [np.array([-0.032, 1.7, 0.07]), np.array([0.032, 1.7, 0.07])], 0.03
+
+
+def eyes(ch, color, tag="eye", grow=1.0):
+    cs, h = eye_centers(ch)
+    for c in cs:
+        s = h * 0.42 * grow
+        world_part(ch, "Head", boxc(c + [0, 0, 0.004], (s, s * 0.6, s * 0.5)), color, tag)
+
+
+def add_brows(ch, tint):
+    g = ch.g
+    for mesh in g.j["meshes"]:
+        for p in mesh["primitives"]:
+            name = g.j["materials"][p["material"]]["name"]
+            if name.startswith("MI_Hair"):
+                ch._add_skinned(p, None, "brow", tint)
 
 
 # ---------------- pintura das roupas ----------------
 
 def dominant_joint(ch, tris, wb):
-    d = wb[tris[:, 0], 0]
-    b = wb[tris[:, 1], 0]
-    c = wb[tris[:, 2], 0]
-    out = d.copy()
+    a, b, c = wb[tris[:, 0], 0], wb[tris[:, 1], 0], wb[tris[:, 2], 0]
+    out = a.copy()
     out[b == c] = b[b == c]
     return np.array([ch.jname[j] for j in out])
 
 
 def paint(ch, pos, tris, cols, wb, tags, scheme):
+    """Retorna cores e mascara de pele (para o tom de pele escolhido no jogo)."""
     names = dominant_joint(ch, tris, wb)
     cen = pos[tris].mean(1)
     out = cols.copy()
-    lum = cols.mean(1)
-    mod = np.clip(lum / LUM_SKIN, 0.65, 1.25)[:, None]
-    knee_y = ch.bone_world("calf_l")[1, 3] if False else ch.bone_world("calf_l")[:3, 3][1]
-    waist_y = ch.bone_world("spine_01")[:3, 3][1]
+    skin = np.zeros(len(tris), bool)
+    mod = np.clip(cols.mean(1) / LUM_SKIN, 0.65, 1.25)[:, None]
+    knee_y = J(ch, "calf_l")[1]
+    waist_y = J(ch, "spine_01")[1]
     for i in range(len(tris)):
         if tags[i] != "body":
             continue
-        n = names[i]
-        y = cen[i, 1]
-        region = None
+        n, y = names[i], cen[i, 1]
         if n.startswith(("foot", "ball")):
             region = "boots"
         elif n.startswith("calf"):
             region = "boots" if y < knee_y - 0.12 else ("cuff" if y < knee_y - 0.05 else "pants")
-        elif n.startswith("thigh"):
-            region = "pants" if y > knee_y + 0.02 else "pants_low"
-        elif n == "pelvis" or n == "root":
+        elif n.startswith("thigh") or n in ("pelvis", "root"):
             region = "belt" if abs(y - (waist_y - 0.02)) < 0.035 else "pants"
         elif n.startswith("spine"):
-            region = "belt" if abs(y - (waist_y - 0.02)) < 0.035 else ("torso" if y < waist_y - 0.055 and n == "spine_01" else "torso")
-            if y < waist_y - 0.055:
-                region = "pants"
+            region = "belt" if abs(y - (waist_y - 0.02)) < 0.035 else ("pants" if y < waist_y - 0.055 else "torso")
         elif n.startswith("clavicle"):
             region = "torso"
         elif n.startswith("upperarm"):
@@ -86,136 +126,141 @@ def paint(ch, pos, tris, cols, wb, tags, scheme):
             region = "head"
         c = scheme.get(region)
         if c is None:
+            skin[i] = True
             continue
-        if callable(c):
-            out[i] = c(cols[i])
-        else:
-            out[i] = np.array(c, float) * mod[i]
-    return np.clip(out, 0, 255)
+        out[i] = c(cols[i]) if callable(c) else np.array(c, float) * mod[i]
+    return np.clip(out, 0, 255), skin
 
 
 def cadaver(c):
-    lum = float(np.mean(c))
-    return np.array([128, 144, 150]) * np.clip(lum / LUM_SKIN, 0.6, 1.25)
+    return np.array([128, 144, 150]) * np.clip(float(np.mean(c)) / LUM_SKIN, 0.6, 1.25)
 
 
-# ---------------- personagens ----------------
+# ---------------- equipamentos (relativos aos ossos) ----------------
 
-def make_hero():
-    ch = human.Character("Superhero_Male_FullBody.gltf", "T_Superhero_Male_Ligh.png")
-    hair = (122, 84, 46)
-    ch.add_hair("Hair_Long.gltf", hair)
-    ch.add_hair("Hair_Beard.gltf", hair)
-    eyes(ch, (34, 26, 22))
+def gear_warrior(ch):
     metal, fur, wood = (146, 148, 156), (156, 134, 100), (118, 82, 48)
-    # espada na mao direita (lamina para frente)
-    world_part(ch, "hand_r", box(-0.79, 1.425, -0.20, -0.75, 1.475, 0.0), (72, 50, 32))
-    world_part(ch, "hand_r", box(-0.79, 1.37, 0.0, -0.75, 1.53, 0.035), (200, 166, 72))
-    world_part(ch, "hand_r", box(-0.776, 1.42, 0.035, -0.764, 1.48, 0.92), (208, 212, 222))
-    world_part(ch, "hand_r", box(-0.785, 1.435, -0.24, -0.755, 1.465, -0.2), (200, 166, 72))
-    # escudo redondo no antebraco esquerdo (face para fora)
-    world_part(ch, "lowerarm_l", xform(cyl(0.3, 0.3, 0.04, 12), t=(0.56, 1.5, -0.07)), wood)
-    world_part(ch, "lowerarm_l", xform(cyl(0.31, 0.305, 0.03, 12, caps=False), t=(0.56, 1.5, -0.07)), metal)
-    world_part(ch, "lowerarm_l", xform(cyl(0.075, 0.035, 0.05, 8), t=(0.56, 1.54, -0.07)), metal)
-    # ombreiras
-    for sx, b in ((1, "upperarm_l"), (-1, "upperarm_r")):
-        world_part(ch, b, xform(cyl(0.125, 0.07, 0.1, 9), t=(sx * 0.28, 1.47, -0.06)), metal)
-    # gola de pele, manto e fivela
-    world_part(ch, "spine_03", xform(cyl(0.21, 0.13, 0.12, 12), t=(0, 1.43, -0.03)), fur)
-    world_part(ch, "spine_03", two_sided(plane_quad((-0.2, 1.47, -0.15), (0.2, 1.47, -0.15),
-                                                     (0.27, 0.82, -0.24), (-0.27, 0.82, -0.24))), (128, 108, 82))
-    world_part(ch, "pelvis", box(-0.045, 0.995, 0.085, 0.045, 1.06, 0.12), (206, 172, 80))
-    scheme = dict(boots=(70, 50, 36), cuff=(164, 142, 108), pants=(76, 66, 56), pants_low=(76, 66, 56),
-                  belt=(54, 38, 26), torso=(112, 80, 52), sleeve=(120, 122, 128), forearm=(90, 64, 42))
-    return ch, scheme, dict(body=(2600, 800), hair=(650, 170))
+    pts = body_pts(ch)
+    H = J(ch, "hand_r")
+    world_part(ch, "hand_r", box(H[0] - 0.084, H[1] - 0.03, H[2] - 0.135, H[0] - 0.044, H[1] + 0.02, H[2] + 0.065), (72, 50, 32))
+    world_part(ch, "hand_r", box(H[0] - 0.084, H[1] - 0.085, H[2] + 0.065, H[0] - 0.044, H[1] + 0.075, H[2] + 0.1), (200, 166, 72))
+    world_part(ch, "hand_r", box(H[0] - 0.07, H[1] - 0.035, H[2] + 0.1, H[0] - 0.058, H[1] + 0.025, H[2] + 0.98), (208, 212, 222))
+    world_part(ch, "hand_r", box(H[0] - 0.079, H[1] - 0.02, H[2] - 0.175, H[0] - 0.049, H[1] + 0.01, H[2] - 0.135), (200, 166, 72))
+    L = J(ch, "lowerarm_l")
+    sc = J(ch, "upperarm_l")[0] / 0.212
+    c = L + np.array([0.097, 0.045, 0.003])
+    world_part(ch, "lowerarm_l", xform(cyl(0.3, 0.3, 0.04, 12), t=c), wood)
+    world_part(ch, "lowerarm_l", xform(cyl(0.31, 0.305, 0.03, 12, caps=False), t=c), metal)
+    world_part(ch, "lowerarm_l", xform(cyl(0.075, 0.035, 0.05, 8), t=c + [0, 0.04, 0]), metal)
+    for side, b in ((1, "upperarm_l"), (-1, "upperarm_r")):
+        U = J(ch, b)
+        world_part(ch, b, xform(cyl(0.125 * sc, 0.07 * sc, 0.1 * sc, 9), t=U + [side * 0.068 * sc, 0.015, 0.005]), metal)
+    S3 = J(ch, "spine_03")
+    world_part(ch, "spine_03", xform(cyl(0.21 * sc, 0.13 * sc, 0.12, 12), t=S3 + [0, 0.119, -0.037]), fur)
+    zb = surface_z(pts, S3[1] + 0.1, front=False, xmax=0.15) - 0.02
+    P = J(ch, "pelvis")
+    world_part(ch, "spine_03", two_sided(quad((-0.2 * sc, S3[1] + 0.16, zb), (0.2 * sc, S3[1] + 0.16, zb),
+                                               (0.27 * sc, P[1] - 0.13, zb - 0.09), (-0.27 * sc, P[1] - 0.13, zb - 0.09))),
+               (128, 108, 82))
+    by = J(ch, "spine_01")[1] - 0.04
+    zf = surface_z(pts, by, front=True)
+    world_part(ch, "pelvis", boxc((0, by, zf + 0.01), (0.045, 0.032, 0.018)), (206, 172, 80))
 
 
-def make_elder():
-    ch = human.Character("Superhero_Male_FullBody.gltf", "T_Superhero_Male_Ligh.png")
-    grey = (206, 206, 200)
-    ch.add_hair("Hair_Long.gltf", grey)
-    ch.add_hair("Hair_Beard.gltf", grey)
-    eyes(ch, (34, 26, 22))
-    world_part(ch, "spine_03", xform(cyl(0.22, 0.14, 0.13, 12), t=(0, 1.42, -0.03)), (150, 128, 96))
-    world_part(ch, "pelvis", box(0.2, 0.86, -0.02, 0.27, 0.98, 0.08), (96, 70, 44))   # bolsa
-    world_part(ch, "pelvis", xform(cyl(0.29, 0.2, 0.56, 12, caps=False), t=(0, 0.44, -0.03)), (112, 42, 34))  # saia do manto
-    robe = (120, 46, 38)
-    scheme = dict(boots=(60, 44, 32), cuff=robe, pants=robe, pants_low=robe, belt=(62, 44, 28),
-                  torso=robe, sleeve=robe, forearm=(110, 42, 34))
-    return ch, scheme, dict(body=(2000, 700), hair=(600, 160))
+WARRIOR = dict(boots=(70, 50, 36), cuff=(164, 142, 108), pants=(76, 66, 56), belt=(54, 38, 26),
+               torso=(112, 80, 52), sleeve=(120, 122, 128), forearm=(90, 64, 42))
 
 
-def make_draugr():
-    ch = human.Character("Superhero_Male_FullBody.gltf", "T_Superhero_Male_Ligh.png")
-    ch.add_hair("Hair_Long.gltf", (186, 186, 180))
-    ch.add_hair("Hair_Beard.gltf", (160, 160, 152))
-    eyes(ch, (140, 220, 255), tag="glow")
+def gear_elder(ch):
+    S3, P = J(ch, "spine_03"), J(ch, "pelvis")
+    world_part(ch, "spine_03", xform(cyl(0.22, 0.14, 0.13, 12), t=S3 + [0, 0.11, -0.037]), (150, 128, 96))
+    world_part(ch, "pelvis", box(0.2, P[1] - 0.09, -0.02, 0.27, P[1] + 0.03, 0.08), (96, 70, 44))
+    world_part(ch, "pelvis", xform(cyl(0.29, 0.2, 0.56, 12, caps=False), t=(0, P[1] - 0.51, -0.03)), (112, 42, 34))
+
+
+ROBE = (120, 46, 38)
+ELDER = dict(boots=(60, 44, 32), cuff=ROBE, pants=ROBE, belt=(62, 44, 28), torso=ROBE, sleeve=ROBE, forearm=(110, 42, 34))
+
+
+def gear_draugr(ch):
     iron = (92, 92, 98)
-    world_part(ch, "Head", xform(cyl(0.128, 0.122, 0.06, 10), t=(0, 1.71, -0.02)), iron)
-    world_part(ch, "Head", xform(cyl(0.122, 0.05, 0.13, 10), t=(0, 1.77, -0.02)), iron)
-    world_part(ch, "Head", box(-0.012, 1.63, 0.09, 0.012, 1.74, 0.115), iron)    # protetor de nariz
-    # machado na mao direita
-    world_part(ch, "hand_r", box(-0.785, 1.43, -0.3, -0.755, 1.47, 0.65), (78, 58, 38))
-    world_part(ch, "hand_r", plane_quad((-0.77, 1.47, 0.45), (-0.77, 1.47, 0.64), (-0.77, 1.68, 0.67), (-0.77, 1.66, 0.42)), (126, 126, 132))
-    world_part(ch, "hand_r", plane_quad((-0.77, 1.47, 0.64), (-0.77, 1.47, 0.45), (-0.77, 1.66, 0.42), (-0.77, 1.68, 0.67)), (126, 126, 132))
-    rag = (72, 66, 58)
-    scheme = dict(boots=(50, 44, 38), cuff=(50, 44, 38), pants=(62, 58, 52), pants_low=(62, 58, 52),
-                  belt=(46, 38, 30), torso=rag, sleeve=cadaver, forearm=cadaver, hand=cadaver,
-                  neck=cadaver, head=cadaver)
-    return ch, scheme, dict(body=(1700, 600), hair=(450, 120))
+    Hd = J(ch, "Head")
+    world_part(ch, "Head", xform(cyl(0.128, 0.122, 0.06, 10), t=Hd + [0, 0.11, -0.003]), iron)
+    world_part(ch, "Head", xform(cyl(0.122, 0.05, 0.13, 10), t=Hd + [0, 0.17, -0.003]), iron)
+    world_part(ch, "Head", box(-0.012, Hd[1] + 0.03, 0.09, 0.012, Hd[1] + 0.14, 0.115), iron)
+    H = J(ch, "hand_r")
+    world_part(ch, "hand_r", box(H[0] - 0.079, H[1] - 0.025, H[2] - 0.235, H[0] - 0.049, H[1] + 0.015, H[2] + 0.715), (78, 58, 38))
+    x = H[0] - 0.064
+    a = quad((x, H[1] + 0.015, H[2] + 0.515), (x, H[1] + 0.015, H[2] + 0.705), (x, H[1] + 0.225, H[2] + 0.735), (x, H[1] + 0.205, H[2] + 0.485))
+    world_part(ch, "hand_r", two_sided(a), (126, 126, 132))
 
 
-CLIPS = {
-    "hero": dict(IDLE="Sword_Idle", WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK="Sword_Attack",
-                 DEATH="Death01", HIT="Hit_Chest", CAST="Spell_Simple_Shoot", SPRINT="Sprint_Loop", TALK="Sword_Idle"),
-    "elder": dict(IDLE="Idle_Loop", WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK="Punch_Cross",
-                  DEATH="Death01", HIT="Hit_Chest", CAST="Spell_Simple_Shoot", SPRINT="Jog_Fwd_Loop", TALK="Idle_Talking_Loop"),
-    "draugr": dict(IDLE="Sword_Idle", WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK="Sword_Attack",
-                   DEATH="Death01", HIT="Hit_Head", CAST="Punch_Cross", SPRINT="Sprint_Loop", TALK="Sword_Idle"),
-}
+DRAUGR = dict(boots=(50, 44, 38), cuff=(50, 44, 38), pants=(62, 58, 52), belt=(46, 38, 30), torso=(72, 66, 58),
+              sleeve=cadaver, forearm=cadaver, hand=cadaver, neck=cadaver, head=cadaver)
 
 
-# ---------------- reducao por grupo ----------------
+# ---------------- definicoes ----------------
 
-def reduce_groups(pos, tris, cols, wb, ww, tags, budget, lod):
-    groups = []
-    for tg, tgt in (("body", budget["body"][lod]), ("hair", budget["hair"][lod])):
-        sel = np.where(tags == tg)[0]
-        if len(sel) == 0:
-            continue
-        t = tris[sel]
-        used = np.unique(t)
-        remap = -np.ones(len(pos), int); remap[used] = np.arange(len(used))
-        p, t2, c, b, w = decimate.decimate(pos[used], remap[t], cols[sel], wb[used], ww[used], tgt)
-        flags = np.full(len(t2), F_TWO if tg == "hair" else 0)
-        groups.append((p, t2, c, b, w, flags))
-    for tg, fl in (("gear", F_FLAT), ("eye", F_FLAT), ("glow", F_FLAT | F_EMIS)):
-        if lod == 1 and tg == "eye":
-            continue
-        sel = np.where(tags == tg)[0]
-        if len(sel) == 0:
-            continue
-        t = tris[sel]
-        used = np.unique(t)
-        remap = -np.ones(len(pos), int); remap[used] = np.arange(len(used))
-        groups.append((pos[used], remap[t], cols[sel], wb[used], ww[used], np.full(len(sel), fl)))
+MALE = ("Superhero_Male_FullBody.gltf", "T_Superhero_Male_Ligh.png")
+FEMALE = ("Superhero_Female_FullBody.gltf", "T_Superhero_Female_Light_BaseColor.png")
+HERO_CLIPS = dict(IDLE="Sword_Idle", WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK="Sword_Attack", DEATH="Death01",
+                  HIT="Hit_Chest", CAST="Spell_Simple_Shoot", SPRINT="Sprint_Loop", TALK="Sword_Idle")
+
+MODELS = [
+    dict(cname="hero_m", body=MALE, gear=gear_warrior, scheme=WARRIOR, budget=(2600, 800), skin_flag=True,
+         eyes=(34, 26, 22), brows=NEUTRAL, clips=HERO_CLIPS,
+         hair=[("Hair_Long.gltf", NEUTRAL, 450, 130), ("Hair_SimpleParted.gltf", NEUTRAL, 300, 90),
+               ("Hair_Buzzed.gltf", NEUTRAL, 160, 60), ("Hair_Beard.gltf", NEUTRAL, 200, 60)]),
+    dict(cname="hero_f", body=FEMALE, gear=gear_warrior, scheme=WARRIOR, budget=(2600, 800), skin_flag=True,
+         eyes=(34, 26, 22), brows=NEUTRAL, clips=HERO_CLIPS,
+         hair=[("Hair_Long.gltf", NEUTRAL, 450, 130), ("Hair_Buns.gltf", NEUTRAL, 350, 100),
+               ("Hair_BuzzedFemale.gltf", NEUTRAL, 160, 60), ("Hair_SimpleParted.gltf", NEUTRAL, 300, 90)]),
+    dict(cname="elder", body=MALE, gear=gear_elder, scheme=ELDER, budget=(2000, 700), skin_flag=False,
+         eyes=(34, 26, 22), brows=(206, 206, 200),
+         hair=[("Hair_Long.gltf", (206, 206, 200), 420, 120), ("Hair_Beard.gltf", (214, 214, 208), 220, 60)],
+         clips=dict(IDLE="Idle_Loop", WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK="Punch_Cross", DEATH="Death01",
+                    HIT="Hit_Chest", CAST="Spell_Simple_Shoot", SPRINT="Jog_Fwd_Loop", TALK="Idle_Talking_Loop")),
+    dict(cname="draugr", body=MALE, gear=gear_draugr, scheme=DRAUGR, budget=(1700, 600), skin_flag=False,
+         eyes=(140, 220, 255), eye_tag="glow", brows=(170, 170, 164),
+         hair=[("Hair_Long.gltf", (186, 186, 180), 320, 90), ("Hair_Beard.gltf", (160, 160, 152), 160, 50)],
+         clips=dict(IDLE="Sword_Idle", WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK="Sword_Attack", DEATH="Death01",
+                    HIT="Hit_Head", CAST="Punch_Cross", SPRINT="Sprint_Loop", TALK="Sword_Idle")),
+]
+
+
+# ---------------- reducao ----------------
+
+def subset(pos, tris, cols, wb, ww, sel):
+    t = tris[sel]
+    used = np.unique(t)
+    remap = -np.ones(len(pos), int)
+    remap[used] = np.arange(len(used))
+    return pos[used], remap[t], cols[sel], wb[used], ww[used]
+
+
+def reduce(p, t, c, b, w, target):
+    if target >= len(t):
+        return p, t, c, b, w
+    return decimate.decimate(p, t, c, b, w, target)
+
+
+def concat(groups):
     P, T, C, B, W, F = [], [], [], [], [], []
     off = 0
     for p, t, c, b, w, f in groups:
+        if len(t) == 0:
+            continue
         P.append(p); T.append(t + off); C.append(c); B.append(b); W.append(w); F.append(f)
         off += len(p)
     return np.vstack(P), np.vstack(T), np.vstack(C), np.vstack(B), np.vstack(W), np.concatenate(F)
 
 
-def vertex_normals(pos, tris, flags):
+def vertex_normals(pos, tris):
     n = np.zeros_like(pos)
-    for t, f in zip(tris, flags):
-        a, b, c = pos[t]
-        fn = np.cross(b - a, c - a)
-        for v in t:
-            n[v] += fn
-    ln = np.linalg.norm(n, axis=1, keepdims=True)
-    return n / np.maximum(ln, 1e-9)
+    fn = np.cross(pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]])
+    for k in range(3):
+        np.add.at(n, tris[:, k], fn)
+    return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
 
 
 # ---------------- saida C ----------------
@@ -230,6 +275,7 @@ def ff(v):
 
 
 def carr(name, ctype, vals, per_line=12):
+    vals = list(vals) or [0]
     s = ["static const %s %s[%d] = {" % (ctype, name, len(vals))]
     for i in range(0, len(vals), per_line):
         s.append("    " + ", ".join(str(v) for v in vals[i:i + per_line]) + ",")
@@ -237,84 +283,127 @@ def carr(name, ctype, vals, per_line=12):
     return "\n".join(s)
 
 
-def emit(cname, ch, scheme, budget, lib, preview=False):
-    pos, tris, cols, wb, ww, tags = ch.arrays()
-    cols = paint(ch, pos, tris, cols, wb, tags, scheme)
-    out = []
-    stats = []
-    for lod in (0, 1):
-        p, t, c, b, w, f = reduce_groups(pos, tris, cols, wb, ww, tags, budget, lod)
-        nrm = vertex_normals(p, t, f)
-        pre = "%s_l%d" % (cname, lod)
-        out.append(carr(pre + "_pos", "float", [ff(x) for x in p.ravel()]))
-        out.append(carr(pre + "_nrm", "signed char", [int(round(x * 127)) for x in nrm.ravel()], 24))
-        out.append(carr(pre + "_wb", "unsigned char", list(b.ravel()), 24))
-        out.append(carr(pre + "_ww", "unsigned char", [int(round(x * 255)) for x in w[:, 0]], 24))
-        out.append(carr(pre + "_tri", "unsigned short", list(t.ravel()), 24))
-        out.append(carr(pre + "_col", "unsigned char", [int(x) for x in c.ravel()], 24))
-        out.append(carr(pre + "_flg", "unsigned char", [int(x) for x in f], 32))
-        out.append("static const SkinMesh %s = { %d, %d, %s_pos, %s_nrm, %s_wb, %s_ww, %s_tri, %s_col, %s_flg };" %
-                   ((pre, len(p), len(t)) + (pre,) * 7))
-        stats.append((len(p), len(t)))
-        if preview and lod == 0:
-            import extract
-            extract.preview(p, t, c, "prev/%s_dressed.png" % cname, views=((0, 0), (90, 0), (180, 0)))
-            S = lib.skin_mats(ch, CLIPS[cname]["ATTACK"], 0.55)
-            extract.preview(human.posed(p, b, w, S), t, c, "prev/%s_attack.png" % cname, views=((0, 0), (90, 0), (180, 0)))
-            S = lib.skin_mats(ch, CLIPS[cname]["WALK"], 0.3)
-            extract.preview(human.posed(p, b, w, S), t, c, "prev/%s_walk.png" % cname, views=((30, 0), (90, 0)))
+def mesh_c(pre, p, t, c, b, w, f):
+    nrm = vertex_normals(p, t)
+    return "\n".join([
+        carr(pre + "_pos", "float", [ff(x) for x in p.ravel()]),
+        carr(pre + "_nrm", "signed char", [int(round(x * 127)) for x in nrm.ravel()], 24),
+        carr(pre + "_wb", "unsigned char", list(b.ravel()), 24),
+        carr(pre + "_ww", "unsigned char", [int(round(x * 255)) for x in w[:, 0]], 24),
+        carr(pre + "_tri", "unsigned short", list(t.ravel()), 24),
+        carr(pre + "_col", "unsigned char", [int(x) for x in c.ravel()], 24),
+        carr(pre + "_flg", "unsigned char", [int(x) for x in f], 32),
+        "static const SkinMesh %s = { %d, %d, %s_pos, %s_nrm, %s_wb, %s_ww, %s_tri, %s_col, %s_flg };" %
+        ((pre, len(p), len(t)) + (pre,) * 7)])
 
-    # clipes (compartilhados entre slots quando a animacao e a mesma)
-    done = {}
-    slot_ref = []
-    frames = 0
+
+ANIM_CACHE = {}
+
+
+def build_model(m, lib, out, preview):
+    ch = human.Character(*m["body"])
+    m["gear"](ch)
+    eyes(ch, m["eyes"], m.get("eye_tag", "eye"), 1.3 if m.get("eye_tag") == "glow" else 1.0)
+    add_brows(ch, m["brows"])
+    pos, tris, cols, wb, ww, tags = ch.arrays()
+    cols, skin = paint(ch, pos, tris, cols, wb, tags, m["scheme"])
+    cname = m["cname"]
+    hair_flag = F_HAIR if m["skin_flag"] else 0
+    show = []
+
+    for lod in (0, 1):
+        groups = []
+        sel = np.where(tags == "body")[0]
+        p, t, c4, b, w = subset(pos, tris, np.c_[cols, skin * 255.0], wb, ww, sel)
+        p, t, c4, b, w = reduce(p, t, c4, b, w, m["budget"][lod])
+        fl = np.where(c4[:, 3] > 127, F_SKIN if m["skin_flag"] else 0, 0)
+        groups.append((p, t, c4[:, :3], b, w, fl))
+        sel = np.where(tags == "brow")[0]
+        if len(sel):
+            p, t, c, b, w = subset(pos, tris, cols, wb, ww, sel)
+            p, t, c, b, w = reduce(p, t, c, b, w, 60 if lod == 0 else 16)
+            groups.append((p, t, c, b, w, np.full(len(t), F_TWO | hair_flag)))
+        for tg, fl in (("gear", F_FLAT), ("eye", F_FLAT), ("glow", F_FLAT | F_EMIS)):
+            sel = np.where(tags == tg)[0]
+            if len(sel) == 0 or (lod == 1 and tg == "eye"):
+                continue
+            p, t, c, b, w = subset(pos, tris, cols, wb, ww, sel)
+            groups.append((p, t, c, b, w, np.full(len(t), fl)))
+        res = concat(groups)
+        out.append(mesh_c("%s_p0_l%d" % (cname, lod), *res))
+        if lod == 0:
+            show.append(res)
+
+    hair_stats = []
+    for k, (fname, tint, b0, b1) in enumerate(m["hair"]):
+        hp = human.Character.__new__(human.Character)
+        hp.__dict__.update(ch.__dict__)
+        hp.pos, hp.tris, hp.cols, hp.wb, hp.ww, hp.tag, hp.nv = [], [], [], [], [], [], 0
+        hp.add_hair(fname, tint)
+        P, T, C, B, W, _ = hp.arrays()
+        for lod, tgt in ((0, b0), (1, b1)):
+            p, t, c, b, w = reduce(P, T, C, B, W, tgt)
+            out.append(mesh_c("%s_p%d_l%d" % (cname, k + 1, lod), p, t, c, b, w, np.full(len(t), F_TWO | hair_flag)))
+            if lod == 0:
+                hair_stats.append(len(t))
+                if k == 0:
+                    show.append((p, t, c, b, w, None))
+    out.append("static const SkinPart %s_parts[%d] = { %s };" % (
+        cname, len(m["hair"]) + 1, ", ".join("{ { &%s_p%d_l0, &%s_p%d_l1 } }" % (cname, k, cname, k)
+                                              for k in range(len(m["hair"]) + 1))))
+
+    if preview:
+        import extract
+        p = np.vstack([x[0] for x in show])
+        off = np.cumsum([0] + [len(x[0]) for x in show[:-1]])
+        t = np.vstack([x[1] + o for x, o in zip(show, off)])
+        c = np.vstack([x[2] for x in show])
+        b = np.vstack([x[3] for x in show]); w = np.vstack([x[4] for x in show])
+        extract.preview(p, t, c, "prev/%s_full.png" % cname, views=((0, 0), (90, 0), (180, 0)))
+        S = lib.skin_mats(ch, m["clips"]["WALK"], 0.3)
+        extract.preview(human.posed(p, b, w, S), t, c, "prev/%s_walk.png" % cname, views=((20, 0), (160, 0)))
+
+    refs = []
     for slot in SLOTS:
-        clip = CLIPS[cname][slot]
-        loop = slot in LOOP
-        key = (clip, loop)
-        if key not in done:
+        clip, loop = m["clips"][slot], slot in LOOP
+        key = (m["body"][0], clip, loop)
+        if key not in ANIM_CACHE:
             dur = lib.anims[clip][0]
             n = max(2, int(round(dur * FPS)))
             times = [i * dur / n for i in range(n)] if loop else [i * dur / (n - 1) for i in range(n)]
             mats = []
             for tm in times:
-                S = lib.skin_mats(ch, clip, tm)
-                mats.extend(S[:, :3, :4].ravel())
-            nm = "%s_anim_%d" % (cname, len(done))
-            out.append(carr(nm, "float", [ff(x) for x in mats], 12))
-            fps = n / dur if loop else (n - 1) / dur
-            done[key] = (nm, n, fps, loop)
-            frames += n
-        slot_ref.append(done[key])
+                mats.extend(lib.skin_mats(ch, clip, tm)[:, :3, :4].ravel())
+            nm = "anim_%d" % len(ANIM_CACHE)
+            out.append("/* %s %s */\n" % (m["body"][0], clip) + carr(nm, "float", [ff(x) for x in mats], 12))
+            ANIM_CACHE[key] = (nm, n, n / dur if loop else (n - 1) / dur, loop)
+        refs.append(ANIM_CACHE[key])
     out.append("static const SkinClip %s_clips[%d] = {\n    %s\n};" % (
-        cname, len(SLOTS), ",\n    ".join("{ %d, %s, %d, %s }" % (n, ff(fps), 1 if lp else 0, nm)
-                                         for nm, n, fps, lp in slot_ref)))
+        cname, len(SLOTS), ",\n    ".join("{ %d, %s, %d, %s }" % (n, ff(fps), 1 if lp else 0, nm) for nm, n, fps, lp in refs)))
 
-    # ancoras: olhos, maos (posicao em pose de bind)
     def anchor(bone, p):
         return "{ %d, { %s, %s, %s } }" % (ch.jidx[bone], ff(p[0]), ff(p[1]), ff(p[2]))
-    hl = ch.bone_world("hand_l")[:3, 3] + np.array([0.08, 0, 0.02])
-    hr = ch.bone_world("hand_r")[:3, 3] + np.array([-0.08, 0, 0.02])
+    ec, _ = eye_centers(ch)
+    Hd = J(ch, "Head")
     out.append("static const SkinAnchor %s_anchors[5] = { %s, %s, %s, %s, %s };" % (
-        cname, anchor("Head", (-0.032, 1.70, 0.08)), anchor("Head", (0.032, 1.70, 0.08)),
-        anchor("hand_l", hl), anchor("hand_r", hr), anchor("Head", (0, 1.95, -0.02))))
-    out.append("const SkinModel skin_%s = { %d, { &%s_l0, &%s_l1 }, %s_clips, %s_anchors };" % (
-        cname, len(ch.joints), cname, cname, cname, cname))
-    print(cname, "ossos", len(ch.joints), "lods", stats, "quadros", frames, file=sys.stderr)
-    return "\n\n".join(out)
+        cname, anchor("Head", ec[0]), anchor("Head", ec[1]),
+        anchor("hand_l", J(ch, "hand_l") + [0.08, 0, 0.02]), anchor("hand_r", J(ch, "hand_r") + [-0.08, 0, 0.02]),
+        anchor("Head", Hd + [0, 0.35, -0.01])))
+    out.append("const SkinModel skin_%s = { %d, %d, %s_parts, %s_clips, %s_anchors };" % (
+        cname, len(ch.joints), len(m["hair"]) + 1, cname, cname, cname))
+    print(cname, "corpo", len(show[0][1]), "cabelos", hair_stats, file=sys.stderr)
 
 
 def main():
     outdir = sys.argv[1]
     preview = "--preview" in sys.argv
     lib = human.AnimLib()
-    parts = ["/* GERADO por tools/build_humans.py a partir de Universal Base Characters e\n"
-             "   Universal Animation Library (Quaternius, CC0). Nao editar a mao. */\n#include \"skin.h\"\n"]
-    for cname, fn in (("hero", make_hero), ("elder", make_elder), ("draugr", make_draugr)):
-        ch, scheme, budget = fn()
-        parts.append("/* ---- %s ---- */" % cname)
-        parts.append(emit(cname, ch, scheme, budget, lib, preview))
-    open(outdir + "/skin_data.c", "w").write("\n\n".join(parts) + "\n")
+    out = ["/* GERADO por tools/build_humans.py a partir de Universal Base Characters e\n"
+           "   Universal Animation Library (Quaternius, CC0). Nao editar a mao. */\n#include \"skin.h\"\n"]
+    for m in MODELS:
+        out.append("/* ---- %s ---- */" % m["cname"])
+        build_model(m, lib, out, preview)
+    open(outdir + "/skin_data.c", "w").write("\n\n".join(out) + "\n")
 
 
 if __name__ == "__main__":
