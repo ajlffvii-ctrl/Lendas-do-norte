@@ -157,11 +157,6 @@ def gear_warrior(ch):
         world_part(ch, b, xform(cyl(0.125 * sc, 0.07 * sc, 0.1 * sc, 9), t=U + [side * 0.068 * sc, 0.015, 0.005]), metal)
     S3 = J(ch, "spine_03")
     world_part(ch, "spine_03", xform(cyl(0.21 * sc, 0.13 * sc, 0.12, 12), t=S3 + [0, 0.119, -0.037]), fur)
-    zb = surface_z(pts, S3[1] + 0.1, front=False, xmax=0.15) - 0.02
-    P = J(ch, "pelvis")
-    world_part(ch, "spine_03", two_sided(quad((-0.2 * sc, S3[1] + 0.16, zb), (0.2 * sc, S3[1] + 0.16, zb),
-                                               (0.27 * sc, P[1] - 0.13, zb - 0.09), (-0.27 * sc, P[1] - 0.13, zb - 0.09))),
-               (128, 108, 82))
     by = J(ch, "spine_01")[1] - 0.04
     zf = surface_z(pts, by, front=True)
     world_part(ch, "pelvis", boxc((0, by, zf + 0.01), (0.045, 0.032, 0.018)), (206, 172, 80))
@@ -385,10 +380,20 @@ def build_model(m, lib, out, preview):
         return "{ %d, { %s, %s, %s } }" % (ch.jidx[bone], ff(p[0]), ff(p[1]), ff(p[2]))
     ec, _ = eye_centers(ch)
     Hd = J(ch, "Head")
-    out.append("static const SkinAnchor %s_anchors[5] = { %s, %s, %s, %s, %s };" % (
-        cname, anchor("Head", ec[0]), anchor("Head", ec[1]),
-        anchor("hand_l", J(ch, "hand_l") + [0.08, 0, 0.02]), anchor("hand_r", J(ch, "hand_r") + [-0.08, 0, 0.02]),
-        anchor("Head", Hd + [0, 0.35, -0.01])))
+    pts = body_pts(ch)
+    S3 = J(ch, "spine_03")
+    sc = J(ch, "upperarm_l")[0] / 0.212
+    ytop = S3[1] + 0.15
+    zb = surface_z(pts, ytop - 0.04, front=False, xmax=0.15) - 0.03
+    mid = lambda a, b: (J(ch, a) + J(ch, b)) / 2
+    anchors = [anchor("Head", ec[0]), anchor("Head", ec[1]),
+               anchor("hand_l", J(ch, "hand_l") + [0.08, 0, 0.02]), anchor("hand_r", J(ch, "hand_r") + [-0.08, 0, 0.02]),
+               anchor("Head", Hd + [0, 0.35, -0.01]),
+               anchor("spine_03", (0.19 * sc, ytop, zb)), anchor("spine_03", (-0.19 * sc, ytop, zb)),
+               anchor("spine_02", J(ch, "spine_02") + [0, 0.02, -0.01]), anchor("pelvis", J(ch, "pelvis") + [0, -0.02, 0]),
+               anchor("thigh_l", mid("thigh_l", "calf_l")), anchor("thigh_r", mid("thigh_r", "calf_r")),
+               anchor("calf_l", mid("calf_l", "foot_l")), anchor("calf_r", mid("calf_r", "foot_r"))]
+    out.append("static const SkinAnchor %s_anchors[%d] = { %s };" % (cname, len(anchors), ", ".join(anchors)))
     out.append("const SkinModel skin_%s = { %d, %d, %s_parts, %s_clips, %s_anchors };" % (
         cname, len(ch.joints), len(m["hair"]) + 1, cname, cname, cname))
     print(cname, "corpo", len(show[0][1]), "cabelos", hair_stats, file=sys.stderr)

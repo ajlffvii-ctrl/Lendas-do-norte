@@ -183,3 +183,15 @@ V3 skin_anchor(const SkinModel *m, const SkinAnim *a, int idx, V3 pos, float yaw
     q = v3scale(xform(an->bone, an->p), scale);
     return v3(pos.x + q.x * cy + q.z * sy, pos.y + q.y, pos.z - q.x * sy + q.z * cy);
 }
+
+void skin_anchors(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale, V3 out[ANC_COUNT])
+{
+    float cy = cosf(yaw), sy = sinf(yaw);
+    int i;
+    pose(m, a);
+    for (i = 0; i < ANC_COUNT; i++) {
+        const SkinAnchor *an = &m->anchors[i];
+        V3 q = v3scale(xform(an->bone, an->p), scale);
+        out[i] = v3(pos.x + q.x * cy + q.z * sy, pos.y + q.y, pos.z - q.x * sy + q.z * cy);
+    }
+}

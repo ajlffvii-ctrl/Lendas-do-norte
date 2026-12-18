@@ -10,7 +10,8 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 - Lobos, draugr e o chefe Senhor Draugr
 - Missão completa com o NPC Bjorn, bússola com marcador de objetivo e inimigos, baú escondido
 - Criação de personagem: sexo, cabelo, cor do cabelo, tom de pele e barba
-- Câmera sobre o ombro e trava de mira estilo Dark Souls, com barra de vida do chefe
+- Capas e mantos com física de tecido (vento, inércia, colisão com o corpo)
+- Câmera colada no ombro estilo Skyrim (L3 alterna) e trava de mira estilo Dark Souls, com barra de vida do chefe
 - Textos em português com acentos (fonte própria)
 
 ## Controles
@@ -23,6 +24,7 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 | Quadrado | Espada |
 | Triângulo | Bola de fogo (20 de magia) |
 | Bola | Falar / abrir baú |
+| L3 | Câmera colada no ombro / afastada |
 | R3 (ou Select) | Travar mira no inimigo; analógico direito ou L2/R2 trocam de alvo |
 | R1 | Correr |
 | L1 | Beber poção |
@@ -64,6 +66,7 @@ Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
 - `src/world.c`: terreno procedural, cenário e colisão
 - `src/game.c`: jogador, inimigos, missão, HUD e menus
 - `src/font.c`: fonte bitmap com acentos
+- `src/cloth.c`: tecido simulado (Verlet) para capas
 - `src/skin.c`: animação por esqueleto (skinning) com transição suave entre animações
 - `src/skin_data.c`: modelos e animações convertidos (gerado)
 - `src/platform_ps2.c`: vídeo (gsKit) e controle (libpad)

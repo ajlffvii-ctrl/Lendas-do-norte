@@ -38,6 +38,7 @@ static unsigned parse_buttons(const char *s)
     if (strstr(s, "R2")) b |= BTN_R2;
     if (strstr(s, "START")) b |= BTN_START;
     if (strstr(s, "R3")) b |= BTN_R3;
+    if (strstr(s, "L3")) b |= BTN_L3;
     if (strstr(s, "SELECT")) b |= BTN_SELECT;
     return b;
 }

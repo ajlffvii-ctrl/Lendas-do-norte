@@ -8,6 +8,7 @@
 #include "font.h"
 #include "models.h"
 #include "skin.h"
+#include "cloth.h"
 
 /* ------------------------------------------------------------------ */
 /* tipos                                                               */
@@ -31,6 +32,7 @@ typedef struct {
     float hp, maxhp, atk_cd, atk_anim, hurt, anim, move, dead_t;
     int pending;
     SkinAnim sa;
+    Cloth cloth;
     float homex, homez, wander_t, wx, wz;
 } Enemy;
 
@@ -45,6 +47,8 @@ typedef struct { V3 p, v; float life; Col c; } Particle;
 
 static Player pl;
 static SkinAnim pl_sa, npc_sa;
+static Cloth pl_cloth, npc_cloth;
+static int cam_mode;   /* 0 = colada no ombro, 1 = afastada */
 static Enemy en[MAX_EN];
 static int n_en;
 static Chest chests[2];
@@ -211,6 +215,8 @@ static void add_enemy(int type, float x, float z, int boss)
     e->wander_t = rnd() * 3.0f;
     skin_init(&e->sa, CLIP_IDLE);
     e->sa.t = rnd() * 2.0f;
+    if (boss) cloth_setup(&e->cloth, 1.0f, 0.45f, 1, col(112, 28, 30));
+    else cloth_setup(&e->cloth, 0.8f, 0.3f, 1, col(64, 58, 50));
 }
 
 static void reset_player(void)
@@ -221,9 +227,10 @@ static void reset_player(void)
     pl.hp = pl.maxhp; pl.mp = pl.maxmp; pl.sp = pl.maxsp;
     pl.atk_t = pl.cast_t = pl.hurt = 0.0f;
     cam_yaw = 0.0f;
-    cam_pitch = 0.2f;
+    cam_pitch = 0.08f;
     lock_t = -1;
     skin_init(&pl_sa, CLIP_IDLE);
+    cloth_reset(&pl_cloth);
 }
 
 void game_init(void)
@@ -240,6 +247,8 @@ void game_init(void)
     npc_z = VILLAGE_Z + 3.5f;
     npc_yaw = PI_F;
     skin_init(&npc_sa, CLIP_IDLE);
+    cloth_setup(&npc_cloth, 1.15f, 0.3f, 0, col(70, 84, 60));
+    cloth_setup(&pl_cloth, 0.95f, 0.35f, 0, col(128, 108, 82));
 
     n_en = 0;
     add_enemy(EN_WOLF, 66.0f, 62.0f, 0);
@@ -568,6 +577,7 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     if (in->buttons & BTN_RIGHT) mx = 1.0f;
 
     /* camera */
+    if (pressed & BTN_L3) cam_mode ^= 1;
     update_lock(in, pressed, dt);
     if (lock_t < 0) {
         cam_yaw = wrap_angle(cam_yaw + in->rx * 2.6f * dt);
@@ -798,6 +808,28 @@ static void open_chest(int i)
     spawn_particles(v3(c->x, c->y + 0.8f, c->z), 10, col(255, 220, 90), 3.0f);
 }
 
+static void update_cloth(float dt)
+{
+    V3 anc[ANC_COUNT];
+    int i;
+    if (state != ST_TITLE) {
+        skin_anchors(hero_model(), &pl_sa, v3(pl.x, pl.y, pl.z), pl.yaw, 1.0f, anc);
+        cloth_update(&pl_cloth, anc, pl.yaw, 1.0f, dt, gtime);
+    }
+    if (dist2d(pl.x, pl.z, npc_x, npc_z) < 40.0f || state == ST_TITLE) {
+        skin_anchors(&skin_elder, &npc_sa, v3(npc_x, world_height(npc_x, npc_z), npc_z), npc_yaw, 1.0f, anc);
+        cloth_update(&npc_cloth, anc, npc_yaw, 1.0f, dt, gtime + 3.0f);
+    } else cloth_reset(&npc_cloth);
+    for (i = 0; i < n_en; i++) {
+        Enemy *e = &en[i];
+        float sc = e->boss ? 1.3f : 1.0f;
+        if (e->type != EN_DRAUGR) continue;
+        if ((!e->alive && e->dead_t > 3.5f) || dist2d(pl.x, pl.z, e->x, e->z) > 40.0f) { cloth_reset(&e->cloth); continue; }
+        skin_anchors(&skin_draugr, &e->sa, v3(e->x, e->y, e->z), e->yaw, sc, anc);
+        cloth_update(&e->cloth, anc, e->yaw, sc, dt, gtime + (float)i);
+    }
+}
+
 static void animate(float dt)
 {
     int i;
@@ -878,6 +910,7 @@ void game_update(const Input *in, float dt)
     prev_buttons = in->buttons;
     gtime += dt;
     animate(dt);
+    update_cloth(dt);
 
     for (i = 0; i < MAX_MSG; i++) if (msg_t[i] > 0.0f) msg_t[i] -= dt;
     if (notice_t > 0.0f) notice_t -= dt;
@@ -953,6 +986,7 @@ static void draw_player(void)
     SkinLook look = hero_look();
     skin_draw(hero_model(), &pl_sa, o, pl.yaw, 1.0f, col(255, 60, 50), pl.hurt > 0.0f ? 0.5f : 0.0f,
               hero_parts(), &look);
+    cloth_draw(&pl_cloth, col(255, 60, 50), pl.hurt > 0.0f ? 0.5f : 0.0f);
     if (pl.cast_t > 0.0f) {
         V3 h = skin_anchor(hero_model(), &pl_sa, 2, o, pl.yaw, 1.0f);
         r_box(v3(h.x, h.y - 0.13f, h.z), 0.13f, 0.13f, 0.26f, gtime * 9.0f, col(255, 150, 40), RF_EMISSIVE);
@@ -965,6 +999,7 @@ static void draw_npc(void)
     V3 o = v3(npc_x, world_height(npc_x, npc_z), npc_z);
     if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), 1.5f)) return;
     skin_draw(&skin_elder, &npc_sa, o, npc_yaw, 1.0f, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
+    cloth_draw(&npc_cloth, col(0, 0, 0), 0.0f);
 }
 
 static void draw_enemies(void)
@@ -991,6 +1026,7 @@ static void draw_enemies(void)
         if (e->hurt > 0.0f) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(255, 60, 50), 0.5f, SKIN_ALL_PARTS, 0);
         else if (e->boss) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(70, 40, 60), 0.35f, SKIN_ALL_PARTS, 0);
         else skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
+        cloth_draw(&e->cloth, col(255, 60, 50), e->hurt > 0.0f ? 0.5f : 0.0f);
         if (e->alive && e->boss && r_view_dist(o) < 30.0f) {
             /* coroa do Senhor Draugr */
             V3 top = skin_anchor(&skin_draugr, &e->sa, 4, o, e->yaw, sc);
@@ -1146,7 +1182,15 @@ static void draw_lock_hud(void)
         plat_rect(W * 0.5f - 202, H - 84, 404, 12, 20, 18, 16);
         plat_rect(W * 0.5f - 200, H - 82, 400.0f * clampf(e->hp / e->maxhp, 0, 1), 8, 170, 30, 26);
     }
-    if (lock_t < 0) return;
+    if (lock_t < 0) {
+        if (cam_mode == 0) {
+            plat_rect(W * 0.5f - 6, H * 0.5f - 1, 4, 2, 230, 230, 225);
+            plat_rect(W * 0.5f + 2, H * 0.5f - 1, 4, 2, 230, 230, 225);
+            plat_rect(W * 0.5f - 1, H * 0.5f - 6, 2, 4, 230, 230, 225);
+            plat_rect(W * 0.5f - 1, H * 0.5f + 2, 2, 4, 230, 230, 225);
+        }
+        return;
+    }
     {
         const Enemy *e = &en[lock_t];
         V3 p = v3(e->x, e->y + target_height(e), e->z);
@@ -1238,6 +1282,7 @@ static void draw_pause(void)
               "TRIÂNGULO: BOLA DE FOGO\n"
               "BOLA: FALAR / ABRIR   R1: CORRER\n"
               "L1: BEBER POÇÃO   R3: TRAVAR MIRA\n"
+              "L3: CÂMERA PERTO / LONGE\n"
               "START: VOLTAR", 200, 196, 186);
 }
 
@@ -1280,7 +1325,11 @@ void game_render(void)
         cam.yaw = cam_yaw;
         cam.pitch = cam_pitch;
         /* sobre o ombro direito */
-        target = v3(pl.x - cosf(cam.yaw) * 0.55f, pl.y + 1.55f, pl.z + sinf(cam.yaw) * 0.55f);
+        {
+            float sh = cam_mode ? 0.55f : 0.62f, ht = cam_mode ? 1.55f : 1.64f;
+            dist = cam_mode ? cam_dist : 1.85f;
+            target = v3(pl.x - cosf(cam.yaw) * sh, pl.y + ht, pl.z + sinf(cam.yaw) * sh);
+        }
         /* aproxima a camera se houver arvore ou casa entre ela e o jogador */
         for (i = 0; i < w_nobjs; i++) {
             const Obj *o = &w_objs[i];
@@ -1294,7 +1343,7 @@ void game_render(void)
             r = o->type == OB_PINE ? 1.5f * o->s : (o->type == OB_HOUSE ? 3.2f : 0.9f);
             if (px * px + pz * pz < r * r) {
                 float nd = (t - r * 0.8f) / cosf(cam.pitch);
-                if (nd < 1.2f) nd = 1.2f;
+                if (nd < 0.9f) nd = 0.9f;
                 if (nd < dist) dist = nd;
             }
         }

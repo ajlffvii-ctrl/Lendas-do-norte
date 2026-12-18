@@ -31,8 +31,14 @@ typedef struct {
     int nparts;                  /* parte 0 = corpo; demais = cabelos/barba */
     const SkinPart *parts;
     const SkinClip *clips;       /* na ordem de SkinClipId */
-    const SkinAnchor *anchors;   /* 0,1 olhos; 2 mao esquerda; 3 mao direita; 4 topo da cabeca */
+    const SkinAnchor *anchors;   /* ver SkinAnchorId */
 } SkinModel;
+
+typedef enum {
+    ANC_EYE_R, ANC_EYE_L, ANC_HAND_L, ANC_HAND_R, ANC_HEAD_TOP,
+    ANC_CAPE_L, ANC_CAPE_R, ANC_TORSO, ANC_PELVIS, ANC_THIGH_L, ANC_THIGH_R, ANC_CALF_L, ANC_CALF_R,
+    ANC_COUNT
+} SkinAnchorId;
 
 typedef enum { CLIP_IDLE, CLIP_WALK, CLIP_RUN, CLIP_ATTACK, CLIP_DEATH, CLIP_HIT, CLIP_CAST,
                CLIP_SPRINT, CLIP_TALK } SkinClipId;
@@ -60,5 +66,7 @@ void skin_draw(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float s
                Col tint, float amt, unsigned parts, const SkinLook *look);
 /* posicao no mundo de uma ancora (olhos, maos) no ultimo skin_draw desse modelo */
 V3 skin_anchor(const SkinModel *m, const SkinAnim *a, int idx, V3 pos, float yaw, float scale);
+/* todas as ancoras de uma vez (calcula a pose so uma vez) */
+void skin_anchors(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale, V3 out[ANC_COUNT]);
 
 #endif

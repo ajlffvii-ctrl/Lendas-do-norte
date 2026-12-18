@@ -2,7 +2,7 @@
 GSKIT ?= $(PS2DEV)/gsKit
 
 EE_BIN  = lendas.elf
-EE_OBJS = src/main.o src/game.o src/render.o src/world.o src/font.o src/models.o src/skin.o src/skin_data.o src/platform_ps2.o
+EE_OBJS = src/main.o src/game.o src/render.o src/world.o src/font.o src/models.o src/skin.o src/skin_data.o src/cloth.o src/platform_ps2.o
 
 EE_INCS    += -I$(GSKIT)/include -Isrc
 EE_LDFLAGS += -L$(GSKIT)/lib
@@ -19,7 +19,7 @@ clean:
 # teste no PC (rasterizador por software, gera capturas .ppm)
 host:
 	gcc -std=c99 -O2 -Wall -DHOST_BUILD -o host/lendas_host src/main.c src/game.c src/render.c \
-	    src/world.c src/font.c src/models.c src/skin.c src/skin_data.c host/platform_host.c -lm
+	    src/world.c src/font.c src/models.c src/skin.c src/skin_data.c src/cloth.c host/platform_host.c -lm
 
 ifdef PS2SDK
 include $(PS2SDK)/samples/Makefile.pref
