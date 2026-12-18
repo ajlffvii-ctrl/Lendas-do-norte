@@ -28,7 +28,7 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 | R3 (ou Select) | Travar mira no inimigo; analógico direito ou L2/R2 trocam de alvo |
 | R1 | Correr |
 | L1 | Beber poção |
-| Start | Pausa (status, objetivo, controles) |
+| Start | Pausa (status, objetivo, controles; Triângulo mostra FPS) |
 
 ## Como compilar (sem PC)
 

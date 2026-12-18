@@ -9,6 +9,16 @@ static Col fog_col, sky_top_col;
 static float cam_pitch;
 static V3 sun_dir;
 
+/* ---------- captura ---------- */
+#define CAP_V 24000
+#define CAP_T 30000
+static int capturing;
+static float cap_pos[CAP_V][3];
+static int cap_tri[CAP_T][3];
+static unsigned char cap_col[CAP_T][9];
+static int cap_nv, cap_nt, cap_v0, cap_t0;
+static VV cap_vv[4096];
+
 int r_tri_count;
 
 void r_begin(const Camera *cam, Col sky_top, Col fog)
@@ -42,6 +52,7 @@ Col r_fog_color(void) { return fog_col; }
 
 V3 r_to_view(V3 p)
 {
+    if (capturing) return p;
     V3 d = v3sub(p, cam_pos);
     return v3(v3dot(d, cam_r), v3dot(d, cam_u), v3dot(d, cam_f));
 }
@@ -67,8 +78,20 @@ int r_sphere_visible(V3 c, float radius)
     return 1;
 }
 
+float r_fog_factor(float z) { return clampf((z - R_FOG_NEAR) / (R_FOG_FAR - R_FOG_NEAR), 0.0f, 1.0f); }
+
+V3 r_sun_view(void) { return v3(v3dot(sun_dir, cam_r), v3dot(sun_dir, cam_u), v3dot(sun_dir, cam_f)); }
+
+void r_view_matrix(float m[12])
+{
+    m[0] = cam_r.x; m[1] = cam_r.y; m[2] = cam_r.z;  m[3] = -v3dot(cam_pos, cam_r);
+    m[4] = cam_u.x; m[5] = cam_u.y; m[6] = cam_u.z;  m[7] = -v3dot(cam_pos, cam_u);
+    m[8] = cam_f.x; m[9] = cam_f.y; m[10] = cam_f.z; m[11] = -v3dot(cam_pos, cam_f);
+}
+
 Col r_apply_fog(Col c, float z)
 {
+    if (capturing) return c;
     float f = clampf((z - R_FOG_NEAR) / (R_FOG_FAR - R_FOG_NEAR), 0.0f, 1.0f);
     return colmix(c, fog_col, f);
 }
@@ -90,6 +113,35 @@ static float plane_d(const VV *v, int p)
     case 3: return v->y + GY * v->z;
     default: return GY * v->z - v->y;
     }
+}
+
+void r_vv_prep(VV *v)
+{
+    int oc = 0;
+    if (v->z < R_NEAR) oc |= 1;
+    if (v->x + GX * v->z < 0.0f) oc |= 2;
+    if (GX * v->z - v->x < 0.0f) oc |= 4;
+    if (v->y + GY * v->z < 0.0f) oc |= 8;
+    if (GY * v->z - v->y < 0.0f) oc |= 16;
+    v->oc = oc;
+    if (!oc) {
+        float iz = 1.0f / v->z;
+        v->sx = CX + FX * v->x * iz;
+        v->sy = CY - FY * v->y * iz;
+        v->sq = R_NEAR * iz;
+        if (v->sq > 1.0f) v->sq = 1.0f;
+    }
+}
+
+static int cap_vertex(const VV *v)
+{
+    int i;
+    for (i = cap_v0; i < cap_nv; i++)
+        if (fabsf(cap_pos[i][0] - v->x) < 1e-4f && fabsf(cap_pos[i][1] - v->y) < 1e-4f &&
+            fabsf(cap_pos[i][2] - v->z) < 1e-4f) return i;
+    if (cap_nv >= CAP_V) return -1;
+    cap_pos[cap_nv][0] = v->x; cap_pos[cap_nv][1] = v->y; cap_pos[cap_nv][2] = v->z;
+    return cap_nv++;
 }
 
 static VV vv_lerp(const VV *a, const VV *b, float t)
@@ -130,6 +182,20 @@ void r_tri_view(const VV *a, const VV *b, const VV *c)
     SV s0, s1, s2;
     V3 e1, e2, nrm;
 
+    if (capturing) {
+        int ia = cap_vertex(a), ib = cap_vertex(b), ic = cap_vertex(c);
+        if (ia < 0 || ib < 0 || ic < 0 || cap_nt >= CAP_T) return;
+        cap_tri[cap_nt][0] = ia; cap_tri[cap_nt][1] = ib; cap_tri[cap_nt][2] = ic;
+        cap_col[cap_nt][0] = cb(a->r); cap_col[cap_nt][1] = cb(a->g); cap_col[cap_nt][2] = cb(a->b);
+        cap_col[cap_nt][3] = cb(b->r); cap_col[cap_nt][4] = cb(b->g); cap_col[cap_nt][5] = cb(b->b);
+        cap_col[cap_nt][6] = cb(c->r); cap_col[cap_nt][7] = cb(c->g); cap_col[cap_nt][8] = cb(c->b);
+        cap_nt++;
+        return;
+    }
+
+    /* fora do mesmo plano: descarta sem mais contas */
+    if (a->oc & b->oc & c->oc) return;
+
     /* descarte de face traseira */
     e1 = v3(b->x - a->x, b->y - a->y, b->z - a->z);
     e2 = v3(c->x - a->x, c->y - a->y, c->z - a->z);
@@ -138,6 +204,16 @@ void r_tri_view(const VV *a, const VV *b, const VV *c)
 
     /* tudo atras ou muito longe */
     if (a->z < R_NEAR && b->z < R_NEAR && c->z < R_NEAR) return;
+
+    /* totalmente dentro: usa a projecao pronta */
+    if (!(a->oc | b->oc | c->oc)) {
+        s0.x = a->sx; s0.y = a->sy; s0.q = a->sq; s0.r = cb(a->r); s0.g = cb(a->g); s0.b = cb(a->b);
+        s1.x = b->sx; s1.y = b->sy; s1.q = b->sq; s1.r = cb(b->r); s1.g = cb(b->g); s1.b = cb(b->b);
+        s2.x = c->sx; s2.y = c->sy; s2.q = c->sq; s2.r = cb(c->r); s2.g = cb(c->g); s2.b = cb(c->b);
+        plat_tri(&s0, &s1, &s2);
+        r_tri_count++;
+        return;
+    }
 
     in[0] = *a; in[1] = *b; in[2] = *c;
 
@@ -199,6 +275,7 @@ void r_tri(V3 a, V3 b, V3 c, Col color, int flags)
     f = r_apply_fog(lc, va.z); va.r = f.r; va.g = f.g; va.b = f.b;
     f = r_apply_fog(lc, vb.z); vb.r = f.r; vb.g = f.g; vb.b = f.b;
     f = r_apply_fog(lc, vc.z); vc.r = f.r; vc.g = f.g; vc.b = f.b;
+    if (!capturing) { r_vv_prep(&va); r_vv_prep(&vb); r_vv_prep(&vc); }
     r_tri_view(&va, &vb, &vc);
 }
 
@@ -379,6 +456,7 @@ static void make_vv(VV *v, V3 p, V3 n, Col base, int flags)
     Col c = r_apply_fog(light(base, n, flags), q.z);
     v->x = q.x; v->y = q.y; v->z = q.z;
     v->r = c.r; v->g = c.g; v->b = c.b;
+    if (!capturing) r_vv_prep(v);
 }
 
 void r_mcyl(const M34 *m, float y0, float y1, float r0, float r1, int sides, Col color, int flags)
@@ -425,4 +503,52 @@ void r_mcone(const M34 *m, float y0, float h, float r, int sides, Col color, int
         ring[i] = m_pt(m, r * cosf(a), y0, r * sinf(a));
     }
     for (i = 0; i < sides; i++) r_tri(ring[(i + 1) % sides], ring[i], apex, color, flags);
+}
+
+/* ---------- geometria capturada ---------- */
+
+void r_capture_begin(void)
+{
+    sun_dir = v3norm(v3(0.45f, 0.8f, -0.35f));
+    capturing = 1;
+    cap_v0 = cap_nv;
+    cap_t0 = cap_nt;
+}
+
+void r_capture_end(int *vstart, int *vcount, int *tstart, int *tcount)
+{
+    capturing = 0;
+    *vstart = cap_v0; *vcount = cap_nv - cap_v0;
+    *tstart = cap_t0; *tcount = cap_nt - cap_t0;
+}
+
+void r_draw_captured(int vstart, int vcount, int tstart, int tcount)
+{
+    float fogk[4096];
+    int i;
+    if (vcount > 4096) return;
+    for (i = 0; i < vcount; i++) {
+        const float *p = cap_pos[vstart + i];
+        VV *v = &cap_vv[i];
+        float dx = p[0] - cam_pos.x, dy = p[1] - cam_pos.y, dz = p[2] - cam_pos.z;
+        v->x = dx * cam_r.x + dy * cam_r.y + dz * cam_r.z;
+        v->y = dx * cam_u.x + dy * cam_u.y + dz * cam_u.z;
+        v->z = dx * cam_f.x + dy * cam_f.y + dz * cam_f.z;
+        r_vv_prep(v);
+        fogk[i] = r_fog_factor(v->z);
+    }
+    for (i = 0; i < tcount; i++) {
+        const int *t = cap_tri[tstart + i];
+        const unsigned char *c = cap_col[tstart + i];
+        VV a = cap_vv[t[0] - vstart], b = cap_vv[t[1] - vstart], d = cap_vv[t[2] - vstart];
+        float f;
+        if (a.oc & b.oc & d.oc) continue;
+        f = fogk[t[0] - vstart];
+        a.r = c[0] + (fog_col.r - c[0]) * f; a.g = c[1] + (fog_col.g - c[1]) * f; a.b = c[2] + (fog_col.b - c[2]) * f;
+        f = fogk[t[1] - vstart];
+        b.r = c[3] + (fog_col.r - c[3]) * f; b.g = c[4] + (fog_col.g - c[4]) * f; b.b = c[5] + (fog_col.b - c[5]) * f;
+        f = fogk[t[2] - vstart];
+        d.r = c[6] + (fog_col.r - c[6]) * f; d.g = c[7] + (fog_col.g - c[7]) * f; d.b = c[8] + (fog_col.b - c[8]) * f;
+        r_tri_view(&a, &b, &d);
+    }
 }

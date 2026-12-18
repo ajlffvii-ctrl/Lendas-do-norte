@@ -83,6 +83,7 @@ int plat_width(void) { return W; }
 int plat_height(void) { return H; }
 int plat_running(void) { return host_frame < total_frames; }
 float plat_dt(void) { return 1.0f / 60.0f; }
+float plat_work_ms(void) { return 0.0f; }
 
 void plat_input(Input *in)
 {
@@ -115,8 +116,13 @@ static float edge(float ax, float ay, float bx, float by, float px, float py)
     return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
 }
 
+static int nodraw = -1;
+long host_tris;
 void plat_tri(const SV *a, const SV *b, const SV *c)
 {
+    if (nodraw < 0) nodraw = getenv("NODRAW") != 0;
+    host_tris++;
+    if (nodraw) return;
     float area = edge(a->x, a->y, b->x, b->y, c->x, c->y);
     int minx, maxx, miny, maxy, x, y;
     if (area == 0.0f) return;

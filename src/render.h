@@ -9,7 +9,23 @@
 #define R_DRAW_FAR 50.0f
 
 /* vertice em espaco de camera (x direita, y cima, z frente) com cor */
-typedef struct { float x, y, z, r, g, b; } VV;
+typedef struct {
+    float x, y, z, r, g, b;
+    int oc;                 /* bits dos planos de recorte que o vertice viola */
+    float sx, sy, sq;       /* projecao pronta (valida quando oc == 0) */
+} VV;
+
+/* calcula outcode e projecao de um vertice ja em espaco de camera */
+void r_vv_prep(VV *v);
+/* matriz mundo -> camera (3x4 por linha), luz do sol em espaco de camera, neblina */
+void r_view_matrix(float m[12]);
+V3   r_sun_view(void);
+float r_fog_factor(float z);
+
+/* captura de geometria estatica: desenha uma vez no inicio e guarda os triangulos ja iluminados */
+void r_capture_begin(void);
+void r_capture_end(int *vstart, int *vcount, int *tstart, int *tcount);
+void r_draw_captured(int vstart, int vcount, int tstart, int tcount);
 
 typedef struct {
     V3 pos;

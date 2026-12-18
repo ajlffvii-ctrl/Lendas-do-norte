@@ -141,6 +141,7 @@ void cloth_draw(const Cloth *c, Col tint, float amt)
             Col col_ = r_apply_fog(colscale(base, (0.55f + 0.55f * d) * sh), q.z);
             v[r][k].x = q.x; v[r][k].y = q.y; v[r][k].z = q.z;
             v[r][k].r = col_.r; v[r][k].g = col_.g; v[r][k].b = col_.b;
+            r_vv_prep(&v[r][k]);
         }
     for (r = 0; r + 1 < CLOTH_H; r++)
         for (k = 0; k + 1 < CLOTH_W; k++) {

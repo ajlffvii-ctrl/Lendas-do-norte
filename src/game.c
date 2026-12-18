@@ -9,6 +9,13 @@
 #include "models.h"
 #include "skin.h"
 #include "cloth.h"
+#ifdef HOST_BUILD
+#include <time.h>
+double prof_acc[6]; static double prof_t;
+#define PROF_MARK(i) do { double t_ = (double)clock() / CLOCKS_PER_SEC; if (i) prof_acc[i - 1] += t_ - prof_t; prof_t = t_; } while (0)
+#else
+#define PROF_MARK(i)
+#endif
 
 /* ------------------------------------------------------------------ */
 /* tipos                                                               */
@@ -49,6 +56,8 @@ static Player pl;
 static SkinAnim pl_sa, npc_sa;
 static Cloth pl_cloth, npc_cloth;
 static int cam_mode;   /* 0 = colada no ombro, 1 = afastada */
+static int show_perf;
+static float fps_avg = 60.0f;
 static float dlg_blend;   /* 0 = camera de jogo, 1 = close no rosto do NPC */
 static V3 dlg_eye;
 static int dlg_eye_ok;
@@ -912,6 +921,7 @@ void game_update(const Input *in, float dt)
     int i;
     prev_buttons = in->buttons;
     gtime += dt;
+    if (dt > 0.0f) fps_avg = fps_avg * 0.93f + 0.07f * (1.0f / dt);
     if (state == ST_DIALOG) dlg_blend = clampf(dlg_blend + dt / 0.8f, 0.0f, 1.0f);
     else dlg_blend = clampf(dlg_blend - dt / 0.6f, 0.0f, 1.0f);
     if (dlg_blend > 0.0f) {
@@ -943,6 +953,7 @@ void game_update(const Input *in, float dt)
         return;
     case ST_PAUSE:
         if (pressed & (BTN_START | BTN_CIRCLE)) state = ST_PLAY;
+        if (pressed & BTN_TRIANGLE) show_perf ^= 1;
         return;
     case ST_DIALOG:
         if (pressed & (BTN_CROSS | BTN_CIRCLE)) {
@@ -1298,6 +1309,10 @@ static void draw_pause(void)
               "L1: BEBER POÇÃO   R3: TRAVAR MIRA\n"
               "L3: CÂMERA PERTO / LONGE\n"
               "START: VOLTAR", 200, 196, 186);
+    {
+        const char *t = show_perf ? "TRIÂNGULO: ESCONDER FPS" : "TRIÂNGULO: MOSTRAR FPS";
+        font_draw(W - (float)font_width(t, 1) - 12, 22, 1, t, 240, 200, 90);
+    }
 }
 
 void game_render(void)
@@ -1382,13 +1397,17 @@ void game_render(void)
 
     r_begin(&cam, sky, fog);
     r_sky();
+    PROF_MARK(0);
     world_draw_terrain();
+    PROF_MARK(1);
     world_draw_objects(gtime);
     draw_chests();
+    PROF_MARK(2);
     draw_npc();
     draw_enemies();
     if (state != ST_TITLE && dlg_blend < 0.6f) draw_player();
     if (state == ST_CREATE) draw_create();
+    PROF_MARK(3);
     draw_effects();
 
     switch (state) {
@@ -1416,6 +1435,11 @@ void game_render(void)
     default: break;
     }
 
+    if (show_perf) {
+        char pb[48];
+        sprintf(pb, "%d FPS  EE %d MS  %d TRI", (int)(fps_avg + 0.5f), (int)(plat_work_ms() + 0.5f), r_tri_count);
+        font_draw(W - (float)font_width(pb, 1) - 10, 46, 1, pb, 255, 255, 120);
+    }
     plat_end();
 }
 

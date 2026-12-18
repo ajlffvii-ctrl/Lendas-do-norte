@@ -15,6 +15,7 @@ static int pad_ok;
 static unsigned int last_count;
 static float frame_dt = 1.0f / 60.0f;
 static int prims;
+static float work_ms;
 
 static void count_prim(void)
 {
@@ -84,6 +85,7 @@ int plat_width(void) { return gs->Width; }
 int plat_height(void) { return gs->Height; }
 int plat_running(void) { return 1; }
 float plat_dt(void) { return frame_dt; }
+float plat_work_ms(void) { return work_ms; }
 
 static float axis(unsigned char v)
 {
@@ -165,6 +167,8 @@ void plat_end(void)
     unsigned int now;
     gsKit_queue_exec(gs);
     prims = 0;
+    now = read_count();
+    work_ms = work_ms * 0.9f + 0.1f * ((float)(now - last_count) / 294912.0f);
     gsKit_sync_flip(gs);
     now = read_count();
     frame_dt = (float)(now - last_count) / 294912000.0f;

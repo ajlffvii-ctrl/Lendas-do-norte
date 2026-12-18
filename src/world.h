@@ -25,6 +25,8 @@ typedef struct {
     int type;
     float x, y, z, yaw, s;
     float radius;      /* raio de colisao (0 = sem colisao) */
+    int bv, bnv, bt, bnt;   /* geometria pre-iluminada (perto) */
+    int lv, lnv, lt, lnt;   /* versao simplificada (longe), so pinheiros */
 } Obj;
 
 #define MAX_OBJS 320

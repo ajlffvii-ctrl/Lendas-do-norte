@@ -4,10 +4,19 @@
 
 #define MAX_BONES 72
 #define MAX_VERTS 2400
-#define LOD_FAR   10.0f
+#define LOD_FAR   7.5f
 
-static float bm[MAX_BONES][12];
-static V3 wpos[MAX_VERTS];
+#define POSE_CACHE 12
+/* cache de poses: o mesmo personagem e usado pelo tecido e pelo desenho no mesmo quadro */
+typedef struct {
+    const SkinModel *m; const SkinAnim *a;
+    int clip, prev; float t, prev_t, blend;
+    unsigned stamp;
+    float mats[MAX_BONES][12];
+} PoseSlot;
+static PoseSlot pose_cache[POSE_CACHE];
+static unsigned pose_clock;
+static float (*bm)[12] = pose_cache[0].mats;
 static float vlight[MAX_VERTS];
 static VV vview[MAX_VERTS];
 
@@ -79,10 +88,27 @@ static void sample(const SkinModel *m, int clip, float t, float w)
 
 static void pose(const SkinModel *m, const SkinAnim *a)
 {
+    int i, best = 0;
+    PoseSlot *sl;
+    pose_clock++;
+    for (i = 0; i < POSE_CACHE; i++) {
+        sl = &pose_cache[i];
+        if (sl->m == m && sl->a == a && sl->clip == a->clip && sl->prev == a->prev && sl->t == a->t &&
+            sl->prev_t == a->prev_t && sl->blend == a->blend) {
+            sl->stamp = pose_clock;
+            bm = sl->mats;
+            return;
+        }
+        if (sl->stamp < pose_cache[best].stamp) best = i;
+    }
+    sl = &pose_cache[best];
+    bm = sl->mats;
     if (a->blend < 1.0f) {
         sample(m, a->prev, a->prev_t, 1.0f);
         sample(m, a->clip, a->t, a->blend);
     } else sample(m, a->clip, a->t, 1.0f);
+    sl->m = m; sl->a = a; sl->clip = a->clip; sl->prev = a->prev; sl->t = a->t;
+    sl->prev_t = a->prev_t; sl->blend = a->blend; sl->stamp = pose_clock;
 }
 
 static V3 xform(int b, const float *p)
@@ -93,71 +119,98 @@ static V3 xform(int b, const float *p)
               M[8] * p[0] + M[9] * p[1] + M[10] * p[2] + M[11]);
 }
 
-static void draw_mesh(const SkinMesh *s, V3 pos, float cy, float sy, float scale,
-                      Col tint, float amt, const SkinLook *look)
+static float bv[MAX_BONES][12];      /* osso -> camera */
+static float vfog[MAX_VERTS];
+
+static void mul34(float *o, const float *A, const float *B)
+{
+    int r;
+    for (r = 0; r < 3; r++) {
+        const float *a = A + r * 4;
+        o[r * 4 + 0] = a[0] * B[0] + a[1] * B[4] + a[2] * B[8];
+        o[r * 4 + 1] = a[0] * B[1] + a[1] * B[5] + a[2] * B[9];
+        o[r * 4 + 2] = a[0] * B[2] + a[1] * B[6] + a[2] * B[10];
+        o[r * 4 + 3] = a[0] * B[3] + a[1] * B[7] + a[2] * B[11] + a[3];
+    }
+}
+
+static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, const SkinLook *look)
 {
     int i;
-    V3 sun = v3norm(v3(0.45f, 0.8f, -0.35f));
+    V3 L = r_sun_view();
+    Col fog = r_fog_color();
+    float inv_n = 1.0f / (127.0f * nscale);
     if (s->nverts > MAX_VERTS) return;
 
     for (i = 0; i < s->nverts; i++) {
         const float *p = s->pos + i * 3;
         int b0 = s->wb[i * 2], b1 = s->wb[i * 2 + 1];
-        float w0 = (float)s->ww[i] * (1.0f / 255.0f), d;
-        const float *M = bm[b0];
-        float nx = (float)s->nrm[i * 3], ny = (float)s->nrm[i * 3 + 1], nz = (float)s->nrm[i * 3 + 2];
-        V3 q = xform(b0, p), w, n;
-        if (b1 != b0 && w0 < 0.995f) {
-            V3 q1 = xform(b1, p);
-            q = v3add(v3scale(q, w0), v3scale(q1, 1.0f - w0));
+        const float *M = bv[b0];
+        float x = M[0] * p[0] + M[1] * p[1] + M[2] * p[2] + M[3];
+        float y = M[4] * p[0] + M[5] * p[1] + M[6] * p[2] + M[7];
+        float z = M[8] * p[0] + M[9] * p[1] + M[10] * p[2] + M[11];
+        float nx = (float)s->nrm[i * 3], ny = (float)s->nrm[i * 3 + 1], nz = (float)s->nrm[i * 3 + 2], d;
+        VV *v = &vview[i];
+        if (b1 != b0 && s->ww[i] < 253) {
+            const float *N = bv[b1];
+            float w0 = (float)s->ww[i] * (1.0f / 255.0f), w1 = 1.0f - w0;
+            x = x * w0 + (N[0] * p[0] + N[1] * p[1] + N[2] * p[2] + N[3]) * w1;
+            y = y * w0 + (N[4] * p[0] + N[5] * p[1] + N[6] * p[2] + N[7]) * w1;
+            z = z * w0 + (N[8] * p[0] + N[9] * p[1] + N[10] * p[2] + N[11]) * w1;
         }
-        q = v3scale(q, scale);
-        w = v3(pos.x + q.x * cy + q.z * sy, pos.y + q.y, pos.z - q.x * sy + q.z * cy);
-        wpos[i] = w;
-        q = r_to_view(w);
-        vview[i].x = q.x; vview[i].y = q.y; vview[i].z = q.z;
-        /* normal girada pelo osso principal e pelo giro do personagem; luz por vertice */
-        n = v3(M[0] * nx + M[1] * ny + M[2] * nz, M[4] * nx + M[5] * ny + M[6] * nz, M[8] * nx + M[9] * ny + M[10] * nz);
-        n = v3(n.x * cy + n.z * sy, n.y, -n.x * sy + n.z * cy);
-        d = v3dot(n, sun) / (v3len(n) + 1e-6f);
-        if (d < 0) d = 0;
-        vlight[i] = 0.55f + 0.62f * d;
+        v->x = x; v->y = y; v->z = z;
+        r_vv_prep(v);
+        vfog[i] = r_fog_factor(z);
+        /* luz por vertice: normal girada pelo osso direto para o espaco da camera */
+        d = ((M[0] * nx + M[1] * ny + M[2] * nz) * L.x + (M[4] * nx + M[5] * ny + M[6] * nz) * L.y +
+             (M[8] * nx + M[9] * ny + M[10] * nz) * L.z) * inv_n;
+        vlight[i] = 0.55f + 0.62f * (d > 0.0f ? d : 0.0f);
     }
 
     for (i = 0; i < s->ntris; i++) {
         int i0 = s->tris[i * 3], i1 = s->tris[i * 3 + 1], i2 = s->tris[i * 3 + 2];
         int fl = s->flags[i];
-        VV a0 = vview[i0], a1 = vview[i1], a2 = vview[i2], tmp;
-        float k0, k1, k2;
-        Col c = col(s->cols[i * 3], s->cols[i * 3 + 1], s->cols[i * 3 + 2]), f;
+        VV a0, a1, a2;
+        float k0, k1, k2, f;
+        Col c;
+        if (vview[i0].oc & vview[i1].oc & vview[i2].oc) continue;
+        a0 = vview[i0]; a1 = vview[i1]; a2 = vview[i2];
         {
-            V3 e1 = v3(a1.x - a0.x, a1.y - a0.y, a1.z - a0.z), e2 = v3(a2.x - a0.x, a2.y - a0.y, a2.z - a0.z);
-            V3 nn = v3cross(e1, e2);
-            if (nn.x * a0.x + nn.y * a0.y + nn.z * a0.z <= 0.0f) {
+            float e1x = a1.x - a0.x, e1y = a1.y - a0.y, e1z = a1.z - a0.z;
+            float e2x = a2.x - a0.x, e2y = a2.y - a0.y, e2z = a2.z - a0.z;
+            float cx = e1y * e2z - e1z * e2y, cy = e1z * e2x - e1x * e2z, cz = e1x * e2y - e1y * e2x;
+            if (cx * a0.x + cy * a0.y + cz * a0.z <= 0.0f) {
+                VV tmp;
+                int t2;
                 if (!(fl & 2)) continue;
                 tmp = a1; a1 = a2; a2 = tmp;      /* face de dois lados: desenha o verso */
-                { int t2 = i1; i1 = i2; i2 = t2; }
+                t2 = i1; i1 = i2; i2 = t2;
+                cx = -cx; cy = -cy; cz = -cz;
+            }
+            if (fl & 4) {
+                k0 = k1 = k2 = 1.0f;
+            } else if (fl & 1) {
+                /* face plana: normal em espaco de camera (o produto vetorial sai invertido) */
+                float l = sqrtf(cx * cx + cy * cy + cz * cz) + 1e-9f;
+                float dd = -(cx * L.x + cy * L.y + cz * L.z) / l;
+                k0 = k1 = k2 = 0.55f + 0.62f * (dd > 0.0f ? dd : 0.0f);
+            } else {
+                k0 = vlight[i0]; k1 = vlight[i1]; k2 = vlight[i2];
             }
         }
+        c = col(s->cols[i * 3], s->cols[i * 3 + 1], s->cols[i * 3 + 2]);
         if (look) {
             if (fl & 16) c = col(look->hair.r * c.r * (1.0f / 150.0f), look->hair.g * c.g * (1.0f / 150.0f),
                                  look->hair.b * c.b * (1.0f / 150.0f));
             else if (fl & 8) c = col(c.r * look->skin.r, c.g * look->skin.g, c.b * look->skin.b);
         }
         if (amt > 0.0f) c = colmix(c, tint, amt);
-        if (fl & 4) {
-            k0 = k1 = k2 = 1.0f;
-        } else if (fl & 1) {
-            V3 n = v3norm(v3cross(v3sub(wpos[i1], wpos[i0]), v3sub(wpos[i2], wpos[i0])));
-            float d = v3dot(n, sun);
-            if (d < 0) d = 0;
-            k0 = k1 = k2 = 0.55f + 0.62f * d;
-        } else {
-            k0 = vlight[i0]; k1 = vlight[i1]; k2 = vlight[i2];
-        }
-        f = r_apply_fog(colscale(c, k0), a0.z); a0.r = f.r; a0.g = f.g; a0.b = f.b;
-        f = r_apply_fog(colscale(c, k1), a1.z); a1.r = f.r; a1.g = f.g; a1.b = f.b;
-        f = r_apply_fog(colscale(c, k2), a2.z); a2.r = f.r; a2.g = f.g; a2.b = f.b;
+        f = vfog[i0];
+        a0.r = c.r * k0 + (fog.r - c.r * k0) * f; a0.g = c.g * k0 + (fog.g - c.g * k0) * f; a0.b = c.b * k0 + (fog.b - c.b * k0) * f;
+        f = vfog[i1];
+        a1.r = c.r * k1 + (fog.r - c.r * k1) * f; a1.g = c.g * k1 + (fog.g - c.g * k1) * f; a1.b = c.b * k1 + (fog.b - c.b * k1) * f;
+        f = vfog[i2];
+        a2.r = c.r * k2 + (fog.r - c.r * k2) * f; a2.g = c.g * k2 + (fog.g - c.g * k2) * f; a2.b = c.b * k2 + (fog.b - c.b * k2) * f;
         r_tri_view(&a0, &a1, &a2);
     }
 }
@@ -165,13 +218,20 @@ static void draw_mesh(const SkinMesh *s, V3 pos, float cy, float sy, float scale
 void skin_draw(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale,
                Col tint, float amt, unsigned parts, const SkinLook *look)
 {
-    float cy = cosf(yaw), sy = sinf(yaw);
-    int lod = r_view_dist(pos) > LOD_FAR * scale ? 1 : 0, k;
+    float cy = cosf(yaw), sy = sinf(yaw), V[12], W[12], C[12];
+    int lod = r_view_dist(pos) > LOD_FAR * scale ? 1 : 0, k, b;
     if (m->nbones > MAX_BONES) return;
     pose(m, a);
+    /* camera * (posicao, giro, escala) * osso */
+    r_view_matrix(V);
+    W[0] = cy * scale;  W[1] = 0;     W[2] = sy * scale;  W[3] = pos.x;
+    W[4] = 0;           W[5] = scale; W[6] = 0;           W[7] = pos.y;
+    W[8] = -sy * scale; W[9] = 0;     W[10] = cy * scale; W[11] = pos.z;
+    mul34(C, V, W);
+    for (b = 0; b < m->nbones; b++) mul34(bv[b], C, bm[b]);
     for (k = 0; k < m->nparts; k++)
         if (parts & (1u << k))
-            draw_mesh(m->parts[k].lod[lod], pos, cy, sy, scale, tint, amt, look);
+            draw_mesh(m->parts[k].lod[lod], scale, tint, amt, look);
 }
 
 V3 skin_anchor(const SkinModel *m, const SkinAnim *a, int idx, V3 pos, float yaw, float scale)

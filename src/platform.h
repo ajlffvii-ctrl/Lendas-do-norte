@@ -32,5 +32,7 @@ void plat_rect(float x, float y, float w, float h, unsigned char r, unsigned cha
 void plat_end(void);
 /* tempo do ultimo quadro em segundos */
 float plat_dt(void);
+/* tempo de processamento do ultimo quadro, sem a espera do vsync (ms) */
+float plat_work_ms(void);
 
 #endif

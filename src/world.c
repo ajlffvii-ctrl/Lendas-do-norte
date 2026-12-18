@@ -40,6 +40,8 @@ static float fbm(float x, float z)
            vnoise(x * 4.3f + 41.0f, z * 4.3f + 23.0f) * 0.15f;
 }
 
+static void bake_objects(void);
+
 static unsigned rng_state = 12345u;
 static float frand(void)
 {
@@ -223,6 +225,7 @@ void world_init(void)
         if (!spot_free(x, z, 1.2f)) continue;
         add_obj(OB_PINE, x, z, frand() * 6.28f, s);
     }
+    bake_objects();
 }
 
 /* ---------- colisao ---------- */
@@ -297,6 +300,7 @@ void world_draw_terrain(void)
                     VV *v = &vv[a][b];
                     v->x = p.x; v->y = p.y; v->z = p.z;
                     v->r = f.r; v->g = f.g; v->b = f.b;
+                    r_vv_prep(v);
                 }
             for (a = 0; a < CHUNK; a++)
                 for (b = 0; b < CHUNK; b++) {
@@ -458,8 +462,8 @@ static void draw_obj(const Obj *o, float time, int idx)
     case OB_ALTAR:
         r_box(v3(b.x, b.y - 0.2f, b.z), 1.3f, 0.8f, 1.1f, y, col(96, 96, 94), 0);
         r_box(v3(b.x, b.y + 0.9f, b.z), 1.55f, 1.0f, 0.22f, y, col(104, 104, 100), 0);
-        r_box(r_local(b, y, 0, 1.12f, 0), 0.25f, 0.25f, 0.25f, y + time,
-              col(110, 190, 255), RF_EMISSIVE);
+        if (time >= 0.0f)
+            r_box(r_local(b, y, 0, 1.12f, 0), 0.25f, 0.25f, 0.25f, y + time, col(110, 190, 255), RF_EMISSIVE);
         break;
     case OB_FIRE: {
         float f = 0.8f + 0.2f * sinf(time * 13.0f + (float)idx) + 0.1f * sinf(time * 29.0f);
@@ -482,6 +486,27 @@ static void draw_obj(const Obj *o, float time, int idx)
     }
 }
 
+static void bake_objects(void)
+{
+    int i;
+    for (i = 0; i < w_nobjs; i++) {
+        Obj *o = &w_objs[i];
+        o->bnt = o->lnt = 0;
+        if (o->type == OB_FIRE) continue;          /* fogo e animado */
+        r_capture_begin();
+        if (o->type == OB_PINE) draw_pine(o, 0.0f, i);
+        else if (o->type == OB_ROCK) draw_rock(o, i);
+        else draw_obj(o, -1.0f, i);
+        r_capture_end(&o->bv, &o->bnv, &o->bt, &o->bnt);
+        if (o->type == OB_PINE || o->type == OB_ROCK) {
+            r_capture_begin();
+            if (o->type == OB_PINE) draw_pine(o, 100.0f, i);
+            else r_cone(v3(o->x, o->y - 0.3f, o->z), 1.05f * o->s, 1.3f * o->s, 5, col(118, 116, 110), 0);
+            r_capture_end(&o->lv, &o->lnv, &o->lt, &o->lnt);
+        }
+    }
+}
+
 static float obj_bound(int type)
 {
     switch (type) {
@@ -500,7 +525,13 @@ void world_draw_objects(float time)
         float bound = obj_bound(o->type) * (o->s > 1.0f ? o->s : 1.0f);
         V3 c = v3(o->x, o->y + bound * 0.6f, o->z);
         if (!r_sphere_visible(c, bound)) continue;
-        if (o->type == OB_PINE) draw_pine(o, r_view_dist(c), i);
-        else draw_obj(o, time, i);
+        if (o->bnt == 0) { draw_obj(o, time, i); continue; }
+        if (o->lnt && r_view_dist(c) > (o->type == OB_PINE ? 18.0f : 22.0f))
+            r_draw_captured(o->lv, o->lnv, o->lt, o->lnt);
+        else r_draw_captured(o->bv, o->bnv, o->bt, o->bnt);
+        if (o->type == OB_ALTAR) {
+            V3 b = v3(o->x, o->y, o->z);
+            r_box(r_local(b, o->yaw, 0, 1.12f, 0), 0.25f, 0.25f, 0.25f, o->yaw + time, col(110, 190, 255), RF_EMISSIVE);
+        }
     }
 }
