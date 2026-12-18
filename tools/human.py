@@ -220,9 +220,123 @@ class AnimLib:
             out[node] = (np.asarray(t0), np.asarray(q0), np.asarray(s0))
         return out
 
+    # ---------- clipes compostos ----------
+    def duration(self, spec):
+        if isinstance(spec, str):
+            return self.anims[spec][0]
+        return spec.duration(self)
+
+    def locals_for(self, ch, spec, t):
+        if isinstance(spec, str):
+            return self.pose_locals(ch, spec, t)
+        return spec.locals(self, ch, t)
+
     def skin_mats(self, ch, clip, t):
-        G = ch.g.globals(self.pose_locals(ch, clip, t))
+        G = ch.g.globals(self.locals_for(ch, clip, t))
         return np.array([G[node] @ ch.ibm[j] for j, node in enumerate(ch.joints)])
+
+
+def mat_quat(R):
+    tr = R[0, 0] + R[1, 1] + R[2, 2]
+    if tr > 0:
+        s = np.sqrt(tr + 1.0) * 2
+        q = [(R[2, 1] - R[1, 2]) / s, (R[0, 2] - R[2, 0]) / s, (R[1, 0] - R[0, 1]) / s, 0.25 * s]
+    elif R[0, 0] > R[1, 1] and R[0, 0] > R[2, 2]:
+        s = np.sqrt(1.0 + R[0, 0] - R[1, 1] - R[2, 2]) * 2
+        q = [0.25 * s, (R[0, 1] + R[1, 0]) / s, (R[0, 2] + R[2, 0]) / s, (R[2, 1] - R[1, 2]) / s]
+    elif R[1, 1] > R[2, 2]:
+        s = np.sqrt(1.0 + R[1, 1] - R[0, 0] - R[2, 2]) * 2
+        q = [(R[0, 1] + R[1, 0]) / s, 0.25 * s, (R[1, 2] + R[2, 1]) / s, (R[0, 2] - R[2, 0]) / s]
+    else:
+        s = np.sqrt(1.0 + R[2, 2] - R[0, 0] - R[1, 1]) * 2
+        q = [(R[0, 2] + R[2, 0]) / s, (R[1, 2] + R[2, 1]) / s, 0.25 * s, (R[1, 0] - R[0, 1]) / s]
+    q = np.array(q)
+    return q / np.linalg.norm(q)
+
+
+def euler_world(d):
+    """(graus em X, Y, Z) em eixos do mundo -> matriz; ordem: Z, depois X, depois Y."""
+    ax, ay, az = [np.radians(v) for v in d]
+    cx, sx, cy, sy, cz, sz = np.cos(ax), np.sin(ax), np.cos(ay), np.sin(ay), np.cos(az), np.sin(az)
+    Rx = np.array([[1, 0, 0], [0, cx, -sx], [0, sx, cx]])
+    Ry = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]])
+    Rz = np.array([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]])
+    return Ry @ Rx @ Rz
+
+
+def apply_world_deltas(ch, loc, deltas):
+    """Gira ossos em eixos do mundo (os filhos acompanham). deltas: nome -> (x, y, z) graus."""
+    for j, node in enumerate(ch.joints):
+        nm = ch.jname[j]
+        if nm not in deltas or not any(abs(v) > 1e-4 for v in deltas[nm]):
+            continue
+        G = ch.g.globals(loc)[node][:3, :3]
+        Rg = G / np.linalg.norm(G, axis=0)
+        t0, q0, s0 = loc[node]
+        Rl = gltf.quat_mat(q0)
+        Rl2 = Rl @ Rg.T @ euler_world(deltas[nm]) @ Rg
+        loc[node] = (t0, mat_quat(Rl2), s0)
+    return loc
+
+
+class Seg:
+    """Trecho de um clipe (t0..t1) tocado na velocidade dada; flat_root tira a subida do quadril."""
+
+    def __init__(self, clip, t0, t1, speed=1.0, flat_root=False):
+        self.clip, self.t0, self.t1, self.speed, self.flat_root = clip, t0, t1, speed, flat_root
+
+    def __repr__(self):
+        return "Seg(%s,%g,%g,%g,%d)" % (self.clip, self.t0, self.t1, self.speed, self.flat_root)
+
+    def duration(self, lib):
+        return (self.t1 - self.t0) / self.speed
+
+    def locals(self, lib, ch, t):
+        loc = lib.pose_locals(ch, self.clip, self.t0 + t * self.speed)
+        if self.flat_root:
+            node = ch.joints[ch.jidx["pelvis"]]
+            rest = ch.g.rest_trs(node)[0]
+            tt, q, sc = loc[node]
+            tt = np.array(tt, float)
+            tt[1] = min(tt[1], rest[1])
+            loc[node] = (tt, q, sc)
+        return loc
+
+
+def _smooth(x):
+    return x * x * (3 - 2 * x)
+
+
+class Keys:
+    """Clipe feito de poses-chave: cada chave = (tempo, (clipe, t_clipe), {osso: (x,y,z) graus no mundo})."""
+
+    def __init__(self, name, keys):
+        self.name, self.keys = name, keys
+
+    def __repr__(self):
+        return "Keys(%s)" % self.name
+
+    def duration(self, lib):
+        return self.keys[-1][0]
+
+    def locals(self, lib, ch, t):
+        ks = self.keys
+        i = 0
+        while i < len(ks) - 2 and t > ks[i + 1][0]:
+            i += 1
+        a, b = ks[i], ks[i + 1]
+        u = _smooth(min(1.0, max(0.0, (t - a[0]) / max(b[0] - a[0], 1e-6))))
+        la = lib.pose_locals(ch, *a[1])
+        lb = lib.pose_locals(ch, *b[1])
+        loc = {}
+        for n in la:
+            ta, qa, sa = la[n]
+            tb, qb, sb = lb[n]
+            loc[n] = (ta + (tb - ta) * u, gltf.slerp(np.asarray(qa, float), np.asarray(qb, float), u), sa)
+        names = set(a[2]) | set(b[2])
+        d = {nm: tuple(np.array(a[2].get(nm, (0, 0, 0)), float) * (1 - u) + np.array(b[2].get(nm, (0, 0, 0)), float) * u)
+             for nm in names}
+        return apply_world_deltas(ch, loc, d)
 
 
 def posed(pos, wb, ww, S):

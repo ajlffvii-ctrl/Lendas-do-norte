@@ -32,6 +32,10 @@ typedef struct {
     int level, xp, gold, potions;
     float atk_t, cast_t, hurt, anim, move;
     int hit_done, sprinting;
+    int combo, combo_queued;      /* golpe atual da sequencia (0..2) e golpe seguinte pedido */
+    float atk_len, atk_hit, atk_chain;
+    int jumped;                   /* saiu do chao por pulo */
+    float air_t, land_t;
 } Player;
 
 typedef struct {
@@ -239,6 +243,8 @@ static void reset_player(void)
     pl.yaw = 0.0f; pl.vy = 0.0f;
     pl.hp = pl.maxhp; pl.mp = pl.maxmp; pl.sp = pl.maxsp;
     pl.atk_t = pl.cast_t = pl.hurt = 0.0f;
+    pl.combo = pl.combo_queued = pl.jumped = 0;
+    pl.air_t = pl.land_t = 0.0f;
     cam_yaw = 0.0f;
     cam_pitch = 0.08f;
     lock_t = -1;
@@ -480,16 +486,38 @@ static void sword_hit(void)
 {
     int i;
     float fx = sinf(pl.yaw), fz = cosf(pl.yaw);
-    float dmg = 14.0f + (float)pl.level * 3.0f;
+    float dmg = (14.0f + (float)pl.level * 3.0f) * (pl.combo == 2 ? 1.6f : pl.combo == 1 ? 1.15f : 1.0f);
+    float push = pl.combo == 2 ? 1.4f : 0.6f;
     for (i = 0; i < n_en; i++) {
         Enemy *e = &en[i];
         float dx = e->x - pl.x, dz = e->z - pl.z, d = sqrtf(dx * dx + dz * dz);
         float reach = e->boss ? 3.0f : 2.5f;
         if (!e->alive || d > reach) continue;
         if (d > 0.3f && (dx * fx + dz * fz) / d < 0.35f) continue;
-        enemy_damage(e, dmg, fx * 0.6f, fz * 0.6f);
+        enemy_damage(e, dmg, fx * push, fz * push);
         spawn_particles(v3(e->x, e->y + 1.0f, e->z), 4, col(255, 230, 160), 5.0f);
     }
+}
+
+/* sequencia de 3 golpes: corte diagonal, corte horizontal de volta e estocada */
+static void start_attack(int k)
+{
+    static const int clip[3] = { CLIP_ATTACK, CLIP_ATTACK2, CLIP_ATTACK3 };
+    static const float len[3] = { 0.75f, 0.58f, 0.77f };      /* duracao do golpe em segundos */
+    static const float src[3] = { 1.53f, 0.72f, 0.92f };      /* duracao do clipe */
+    static const float hit[3] = { 0.33f, 0.19f, 0.27f };      /* quando a lamina acerta */
+    static const float chain[3] = { 0.38f, 0.28f, 9.0f };     /* a partir de quando emenda o proximo */
+    pl.combo_queued = 0;
+    if (pl.sp < 8.0f) { msg_push("SEM VIGOR"); pl.atk_t = 0.0f; pl.combo = 0; return; }
+    pl.combo = k;
+    pl.atk_len = pl.atk_t = len[k];
+    pl.atk_hit = hit[k];
+    pl.atk_chain = chain[k];
+    pl.hit_done = 0;
+    pl.sp -= 8.0f;
+    skin_play(&pl_sa, clip[k], 1, src[k] / len[k]);
+    if (k > 0 && lock_t >= 0 && en[lock_t].alive)
+        pl.yaw = atan2f(en[lock_t].x - pl.x, en[lock_t].z - pl.z);
 }
 
 static void cast_fireball(void)
@@ -631,11 +659,18 @@ static void update_player(const Input *in, unsigned pressed, float dt)
 
     /* pulo e gravidade */
     gh = world_height(pl.x, pl.z);
-    if ((pressed & BTN_CROSS) && pl.onground) { pl.vy = 7.0f; pl.onground = 0; }
+    if ((pressed & BTN_CROSS) && pl.onground) {
+        pl.vy = 7.0f; pl.onground = 0; pl.jumped = 1; pl.air_t = 0.0f; pl.land_t = 0.0f;
+        if (pl.atk_t <= 0.0f && pl.cast_t <= 0.0f) skin_play(&pl_sa, CLIP_JUMP, 1, 1.0f);
+    }
     pl.vy -= 20.0f * dt;
     pl.y += pl.vy * dt;
-    if (pl.y <= gh) { pl.y = gh; pl.vy = 0.0f; pl.onground = 1; }
-    else if (pl.y > gh + 0.05f) pl.onground = 0;
+    if (pl.y <= gh) {
+        if (!pl.onground && (pl.jumped || pl.air_t > 0.35f)) pl.land_t = 0.32f;   /* aterrissou */
+        pl.y = gh; pl.vy = 0.0f; pl.onground = 1; pl.jumped = 0; pl.air_t = 0.0f;
+    } else if (pl.y > gh + 0.05f) pl.onground = 0;
+    if (!pl.onground) pl.air_t += dt;
+    if (pl.land_t > 0.0f) pl.land_t -= dt;
 
     /* vigor */
     if (pl.sprinting) pl.sp -= 24.0f * dt;
@@ -647,17 +682,17 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     pl.hp = clampf(pl.hp, 0.0f, pl.maxhp);
 
     /* espada */
-    if ((pressed & BTN_SQUARE) && pl.atk_t <= 0.0f && pl.cast_t <= 0.0f) {
-        if (pl.sp >= 8.0f) {
-            pl.atk_t = 0.75f;
-            skin_play(&pl_sa, CLIP_ATTACK, 1, 1.53f / 0.75f);
-            pl.hit_done = 0;
-            pl.sp -= 8.0f;
-        } else msg_push("SEM VIGOR");
+    if (pressed & BTN_SQUARE) {
+        if (pl.atk_t <= 0.0f && pl.cast_t <= 0.0f) start_attack(0);
+        else if (pl.atk_t > 0.0f && pl.combo < 2) pl.combo_queued = 1;   /* apertou de novo: emenda o proximo */
     }
     if (pl.atk_t > 0.0f) {
+        float el;
         pl.atk_t -= dt;
-        if (!pl.hit_done && pl.atk_t < 0.42f) { pl.hit_done = 1; sword_hit(); }
+        el = pl.atk_len - pl.atk_t;
+        if (!pl.hit_done && el >= pl.atk_hit) { pl.hit_done = 1; sword_hit(); }
+        if (pl.combo_queued && el >= pl.atk_chain) start_attack(pl.combo + 1);
+        if (pl.atk_t <= 0.0f) { pl.combo = 0; pl.combo_queued = 0; }
     }
 
     /* magia */
@@ -861,6 +896,12 @@ static void animate(float dt)
     } else if (pl.atk_t > 0.0f || pl.cast_t > 0.0f) {
         /* clipe ja iniciado no golpe */
     } else if (pl_sa.clip == CLIP_HIT && !skin_finished(&pl_sa, hero_model()) && pl.move < 0.2f) {
+    } else if (!pl.onground && (pl.jumped || pl.air_t > 0.35f)) {
+        /* no ar: impulso e depois queda */
+        if (pl_sa.clip == CLIP_JUMP && !skin_finished(&pl_sa, hero_model())) {}
+        else skin_play(&pl_sa, CLIP_FALL, 0, 1.0f);
+    } else if (pl.land_t > 0.0f && pl.move < 0.3f) {
+        if (pl_sa.clip != CLIP_LAND) skin_play(&pl_sa, CLIP_LAND, 1, 2.2f);
     } else if (pl.move > 0.15f && state == ST_PLAY) {
         if (pl.sprinting) skin_play(&pl_sa, CLIP_SPRINT, 0, 1.0f);
         else if (pl.move > 0.6f) skin_play(&pl_sa, CLIP_RUN, 0, 1.0f);
@@ -876,7 +917,11 @@ static void animate(float dt)
         if (e->type != EN_DRAUGR) continue;
         if (e->alive) {
             if (e->atk_anim > 0.0f) {
-                if (e->sa.clip != CLIP_ATTACK) skin_play(&e->sa, CLIP_ATTACK, 1, 1.53f / 0.9f);
+                if (e->sa.clip != CLIP_ATTACK && e->sa.clip != CLIP_ATTACK2)
+                {
+                    int alt = (i & 1) ^ ((int)(e->x * 2.0f) & 1);
+                    skin_play(&e->sa, alt ? CLIP_ATTACK2 : CLIP_ATTACK, 1, (alt ? 0.72f : 1.53f) / 0.9f);
+                }
             } else if (e->sa.clip == CLIP_HIT && !skin_finished(&e->sa, &skin_draugr)) {
             } else if (e->move > 0.5f) skin_play(&e->sa, CLIP_WALK, 0, e->boss ? 0.95f : 1.05f);
             else if (e->move > 0.05f) skin_play(&e->sa, CLIP_WALK, 0, 0.7f);

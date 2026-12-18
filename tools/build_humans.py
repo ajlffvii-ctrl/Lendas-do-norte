@@ -8,8 +8,9 @@ from human import box, cyl, xform
 import decimate
 
 FPS = 15.0
-SLOTS = ["IDLE", "WALK", "RUN", "ATTACK", "DEATH", "HIT", "CAST", "SPRINT", "TALK"]
-LOOP = {"IDLE", "WALK", "RUN", "SPRINT", "TALK"}
+SLOTS = ["IDLE", "WALK", "RUN", "ATTACK", "DEATH", "HIT", "CAST", "SPRINT", "TALK",
+         "ATTACK2", "ATTACK3", "JUMP", "FALL", "LAND"]
+LOOP = {"IDLE", "WALK", "RUN", "SPRINT", "TALK", "FALL"}
 F_FLAT, F_TWO, F_EMIS, F_SKIN, F_HAIR = 1, 2, 4, 8, 16
 LUM_SKIN = 150.0
 NEUTRAL = (150, 150, 150)      # cabelo neutro: a cor e aplicada no jogo
@@ -198,8 +199,39 @@ DRAUGR = dict(boots=(50, 44, 38), cuff=(50, 44, 38), pants=(62, 58, 52), belt=(4
 
 MALE = ("Superhero_Male_FullBody.gltf", "T_Superhero_Male_Ligh.png")
 FEMALE = ("Superhero_Female_FullBody.gltf", "T_Superhero_Female_Light_BaseColor.png")
+# ---- clipes compostos (combo de espada e pulo) ----
+SP = lambda y1, y2, y3, x1=0.0, x2=0.0: {"spine_01": (x1, y1, 0), "spine_02": (x2, y2, 0), "spine_03": (0, y3, 0)}
+
+def _merge(*ds):
+    out = {}
+    for d in ds:
+        out.update(d)
+    return out
+
+# golpe 2: corte horizontal de volta (da esquerda para a direita), emenda no fim do golpe 1
+PC = ("Punch_Cross", 0.38)
+SLASH_H = human.Keys("slash_h", [
+    (0.00, PC, _merge(SP(10, 6, 4), {"upperarm_r": (0, 15, 0)})),
+    (0.12, PC, _merge(SP(13, 8, 4), {"upperarm_r": (0, 20, 0), "pelvis": (0, 6, 0)})),
+    (0.24, PC, _merge(SP(-2, -2, -1), {"upperarm_r": (0, -45, 0), "hand_r": (0, -45, 0)})),
+    (0.34, PC, _merge(SP(-16, -12, -7), {"upperarm_r": (0, -75, 0), "hand_r": (0, -50, 0), "pelvis": (0, -10, 0)})),
+    (0.72, ("Sword_Idle", 0.0), {}),
+])
+# golpe 3 (final): recua e estoca para a frente
+THRUST = human.Keys("thrust", [
+    (0.00, ("Sword_Idle", 0.0), {}),
+    (0.18, ("Sword_Idle", 0.0), _merge(SP(-12, -8, -5, -6, -4), {"pelvis": (0, -10, 0)})),
+    (0.32, PC, _merge(SP(6, 4, 2, 14, 8), {"hand_r": (0, -105, 0), "pelvis": (0, 6, 0)})),
+    (0.52, ("Punch_Cross", 0.46), _merge(SP(6, 4, 2, 14, 8), {"hand_r": (0, -105, 0), "pelvis": (0, 6, 0)})),
+    (0.92, ("Sword_Idle", 0.0), {}),
+])
+JUMP_UP = human.Seg("Jump_Start", 0.19, 0.60, flat_root=True)
+JUMP_AIR = human.Seg("Jump_Loop", 0.0, 1.0, flat_root=True)
+JUMP_LAND = human.Seg("Jump_Land", 0.0, 0.80)
+
 HERO_CLIPS = dict(IDLE="Sword_Idle", WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK="Sword_Attack", DEATH="Death01",
-                  HIT="Hit_Chest", CAST="Spell_Simple_Shoot", SPRINT="Sprint_Loop", TALK="Sword_Idle")
+                  HIT="Hit_Chest", CAST="Spell_Simple_Shoot", SPRINT="Sprint_Loop", TALK="Sword_Idle",
+                  ATTACK2=SLASH_H, ATTACK3=THRUST, JUMP=JUMP_UP, FALL=JUMP_AIR, LAND=JUMP_LAND)
 
 MODELS = [
     dict(cname="hero_m", body=MALE, gear=gear_warrior, scheme=WARRIOR, budget=(2600, 800), skin_flag=True,
@@ -214,12 +246,14 @@ MODELS = [
          eyes=(34, 26, 22), brows=(206, 206, 200),
          hair=[("Hair_Long.gltf", (206, 206, 200), 420, 120), ("Hair_Beard.gltf", (214, 214, 208), 220, 60)],
          clips=dict(IDLE="Idle_Loop", WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK="Punch_Cross", DEATH="Death01",
-                    HIT="Hit_Chest", CAST="Spell_Simple_Shoot", SPRINT="Jog_Fwd_Loop", TALK="Idle_Talking_Loop")),
+                    HIT="Hit_Chest", CAST="Spell_Simple_Shoot", SPRINT="Jog_Fwd_Loop", TALK="Idle_Talking_Loop",
+                    ATTACK2="Punch_Cross", ATTACK3="Punch_Cross", JUMP="Idle_Loop", FALL="Idle_Loop", LAND="Idle_Loop")),
     dict(cname="draugr", body=MALE, gear=gear_draugr, scheme=DRAUGR, budget=(1700, 600), skin_flag=False,
          eyes=(140, 220, 255), eye_tag="glow", brows=(170, 170, 164),
          hair=[("Hair_Long.gltf", (186, 186, 180), 320, 90), ("Hair_Beard.gltf", (160, 160, 152), 160, 50)],
          clips=dict(IDLE="Sword_Idle", WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK="Sword_Attack", DEATH="Death01",
-                    HIT="Hit_Head", CAST="Punch_Cross", SPRINT="Sprint_Loop", TALK="Sword_Idle")),
+                    HIT="Hit_Head", CAST="Punch_Cross", SPRINT="Sprint_Loop", TALK="Sword_Idle",
+                    ATTACK2=SLASH_H, ATTACK3=THRUST, JUMP="Sword_Idle", FALL="Sword_Idle", LAND="Sword_Idle")),
 ]
 
 
@@ -361,9 +395,9 @@ def build_model(m, lib, out, preview):
     refs = []
     for slot in SLOTS:
         clip, loop = m["clips"][slot], slot in LOOP
-        key = (m["body"][0], clip, loop)
+        key = (m["body"][0], repr(clip), loop)
         if key not in ANIM_CACHE:
-            dur = lib.anims[clip][0]
+            dur = lib.duration(clip)
             n = max(2, int(round(dur * FPS)))
             times = [i * dur / n for i in range(n)] if loop else [i * dur / (n - 1) for i in range(n)]
             mats = []

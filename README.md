@@ -21,7 +21,7 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 | Analógico esquerdo / direcional | Andar |
 | Analógico direito, L2, R2 | Câmera |
 | X | Pular / continuar diálogo |
-| Quadrado | Espada |
+| Quadrado | Espada (aperte de novo durante o golpe para emendar até 3: corte, corte de volta e estocada) |
 | Triângulo | Bola de fogo (20 de magia) |
 | Bola | Falar / abrir baú |
 | L3 | Câmera colada no ombro / afastada |
