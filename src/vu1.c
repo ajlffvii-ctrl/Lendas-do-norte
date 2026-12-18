@@ -38,7 +38,7 @@ static packet2_t *frame_pk;
 static float arena[(CONST_QW + 4 * VU1_MAX_BONES) * 4 * 24] __attribute__((aligned(64)));
 static int arena_qw;
 static float consts[CONST_QW * 4] __attribute__((aligned(16)));
-static int static_set, frame_tris, kicked;
+static int static_set, frame_tris, kicked, skin_ok;
 static float static_view[12];
 
 int vu1_ready(void) { return ready; }
@@ -162,6 +162,7 @@ void vu1_frame_begin(void)
     static_set = 0;
     frame_tris = 0;
     kicked = 0;
+    skin_ok = 0;
 }
 
 void vu1_set_camera(const float view[12], float fx, float fy, float cx, float cy,
@@ -206,7 +207,16 @@ static void upload(const float *block, int qw)
     packet2_vif_flush(frame_pk, 0);
     packet2_vif_nop(frame_pk, 0);
     packet2_chain_close_tag(frame_pk);
-    packet2_utils_vu_add_unpack_data(frame_pk, 0, (void *)block, qw, 0);
+    /* um UNPACK leva no maximo 256 qwords: 9 constantes + 65 ossos = 269, entao divide */
+    {
+        int off = 0;
+        while (off < qw) {
+            int n = qw - off;
+            if (n > 240) n = 240;
+            packet2_utils_vu_add_unpack_data(frame_pk, (u32)off, (void *)(block + off * 4), (u32)n, 0);
+            off += n;
+        }
+    }
 }
 
 static void call_mesh(int mesh)
@@ -225,6 +235,7 @@ void vu1_draw_static(int mesh)
     if (!static_set) {
         float *blk = arena_alloc(CONST_QW + 4);
         if (!blk) return;
+        skin_ok = 0;
         memcpy(blk, consts, sizeof(consts));
         blk[3] = 0.0f;                                   /* sem luz difusa: ja iluminado */
         blk[32] = blk[33] = blk[34] = blk[35] = 0.0f;   /* sem tinta */
@@ -242,6 +253,8 @@ void vu1_begin_skinned(const float (*bone_view)[12], int nbones, float kd,
     int b;
     if (!ready) return;
     if (nbones > VU1_MAX_BONES) nbones = VU1_MAX_BONES;
+    skin_ok = 0;
+    static_set = 0;
     blk = arena_alloc(CONST_QW + 4 * nbones);
     if (!blk) return;
     memcpy(blk, consts, sizeof(consts));
@@ -249,12 +262,12 @@ void vu1_begin_skinned(const float (*bone_view)[12], int nbones, float kd,
     blk[32] = tint_r; blk[33] = tint_g; blk[34] = tint_b; blk[35] = tint_amt;
     for (b = 0; b < nbones; b++) put_columns(blk + (CONST_QW + 4 * b) * 4, bone_view[b]);
     upload(blk, CONST_QW + 4 * nbones);
-    static_set = 0;
+    skin_ok = 1;
 }
 
 void vu1_draw_skinned(int mesh)
 {
-    if (!ready || mesh < 0 || mesh >= nmeshes) return;
+    if (!ready || !skin_ok || mesh < 0 || mesh >= nmeshes) return;
     call_mesh(mesh);
 }
 
