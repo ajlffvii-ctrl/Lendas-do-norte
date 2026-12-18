@@ -1,0 +1,54 @@
+/* Modelos com esqueleto (convertidos de FBX por tools/bake.py) */
+#ifndef SKIN_H
+#define SKIN_H
+
+#include "mathx.h"
+
+typedef struct {
+    int nverts, ntris;
+    const float *pos;            /* nverts*3, pose de bind */
+    const unsigned char *wb;     /* nverts*2 ossos */
+    const unsigned char *ww;     /* nverts peso do 1o osso (0..255) */
+    const unsigned short *tris;  /* ntris*3 */
+    const unsigned char *cols;   /* ntris*3 */
+} SkinMesh;
+
+typedef struct {
+    int nframes;
+    float fps;
+    int loop;
+    const float *mats;           /* nframes*nbones*12 (3x4 por linha) */
+} SkinClip;
+
+typedef struct { int bone; float p[3]; } SkinAnchor;
+
+typedef struct {
+    int nbones;
+    const SkinMesh *lod[2];
+    const SkinClip *clips;       /* na ordem de SkinClipId */
+    const SkinAnchor *anchors;   /* 0,1 olhos; 2 mao esquerda; 3 mao direita */
+} SkinModel;
+
+typedef enum { CLIP_IDLE, CLIP_WALK, CLIP_RUN, CLIP_ATTACK, CLIP_DEATH, CLIP_HIT, CLIP_CAST } SkinClipId;
+
+/* estado de animacao de uma instancia, com transicao suave entre clipes */
+typedef struct {
+    int clip, prev;
+    float t, prev_t, blend, speed;
+} SkinAnim;
+
+extern const SkinModel skin_hero, skin_elder, skin_draugr;
+
+void skin_init(SkinAnim *a, int clip);
+/* troca de clipe (restart = recomeca mesmo se ja for o atual) */
+void skin_play(SkinAnim *a, int clip, int restart, float speed);
+void skin_update(SkinAnim *a, const SkinModel *m, float dt);
+int  skin_finished(const SkinAnim *a, const SkinModel *m);
+
+/* desenha; tint mistura uma cor (ex.: vermelho de dano) com quantidade amt */
+void skin_draw(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale,
+               Col tint, float amt);
+/* posicao no mundo de uma ancora (olhos, maos) no ultimo skin_draw desse modelo */
+V3 skin_anchor(const SkinModel *m, const SkinAnim *a, int idx, V3 pos, float yaw, float scale);
+
+#endif

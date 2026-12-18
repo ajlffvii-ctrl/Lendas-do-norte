@@ -1,0 +1,32 @@
+name: Compilar para PS2
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: ps2dev/ps2dev:latest
+    steps:
+      - name: Instalar ferramentas
+        run: apk add --no-cache build-base git xorriso
+
+      - uses: actions/checkout@v4
+
+      - name: Compilar o ELF
+        run: make
+
+      - name: Montar a ISO
+        run: |
+          mkdir -p iso_root
+          cp lendas.elf iso_root/SLUS_209.99
+          printf 'BOOT2 = cdrom0:\\SLUS_209.99;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n' > iso_root/SYSTEM.CNF
+          xorriso -as mkisofs -o LendasDoNorte.iso -V LENDAS_DO_NORTE -sysid PLAYSTATION -l iso_root
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LendasDoNorte-PS2
+          path: |
+            lendas.elf
+            LendasDoNorte.iso

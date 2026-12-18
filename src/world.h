@@ -1,0 +1,42 @@
+#ifndef WORLD_H
+#define WORLD_H
+
+#include "mathx.h"
+
+#define W_CELLS   64
+#define W_CELL    2.0f
+#define W_SIZE    (W_CELLS * W_CELL)   /* 128 m */
+#define W_WATER   2.0f
+
+/* locais importantes */
+#define VILLAGE_X 40.0f
+#define VILLAGE_Z 70.0f
+#define RUIN_X    90.0f
+#define RUIN_Z    34.0f
+#define LAKE_X    86.0f
+#define LAKE_Z    92.0f
+
+enum {
+    OB_PINE, OB_ROCK, OB_HOUSE, OB_WELL, OB_PILLAR, OB_PILLAR_BROKEN,
+    OB_ARCH, OB_ALTAR, OB_FIRE, OB_FENCE, OB_STUMP
+};
+
+typedef struct {
+    int type;
+    float x, y, z, yaw, s;
+    float radius;      /* raio de colisao (0 = sem colisao) */
+} Obj;
+
+#define MAX_OBJS 320
+extern Obj  w_objs[MAX_OBJS];
+extern int  w_nobjs;
+
+void  world_init(void);
+float world_height(float x, float z);
+V3    world_normal(float x, float z);
+/* empurra um circulo (x,z,r) para fora dos objetos solidos; retorna 1 se colidiu */
+int   world_collide(float *x, float *z, float r);
+void  world_draw_terrain(void);
+void  world_draw_objects(float time);
+
+#endif

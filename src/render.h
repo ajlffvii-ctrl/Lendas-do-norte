@@ -1,0 +1,69 @@
+#ifndef RENDER_H
+#define RENDER_H
+
+#include "mathx.h"
+
+#define R_NEAR     0.25f
+#define R_FOG_NEAR 18.0f
+#define R_FOG_FAR  48.0f
+#define R_DRAW_FAR 50.0f
+
+/* vertice em espaco de camera (x direita, y cima, z frente) com cor */
+typedef struct { float x, y, z, r, g, b; } VV;
+
+typedef struct {
+    V3 pos;
+    float yaw, pitch;
+} Camera;
+
+enum { RF_LIT = 0, RF_EMISSIVE = 1 };
+
+void r_begin(const Camera *cam, Col sky_top, Col fog);
+Col  r_fog_color(void);
+V3   r_to_view(V3 p);
+int  r_sphere_visible(V3 c, float radius);
+float r_view_dist(V3 p);
+Col  r_apply_fog(Col c, float z);
+
+/* triangulo em espaco de camera ja com cores (fog ja aplicado) */
+void r_tri_view(const VV *a, const VV *b, const VV *c);
+
+/* triangulo do mundo com iluminacao plana */
+void r_tri(V3 a, V3 b, V3 c, Col color, int flags);
+void r_quad(V3 a, V3 b, V3 c, V3 d, Col color, int flags);
+
+/* caixa: centro da base (x,y,z), meia-largura hx, meia-profundidade hz, altura h, giro yaw */
+void r_box(V3 base, float hx, float hz, float h, float yaw, Col color, int flags);
+/* cone/piramide de n lados */
+void r_cone(V3 base, float radius, float h, int sides, Col color, int flags);
+/* telhado em prisma ao longo do eixo x local */
+void r_roof(V3 base, float hx, float hz, float h, float yaw, Col color);
+
+/* ceu em degrade 2D, atras de tudo */
+void r_sky(void);
+
+/* converte local (lx,ly,lz) da entidade para o mundo */
+V3 r_local(V3 origin, float yaw, float lx, float ly, float lz);
+
+/* ---------- matrizes locais (para modelos articulados) ---------- */
+typedef struct { float c[3][3]; V3 t; } M34;   /* c[k] = coluna k (eixo local k no mundo) */
+
+void m_from(M34 *m, V3 pos, float yaw);         /* posicao + giro em y */
+void m_tr(M34 *m, float x, float y, float z);   /* m = m * translacao */
+void m_rx(M34 *m, float a);
+void m_ry(M34 *m, float a);
+void m_rz(M34 *m, float a);
+void m_sc(M34 *m, float s);
+V3   m_pt(const M34 *m, float x, float y, float z);
+
+/* caixa afunilada ao longo de y local: base (bx,bz) em y0, topo (tx,tz) em y1, topo deslocado em z por toz */
+void r_mtaper(const M34 *m, float y0, float y1, float bx, float bz, float tx, float tz, float toz,
+              Col color, int flags);
+void r_mbox(const M34 *m, float x0, float y0, float z0, float x1, float y1, float z1, Col color, int flags);
+/* cilindro afunilado ao longo de y local, com sombreamento suave */
+void r_mcyl(const M34 *m, float y0, float y1, float r0, float r1, int sides, Col color, int flags);
+void r_mcone(const M34 *m, float y0, float h, float r, int sides, Col color, int flags);
+
+extern int r_tri_count;
+
+#endif

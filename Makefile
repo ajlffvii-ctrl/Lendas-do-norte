@@ -1,0 +1,27 @@
+# Lendas do Norte - build para PlayStation 2 (PS2SDK + gsKit)
+GSKIT ?= $(PS2DEV)/gsKit
+
+EE_BIN  = lendas.elf
+EE_OBJS = src/main.o src/game.o src/render.o src/world.o src/font.o src/models.o src/skin.o src/skin_data.o src/platform_ps2.o
+
+EE_INCS    += -I$(GSKIT)/include -Isrc
+EE_LDFLAGS += -L$(GSKIT)/lib
+EE_LIBS    += -lgskit -ldmakit -lpad -lm
+EE_CFLAGS  += -O2 -Wall -fsingle-precision-constant
+
+.PHONY: all clean host
+
+all: $(EE_BIN)
+
+clean:
+	rm -f $(EE_BIN) $(EE_OBJS)
+
+# teste no PC (rasterizador por software, gera capturas .ppm)
+host:
+	gcc -std=c99 -O2 -Wall -DHOST_BUILD -o host/lendas_host src/main.c src/game.c src/render.c \
+	    src/world.c src/font.c src/models.c src/skin.c src/skin_data.c host/platform_host.c -lm
+
+ifdef PS2SDK
+include $(PS2SDK)/samples/Makefile.pref
+include $(PS2SDK)/samples/Makefile.eeglobal
+endif

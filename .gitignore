@@ -1,0 +1,6 @@
+*.o
+*.elf
+*.iso
+host/lendas_host
+host/out/
+tools/__pycache__/
