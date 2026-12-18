@@ -49,6 +49,9 @@ static Player pl;
 static SkinAnim pl_sa, npc_sa;
 static Cloth pl_cloth, npc_cloth;
 static int cam_mode;   /* 0 = colada no ombro, 1 = afastada */
+static float dlg_blend;   /* 0 = camera de jogo, 1 = close no rosto do NPC */
+static V3 dlg_eye;
+static int dlg_eye_ok;
 static Enemy en[MAX_EN];
 static int n_en;
 static Chest chests[2];
@@ -909,6 +912,17 @@ void game_update(const Input *in, float dt)
     int i;
     prev_buttons = in->buttons;
     gtime += dt;
+    if (state == ST_DIALOG) dlg_blend = clampf(dlg_blend + dt / 0.8f, 0.0f, 1.0f);
+    else dlg_blend = clampf(dlg_blend - dt / 0.6f, 0.0f, 1.0f);
+    if (dlg_blend > 0.0f) {
+        /* ponto entre os olhos do NPC, suavizado para acompanhar a cabeca sem tremer */
+        V3 o = v3(npc_x, world_height(npc_x, npc_z), npc_z);
+        V3 a = skin_anchor(&skin_elder, &npc_sa, ANC_EYE_R, o, npc_yaw, 1.0f);
+        V3 b = skin_anchor(&skin_elder, &npc_sa, ANC_EYE_L, o, npc_yaw, 1.0f);
+        V3 e = v3scale(v3add(a, b), 0.5f);
+        if (!dlg_eye_ok) { dlg_eye = e; dlg_eye_ok = 1; }
+        else dlg_eye = v3add(dlg_eye, v3scale(v3sub(e, dlg_eye), clampf(5.0f * dt, 0.0f, 1.0f)));
+    } else dlg_eye_ok = 0;
     animate(dt);
     update_cloth(dt);
 
@@ -1312,13 +1326,6 @@ void game_render(void)
         cam.yaw = 0.0f;
         cam.pitch = 0.06f;
         cam.pos = v3(pl.x + 1.0f, pl.y + 1.2f, pl.z - 2.9f);
-    } else if (state == ST_DIALOG) {
-        /* camera de conversa: enquadra o NPC por cima do ombro do jogador */
-        float a = atan2f(npc_x - pl.x, npc_z - pl.z) + 0.55f;
-        target = v3((pl.x + npc_x) * 0.5f, world_height(npc_x, npc_z) + 1.45f, (pl.z + npc_z) * 0.5f);
-        cam.yaw = a;
-        cam.pitch = 0.12f;
-        cam.pos = v3(target.x - sinf(a) * 3.6f, target.y + 0.45f, target.z - cosf(a) * 3.6f);
     } else {
         float gh, hd, dist = cam_dist;
         int i;
@@ -1360,6 +1367,19 @@ void game_render(void)
         }
     }
 
+    if (dlg_blend > 0.0f && state != ST_TITLE && state != ST_CREATE) {
+        /* close no rosto, levemente de lado, como em Oblivion/Fallout */
+        float k = dlg_blend * dlg_blend * (3.0f - 2.0f * dlg_blend);
+        float fx = sinf(npc_yaw), fz = cosf(npc_yaw);
+        V3 look = v3(dlg_eye.x, dlg_eye.y - 0.07f, dlg_eye.z);
+        V3 cp = v3(dlg_eye.x + fx * 0.74f - fz * 0.14f, dlg_eye.y + 0.01f, dlg_eye.z + fz * 0.74f + fx * 0.14f);
+        V3 d = v3sub(look, cp);
+        float cyaw = atan2f(d.x, d.z), cpitch = -asinf(clampf(d.y / (v3len(d) + 1e-6f), -1.0f, 1.0f));
+        cam.pos = v3add(cam.pos, v3scale(v3sub(cp, cam.pos), k));
+        cam.yaw = wrap_angle(cam.yaw + wrap_angle(cyaw - cam.yaw) * k);
+        cam.pitch = cam.pitch + (cpitch - cam.pitch) * k;
+    }
+
     r_begin(&cam, sky, fog);
     r_sky();
     world_draw_terrain();
@@ -1367,7 +1387,7 @@ void game_render(void)
     draw_chests();
     draw_npc();
     draw_enemies();
-    if (state != ST_TITLE) draw_player();
+    if (state != ST_TITLE && dlg_blend < 0.6f) draw_player();
     if (state == ST_CREATE) draw_create();
     draw_effects();
 
