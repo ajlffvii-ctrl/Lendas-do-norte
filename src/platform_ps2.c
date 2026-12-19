@@ -1,5 +1,6 @@
 /* Lendas do Norte - camada PS2: video com gsKit, controle com libpad */
 #include <stddef.h>
+#include <math.h>
 #include <kernel.h>
 #include <sifrpc.h>
 #include <loadfile.h>
