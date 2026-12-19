@@ -208,22 +208,26 @@ def _merge(*ds):
         out.update(d)
     return out
 
-# golpe 2: corte horizontal de volta (da esquerda para a direita), emenda no fim do golpe 1
-PC = ("Punch_Cross", 0.38)
-SLASH_H = human.Keys("slash_h", [
-    (0.00, PC, _merge(SP(10, 6, 4), {"upperarm_r": (0, 15, 0)})),
-    (0.12, PC, _merge(SP(13, 8, 4), {"upperarm_r": (0, 20, 0), "pelvis": (0, 6, 0)})),
-    (0.24, PC, _merge(SP(-2, -2, -1), {"upperarm_r": (0, -45, 0), "hand_r": (0, -45, 0)})),
-    (0.34, PC, _merge(SP(-16, -12, -7), {"upperarm_r": (0, -75, 0), "hand_r": (0, -50, 0), "pelvis": (0, -10, 0)})),
-    (0.72, ("Sword_Idle", 0.0), {}),
+# Sequencia feita so com o Sword_Attack (corpo e bracos sempre naturais):
+# golpe 1 = corte diagonal para baixo (clipe original, ate o fim da investida, t=0.75)
+# golpe 2 = corte subindo de volta: o mesmo caminho da espada ao contrario, acelerando
+# golpe 3 = espada la em cima, pausa curta e um corte pesado para baixo com o tronco inclinado
+SA = "Sword_Attack"
+TOP = SP(-12, -8, -4)
+SLASH_H = human.Keys("rise", [
+    (0.00, (SA, 0.75), {}),
+    (0.10, (SA, 0.71), SP(4, 2, 0), "io"),
+    (0.30, (SA, 0.30), SP(-10, -6, -3), "in"),
+    (0.42, (SA, 0.24), TOP, "out"),
+    (0.82, ("Sword_Idle", 0.0), {}, "io"),
 ])
-# golpe 3 (final): recua e estoca para a frente
-THRUST = human.Keys("thrust", [
-    (0.00, ("Sword_Idle", 0.0), {}),
-    (0.18, ("Sword_Idle", 0.0), _merge(SP(-12, -8, -5, -6, -4), {"pelvis": (0, -10, 0)})),
-    (0.32, PC, _merge(SP(6, 4, 2, 14, 8), {"hand_r": (0, -105, 0), "pelvis": (0, 6, 0)})),
-    (0.52, ("Punch_Cross", 0.46), _merge(SP(6, 4, 2, 14, 8), {"hand_r": (0, -105, 0), "pelvis": (0, 6, 0)})),
-    (0.92, ("Sword_Idle", 0.0), {}),
+HEAVY = _merge(SP(0, 0, 0, 12, 8), {"pelvis": (6, 0, 0)})
+THRUST = human.Keys("heavy", [
+    (0.00, (SA, 0.24), TOP),
+    (0.14, (SA, 0.20), _merge(SP(-14, -9, -5, -8, -5), {}), "io"),
+    (0.34, (SA, 0.62), HEAVY, "in"),
+    (0.52, (SA, 0.71), HEAVY, "out"),
+    (1.10, (SA, 1.53), {}, "io"),
 ])
 JUMP_UP = human.Seg("Jump_Start", 0.19, 0.60, flat_root=True)
 JUMP_AIR = human.Seg("Jump_Loop", 0.0, 1.0, flat_root=True)

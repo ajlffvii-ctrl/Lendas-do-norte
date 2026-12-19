@@ -487,7 +487,7 @@ static void sword_hit(void)
     int i;
     float fx = sinf(pl.yaw), fz = cosf(pl.yaw);
     float dmg = (14.0f + (float)pl.level * 3.0f) * (pl.combo == 2 ? 1.6f : pl.combo == 1 ? 1.15f : 1.0f);
-    float push = pl.combo == 2 ? 1.4f : 0.6f;
+    float push = pl.combo == 2 ? 1.0f : 0.6f;
     for (i = 0; i < n_en; i++) {
         Enemy *e = &en[i];
         float dx = e->x - pl.x, dz = e->z - pl.z, d = sqrtf(dx * dx + dz * dz);
@@ -503,18 +503,19 @@ static void sword_hit(void)
 static void start_attack(int k)
 {
     static const int clip[3] = { CLIP_ATTACK, CLIP_ATTACK2, CLIP_ATTACK3 };
-    static const float len[3] = { 0.75f, 0.58f, 0.77f };      /* duracao do golpe em segundos */
-    static const float src[3] = { 1.53f, 0.72f, 0.92f };      /* duracao do clipe */
-    static const float hit[3] = { 0.33f, 0.19f, 0.27f };      /* quando a lamina acerta */
-    static const float chain[3] = { 0.38f, 0.28f, 9.0f };     /* a partir de quando emenda o proximo */
+    static const float len[3] = { 0.90f, 0.75f, 1.00f };      /* duracao do golpe em segundos */
+    static const float src[3] = { 1.53f, 0.82f, 1.10f };      /* duracao do clipe */
+    static const float hit[3] = { 0.29f, 0.25f, 0.31f };      /* quando a lamina acerta */
+    static const float chain[3] = { 0.44f, 0.38f, 9.0f };     /* quando emenda o proximo (pose casada) */
     pl.combo_queued = 0;
-    if (pl.sp < 8.0f) { msg_push("SEM VIGOR"); pl.atk_t = 0.0f; pl.combo = 0; return; }
+    static const float cost[3] = { 6.0f, 6.0f, 9.0f };
+    if (pl.sp < cost[k]) { msg_push("SEM VIGOR"); pl.atk_t = 0.0f; pl.combo = 0; return; }
     pl.combo = k;
     pl.atk_len = pl.atk_t = len[k];
     pl.atk_hit = hit[k];
     pl.atk_chain = chain[k];
     pl.hit_done = 0;
-    pl.sp -= 8.0f;
+    pl.sp -= cost[k];
     skin_play(&pl_sa, clip[k], 1, src[k] / len[k]);
     if (k > 0 && lock_t >= 0 && en[lock_t].alive)
         pl.yaw = atan2f(en[lock_t].x - pl.x, en[lock_t].z - pl.z);
@@ -674,7 +675,7 @@ static void update_player(const Input *in, unsigned pressed, float dt)
 
     /* vigor */
     if (pl.sprinting) pl.sp -= 24.0f * dt;
-    else if (pl.atk_t <= 0.0f) pl.sp += 18.0f * dt;
+    else pl.sp += (pl.atk_t <= 0.0f ? 18.0f : 7.0f) * dt;
     pl.mp += 4.0f * dt;
     pl.hp += 0.8f * dt;
     pl.sp = clampf(pl.sp, 0.0f, pl.maxsp);
@@ -683,8 +684,12 @@ static void update_player(const Input *in, unsigned pressed, float dt)
 
     /* espada */
     if (pressed & BTN_SQUARE) {
+        float el = pl.atk_len - pl.atk_t;
         if (pl.atk_t <= 0.0f && pl.cast_t <= 0.0f) start_attack(0);
-        else if (pl.atk_t > 0.0f && pl.combo < 2) pl.combo_queued = 1;   /* apertou de novo: emenda o proximo */
+        else if (pl.atk_t > 0.0f && pl.combo < 2 && el < pl.atk_chain + 0.22f)
+            pl.combo_queued = 1;                     /* apertou a tempo: emenda o proximo golpe */
+        else if (pl.atk_t > 0.0f && el > pl.atk_len * 0.68f)
+            start_attack(0);                         /* ja estava voltando: recomeca a sequencia */
     }
     if (pl.atk_t > 0.0f) {
         float el;

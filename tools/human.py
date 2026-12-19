@@ -307,8 +307,36 @@ def _smooth(x):
     return x * x * (3 - 2 * x)
 
 
+_EASE = {
+    "io": lambda u: u * u * (3 - 2 * u),
+    "lin": lambda u: u,
+    "in": lambda u: u * u,
+    "out": lambda u: 1 - (1 - u) * (1 - u),
+}
+
+
+def _right_arm(ch):
+    """Nos do braco direito (clavicula para baixo)."""
+    if getattr(ch, "_arm_r", None) is None:
+        top = ch.joints[ch.jidx["clavicle_r"]]
+        out = set()
+        for node in ch.joints:
+            n = node
+            while n is not None:
+                if n == top:
+                    out.add(node)
+                    break
+                n = ch.g.parent.get(n)
+        ch._arm_r = out
+    return ch._arm_r
+
+
 class Keys:
-    """Clipe feito de poses-chave: cada chave = (tempo, (clipe, t_clipe), {osso: (x,y,z) graus no mundo})."""
+    """Clipe feito de poses-chave.
+    Chave = (tempo, base, {osso: (x,y,z) graus no mundo}[, suavizacao do trecho ate ela]).
+    base = (clipe, t) ou dict(body=(clipe, t), arm=(clipe, t)) para o braco direito vir de outro clipe.
+    Entre duas chaves do mesmo clipe o tempo do clipe e interpolado (movimento original);
+    entre clipes diferentes as poses sao misturadas."""
 
     def __init__(self, name, keys):
         self.name, self.keys = name, keys
@@ -319,20 +347,41 @@ class Keys:
     def duration(self, lib):
         return self.keys[-1][0]
 
+    @staticmethod
+    def _parts(base):
+        if isinstance(base, dict):
+            return base["body"], base.get("arm", base["body"])
+        return base, base
+
+    @staticmethod
+    def _sample(lib, ch, a, b, u):
+        if a[0] == b[0]:
+            return lib.pose_locals(ch, a[0], a[1] + (b[1] - a[1]) * u)
+        la = lib.pose_locals(ch, *a)
+        lb = lib.pose_locals(ch, *b)
+        loc = {}
+        for n in la:
+            ta, qa, sa = la[n]
+            tb, qb, sb = lb[n]
+            loc[n] = (np.asarray(ta, float) + (np.asarray(tb, float) - np.asarray(ta, float)) * u,
+                      gltf.slerp(np.asarray(qa, float), np.asarray(qb, float), u), sa)
+        return loc
+
     def locals(self, lib, ch, t):
         ks = self.keys
         i = 0
         while i < len(ks) - 2 and t > ks[i + 1][0]:
             i += 1
         a, b = ks[i], ks[i + 1]
-        u = _smooth(min(1.0, max(0.0, (t - a[0]) / max(b[0] - a[0], 1e-6))))
-        la = lib.pose_locals(ch, *a[1])
-        lb = lib.pose_locals(ch, *b[1])
-        loc = {}
-        for n in la:
-            ta, qa, sa = la[n]
-            tb, qb, sb = lb[n]
-            loc[n] = (ta + (tb - ta) * u, gltf.slerp(np.asarray(qa, float), np.asarray(qb, float), u), sa)
+        ease = _EASE[b[3] if len(b) > 3 else "io"]
+        u = ease(min(1.0, max(0.0, (t - a[0]) / max(b[0] - a[0], 1e-6))))
+        ba, aa = self._parts(a[1])
+        bb, ab = self._parts(b[1])
+        loc = self._sample(lib, ch, ba, bb, u)
+        if aa != ba or ab != bb:
+            arm = self._sample(lib, ch, aa, ab, u)
+            for n in _right_arm(ch):
+                loc[n] = arm[n]
         names = set(a[2]) | set(b[2])
         d = {nm: tuple(np.array(a[2].get(nm, (0, 0, 0)), float) * (1 - u) + np.array(b[2].get(nm, (0, 0, 0)), float) * u)
              for nm in names}
