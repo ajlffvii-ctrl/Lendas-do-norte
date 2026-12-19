@@ -9,7 +9,7 @@ import decimate
 
 FPS = 15.0
 SLOTS = ["IDLE", "WALK", "RUN", "ATTACK", "DEATH", "HIT", "CAST", "SPRINT", "TALK",
-         "ATTACK2", "ATTACK3", "JUMP", "FALL", "LAND"]
+         "ATTACK2", "ATTACK3", "JUMP", "FALL", "LAND", "POWER"]
 LOOP = {"IDLE", "WALK", "RUN", "SPRINT", "TALK", "FALL"}
 F_FLAT, F_TWO, F_EMIS, F_SKIN, F_HAIR = 1, 2, 4, 8, 16
 LUM_SKIN = 150.0
@@ -213,43 +213,67 @@ def _merge(*ds):
 #   A = corte da direita para a esquerda, B = corte de volta (esquerda -> direita),
 #   C = corte pesado na diagonal, de cima a direita para baixo a esquerda.
 IDLE0 = ("Sword_Idle", 0.0)
-TW = lambda y, x=0.0: {"spine_01": (x * 0.5, y * 0.45, 0), "spine_02": (x * 0.3, y * 0.35, 0),
-                       "spine_03": (x * 0.2, y * 0.2, 0), "pelvis": (0, y * 0.25, 0)}
+# giro do corpo: quadril leva uma parte (as pernas giram junto), a coluna o resto
+TW = lambda y, x=0.0: {"pelvis": (0, y * 0.30, 0), "spine_01": (x * 0.5, y * 0.30, 0),
+                       "spine_02": (x * 0.3, y * 0.25, 0), "spine_03": (x * 0.2, y * 0.15, 0)}
 DOWN_OUT = (-0.5, -1.0, -0.1)       # cotovelo para baixo e para fora
 DOWN_FWD = (0.0, -1.0, 0.6)         # cotovelo para baixo e a frente (golpe de revés)
-K = lambda t, **kw: dict(t=t, base=IDLE0, **kw)
+K = lambda t, base=IDLE0, **kw: dict(t=t, base=base, **kw)
 
-LB = (-115, 0.36, 0.92)      # mao esquerda puxada para tras (fim de corte para a esquerda)
-LF = (-25, 0.42, 1.02)       # mao esquerda a frente, equilibrando
+# guarda com a espada em pe, a frente e a direita do corpo
+G_HAND, G_BLADE, G_L = (32, 0.36, 1.04), (22, 62), (-42, 0.36, 0.98)
+def GK(t, base=IDLE0, ease="io"):
+    return K(t, base=base, spine=TW(0), hand=G_HAND, blade=G_BLADE, pole=DOWN_OUT, lhand=G_L, ease=ease)
+
+GUARD = human.Swing("guard", [GK(0.0, ("Sword_Idle", 0.0)), GK(1.6667, ("Sword_Idle", 1.6667), "lin")])
+
+# golpe 1: ergue a espada junto ao ombro direito e varre para a esquerda com o braco estendido
+A_END = dict(spine=TW(80, 10), hand=(-98, 0.50, 0.95), blade=(-122, -30), pole=(0.3, -1.0, 0.2), lhand=(-160, 0.30, 0.94))
 SW_A = human.Swing("sw_a", [
-    K(0.00),
-    K(0.17, spine=TW(-32), hand=(105, 0.40, 1.42), blade=(150, 35), pole=DOWN_OUT, lhand=(-20, 0.42, 1.02), ease="io"),
-    K(0.29, spine=TW(0), hand=(8, 0.50, 1.20), blade=(10, 0), pole=DOWN_OUT, lhand=(-55, 0.40, 0.95), ease="in"),
-    K(0.40, spine=TW(30, 6), hand=(-72, 0.42, 1.00), blade=(-120, -20), pole=(0.3, -1.0, 0.2), lhand=LB, ease="out"),
-    K(0.78, ease="io"),
+    GK(0.00),
+    K(0.15, spine=TW(-38), hand=(78, 0.30, 1.50), blade=(150, 62), pole=DOWN_OUT, lhand=(-8, 0.40, 1.06), ease="io"),
+    K(0.25, spine=TW(8), hand=(2, 0.56, 1.26), blade=(0, 2), pole=DOWN_OUT, reach=0.97, lhand=(-60, 0.36, 0.98), ease="in"),
+    K(0.36, spine=TW(72, 8), hand=(-86, 0.55, 1.04), blade=(-108, -14), pole=(0.3, -1.0, 0.2), reach=0.97, lhand=(-150, 0.32, 0.95), ease="out"),
+    K(0.46, ease="io", **A_END),
+    GK(0.86),
 ])
+# golpe 2: revés, da esquerda para a direita
+B_END = dict(spine=TW(-66, 6), hand=(102, 0.50, 1.10), blade=(122, -10), pole=DOWN_OUT, lhand=(2, 0.40, 1.04))
 SW_B = human.Swing("sw_b", [
-    K(0.00, spine=TW(30, 6), hand=(-72, 0.42, 1.00), blade=(-120, -20), pole=(0.3, -1.0, 0.2), lhand=LB),
-    K(0.14, spine=TW(34), hand=(-95, 0.34, 1.36), blade=(-160, 25), pole=DOWN_FWD, lhand=(-135, 0.32, 0.92), ease="io"),
-    K(0.26, spine=TW(0), hand=(-5, 0.50, 1.20), blade=(-10, 0), pole=DOWN_FWD, lhand=(-60, 0.40, 0.95), ease="in"),
-    K(0.38, spine=TW(-28, 4), hand=(85, 0.45, 1.08), blade=(115, -10), pole=DOWN_OUT, lhand=LF, ease="out"),
-    K(0.76, ease="io"),
+    K(0.00, **A_END),
+    K(0.13, spine=TW(74), hand=(-112, 0.38, 1.18), blade=(-162, 22), pole=DOWN_FWD, lhand=(-155, 0.30, 0.95), ease="io"),
+    K(0.24, spine=TW(0), hand=(0, 0.56, 1.22), blade=(0, 0), pole=DOWN_FWD, reach=0.97, lhand=(-70, 0.36, 0.98), ease="in"),
+    K(0.35, spine=TW(-58, 6), hand=(90, 0.55, 1.14), blade=(110, -5), pole=DOWN_OUT, reach=0.97, lhand=(-5, 0.40, 1.04), ease="out"),
+    K(0.45, ease="io", **B_END),
+    GK(0.84),
 ])
+# golpe 3: ergue alto a direita e desce na diagonal ate embaixo a esquerda
 SW_C = human.Swing("sw_c", [
-    K(0.00, spine=TW(-28, 4), hand=(85, 0.45, 1.08), blade=(115, -10), pole=DOWN_OUT, lhand=LF),
-    K(0.22, spine=TW(-18, -6), hand=(55, 0.22, 1.72), blade=(165, 45), pole=(-1.0, -0.3, -0.2), lhand=(-15, 0.40, 1.12), ease="io"),
-    K(0.36, spine=TW(0, 8), hand=(0, 0.50, 1.28), blade=(0, -5), pole=DOWN_OUT, lhand=(-55, 0.40, 0.98), ease="in"),
-    K(0.48, spine=TW(24, 16), hand=(-48, 0.46, 0.86), blade=(-60, -45), pole=(0.2, -1.0, 0.3), lhand=(-110, 0.34, 0.88), ease="out"),
-    K(0.62, spine=TW(24, 16), hand=(-50, 0.46, 0.84), blade=(-62, -46), pole=(0.2, -1.0, 0.3), lhand=(-112, 0.34, 0.88), ease="io"),
-    K(1.02, ease="io"),
+    K(0.00, **B_END),
+    K(0.16, spine=TW(-46, -4), hand=(70, 0.26, 1.62), blade=(160, 62), pole=(-1.0, -0.3, -0.2), lhand=(-18, 0.40, 1.10), ease="io"),
+    K(0.28, spine=TW(6, 8), hand=(0, 0.55, 1.20), blade=(0, -10), pole=DOWN_OUT, reach=0.97, lhand=(-62, 0.36, 1.0), ease="in"),
+    K(0.40, spine=TW(70, 16), hand=(-80, 0.52, 0.84), blade=(-100, -40), pole=(0.2, -1.0, 0.3), reach=0.97, lhand=(-150, 0.30, 0.9), ease="out"),
+    K(0.52, spine=TW(74, 16), hand=(-84, 0.50, 0.82), blade=(-104, -42), pole=(0.2, -1.0, 0.3), lhand=(-152, 0.30, 0.9), ease="io"),
+    GK(0.96),
+])
+# golpe forte (segurar o botao): espada alta atras da cabeca e um corte para baixo com investida
+SA = "Sword_Attack"
+SW_POWER = human.Swing("sw_power", [
+    GK(0.00),
+    K(0.30, base=(SA, 0.24), spine=TW(-28, -8), hand=(45, 0.14, 1.74), blade=(175, 48), pole=(-1.0, -0.2, -0.3), lhand=(-10, 0.42, 1.18), ease="io"),
+    K(0.46, base=(SA, 0.45), spine=TW(0, 10), hand=(0, 0.52, 1.28), blade=(0, 12), pole=DOWN_OUT, reach=0.97, lhand=(-45, 0.40, 1.0), ease="in"),
+    K(0.58, base=(SA, 0.62), spine=TW(34, 22), hand=(-30, 0.52, 0.62), blade=(-40, -58), pole=(0.2, -1.0, 0.3), reach=0.97, lhand=(-120, 0.30, 0.80), ease="out"),
+    K(0.86, base=(SA, 0.74), spine=TW(34, 22), hand=(-32, 0.50, 0.64), blade=(-42, -56), pole=(0.2, -1.0, 0.3), lhand=(-122, 0.30, 0.82), ease="io"),
+    GK(1.40),
 ])
 JUMP_UP = human.Seg("Jump_Start", 0.19, 0.60, flat_root=True)
 JUMP_AIR = human.Seg("Jump_Loop", 0.0, 1.0, flat_root=True)
 JUMP_LAND = human.Seg("Jump_Land", 0.0, 0.80)
 
-HERO_CLIPS = dict(IDLE="Sword_Idle", WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK=SW_A, DEATH="Death01",
+HERO_CLIPS = dict(IDLE=GUARD, WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK=SW_A, DEATH="Death01",
                   HIT="Hit_Chest", CAST="Spell_Simple_Shoot", SPRINT="Sprint_Loop", TALK="Sword_Idle",
-                  ATTACK2=SW_B, ATTACK3=SW_C, JUMP=JUMP_UP, FALL=JUMP_AIR, LAND=JUMP_LAND)
+                  ATTACK2=SW_B, ATTACK3=SW_C, JUMP=JUMP_UP, FALL=JUMP_AIR, LAND=JUMP_LAND,
+                  POWER=SW_POWER)
 
 MODELS = [
     dict(cname="hero_m", body=MALE, gear=gear_warrior, scheme=WARRIOR, budget=(2600, 800), skin_flag=True,
@@ -265,13 +289,14 @@ MODELS = [
          hair=[("Hair_Long.gltf", (206, 206, 200), 420, 120), ("Hair_Beard.gltf", (214, 214, 208), 220, 60)],
          clips=dict(IDLE="Idle_Loop", WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK="Punch_Cross", DEATH="Death01",
                     HIT="Hit_Chest", CAST="Spell_Simple_Shoot", SPRINT="Jog_Fwd_Loop", TALK="Idle_Talking_Loop",
-                    ATTACK2="Punch_Cross", ATTACK3="Punch_Cross", JUMP="Idle_Loop", FALL="Idle_Loop", LAND="Idle_Loop")),
+                    ATTACK2="Punch_Cross", ATTACK3="Punch_Cross", JUMP="Idle_Loop", FALL="Idle_Loop", LAND="Idle_Loop", POWER="Punch_Cross")),
     dict(cname="draugr", body=MALE, gear=gear_draugr, scheme=DRAUGR, budget=(1700, 600), skin_flag=False,
          eyes=(140, 220, 255), eye_tag="glow", brows=(170, 170, 164),
          hair=[("Hair_Long.gltf", (186, 186, 180), 320, 90), ("Hair_Beard.gltf", (160, 160, 152), 160, 50)],
          clips=dict(IDLE="Sword_Idle", WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK="Sword_Attack", DEATH="Death01",
                     HIT="Hit_Head", CAST="Punch_Cross", SPRINT="Sprint_Loop", TALK="Sword_Idle",
-                    ATTACK2=SW_A, ATTACK3=SW_C, JUMP="Sword_Idle", FALL="Sword_Idle", LAND="Sword_Idle")),
+                    ATTACK2=SW_A, ATTACK3=SW_C, JUMP="Sword_Idle", FALL="Sword_Idle", LAND="Sword_Idle",
+                    POWER="Sword_Attack")),
 ]
 
 

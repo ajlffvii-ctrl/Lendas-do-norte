@@ -25,6 +25,10 @@ double prof_acc[6]; static double prof_t;
 enum { ST_TITLE, ST_PLAY, ST_DIALOG, ST_PAUSE, ST_DEAD, ST_END, ST_CREATE };
 enum { EN_WOLF, EN_DRAUGR };
 
+#define ATK_POWER 3          /* indice do golpe forte */
+#define POWER_COST 25.0f     /* vigor do golpe forte (os leves nao gastam) */
+#define HOLD_POWER 0.32f     /* segurar Quadrado por isso vira golpe forte */
+
 typedef struct {
     float x, y, z, yaw, vy;
     int onground;
@@ -32,7 +36,9 @@ typedef struct {
     int level, xp, gold, potions;
     float atk_t, cast_t, hurt, anim, move;
     int hit_done, sprinting;
-    int combo, combo_queued;      /* golpe atual da sequencia (0..2) e golpe seguinte pedido */
+    int combo, combo_queued;      /* golpe atual (0..2 leves, 3 forte) e proximo pedido (0 nada, 1 leve, 2 forte) */
+    int atk_pending;              /* Quadrado apertado: ainda decidindo se e toque (leve) ou segurar (forte) */
+    float hold_t;
     float atk_len, atk_hit, atk_chain;
     int jumped;                   /* saiu do chao por pulo */
     float air_t, land_t;
@@ -243,7 +249,8 @@ static void reset_player(void)
     pl.yaw = 0.0f; pl.vy = 0.0f;
     pl.hp = pl.maxhp; pl.mp = pl.maxmp; pl.sp = pl.maxsp;
     pl.atk_t = pl.cast_t = pl.hurt = 0.0f;
-    pl.combo = pl.combo_queued = pl.jumped = 0;
+    pl.combo = pl.combo_queued = pl.jumped = pl.atk_pending = 0;
+    pl.hold_t = 0.0f;
     pl.air_t = pl.land_t = 0.0f;
     cam_yaw = 0.0f;
     cam_pitch = 0.08f;
@@ -486,8 +493,9 @@ static void sword_hit(void)
 {
     int i;
     float fx = sinf(pl.yaw), fz = cosf(pl.yaw);
-    float dmg = (14.0f + (float)pl.level * 3.0f) * (pl.combo == 2 ? 1.6f : pl.combo == 1 ? 1.15f : 1.0f);
-    float push = pl.combo == 2 ? 1.0f : 0.6f;
+    static const float mult[4] = { 1.0f, 1.1f, 1.25f, 2.4f };
+    float dmg = (14.0f + (float)pl.level * 3.0f) * mult[pl.combo & 3];
+    float push = pl.combo == ATK_POWER ? 1.6f : pl.combo == 2 ? 0.9f : 0.6f;
     for (i = 0; i < n_en; i++) {
         Enemy *e = &en[i];
         float dx = e->x - pl.x, dz = e->z - pl.z, d = sqrtf(dx * dx + dz * dz);
@@ -500,25 +508,40 @@ static void sword_hit(void)
 }
 
 /* sequencia de 3 golpes: direita->esquerda, revés esquerda->direita e corte pesado na diagonal */
+/* golpes: 0..2 = sequencia leve (direita->esquerda, reves, diagonal), 3 = golpe forte.
+   Os leves nao gastam vigor; o forte gasta. */
 static void start_attack(int k)
 {
-    static const int clip[3] = { CLIP_ATTACK, CLIP_ATTACK2, CLIP_ATTACK3 };
-    static const float len[3] = { 0.70f, 0.68f, 0.95f };      /* duracao do golpe em segundos */
-    static const float src[3] = { 0.78f, 0.76f, 1.02f };      /* duracao do clipe */
-    static const float hit[3] = { 0.26f, 0.23f, 0.34f };      /* quando a lamina passa na frente */
-    static const float chain[3] = { 0.36f, 0.34f, 9.0f };     /* quando emenda o proximo (pose casada) */
+    static const int clip[4] = { CLIP_ATTACK, CLIP_ATTACK2, CLIP_ATTACK3, CLIP_POWER };
+    static const float len[4] = { 0.80f, 0.78f, 0.90f, 1.25f };   /* duracao do golpe em segundos */
+    static const float src[4] = { 0.86f, 0.84f, 0.96f, 1.40f };   /* duracao do clipe */
+    static const float hit[4] = { 0.25f, 0.23f, 0.27f, 0.47f };   /* quando a lamina passa na frente */
+    static const float chain[4] = { 0.43f, 0.42f, 0.49f, 9.0f };  /* quando emenda o proximo (pose casada) */
     pl.combo_queued = 0;
-    static const float cost[3] = { 6.0f, 6.0f, 9.0f };
-    if (pl.sp < cost[k]) { msg_push("SEM VIGOR"); pl.atk_t = 0.0f; pl.combo = 0; return; }
+    if (k == ATK_POWER) {
+        if (pl.sp < POWER_COST) { msg_push("SEM VIGOR PARA GOLPE FORTE"); k = 0; }
+        else pl.sp -= POWER_COST;
+    }
     pl.combo = k;
     pl.atk_len = pl.atk_t = len[k];
     pl.atk_hit = hit[k];
     pl.atk_chain = chain[k];
     pl.hit_done = 0;
-    pl.sp -= cost[k];
     skin_play(&pl_sa, clip[k], 1, src[k] / len[k]);
-    if (k > 0 && lock_t >= 0 && en[lock_t].alive)
+    if (lock_t >= 0 && en[lock_t].alive)
         pl.yaw = atan2f(en[lock_t].x - pl.x, en[lock_t].z - pl.z);
+}
+
+/* toque = golpe leve, segurar = golpe forte; durante um golpe o pedido fica guardado para emendar */
+static void attack_request(int power)
+{
+    float el = pl.atk_len - pl.atk_t;
+    if (pl.cast_t > 0.0f) return;
+    if (pl.atk_t <= 0.0f) { start_attack(power ? ATK_POWER : 0); return; }
+    if (pl.combo != ATK_POWER && el < pl.atk_chain + 0.28f) {
+        pl.combo_queued = power ? 2 : 1;
+        if (el >= pl.atk_chain) start_attack(power ? ATK_POWER : (pl.combo + 1) % 3);
+    } else if (el > pl.atk_len * 0.7f) start_attack(power ? ATK_POWER : 0);
 }
 
 static void cast_fireball(void)
@@ -683,20 +706,20 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     pl.hp = clampf(pl.hp, 0.0f, pl.maxhp);
 
     /* espada */
-    if (pressed & BTN_SQUARE) {
-        float el = pl.atk_len - pl.atk_t;
-        if (pl.atk_t <= 0.0f && pl.cast_t <= 0.0f) start_attack(0);
-        else if (pl.atk_t > 0.0f && pl.combo < 2 && el < pl.atk_chain + 0.22f)
-            pl.combo_queued = 1;                     /* apertou a tempo: emenda o proximo golpe */
-        else if (pl.atk_t > 0.0f && el > pl.atk_len * 0.68f)
-            start_attack(0);                         /* ja estava voltando: recomeca a sequencia */
+    if (pressed & BTN_SQUARE) { pl.atk_pending = 1; pl.hold_t = 0.0f; }
+    if (pl.atk_pending) {
+        if (in->buttons & BTN_SQUARE) {
+            pl.hold_t += dt;
+            if (pl.hold_t >= HOLD_POWER) { pl.atk_pending = 0; attack_request(1); }
+        } else { pl.atk_pending = 0; attack_request(0); }
     }
     if (pl.atk_t > 0.0f) {
         float el;
         pl.atk_t -= dt;
         el = pl.atk_len - pl.atk_t;
         if (!pl.hit_done && el >= pl.atk_hit) { pl.hit_done = 1; sword_hit(); }
-        if (pl.combo_queued && el >= pl.atk_chain) start_attack(pl.combo + 1);
+        if (pl.combo_queued && el >= pl.atk_chain)
+            start_attack(pl.combo_queued == 2 ? ATK_POWER : (pl.combo + 1) % 3);
         if (pl.atk_t <= 0.0f) { pl.combo = 0; pl.combo_queued = 0; }
     }
 

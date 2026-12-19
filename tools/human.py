@@ -562,7 +562,8 @@ class Swing:
         p = pa + (pb - pa) * u
         pole = pola + (polb - pola) * u
         ik = dict(loc)
-        ik = ik_arm(ch, ik, hand_from(*p[:3]), pole, dir_from(p[3], p[4]))
+        reach = a.get("reach", 0.93) + (b.get("reach", 0.93) - a.get("reach", 0.93)) * u
+        ik = ik_arm(ch, ik, hand_from(*p[:3]), pole, dir_from(p[3], p[4]), "r", reach)
         if w >= 0.9999:
             return ik
         for n in _right_arm(ch):
