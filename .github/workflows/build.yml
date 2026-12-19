@@ -14,15 +14,37 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      - name: Compilar o ELF
-        run: make
-
-      - name: Montar a ISO
+      - name: Compilar o ELF e as ISOs (normal + versoes de teste)
         run: |
-          mkdir -p iso_root
-          cp lendas.elf iso_root/SLUS_209.99
-          printf 'BOOT2 = cdrom0:\\SLUS_209.99;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n' > iso_root/SYSTEM.CNF
-          xorriso -as mkisofs -o LendasDoNorte.iso -V LENDAS_DO_NORTE -sysid PLAYSTATION -l iso_root
+          iso() {
+            rm -rf iso_root && mkdir -p iso_root
+            cp lendas.elf iso_root/SLUS_209.99
+            printf 'BOOT2 = cdrom0:\\SLUS_209.99;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n' > iso_root/SYSTEM.CNF
+            xorriso -as mkisofs -o "$1" -V LENDAS_DO_NORTE -sysid PLAYSTATION -l iso_root
+          }
+          variant() {   # nome, flags, microprograma
+            make clean >/dev/null
+            make VARIANT_FLAGS="$2" VSM="$3"
+            iso "testes/Teste_$1.iso"
+          }
+          mkdir -p testes
+          variant B_vu_antiga "-DLDN_OLDVU" src/vu1_draw_old.vsm
+          variant C_em_serie "-DLDN_SERIAL" src/vu1_draw.vsm
+          variant D_sem_mipmap "-DLDN_NOMIP" src/vu1_draw.vsm
+          variant E_tudo_antigo "-DLDN_OLDVU -DLDN_SERIAL -DLDN_NOMIP" src/vu1_draw_old.vsm
+          variant F_vu_desligada "-DLDN_VUOFF" src/vu1_draw.vsm
+          # G: a versao anterior (vila com moradores), para comparar
+          git config --global --add safe.directory "$PWD"
+          git fetch --depth=10 origin main
+          rm -rf /tmp/antiga && mkdir -p /tmp/antiga
+          git archive 5798de0 | tar -x -C /tmp/antiga
+          make -C /tmp/antiga
+          cp /tmp/antiga/lendas.elf lendas.elf
+          iso testes/Teste_G_versao_anterior.iso
+          make clean >/dev/null
+          make
+          mips64r5900el-ps2-elf-size lendas.elf || true
+          iso LendasDoNorte.iso
 
       - uses: actions/upload-artifact@v4
         with:
@@ -30,3 +52,4 @@ jobs:
           path: |
             lendas.elf
             LendasDoNorte.iso
+            testes/*.iso
