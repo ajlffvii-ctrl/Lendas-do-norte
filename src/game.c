@@ -217,7 +217,7 @@ static SkinLook hero_look(void)
     l.skin = skin_vals[hero_skin];
     l.hair = hcol_vals[hero_hcol];
     l.armor = equipped[EQ_ARMOR] >= 0 ? items[equipped[EQ_ARMOR]].pal : 0;
-    l.under = hero_sex ? col(70, 56, 44) : col(196, 186, 162);   /* couro escuro / linho */
+    l.under = hero_sex ? col(36, 34, 38) : col(196, 186, 162);   /* preto / linho */
     return l;
 }
 

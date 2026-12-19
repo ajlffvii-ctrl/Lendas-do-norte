@@ -178,6 +178,59 @@ def panty_field(ch, pos, tris, orig, wb, ww, tags):
     return f
 
 
+def _pw(xs, ys, x):
+    return np.interp(x, xs, ys)
+
+
+def _sstep(a, b, x):
+    t = np.clip((x - a) / (b - a), 0.0, 1.0)
+    return t * t * (3 - 2 * t)
+
+
+def bra_brief_field(P, J0, parts=False):
+    """Sutia (bojos com decote em V, faixa por baixo do busto e alcas finas sobre os ombros)
+    e calcinha de biquini (cos baixo e reto, cava subindo para o lado, costas cobrindo o bumbum).
+    Medidas do corpo feminino em pose de bind; > 0 = dentro."""
+    x, y, z = P[:, 0], P[:, 1], P[:, 2]
+    ax = np.abs(x)
+    # ---- calcinha ----
+    leg_f = _pw([0.0, 0.03, 0.05, 0.11, 0.17, 0.3], [0.78, 0.79, 0.85, 0.905, 0.955, 0.955], ax)
+    leg_b = _pw([0.0, 0.03, 0.06, 0.12, 0.17, 0.3], [0.78, 0.79, 0.84, 0.895, 0.955, 0.955], ax)
+    k = _sstep(-0.03, 0.03, z)
+    leg = leg_b + (leg_f - leg_b) * k
+    top = 0.995 - 0.008 * k * (1.0 - np.clip(ax / 0.08, 0, 1))      # leve curva para baixo no meio da frente
+    brief = np.minimum(top - y, y - leg)
+    # ---- sutia ----
+    lo = J0["chest"] - 0.076                     # base da faixa (embaixo do busto)
+    front_top = _pw([0.0, 0.02, 0.045, 0.065, 0.085, 0.12, 0.16, 0.3],
+                    [1.272, 1.285, 1.33, 1.36, 1.378, 1.36, 1.30, 1.30], ax)
+    back_top = lo + 0.042
+    kf = _sstep(-0.02, 0.06, z)
+    btop = back_top + (front_top - back_top) * kf
+    bra = np.minimum(y - lo, btop - y)
+    # ---- alcas: faixa fina em x = +-0.085 que passa por cima do ombro ----
+    strap = np.minimum(0.0068 - np.abs(ax - 0.087), np.minimum(y - (lo + 0.02), 1.52 - y))
+    if parts:
+        return brief, bra, strap
+    return np.maximum.reduce([brief, bra, strap])
+
+
+def under_cuts(female, J0):
+    """Campos usados em passadas de corte (cada borda vira linha exata, mesmo em triangulos grandes)."""
+    if not female:
+        return [lambda P: under_field(P, False, J0)]
+    cuts = [lambda P: bra_brief_field(P, J0, True)[0], lambda P: bra_brief_field(P, J0, True)[1]]
+    # bordas das alcas: planos x = +-(0.087 +- 0.0068), so na altura do peito e ombros
+    for sx in (1.0, -1.0):
+        for e in (-0.0068, 0.0068):
+            def plane(P, sx=sx, e=e):
+                v = sx * P[:, 0] - (0.087 + e)
+                band = (P[:, 1] > J0["chest"] - 0.06) & (P[:, 1] < 1.56)
+                return np.where(band, v, -1.0)
+            cuts.append(plane)
+    return cuts
+
+
 def under_field(P, female, J0, panty=None):
     """Funcao com sinal (>0 dentro da roupa de baixo) nos pontos P (pose de bind).
     O recorte da malha segue o zero dela, para as bordas ficarem lisas."""
@@ -185,16 +238,7 @@ def under_field(P, female, J0, panty=None):
     if not female:
         lo, hi = J0["hip"] - 0.16, J0["waist"] + 0.01
         return np.minimum(y - lo, hi - y)
-    brief = panty(P) * 0.05
-    # sutia: dois bojos na frente, faixa nas costas e ponte entre os bojos
-    by = J0["chest"] + 0.01
-    cups = []
-    for sx in (1, -1):
-        q = np.sqrt(((x - sx * 0.092) / 0.078) ** 2 + ((y - by) / 0.068) ** 2)
-        cups.append(np.minimum((1.0 - q) * 0.07, z - 0.0))
-    band = np.minimum(np.minimum(y - (by - 0.04), by - y), 0.07 - z)
-    bridge = np.minimum(np.minimum(0.03 - np.abs(x), y - (by - 0.05)), by - y)
-    return np.maximum.reduce([brief, cups[0], cups[1], band, bridge])
+    return bra_brief_field(P, J0)
 
 
 def cut_mesh(p, t, c, b, w, field):
@@ -503,7 +547,7 @@ MODELS = [
          eyes=(34, 26, 22), brows=NEUTRAL, clips=HERO_CLIPS,
          hair=[("Hair_Long.gltf", NEUTRAL, 450, 130), ("Hair_SimpleParted.gltf", NEUTRAL, 300, 90),
                ("Hair_Buzzed.gltf", NEUTRAL, 160, 60), ("Hair_Beard.gltf", NEUTRAL, 200, 60)]),
-    dict(cname="hero_f", body=FEMALE, gear=gear_hero, equip=EQUIP_TAGS, scheme=WARRIOR, budget=(2600, 800), skin_flag=True,
+    dict(cname="hero_f", body=FEMALE, gear=gear_hero, equip=EQUIP_TAGS, scheme=WARRIOR, budget=(2300, 700), skin_flag=True,
          eyes=(34, 26, 22), brows=NEUTRAL, clips=HERO_CLIPS,
          hair=[("Hair_Long.gltf", NEUTRAL, 450, 130), ("Hair_Buns.gltf", NEUTRAL, 350, 100),
                ("Hair_BuzzedFemale.gltf", NEUTRAL, 160, 60), ("Hair_SimpleParted.gltf", NEUTRAL, 300, 90)]),
@@ -609,7 +653,7 @@ def build_model(m, lib, out, preview):
     add_brows(ch, m["brows"])
     pos, tris, cols, wb, ww, tags = ch.arrays()
     orig = cols.copy()
-    panty = panty_field(ch, pos, tris, orig, wb, ww, tags) if m["body"] is FEMALE else None
+    panty = None
     cols, skin, reg, modv = paint(ch, pos, tris, cols, wb, tags, m["scheme"], top=m["body"] is FEMALE)
     has_reg = bool(m.get("equip"))
     if has_reg:   # roupa recolorida no jogo: guarda a cor da pele original (aparece sem armadura)
@@ -640,12 +684,15 @@ def build_model(m, lib, out, preview):
             fem = m["body"] is FEMALE
             J0 = dict(hip=J(ch, "thigh_l")[1], waist=J(ch, "spine_01")[1], chest=J(ch, "spine_03")[1])
             fld = lambda P: under_field(P, fem, J0, panty)
-            p, t, c4, b, w = cut_mesh(p, t, c4, b, w, fld)
+            for cf in under_cuts(fem, J0):
+                p, t, c4, b, w = cut_mesh(p, t, c4, b, w, cf)
             rb = np.round(c4[:, 4] / 12.0).astype(int) & 15
             inside = fld(p[t].mean(1)) > 0
-            ok = np.isin(rb, [REGIONS.index(k) + 1 for k in ("pants", "belt", "torso")])
+            nm = dominant_joint(ch, t, b)
+            ok = np.array([not n.startswith(("upperarm", "lowerarm", "hand", "thumb", "index", "middle", "ring",
+                                             "pinky", "Head", "calf", "foot", "ball")) for n in nm])
             c4 = c4.copy()
-            c4[:, 4] = (rb | np.where(inside & ok & (rb > 0), UNDER, 0)) * 12.0
+            c4[:, 4] = (rb | np.where(inside & ok, UNDER, 0)) * 12.0
         fl = np.where(c4[:, 3] > 127, F_SKIN if m["skin_flag"] else 0, 0)
         body_reg = np.round(c4[:, 4] / 12.0).astype(int)
         body_mod = c4[:, 5] / 20.0
