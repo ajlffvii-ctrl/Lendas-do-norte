@@ -1,8 +1,9 @@
-/* Lendas do Norte - arvores importadas (tools/build_trees.py, pacote CC0 de flo-bit) */
+/* Lendas do Norte - arvores, pedras, toco e arbustos importados (tools/build_trees.py, pacote CC0 de flo-bit) */
 #ifndef TREES_H
 #define TREES_H
 
-enum { TM_PINE1, TM_PINE2, TM_PINE3, TM_PINE1S, TM_PINE2S, TM_OAK1, TM_OAK2, TM_OAK3, TREE_NMODELS };
+enum { TM_PINE1, TM_PINE2, TM_PINE3, TM_PINE1S, TM_PINE2S, TM_OAK1, TM_OAK2, TM_OAK3,
+       TM_ROCK1, TM_ROCK2, TM_ROCK3, TM_STUMP1, TM_BUSH1, TM_BUSH2, TM_BUSH3, TREE_NMODELS };
 
 typedef struct {
     int nverts;                 /* 3 por triangulo */

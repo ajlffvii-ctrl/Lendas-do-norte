@@ -18,7 +18,7 @@
 
 enum {
     OB_PINE, OB_ROCK, OB_HOUSE, OB_WELL, OB_PILLAR, OB_PILLAR_BROKEN,
-    OB_ARCH, OB_ALTAR, OB_FIRE, OB_FENCE, OB_STUMP
+    OB_ARCH, OB_ALTAR, OB_FIRE, OB_FENCE, OB_STUMP, OB_BUSH, OB_CRATE
 };
 
 typedef struct {
@@ -28,10 +28,10 @@ typedef struct {
     int bv, bnv, bt, bnt;   /* geometria pre-iluminada (perto) */
     int lv, lnv, lt, lnt;   /* versao simplificada (longe), so pinheiros */
     int vu_near, vu_far;    /* malhas da VU1 (-1 = nenhuma) */
-    int model;              /* arvores: modelo (TM_*, trees.h) */
+    int model;              /* modelo importado: TM_* (trees.h) ou PM_* (props.h) */
 } Obj;
 
-#define MAX_OBJS 320
+#define MAX_OBJS 400
 extern Obj  w_objs[MAX_OBJS];
 extern int  w_nobjs;
 

@@ -179,18 +179,25 @@ static int ilog2(int v)
 
 int plat_tex_init(void)
 {
-    int i, ok = 1;
+    /* 8 bits por pixel (PSMT8) + paleta de 256 cores CT32: 4x menos VRAM que CT32 */
+    static u32 clut[256] __attribute__((aligned(64)));
+    int i, k, ok = 1;
     for (i = 1; i < TX_COUNT; i++) {
         const TexImage *t = &tex_images[i];
-        u32 size = gsKit_texture_size(t->w, t->h, GS_PSM_CT32);
+        u32 size = gsKit_texture_size(t->w, t->h, GS_PSM_T8);
         u32 vram = gsKit_vram_alloc(gs, size, GSKIT_ALLOC_USERBUFFER);
+        u32 vclut = vram == GSKIT_ALLOC_ERROR ? vram : gsKit_vram_alloc(gs, gsKit_texture_size(16, 16, GS_PSM_CT32),
+                                                                         GSKIT_ALLOC_USERBUFFER);
         tex0v[i] = 0;
-        if (vram == GSKIT_ALLOC_ERROR) { ok = 0; continue; }     /* sem espaco: fica sem textura */
+        if (vram == GSKIT_ALLOC_ERROR || vclut == GSKIT_ALLOC_ERROR) { ok = 0; continue; }  /* sem espaco: sem textura */
+        /* CSM1: as entradas 8-15 e 16-23 de cada grupo de 32 trocam de lugar */
+        for (k = 0; k < 256; k++) clut[(k & ~0x18) | ((k & 0x08) << 1) | ((k & 0x10) >> 1)] = t->pal[k];
         FlushCache(0);
-        gsKit_texture_send((u32 *)t->px, t->w, t->h, vram, GS_PSM_CT32, t->w / 64, GS_CLUT_NONE);
-        /* TCC=0 (so RGB), TFX=0 (modula a cor do vertice) */
-        tex0v[i] = GS_SETREG_TEX0(vram / 256, t->w / 64, GS_PSM_CT32, ilog2(t->w), ilog2(t->h), 0, 0,
-                                  0, 0, 0, 0, 0);
+        gsKit_texture_send((u32 *)t->idx, t->w, t->h, vram, GS_PSM_T8, t->w / 64, GS_CLUT_TEXTURE);
+        gsKit_texture_send(clut, 16, 16, vclut, GS_PSM_CT32, 1, GS_CLUT_PALLETE);
+        /* TCC=0 (so RGB), TFX=0 (modula a cor do vertice); CLD=1 carrega a paleta junto */
+        tex0v[i] = GS_SETREG_TEX0(vram / 256, t->w / 64, GS_PSM_T8, ilog2(t->w), ilog2(t->h), 0, 0,
+                                  vclut / 256, GS_PSM_CT32, 0, 0, GS_CLUT_STOREMODE_LOAD);
     }
     return ok;
 }

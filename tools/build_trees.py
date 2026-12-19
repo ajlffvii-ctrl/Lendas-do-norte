@@ -1,4 +1,4 @@
-"""Arvores do cenario a partir do 'low poly nature pack' de flo-bit (CC0):
+"""Arvores, pedras, toco e arbustos do cenario a partir do 'low poly nature pack' de flo-bit (CC0):
 https://github.com/flo-bit/low-poly-asset-packs  (nature-pack/obj)
 
 Cada modelo vira duas versoes (perto e longe), reduzidas por colapso de arestas (QEM),
@@ -25,11 +25,23 @@ MODELS = [
     ("common_tree_1", "oak1", 6.0, 420, 200),
     ("common_tree_2", "oak2", 5.4, 380, 180),
     ("common_tree_3", "oak3", 6.0, 420, 200),
+    # pedras, toco e arbustos (mesmo pacote)
+    ("stone_4", "rock1", 1.3, 140, 60),
+    ("stone_5", "rock2", 1.3, 72, 40),
+    ("stone_2", "rock3", 1.0, 40, 30),
+    ("tree_stump_1", "stump1", 0.7, 80, 40),
+    ("bush_1", "bush1", 0.85, 130, 60),
+    ("bush_2", "bush2", 0.85, 130, 60),
+    ("bush_3", "bush3", 0.9, 130, 60),
 ]
 
 # textura e cor base por material (a cor do vertice; a textura so da o detalhe)
-TX_BARK, TX_NEEDLES, TX_SNOW = 6, 7, 4
+TX_BARK, TX_NEEDLES, TX_SNOW, TX_ROCK, TX_WOOD = 6, 7, 4, 3, 8
 MAT = {
+    "Gray": (TX_ROCK, (132, 129, 122), 0.9),
+    "trunk_inner": (TX_WOOD, (178, 144, 100), 1.2),
+    "DarkGreen": (TX_NEEDLES, (60, 96, 46), 1.3),
+    "Red": (0, (176, 32, 36), 1.0),
     "trunk": (TX_BARK, (104, 74, 48), 1.6),
     "leaves": (TX_NEEDLES, (54, 92, 50), 1.1),
     "leaves_dark": (TX_NEEDLES, (40, 74, 42), 1.1),
@@ -65,7 +77,7 @@ def load(base, name):
 
 
 def mat_of(m):
-    for k in ("leaves_dark", "leaves", "snow", "trunk"):
+    for k in ("leaves_dark", "leaves", "snow", "trunk_inner", "trunk", "Gray", "DarkGreen", "Red"):
         if m.startswith(k):
             return k
     return "trunk"
@@ -122,6 +134,8 @@ def main():
     table = []
     for src, name, height, tn, tf in MODELS:
         V, F, M = load(base, src)
+        if not name.startswith(("pine", "oak")):     # objetos soltos: centra no chao
+            V = V - np.array([(V[:, 0].min() + V[:, 0].max()) / 2, 0.0, (V[:, 2].min() + V[:, 2].max()) / 2])
         V = V - np.array([0.0, V[:, 1].min(), 0.0])
         V *= height / V[:, 1].max()
         mats = [mat_of(m) for m in M]

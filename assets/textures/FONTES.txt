@@ -1,0 +1,18 @@
+Texturas do cenario (todas CC0 - dominio publico), reduzidas para 256x256 (madeira do kit 512x512):
+
+grass.png    ambientCG Grass007         https://ambientcg.com/view?id=Grass007
+dirt.png     ambientCG Ground015        https://ambientcg.com/view?id=Ground015
+rock.png     ambientCG Rock026          https://ambientcg.com/view?id=Rock026
+snow.png     ambientCG Snow013          https://ambientcg.com/view?id=Snow013
+sand.png     ambientCG Ground025        https://ambientcg.com/view?id=Ground025
+bark.png     ambientCG Bark001          https://ambientcg.com/view?id=Bark001
+wood.png     ambientCG Bark002          https://ambientcg.com/view?id=Bark002
+plank.png    ambientCG Planks004        https://ambientcg.com/view?id=Planks004
+shingle.png  ambientCG Planks023B       https://ambientcg.com/view?id=Planks023B
+masonry.png  Quaternius, Medieval Village MegaKit (T_UnevenBrick)   https://quaternius.com
+ruin.png     Quaternius, Medieval Village MegaKit (T_Brick)
+kwood.png    Quaternius, Medieval Village MegaKit (T_WoodTrim)
+krock.png    Quaternius, Medieval Village MegaKit (T_RockTrim)
+kplaster.png Quaternius, Medieval Village MegaKit (T_Plaster)
+
+gain.json e gerado por tools/build_textures.py (ganho de cor das texturas com cor propria).

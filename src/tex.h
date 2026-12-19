@@ -1,16 +1,19 @@
-/* Lendas do Norte - texturas do cenario (geradas por tools/make_textures.py)
+/* Lendas do Norte - texturas do cenario (geradas por tools/build_textures.py)
    As texturas modulam a cor do vertice (media ~128 = cor do vertice sem mudanca). */
 #ifndef TEX_H
 #define TEX_H
 
 enum {
     TX_NONE, TX_GRASS, TX_DIRT, TX_ROCK, TX_SNOW, TX_SAND, TX_BARK, TX_NEEDLES, TX_WOOD,
-    TX_PLANK, TX_SHINGLE, TX_MASONRY, TX_RUIN, TX_WATER, TX_COUNT
+    TX_PLANK, TX_SHINGLE, TX_MASONRY, TX_RUIN, TX_WATER,
+    TX_KWOOD, TX_KWEAR, TX_KROCK, TX_KPLASTER,   /* texturas com cor propria (modelos do kit de Quaternius) */
+    TX_COUNT
 };
 
 typedef struct {
     int w, h;
-    const unsigned int *px;    /* RGBA 32 bits (R no byte baixo), A = 0x80 */
+    const unsigned char *idx;  /* 8 bits por pixel (indice na paleta) */
+    const unsigned int *pal;   /* 256 cores RGBA 32 bits (R no byte baixo), A = 0x80, ordem natural */
 } TexImage;
 
 extern const TexImage tex_images[TX_COUNT];

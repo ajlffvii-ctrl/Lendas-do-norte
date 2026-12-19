@@ -1,0 +1,12 @@
+/* Lendas do Norte - casas e objetos da vila (tools/build_props.py, kit CC0 de Quaternius) */
+#ifndef PROPS_H
+#define PROPS_H
+
+#include "trees.h"
+
+enum { PM_HOUSE, PM_FENCE, PM_CRATE, PM_COUNT };
+
+/* [modelo * 2 + 0] = perto, [modelo * 2 + 1] = longe */
+extern const TreeLod prop_lods[PM_COUNT * 2];
+
+#endif

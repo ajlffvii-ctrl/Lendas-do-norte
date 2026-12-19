@@ -54,12 +54,23 @@ gerados por código.
 
 ## Cenário
 
-As árvores (pinheiros, pinheiros com neve e árvores de copa) vêm do **low poly nature pack** de
+**Árvores, pedras, toco e arbustos** vêm do **low poly nature pack** de
 [flo-bit](https://github.com/flo-bit/low-poly-asset-packs), licença CC0 — obrigado! Cada modelo tem uma versão
-perto (~260–420 triângulos) e uma longe (~130–200), feitas por `tools/build_trees.py` (redução QEM, cor já
-iluminada por face e coordenadas de textura): `python3 tools/build_trees.py PASTA/nature-pack/obj src`.
-As texturas do cenário (grama, terra, rocha, neve, areia, casca, folhas, madeira, tábuas, telhas, alvenaria,
-pedra das ruínas e água) são geradas por `tools/make_textures.py`.
+perto e uma longe, feitas por `tools/build_trees.py` (redução QEM, cor já iluminada por face e coordenadas de
+textura): `python3 tools/build_trees.py PASTA/nature-pack/obj src`.
+
+**Casas, cerca e caixotes** usam o **Medieval Village MegaKit** de [Quaternius](https://quaternius.com)
+(CC0; cópia só com glTF em [J-Ponzo/gltf-medieval-village-megakit](https://github.com/J-Ponzo/gltf-medieval-village-megakit)).
+A casa nórdica é montada por `tools/build_props.py`: alicerce de pedra, paredes de tábuas verticais, vigas e
+cantoneiras de madeira escura, telhado com as peças de tábua do kit, porta com moldura, janelas acesas com
+venezianas, chaminé do kit e chifres cruzados na cumeeira (~1000 triângulos perto, ~90 longe):
+`python3 tools/build_props.py PASTA/glTF src`.
+
+**Texturas**: fotos do [ambientCG](https://ambientcg.com) (CC0: grama Grass007, terra Ground015, rocha Rock026,
+neve Snow013, areia Ground025, casca Bark001/Bark002, tábuas Planks004/Planks023B), texturas do kit de
+Quaternius (madeira, pedra, tijolo, reboco) e duas procedurais (folhas e água). Os originais reduzidos ficam
+em `assets/textures/`; `python3 tools/build_textures.py` gera `src/tex_data.c` em 8 bits com paleta
+(cabem 17 texturas em ~385 KB de VRAM).
 
 Para refazer os dados: ajuste os caminhos no topo de `tools/human.py` e rode
 `python3 tools/build_humans.py src`, que regenera `src/skin_data.c`.

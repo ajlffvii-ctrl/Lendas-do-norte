@@ -199,8 +199,8 @@ static void tex_sample(const TexImage *t, float u, float v, float out[3])
     int x0 = (int)floorf(fu), y0 = (int)floorf(fv), k;
     float ax = fu - x0, ay = fv - y0;
     int xa = x0 & (t->w - 1), xb = (x0 + 1) & (t->w - 1), ya = y0 & (t->h - 1), yb = (y0 + 1) & (t->h - 1);
-    unsigned p00 = t->px[ya * t->w + xa], p10 = t->px[ya * t->w + xb];
-    unsigned p01 = t->px[yb * t->w + xa], p11 = t->px[yb * t->w + xb];
+    unsigned p00 = t->pal[t->idx[ya * t->w + xa]], p10 = t->pal[t->idx[ya * t->w + xb]];
+    unsigned p01 = t->pal[t->idx[yb * t->w + xa]], p11 = t->pal[t->idx[yb * t->w + xb]];
     for (k = 0; k < 3; k++) {
         float c00 = (float)((p00 >> (8 * k)) & 255), c10 = (float)((p10 >> (8 * k)) & 255);
         float c01 = (float)((p01 >> (8 * k)) & 255), c11 = (float)((p11 >> (8 * k)) & 255);
