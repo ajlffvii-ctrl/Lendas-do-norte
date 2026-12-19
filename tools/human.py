@@ -456,6 +456,18 @@ def ik_arm(ch, loc, target, pole, blade=None, side="r", reach=0.93):
     up, lo, ha = "upperarm_" + side, "lowerarm_" + side, "hand_" + side
     S, E, W = _jpos(ch, loc, up), _jpos(ch, loc, lo), _jpos(ch, loc, ha)
     L1, L2 = np.linalg.norm(E - S), np.linalg.norm(W - E)
+    # ombro acompanha o braco: sobe quando a mao sobe e vai a frente quando a mao vai a frente
+    C = _jpos(ch, loc, "clavicle_" + side)
+    c = S - C
+    if np.linalg.norm(c) > 1e-4:
+        e = np.clip((target[1] - S[1]) / (L1 + L2), -1.0, 1.0)
+        hz = np.array([target[0] - S[0], 0.0, target[2] - S[2]])
+        hn = np.linalg.norm(hz)
+        hz = hz / hn if hn > 1e-6 else hz
+        cn = c / np.linalg.norm(c)
+        c2 = cn + np.array([0.0, 1.0, 0.0]) * 0.45 * max(0.0, e) + hz * 0.22
+        apply_world_rot(ch, loc, "clavicle_" + side, rot_between(cn, c2))
+        S, E, W = _jpos(ch, loc, up), _jpos(ch, loc, lo), _jpos(ch, loc, ha)
     d = target - S
     dist = np.clip(np.linalg.norm(d), abs(L1 - L2) + 1e-3, (L1 + L2) * reach)   # nunca estica o braco todo
     u = d / np.linalg.norm(d)

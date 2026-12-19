@@ -212,7 +212,7 @@ def _merge(*ds):
 # cortes curtos e rapidos com giro do tronco; o braco direito e posto por IK.
 #   A = corte da direita para a esquerda, B = corte de volta (esquerda -> direita),
 #   C = corte pesado na diagonal, de cima a direita para baixo a esquerda.
-IDLE0 = ("Sword_Idle", 0.0)
+IDLE0 = ("Idle_Loop", 0.0)          # corpo ereto (a guarda do Sword_Idle e muito agachada e de lado)
 # giro do corpo: quadril leva uma parte (as pernas giram junto), a coluna o resto
 TW = lambda y, x=0.0: {"pelvis": (0, y * 0.30, 0), "spine_01": (x * 0.5, y * 0.30, 0),
                        "spine_02": (x * 0.3, y * 0.25, 0), "spine_03": (x * 0.2, y * 0.15, 0)}
@@ -221,39 +221,39 @@ DOWN_FWD = (0.0, -1.0, 0.6)         # cotovelo para baixo e a frente (golpe de r
 K = lambda t, base=IDLE0, **kw: dict(t=t, base=base, **kw)
 
 # guarda com a espada em pe, a frente e a direita do corpo
-G_HAND, G_BLADE, G_L = (32, 0.36, 1.04), (22, 62), (-42, 0.36, 0.98)
+G_HAND, G_BLADE, G_L = (30, 0.40, 1.14), (20, 64), (-40, 0.38, 1.06)
 def GK(t, base=IDLE0, ease="io"):
     return K(t, base=base, spine=TW(0), hand=G_HAND, blade=G_BLADE, pole=DOWN_OUT, lhand=G_L, ease=ease)
 
-GUARD = human.Swing("guard", [GK(0.0, ("Sword_Idle", 0.0)), GK(1.6667, ("Sword_Idle", 1.6667), "lin")])
+GUARD = human.Swing("guard", [GK(0.0, ("Idle_Loop", 0.0)), GK(2.5, ("Idle_Loop", 2.5), "lin")])
 
 # golpe 1: ergue a espada junto ao ombro direito e varre para a esquerda com o braco estendido
-A_END = dict(spine=TW(80, 10), hand=(-98, 0.50, 0.95), blade=(-122, -30), pole=(0.3, -1.0, 0.2), lhand=(-160, 0.30, 0.94))
+A_END = dict(spine=TW(78, 8), hand=(-98, 0.52, 1.06), blade=(-122, -28), pole=(0.3, -1.0, 0.2), lhand=(-130, 0.42, 1.00))
 SW_A = human.Swing("sw_a", [
     GK(0.00),
-    K(0.15, spine=TW(-38), hand=(78, 0.30, 1.50), blade=(150, 62), pole=DOWN_OUT, lhand=(-8, 0.40, 1.06), ease="io"),
-    K(0.25, spine=TW(8), hand=(2, 0.56, 1.26), blade=(0, 2), pole=DOWN_OUT, reach=0.97, lhand=(-60, 0.36, 0.98), ease="in"),
-    K(0.36, spine=TW(72, 8), hand=(-86, 0.55, 1.04), blade=(-108, -14), pole=(0.3, -1.0, 0.2), reach=0.97, lhand=(-150, 0.32, 0.95), ease="out"),
+    K(0.15, spine=TW(-36), hand=(80, 0.32, 1.62), blade=(150, 62), pole=DOWN_OUT, lhand=(-25, 0.36, 1.00), ease="io"),
+    K(0.25, spine=TW(8), hand=(2, 0.60, 1.36), blade=(0, 2), pole=DOWN_OUT, reach=0.98, lhand=(-75, 0.34, 0.98), ease="in"),
+    K(0.36, spine=TW(70, 6), hand=(-86, 0.58, 1.16), blade=(-108, -12), pole=(0.3, -1.0, 0.2), reach=0.98, lhand=(-125, 0.42, 1.02), ease="out"),
     K(0.46, ease="io", **A_END),
     GK(0.86),
 ])
 # golpe 2: revés, da esquerda para a direita
-B_END = dict(spine=TW(-66, 6), hand=(102, 0.50, 1.10), blade=(122, -10), pole=DOWN_OUT, lhand=(2, 0.40, 1.04))
+B_END = dict(spine=TW(-64, 4), hand=(102, 0.52, 1.20), blade=(122, -8), pole=DOWN_OUT, lhand=(-20, 0.38, 1.02))
 SW_B = human.Swing("sw_b", [
     K(0.00, **A_END),
-    K(0.13, spine=TW(74), hand=(-112, 0.38, 1.18), blade=(-162, 22), pole=DOWN_FWD, lhand=(-155, 0.30, 0.95), ease="io"),
-    K(0.24, spine=TW(0), hand=(0, 0.56, 1.22), blade=(0, 0), pole=DOWN_FWD, reach=0.97, lhand=(-70, 0.36, 0.98), ease="in"),
-    K(0.35, spine=TW(-58, 6), hand=(90, 0.55, 1.14), blade=(110, -5), pole=DOWN_OUT, reach=0.97, lhand=(-5, 0.40, 1.04), ease="out"),
+    K(0.13, spine=TW(72), hand=(-112, 0.40, 1.30), blade=(-162, 22), pole=DOWN_FWD, lhand=(-135, 0.40, 1.00), ease="io"),
+    K(0.24, spine=TW(0), hand=(0, 0.60, 1.32), blade=(0, 0), pole=DOWN_FWD, reach=0.98, lhand=(-75, 0.34, 0.98), ease="in"),
+    K(0.35, spine=TW(-56, 4), hand=(90, 0.58, 1.24), blade=(110, -4), pole=DOWN_OUT, reach=0.98, lhand=(-25, 0.38, 1.02), ease="out"),
     K(0.45, ease="io", **B_END),
     GK(0.84),
 ])
 # golpe 3: ergue alto a direita e desce na diagonal ate embaixo a esquerda
 SW_C = human.Swing("sw_c", [
     K(0.00, **B_END),
-    K(0.16, spine=TW(-46, -4), hand=(70, 0.26, 1.62), blade=(160, 62), pole=(-1.0, -0.3, -0.2), lhand=(-18, 0.40, 1.10), ease="io"),
-    K(0.28, spine=TW(6, 8), hand=(0, 0.55, 1.20), blade=(0, -10), pole=DOWN_OUT, reach=0.97, lhand=(-62, 0.36, 1.0), ease="in"),
-    K(0.40, spine=TW(70, 16), hand=(-80, 0.52, 0.84), blade=(-100, -40), pole=(0.2, -1.0, 0.3), reach=0.97, lhand=(-150, 0.30, 0.9), ease="out"),
-    K(0.52, spine=TW(74, 16), hand=(-84, 0.50, 0.82), blade=(-104, -42), pole=(0.2, -1.0, 0.3), lhand=(-152, 0.30, 0.9), ease="io"),
+    K(0.16, spine=TW(-44, -4), hand=(70, 0.28, 1.76), blade=(160, 62), pole=(-1.0, -0.3, -0.2), lhand=(-25, 0.38, 1.08), ease="io"),
+    K(0.28, spine=TW(6, 8), hand=(0, 0.58, 1.30), blade=(0, -10), pole=DOWN_OUT, reach=0.98, lhand=(-75, 0.34, 0.98), ease="in"),
+    K(0.40, spine=TW(68, 14), hand=(-80, 0.55, 0.94), blade=(-100, -40), pole=(0.2, -1.0, 0.3), reach=0.98, lhand=(-125, 0.42, 0.98), ease="out"),
+    K(0.52, spine=TW(72, 14), hand=(-84, 0.53, 0.92), blade=(-104, -42), pole=(0.2, -1.0, 0.3), lhand=(-127, 0.42, 0.98), ease="io"),
     GK(0.96),
 ])
 # golpe forte (segurar o botao): espada alta atras da cabeca e um corte para baixo com investida
