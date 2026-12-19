@@ -25,7 +25,7 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 | Triângulo | Bola de fogo (20 de magia) |
 | Bola | Falar / abrir baú |
 | L3 | Câmera colada no ombro / afastada |
-| R3 (ou Select) | Travar mira no inimigo; analógico direito ou L2/R2 trocam de alvo |
+| R3 (ou Select) | Travar mira no inimigo (o herói anda em guarda, de frente para ele: de lado e para trás); analógico direito ou L2/R2 trocam de alvo |
 | R1 | Correr |
 | L1 | Beber poção |
 | Start | Pausa (status, objetivo, controles; X abre os equipamentos; Triângulo mostra FPS) |

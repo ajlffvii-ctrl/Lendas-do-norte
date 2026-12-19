@@ -15,6 +15,7 @@
 typedef struct {
     const SkinModel *m; const SkinAnim *a;
     int clip, prev; float t, prev_t, blend;
+    const SkinAnim *legs; int lclip, lprev; float lt, lprev_t, lblend, lw;
     unsigned stamp;
     float mats[MAX_BONES][12];
 } PoseSlot;
@@ -30,6 +31,8 @@ void skin_init(SkinAnim *a, int clip)
     a->t = a->prev_t = 0.0f;
     a->blend = 1.0f;
     a->speed = 1.0f;
+    a->legs = 0;
+    a->legs_w = 0.0f;
 }
 
 void skin_play(SkinAnim *a, int clip, int restart, float speed)
@@ -90,15 +93,52 @@ static void sample(const SkinModel *m, int clip, float t, float w)
         }
 }
 
+static float legs_m[MAX_BONES][12];
+
+/* poe as pernas do clipe 'legs' sob o tronco ja amostrado em bm */
+static void apply_legs(const SkinModel *m, const SkinAnim *a)
+{
+    const SkinAnim *L = a->legs;
+    float (*keep)[12] = bm, w = a->legs_w, d[3];
+    const float *pp = m->anchors[ANC_PELVIS].p;
+    int pb = m->anchors[ANC_PELVIS].bone, b, i;
+    bm = legs_m;
+    if (L->blend < 1.0f) {
+        sample(m, L->prev, L->prev_t, 1.0f);
+        sample(m, L->clip, L->t, L->blend);
+    } else sample(m, L->clip, L->t, 1.0f);
+    bm = keep;
+    /* quanto o quadril das pernas esta deslocado do quadril do tronco */
+    for (i = 0; i < 3; i++) {
+        const float *A = bm[pb] + i * 4, *B = legs_m[pb] + i * 4;
+        d[i] = (B[0] - A[0]) * pp[0] + (B[1] - A[1]) * pp[1] + (B[2] - A[2]) * pp[2] + (B[3] - A[3]);
+    }
+    for (b = 0; b < m->nbones; b++) {
+        if (m->lower[b]) {
+            for (i = 0; i < 12; i++) bm[b][i] += (legs_m[b][i] - bm[b][i]) * w;
+        } else {
+            bm[b][3] += d[0] * w; bm[b][7] += d[1] * w; bm[b][11] += d[2] * w;
+        }
+    }
+}
+
+static int legs_on(const SkinModel *m, const SkinAnim *a)
+{
+    return a->legs && a->legs_w > 0.001f && m->lower;
+}
+
 static void pose(const SkinModel *m, const SkinAnim *a)
 {
-    int i, best = 0;
+    int i, best = 0, lg = legs_on(m, a);
+    const SkinAnim *L = a->legs;
     PoseSlot *sl;
     pose_clock++;
     for (i = 0; i < POSE_CACHE; i++) {
         sl = &pose_cache[i];
         if (sl->m == m && sl->a == a && sl->clip == a->clip && sl->prev == a->prev && sl->t == a->t &&
-            sl->prev_t == a->prev_t && sl->blend == a->blend) {
+            sl->prev_t == a->prev_t && sl->blend == a->blend &&
+            (lg ? (sl->legs == L && sl->lclip == L->clip && sl->lprev == L->prev && sl->lt == L->t &&
+                   sl->lprev_t == L->prev_t && sl->lblend == L->blend && sl->lw == a->legs_w) : !sl->legs)) {
             sl->stamp = pose_clock;
             bm = sl->mats;
             return;
@@ -111,8 +151,12 @@ static void pose(const SkinModel *m, const SkinAnim *a)
         sample(m, a->prev, a->prev_t, 1.0f);
         sample(m, a->clip, a->t, a->blend);
     } else sample(m, a->clip, a->t, 1.0f);
+    if (lg) apply_legs(m, a);
     sl->m = m; sl->a = a; sl->clip = a->clip; sl->prev = a->prev; sl->t = a->t;
     sl->prev_t = a->prev_t; sl->blend = a->blend; sl->stamp = pose_clock;
+    sl->legs = lg ? L : 0;
+    if (lg) { sl->lclip = L->clip; sl->lprev = L->prev; sl->lt = L->t; sl->lprev_t = L->prev_t;
+              sl->lblend = L->blend; sl->lw = a->legs_w; }
 }
 
 static V3 xform(int b, const float *p)

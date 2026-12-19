@@ -43,6 +43,7 @@ typedef struct {
     const SkinPart *parts;
     const SkinClip *clips;       /* na ordem de SkinClipId */
     const SkinAnchor *anchors;   /* ver SkinAnchorId */
+    const unsigned char *lower;  /* nbones: 1 = osso das pernas (quadril, coxas, canelas, pes) */
 } SkinModel;
 
 typedef enum {
@@ -53,12 +54,17 @@ typedef enum {
 
 typedef enum { CLIP_IDLE, CLIP_WALK, CLIP_RUN, CLIP_ATTACK, CLIP_DEATH, CLIP_HIT, CLIP_CAST,
                CLIP_SPRINT, CLIP_TALK, CLIP_ATTACK2, CLIP_ATTACK3, CLIP_JUMP, CLIP_FALL,
-               CLIP_LAND, CLIP_POWER, CLIP_UIDLE, CLIP_UATK1, CLIP_UATK2, CLIP_UATK3, CLIP_UPOWER } SkinClipId;
+               CLIP_LAND, CLIP_POWER, CLIP_UIDLE, CLIP_UATK1, CLIP_UATK2, CLIP_UATK3, CLIP_UPOWER,
+               CLIP_SBACK, CLIP_SLEFT, CLIP_SRIGHT } SkinClipId;
 
 /* estado de animacao de uma instancia, com transicao suave entre clipes */
-typedef struct {
+typedef struct SkinAnim_ {
     int clip, prev;
     float t, prev_t, blend, speed;
+    /* camada das pernas (opcional): quadril e pernas vem de 'legs' com peso legs_w;
+       o tronco continua neste clipe, levado junto com o quadril (atacar andando, andar de lado) */
+    const struct SkinAnim_ *legs;
+    float legs_w;
 } SkinAnim;
 
 /* aparencia escolhida pelo jogador: tom de pele (multiplicador 0..1) e cor do cabelo */

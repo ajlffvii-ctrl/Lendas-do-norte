@@ -11,8 +11,8 @@ import decimate
 FPS = 15.0
 SLOTS = ["IDLE", "WALK", "RUN", "ATTACK", "DEATH", "HIT", "CAST", "SPRINT", "TALK",
          "ATTACK2", "ATTACK3", "JUMP", "FALL", "LAND", "POWER",
-         "UIDLE", "UATK1", "UATK2", "UATK3", "UPOWER"]
-LOOP = {"IDLE", "WALK", "RUN", "SPRINT", "TALK", "FALL", "UIDLE"}
+         "UIDLE", "UATK1", "UATK2", "UATK3", "UPOWER", "SBACK", "SLEFT", "SRIGHT"]
+LOOP = {"IDLE", "WALK", "RUN", "SPRINT", "TALK", "FALL", "UIDLE", "SBACK", "SLEFT", "SRIGHT"}
 F_FLAT, F_TWO, F_EMIS, F_SKIN, F_HAIR = 1, 2, 4, 8, 16
 LUM_SKIN = 150.0
 NEUTRAL = (150, 150, 150)      # cabelo neutro: a cor e aplicada no jogo
@@ -798,6 +798,12 @@ HAYMAKER = human.Keys("haymaker", [
     (1.10, ("Punch_Cross", 1.0), {}, "io"),
 ])
 
+# andar com o alvo fixado (camada das pernas): para tras = caminhada ao contrario; de lado = passo lateral
+WALK_BACK = human.Seg("Walk_Loop", 1.3333333730697632, 0.0, speed=-1.0)
+SIDE_L = human.SideStep("side_l", +1)
+SIDE_R = human.SideStep("side_r", -1)
+STRAFE = dict(SBACK=WALK_BACK, SLEFT=SIDE_L, SRIGHT=SIDE_R)
+
 JUMP_UP = human.Seg("Jump_Start", 0.19, 0.60, flat_root=True)
 JUMP_AIR = human.Seg("Jump_Loop", 0.0, 1.0, flat_root=True)
 JUMP_LAND = human.Seg("Jump_Land", 0.0, 0.80)
@@ -806,7 +812,7 @@ HERO_CLIPS = dict(IDLE=GUARD, WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK=SW_A,
                   HIT="Hit_Chest", CAST="Spell_Simple_Shoot", SPRINT="Sprint_Loop", TALK="Sword_Idle",
                   ATTACK2=SW_B, ATTACK3=SW_C, JUMP=JUMP_UP, FALL=JUMP_AIR, LAND=JUMP_LAND,
                   POWER=SW_POWER, UIDLE=BOX_IDLE, UATK1="Punch_Jab", UATK2="Punch_Cross", UATK3=HOOK,
-                  UPOWER=HAYMAKER)
+                  UPOWER=HAYMAKER, **STRAFE)
 
 MODELS = [
     dict(cname="hero_m", body=MALE, gear=gear_hero, equip=EQUIP_TAGS, scheme=WARRIOR, budget=(2600, 800), skin_flag=True,
@@ -823,7 +829,8 @@ MODELS = [
          clips=dict(IDLE="Idle_Loop", WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK="Punch_Cross", DEATH="Death01",
                     HIT="Hit_Chest", CAST="Spell_Simple_Shoot", SPRINT="Jog_Fwd_Loop", TALK="Idle_Talking_Loop",
                     ATTACK2="Punch_Cross", ATTACK3="Punch_Cross", JUMP="Idle_Loop", FALL="Idle_Loop", LAND="Idle_Loop", POWER="Punch_Cross",
-                    UIDLE="Idle_Loop", UATK1="Punch_Cross", UATK2="Punch_Cross", UATK3="Punch_Cross", UPOWER="Punch_Cross")),
+                    UIDLE="Idle_Loop", UATK1="Punch_Cross", UATK2="Punch_Cross", UATK3="Punch_Cross", UPOWER="Punch_Cross",
+                    SBACK=WALK_BACK, SLEFT="Walk_Loop", SRIGHT="Walk_Loop")),
     dict(cname="draugr", body=MALE, gear=gear_draugr, scheme=DRAUGR, budget=(1700, 600), skin_flag=False,
          eyes=(140, 220, 255), eye_tag="glow", brows=(170, 170, 164),
          hair=[("Hair_Long.gltf", (186, 186, 180), 320, 90), ("Hair_Beard.gltf", (160, 160, 152), 160, 50)],
@@ -831,7 +838,7 @@ MODELS = [
                     HIT="Hit_Head", CAST="Punch_Cross", SPRINT="Sprint_Loop", TALK="Sword_Idle",
                     ATTACK2=SW_A, ATTACK3=SW_C, JUMP="Sword_Idle", FALL="Sword_Idle", LAND="Sword_Idle",
                     POWER="Sword_Attack", UIDLE="Sword_Idle", UATK1="Sword_Attack", UATK2="Sword_Attack",
-                    UATK3="Sword_Attack", UPOWER="Sword_Attack")),
+                    UATK3="Sword_Attack", UPOWER="Sword_Attack", **STRAFE)),
 ]
 
 
@@ -1108,8 +1115,11 @@ def build_model(m, lib, out, preview):
                anchor("thigh_l", mid("thigh_l", "calf_l")), anchor("thigh_r", mid("thigh_r", "calf_r")),
                anchor("calf_l", mid("calf_l", "foot_l")), anchor("calf_r", mid("calf_r", "foot_r"))]
     out.append("static const SkinAnchor %s_anchors[%d] = { %s };" % (cname, len(anchors), ", ".join(anchors)))
-    out.append("const SkinModel skin_%s = { %d, %d, %s_parts, %s_clips, %s_anchors };" % (
-        cname, len(ch.joints), len(m["hair"]) + 1 + len(m.get("equip", [])), cname, cname, cname))
+    LEGS = ("root", "pelvis", "thigh_", "calf_", "foot_", "ball_")
+    low = [1 if any(n == k or (k.endswith("_") and n.startswith(k)) for k in LEGS) else 0 for n in ch.jname]
+    out.append("static const unsigned char %s_lower[%d] = { %s };" % (cname, len(low), ", ".join(map(str, low))))
+    out.append("const SkinModel skin_%s = { %d, %d, %s_parts, %s_clips, %s_anchors, %s_lower };" % (
+        cname, len(ch.joints), len(m["hair"]) + 1 + len(m.get("equip", [])), cname, cname, cname, cname))
     print(cname, "corpo", len(show[0][1]), "cabelos", hair_stats, file=sys.stderr)
 
 

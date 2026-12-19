@@ -43,6 +43,7 @@ typedef struct {
     float atk_len, atk_hit, atk_chain;
     int jumped;                   /* saiu do chao por pulo */
     float air_t, land_t;
+    float spd, mfwd, mright;      /* velocidade no chao (m/s) e direcao do movimento relativa ao corpo */
 } Player;
 
 typedef struct {
@@ -66,6 +67,7 @@ typedef struct { V3 p, v; float life; Col c; } Particle;
 
 static Player pl;
 static SkinAnim pl_sa, npc_sa;
+static SkinAnim pl_legs;      /* pernas do heroi: atacar andando e andar de lado com o alvo fixado */
 static Cloth pl_cloth, npc_cloth;
 static int cam_mode;   /* 0 = colada no ombro, 1 = afastada */
 static int show_perf;
@@ -361,6 +363,8 @@ static void reset_player(void)
     cam_pitch = 0.08f;
     lock_t = -1;
     skin_init(&pl_sa, CLIP_IDLE);
+    skin_init(&pl_legs, CLIP_WALK);
+    pl_sa.legs = &pl_legs;
     cloth_reset(&pl_cloth);
 }
 
@@ -788,7 +792,8 @@ static void update_player(const Input *in, unsigned pressed, float dt)
 
     pl.sprinting = (in->buttons & BTN_R1) && len > 0.2f && pl.sp > 1.0f;
     speed = pl.sprinting ? 9.0f : 5.2f;
-    if (pl.atk_t > 0.0f || pl.cast_t > 0.0f) speed *= 0.45f;
+    if (lock_t >= 0 && !pl.sprinting) speed = 1.7f;                  /* alvo fixado: anda em guarda */
+    if (pl.atk_t > 0.0f || pl.cast_t > 0.0f) speed = 1.3f;            /* golpeando: passos curtos */
     if (pl.y < W_WATER - 0.2f) speed *= 0.6f;
 
     if (len > 0.05f) {
@@ -797,7 +802,12 @@ static void update_player(const Input *in, unsigned pressed, float dt)
         else pl.yaw = turn_to(pl.yaw, atan2f(wx, wz), 10.0f * dt);
         move_body(&pl.x, &pl.z, wx * speed * dt, wz * speed * dt, 0.45f);
         pl.anim += speed * dt * 1.6f;
+        {   /* direcao do passo em relacao ao corpo (para escolher as pernas) */
+            float s_ = sinf(pl.yaw), c_ = cosf(pl.yaw), f = (wx * s_ + wz * c_) / len, rr = (wx * c_ - wz * s_) / len;
+            pl.mfwd = f; pl.mright = -rr;
+        }
     }
+    pl.spd = len > 0.05f ? speed * len : 0.0f;
     pl.move = lerpf(pl.move, len, clampf(10.0f * dt, 0.0f, 1.0f));
 
     /* pulo e gravidade */
@@ -1053,11 +1063,33 @@ static void animate(float dt)
         else skin_play(&pl_sa, CLIP_FALL, 0, 1.0f);
     } else if (pl.land_t > 0.0f && pl.move < 0.3f) {
         if (pl_sa.clip != CLIP_LAND) skin_play(&pl_sa, CLIP_LAND, 1, 2.2f);
-    } else if (pl.move > 0.15f && state == ST_PLAY) {
+    } else if (pl.move > 0.15f && state == ST_PLAY && !(lock_t >= 0 && en[lock_t].alive && !pl.sprinting)) {
         if (pl.sprinting) skin_play(&pl_sa, CLIP_SPRINT, 0, 1.0f);
         else if (pl.move > 0.6f) skin_play(&pl_sa, CLIP_RUN, 0, 1.0f);
         else skin_play(&pl_sa, CLIP_WALK, 0, 0.7f + pl.move);
     } else skin_play(&pl_sa, unarmed() ? CLIP_UIDLE : CLIP_IDLE, 0, 1.0f);
+    /* com o alvo fixado o heroi fica de frente para o inimigo: tronco em guarda e pernas no sentido do passo */
+    {
+        int walking = state == ST_PLAY && pl.onground && pl.move > 0.15f && pl.spd > 0.05f && !pl.sprinting &&
+                      pl.land_t <= 0.0f;
+        int busy = pl.atk_t > 0.0f || pl.cast_t > 0.0f;
+        int locked = lock_t >= 0 && en[lock_t].alive;
+        float want = 0.0f;
+        if (walking && state != ST_DEAD && (busy || locked)) {
+            int lc = CLIP_WALK;
+            float nat = 1.0f;                        /* velocidade natural do clipe (m/s) */
+            if (locked || busy) {
+                float f = pl.mfwd, rr = pl.mright;
+                if (f < -0.5f) lc = CLIP_SBACK;
+                else if (f < 0.6f) { lc = rr > 0.0f ? CLIP_SRIGHT : CLIP_SLEFT; nat = 1.5f; }
+            }
+            skin_play(&pl_legs, lc, 0, pl.spd / nat);
+            want = 1.0f;
+        }
+        pl_sa.legs_w += (want - pl_sa.legs_w) * clampf(9.0f * dt, 0.0f, 1.0f);
+        if (pl_sa.legs_w < 0.01f && want == 0.0f) pl_sa.legs_w = 0.0f;
+        skin_update(&pl_legs, hero_model(), dt);
+    }
     skin_update(&pl_sa, hero_model(), dt);
 
     skin_play(&npc_sa, state == ST_DIALOG ? CLIP_TALK : CLIP_IDLE, 0, 1.0f);

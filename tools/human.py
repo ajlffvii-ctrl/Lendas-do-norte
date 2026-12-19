@@ -532,6 +532,51 @@ def ik_arm(ch, loc, target, pole, blade=None, side="r", reach=0.93, clear=False)
     return loc
 
 
+class SideStep:
+    """Passo lateral (alvo fixado): base parada em guarda, pes com IK que deslizam de lado
+    plantados no chao e voltam pelo ar. Feito para a camada das pernas (o tronco vem de outro clipe).
+    dirx = +1 anda para a esquerda do personagem, -1 para a direita; v = velocidade natural (m/s)."""
+
+    def __init__(self, name, dirx, v=1.5, T=0.56, duty=0.56, lift=0.09):
+        self.name, self.dirx, self.v, self.T, self.duty, self.lift = name, dirx, v, T, duty, lift
+
+    def __repr__(self):
+        return "SideStep(%s,%g,%g,%g)" % (self.name, self.dirx, self.v, self.T)
+
+    def duration(self, lib):
+        return self.T
+
+    def locals(self, lib, ch, t):
+        loc = lib.pose_locals(ch, "Idle_Loop", 0.0)
+        feet = {s: (_jpos(ch, loc, "foot_" + s), _grot(ch, loc, "foot_" + s)) for s in ("l", "r")}
+        ph = (t / self.T) % 1.0
+        # quadril: desce um pouco a cada apoio e balanca para o lado do pe que apoia
+        bob = -0.03 - 0.012 * np.cos(4 * np.pi * ph)
+        sway = 0.018 * np.sin(2 * np.pi * ph) * self.dirx
+        pn = ch.joints[ch.jidx["pelvis"]]
+        par = ch.g.parent.get(pn)
+        Rp = ch.g.globals(loc)[par][:3, :3] if par is not None else np.eye(3)
+        t0, q0, s0 = loc[pn]
+        loc[pn] = (np.asarray(t0, float) + np.linalg.solve(Rp, np.array([sway, bob, 0.0])), q0, s0)
+        st = self.v * self.T * self.duty           # quanto o pe anda (em relacao ao corpo) no apoio
+        # o pe do lado para onde se anda vai na frente
+        lead = "l" if self.dirx > 0 else "r"
+        for s in ("l", "r"):
+            u = (ph + (0.0 if s == lead else 0.5)) % 1.0
+            if u < self.duty:
+                x = st / 2 - st * (u / self.duty)
+                y = 0.0
+            else:
+                w = (u - self.duty) / (1.0 - self.duty)
+                x = -st / 2 + st * (w * w * (3 - 2 * w))
+                y = self.lift * np.sin(np.pi * w)
+            fp, fr = feet[s]
+            tgt = fp + np.array([x * self.dirx, y, 0.0])
+            loc = ik_leg(ch, loc, tgt, np.array([0.25 if s == "l" else -0.25, 0.0, 1.0]), s)
+            apply_world_rot(ch, loc, "foot_" + s, fr @ _grot(ch, loc, "foot_" + s).T)
+        return loc
+
+
 class Swing:
     """Golpe de espada por poses-chave com IK no braco direito.
     Chave = dict(t, base=(clipe, t), spine={osso: (x,y,z)}, hand=(angulo, raio, altura) ou None,
