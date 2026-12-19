@@ -9,8 +9,9 @@ import decimate
 
 FPS = 15.0
 SLOTS = ["IDLE", "WALK", "RUN", "ATTACK", "DEATH", "HIT", "CAST", "SPRINT", "TALK",
-         "ATTACK2", "ATTACK3", "JUMP", "FALL", "LAND", "POWER"]
-LOOP = {"IDLE", "WALK", "RUN", "SPRINT", "TALK", "FALL"}
+         "ATTACK2", "ATTACK3", "JUMP", "FALL", "LAND", "POWER",
+         "UIDLE", "UATK1", "UATK2", "UATK3", "UPOWER"]
+LOOP = {"IDLE", "WALK", "RUN", "SPRINT", "TALK", "FALL", "UIDLE"}
 F_FLAT, F_TWO, F_EMIS, F_SKIN, F_HAIR = 1, 2, 4, 8, 16
 LUM_SKIN = 150.0
 NEUTRAL = (150, 150, 150)      # cabelo neutro: a cor e aplicada no jogo
@@ -92,7 +93,7 @@ def dominant_joint(ch, tris, wb):
     return np.array([ch.jname[j] for j in out])
 
 
-def paint(ch, pos, tris, cols, wb, tags, scheme):
+def paint(ch, pos, tris, cols, wb, tags, scheme, top=False):
     """Retorna cores e mascara de pele (para o tom de pele escolhido no jogo)."""
     names = dominant_joint(ch, tris, wb)
     cen = pos[tris].mean(1)
@@ -102,6 +103,8 @@ def paint(ch, pos, tris, cols, wb, tags, scheme):
     mod = np.clip(cols.mean(1) / LUM_SKIN, 0.65, 1.25)[:, None]
     knee_y = J(ch, "calf_l")[1]
     waist_y = J(ch, "spine_01")[1]
+    hip_y = J(ch, "thigh_l")[1]
+    chest_y = J(ch, "spine_03")[1]
     for i in range(len(tris)):
         if tags[i] != "body":
             continue
@@ -133,11 +136,17 @@ def paint(ch, pos, tris, cols, wb, tags, scheme):
         out[i] = c(cols[i]) if callable(c) else np.array(c, float) * mod[i]
         if region in REGIONS:
             reg[i] = REGIONS.index(region) + 1
+            # roupa de baixo (aparece sem armadura): bermuda; no corpo feminino tambem um top
+            if region in ("pants", "belt") and hip_y - 0.16 < y < waist_y - 0.015:
+                reg[i] |= UNDER
+            elif top and region == "torso" and chest_y - 0.03 < y < chest_y + 0.135:
+                reg[i] |= UNDER
     return np.clip(out, 0, 255), skin, reg, mod[:, 0]
 
 
 # regioes de roupa que a armadura escolhida no jogo recolore (1..7)
 REGIONS = ["boots", "cuff", "pants", "belt", "torso", "sleeve", "forearm"]
+UNDER = 16
 
 
 def cadaver(c):
@@ -353,6 +362,30 @@ SW_POWER = human.Swing("sw_power", [
     K(0.86, base=(SA, 0.74), spine=TW(34, 22), hand=(-32, 0.50, 0.64), blade=(-42, -56), pole=(0.2, -1.0, 0.3), lhand=(-122, 0.30, 0.82), ease="io"),
     GK(1.40),
 ])
+# ---- desarmado: guarda de boxe e socos ----
+PCG = ("Punch_Cross", 0.0)                       # guarda de boxe (punhos levantados)
+BOX_IDLE = human.Keys("box_idle", [
+    (0.0, PCG, {}),
+    (1.0, PCG, {"spine_01": (3, 2, 0), "pelvis": (0, 2, 0)}, "io"),
+    (2.0, PCG, {}, "io"),
+])
+# gancho de direita: cotovelo aberto na horizontal, o soco cruza na frente do rosto
+HOOK = human.Swing("hook", [
+    dict(t=0.00, base=PCG),
+    dict(t=0.14, base=PCG, spine=TW(-22), hand=(62, 0.30, 1.38), blade=(-170, 25), pole=(-1.0, 0.1, -0.3), ease="io"),
+    dict(t=0.28, base=PCG, spine=TW(22, 4), hand=(-2, 0.52, 1.40), blade=(-115, 15), pole=(-1.0, 0.25, 0.1), reach=0.9, ease="in"),
+    dict(t=0.38, base=PCG, spine=TW(34, 6), hand=(-34, 0.48, 1.38), blade=(-100, 15), pole=(-0.8, 0.3, 0.5), reach=0.88, ease="out"),
+    dict(t=0.75, base=PCG, ease="io"),
+])
+# soco forte: carrega o corpo para tras e solta um direto com o peso todo
+HAYMAKER = human.Keys("haymaker", [
+    (0.00, PCG, {}),
+    (0.30, ("Punch_Cross", 0.12), TW(-42, -6), "io"),
+    (0.46, ("Punch_Cross", 0.40), TW(30, 12), "in"),
+    (0.64, ("Punch_Cross", 0.45), TW(34, 14), "out"),
+    (1.10, ("Punch_Cross", 1.0), {}, "io"),
+])
+
 JUMP_UP = human.Seg("Jump_Start", 0.19, 0.60, flat_root=True)
 JUMP_AIR = human.Seg("Jump_Loop", 0.0, 1.0, flat_root=True)
 JUMP_LAND = human.Seg("Jump_Land", 0.0, 0.80)
@@ -360,7 +393,8 @@ JUMP_LAND = human.Seg("Jump_Land", 0.0, 0.80)
 HERO_CLIPS = dict(IDLE=GUARD, WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK=SW_A, DEATH="Death01",
                   HIT="Hit_Chest", CAST="Spell_Simple_Shoot", SPRINT="Sprint_Loop", TALK="Sword_Idle",
                   ATTACK2=SW_B, ATTACK3=SW_C, JUMP=JUMP_UP, FALL=JUMP_AIR, LAND=JUMP_LAND,
-                  POWER=SW_POWER)
+                  POWER=SW_POWER, UIDLE=BOX_IDLE, UATK1="Punch_Jab", UATK2="Punch_Cross", UATK3=HOOK,
+                  UPOWER=HAYMAKER)
 
 MODELS = [
     dict(cname="hero_m", body=MALE, gear=gear_hero, equip=EQUIP_TAGS, scheme=WARRIOR, budget=(2600, 800), skin_flag=True,
@@ -376,14 +410,16 @@ MODELS = [
          hair=[("Hair_Long.gltf", (206, 206, 200), 420, 120), ("Hair_Beard.gltf", (214, 214, 208), 220, 60)],
          clips=dict(IDLE="Idle_Loop", WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK="Punch_Cross", DEATH="Death01",
                     HIT="Hit_Chest", CAST="Spell_Simple_Shoot", SPRINT="Jog_Fwd_Loop", TALK="Idle_Talking_Loop",
-                    ATTACK2="Punch_Cross", ATTACK3="Punch_Cross", JUMP="Idle_Loop", FALL="Idle_Loop", LAND="Idle_Loop", POWER="Punch_Cross")),
+                    ATTACK2="Punch_Cross", ATTACK3="Punch_Cross", JUMP="Idle_Loop", FALL="Idle_Loop", LAND="Idle_Loop", POWER="Punch_Cross",
+                    UIDLE="Idle_Loop", UATK1="Punch_Cross", UATK2="Punch_Cross", UATK3="Punch_Cross", UPOWER="Punch_Cross")),
     dict(cname="draugr", body=MALE, gear=gear_draugr, scheme=DRAUGR, budget=(1700, 600), skin_flag=False,
          eyes=(140, 220, 255), eye_tag="glow", brows=(170, 170, 164),
          hair=[("Hair_Long.gltf", (186, 186, 180), 320, 90), ("Hair_Beard.gltf", (160, 160, 152), 160, 50)],
          clips=dict(IDLE="Sword_Idle", WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK="Sword_Attack", DEATH="Death01",
                     HIT="Hit_Head", CAST="Punch_Cross", SPRINT="Sprint_Loop", TALK="Sword_Idle",
                     ATTACK2=SW_A, ATTACK3=SW_C, JUMP="Sword_Idle", FALL="Sword_Idle", LAND="Sword_Idle",
-                    POWER="Sword_Attack")),
+                    POWER="Sword_Attack", UIDLE="Sword_Idle", UATK1="Sword_Attack", UATK2="Sword_Attack",
+                    UATK3="Sword_Attack", UPOWER="Sword_Attack")),
 ]
 
 
@@ -470,8 +506,11 @@ def build_model(m, lib, out, preview):
     eyes(ch, m["eyes"], m.get("eye_tag", "eye"), 1.3 if m.get("eye_tag") == "glow" else 1.0)
     add_brows(ch, m["brows"])
     pos, tris, cols, wb, ww, tags = ch.arrays()
-    cols, skin, reg, modv = paint(ch, pos, tris, cols, wb, tags, m["scheme"])
+    orig = cols.copy()
+    cols, skin, reg, modv = paint(ch, pos, tris, cols, wb, tags, m["scheme"], top=m["body"] is FEMALE)
     has_reg = bool(m.get("equip"))
+    if has_reg:   # roupa recolorida no jogo: guarda a cor da pele original (aparece sem armadura)
+        cols = np.where(reg[:, None] > 0, orig, cols)
     cname = m["cname"]
     hair_flag = F_HAIR if m["skin_flag"] else 0
     show = []
@@ -479,10 +518,10 @@ def build_model(m, lib, out, preview):
     for lod in (0, 1):
         groups = []
         sel = np.where(tags == "body")[0]
-        p, t, c4, b, w = subset(pos, tris, np.c_[cols, skin * 255.0, reg * 40.0, modv * 20.0], wb, ww, sel)
+        p, t, c4, b, w = subset(pos, tris, np.c_[cols, skin * 255.0, reg * 12.0, modv * 20.0], wb, ww, sel)
         p, t, c4, b, w = reduce(p, t, c4, b, w, m["budget"][lod])
         fl = np.where(c4[:, 3] > 127, F_SKIN if m["skin_flag"] else 0, 0)
-        body_reg = np.round(c4[:, 4] / 40.0).astype(int)
+        body_reg = np.round(c4[:, 4] / 12.0).astype(int)
         body_mod = c4[:, 5] / 20.0
         groups.append((p, t, c4[:, :3], b, w, fl))
         sel = np.where(tags == "brow")[0]

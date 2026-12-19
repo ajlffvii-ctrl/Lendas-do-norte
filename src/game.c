@@ -109,7 +109,6 @@ enum { EQ_ARMOR, EQ_CAPE, EQ_WEAPON, EQ_SHIELD, EQ_NCAT };
 static const char *eq_cat_names[EQ_NCAT] = { "ARMADURAS", "CAPAS", "ARMAS", "ESCUDOS" };
 
 /* paletas da roupa: botas, barra da calca, calca, cinto, tronco, manga, antebraco */
-static const Col pal_under[7] = { {66, 48, 34}, {150, 136, 112}, {104, 94, 78}, {70, 52, 36}, {168, 156, 130}, {168, 156, 130}, {168, 156, 130} };
 static const Col pal_travel[7] = { {70, 50, 36}, {150, 130, 100}, {90, 80, 64}, {60, 42, 28}, {136, 112, 80}, {136, 112, 80}, {120, 98, 70} };
 static const Col pal_leather[7] = { {60, 42, 30}, {122, 92, 62}, {82, 62, 44}, {50, 34, 22}, {112, 76, 46}, {100, 70, 44}, {84, 58, 38} };
 static const Col pal_iron[7] = { {70, 50, 36}, {164, 142, 108}, {76, 66, 56}, {54, 38, 26}, {112, 80, 52}, {120, 122, 128}, {90, 64, 42} };
@@ -153,6 +152,8 @@ static int equipped[EQ_NCAT];            /* item equipado em cada categoria, ou 
 static int eq_cat, eq_row;
 static void msg_push(const char *s);
 
+static int unarmed(void) { return equipped[EQ_WEAPON] < 0; }
+
 static int armor_def(void)
 {
     int c, d = 0;
@@ -160,8 +161,8 @@ static int armor_def(void)
     return d;
 }
 
-static float weapon_dmg(void) { return equipped[EQ_WEAPON] >= 0 ? items[equipped[EQ_WEAPON]].dmg : 0.35f; }
-static float weapon_speed(void) { return equipped[EQ_WEAPON] >= 0 ? items[equipped[EQ_WEAPON]].speed : 1.1f; }
+static float weapon_dmg(void) { return equipped[EQ_WEAPON] >= 0 ? items[equipped[EQ_WEAPON]].dmg : 0.45f; }
+static float weapon_speed(void) { return equipped[EQ_WEAPON] >= 0 ? items[equipped[EQ_WEAPON]].speed : 1.0f; }
 
 static void equip_item(int it)
 {
@@ -215,7 +216,8 @@ static SkinLook hero_look(void)
     SkinLook l;
     l.skin = skin_vals[hero_skin];
     l.hair = hcol_vals[hero_hcol];
-    l.armor = equipped[EQ_ARMOR] >= 0 ? items[equipped[EQ_ARMOR]].pal : pal_under;
+    l.armor = equipped[EQ_ARMOR] >= 0 ? items[equipped[EQ_ARMOR]].pal : 0;
+    l.under = col(196, 186, 162);         /* roupa de baixo de linho */
     return l;
 }
 
@@ -601,7 +603,7 @@ static void sword_hit(void)
     for (i = 0; i < n_en; i++) {
         Enemy *e = &en[i];
         float dx = e->x - pl.x, dz = e->z - pl.z, d = sqrtf(dx * dx + dz * dz);
-        float reach = e->boss ? 3.0f : 2.5f;
+        float reach = (e->boss ? 3.0f : 2.5f) - (unarmed() ? 0.8f : 0.0f);
         if (!e->alive || d > reach) continue;
         if (d > 0.3f && (dx * fx + dz * fz) / d < 0.35f) continue;
         enemy_damage(e, dmg, fx * push, fz * push);
@@ -614,11 +616,15 @@ static void sword_hit(void)
    Os leves nao gastam vigor; o forte gasta. */
 static void start_attack(int k)
 {
-    static const int clip[4] = { CLIP_ATTACK, CLIP_ATTACK2, CLIP_ATTACK3, CLIP_POWER };
-    static const float len[4] = { 0.80f, 0.78f, 0.90f, 1.25f };   /* duracao do golpe em segundos */
-    static const float src[4] = { 0.86f, 0.84f, 0.96f, 1.40f };   /* duracao do clipe */
-    static const float hit[4] = { 0.25f, 0.23f, 0.27f, 0.47f };   /* quando a lamina passa na frente */
-    static const float chain[4] = { 0.43f, 0.42f, 0.49f, 9.0f };  /* quando emenda o proximo (pose casada) */
+    static const int clips[2][4] = { { CLIP_ATTACK, CLIP_ATTACK2, CLIP_ATTACK3, CLIP_POWER },
+                                     { CLIP_UATK1, CLIP_UATK2, CLIP_UATK3, CLIP_UPOWER } };   /* espada / socos */
+    static const float lens[2][4] = { { 0.80f, 0.78f, 0.90f, 1.25f }, { 0.58f, 0.66f, 0.60f, 1.05f } };
+    static const float srcs[2][4] = { { 0.86f, 0.84f, 0.96f, 1.40f }, { 0.87f, 1.00f, 0.75f, 1.10f } };
+    static const float hits[2][4] = { { 0.25f, 0.23f, 0.27f, 0.47f }, { 0.17f, 0.22f, 0.22f, 0.44f } };
+    static const float chains[2][4] = { { 0.43f, 0.42f, 0.49f, 9.0f }, { 0.28f, 0.36f, 0.32f, 9.0f } };
+    const int u = unarmed();
+    const int *clip = clips[u];
+    const float *len = lens[u], *src = srcs[u], *hit = hits[u], *chain = chains[u];
     pl.combo_queued = 0;
     if (k == ATK_POWER) {
         if (pl.sp < POWER_COST) { msg_push("SEM VIGOR PARA GOLPE FORTE"); k = 0; }
@@ -1043,7 +1049,7 @@ static void animate(float dt)
         if (pl.sprinting) skin_play(&pl_sa, CLIP_SPRINT, 0, 1.0f);
         else if (pl.move > 0.6f) skin_play(&pl_sa, CLIP_RUN, 0, 1.0f);
         else skin_play(&pl_sa, CLIP_WALK, 0, 0.7f + pl.move);
-    } else skin_play(&pl_sa, CLIP_IDLE, 0, 1.0f);
+    } else skin_play(&pl_sa, unarmed() ? CLIP_UIDLE : CLIP_IDLE, 0, 1.0f);
     skin_update(&pl_sa, hero_model(), dt);
 
     skin_play(&npc_sa, state == ST_DIALOG ? CLIP_TALK : CLIP_IDLE, 0, 1.0f);

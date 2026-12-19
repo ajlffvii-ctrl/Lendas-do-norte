@@ -142,9 +142,13 @@ static Col mesh_color(const SkinMesh *s, int i, const SkinLook *look)
     Col c = col(s->cols[i * 3], s->cols[i * 3 + 1], s->cols[i * 3 + 2]);
     int fl = s->flags[i];
     if (!look) return c;
-    if (look->armor && s->reg && s->reg[i]) {
-        Col a = look->armor[s->reg[i] - 1];
+    if (s->reg && s->reg[i]) {
+        int rg = s->reg[i];
         float m = (float)s->mod[i] * 0.01f;
+        Col a;
+        if (look->armor) a = look->armor[(rg & 15) - 1];
+        else if (rg & 16) a = look->under;                                     /* roupa de baixo */
+        else return col(c.r * look->skin.r, c.g * look->skin.g, c.b * look->skin.b);   /* pele */
         return col(clampf(a.r * m, 0, 255), clampf(a.g * m, 0, 255), clampf(a.b * m, 0, 255));
     }
     if (fl & 16) c = col(look->hair.r * c.r * (1.0f / 150.0f), look->hair.g * c.g * (1.0f / 150.0f),

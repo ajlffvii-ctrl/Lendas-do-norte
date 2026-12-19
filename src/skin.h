@@ -44,7 +44,7 @@ typedef enum {
 
 typedef enum { CLIP_IDLE, CLIP_WALK, CLIP_RUN, CLIP_ATTACK, CLIP_DEATH, CLIP_HIT, CLIP_CAST,
                CLIP_SPRINT, CLIP_TALK, CLIP_ATTACK2, CLIP_ATTACK3, CLIP_JUMP, CLIP_FALL,
-               CLIP_LAND, CLIP_POWER } SkinClipId;
+               CLIP_LAND, CLIP_POWER, CLIP_UIDLE, CLIP_UATK1, CLIP_UATK2, CLIP_UATK3, CLIP_UPOWER } SkinClipId;
 
 /* estado de animacao de uma instancia, com transicao suave entre clipes */
 typedef struct {
@@ -54,7 +54,8 @@ typedef struct {
 
 /* aparencia escolhida pelo jogador: tom de pele (multiplicador 0..1) e cor do cabelo */
 /* armor: 7 cores (botas, barra da calca, calca, cinto, tronco, manga, antebraco) ou NULL */
-typedef struct { Col skin; Col hair; const Col *armor; } SkinLook;
+/* sem armadura (armor NULL): pele a mostra e roupa de baixo na cor under */
+typedef struct { Col skin; Col hair; const Col *armor; Col under; } SkinLook;
 
 /* partes dos modelos do heroi: 0 corpo, 1..4 cabelos/barba, depois os equipamentos */
 enum { HP_ARM_LEATHER = 5, HP_ARM_IRON, HP_ARM_STEEL, HP_WPN_IRON, HP_WPN_STEEL, HP_WPN_AXE, HP_WPN_MACE,
