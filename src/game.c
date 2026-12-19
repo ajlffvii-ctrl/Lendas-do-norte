@@ -223,6 +223,9 @@ static SkinLook hero_look(void)
     l.hair = hcol_vals[hero_hcol];
     l.armor = equipped[EQ_ARMOR] >= 0 ? items[equipped[EQ_ARMOR]].pal : 0;
     l.under = hero_sex ? col(36, 34, 38) : col(196, 186, 162);   /* preto / linho */
+#ifdef HOST_BUILD
+    if (getenv("UNDERLINHO")) l.under = col(196, 186, 162);
+#endif
     return l;
 }
 

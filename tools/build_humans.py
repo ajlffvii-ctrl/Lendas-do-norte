@@ -1,6 +1,7 @@
 """Gera src/skin_data.c com personagens humanos realistas e modulares
 (Quaternius Universal Base Characters + Universal Animation Library, CC0).
 Uso: python3 build_humans.py <dir_src> [--preview]"""
+import os
 import sys
 import numpy as np
 import human
@@ -213,12 +214,19 @@ def _sstep(a, b, x):
     return t * t * (3 - 2 * t)
 
 
+FEMALE_BOTTOM = os.environ.get("FEMALE_BOTTOM", "shorts")    # "shorts" (bermuda) ou "brief" (calcinha)
+BRA_STRAPS = os.environ.get("BRA_STRAPS", "0") == "1"           # alcas do sutia
+
+
 def bra_brief_field(P, J0, parts=False):
     """Sutia (bojos com decote em V, faixa por baixo do busto e alcas finas sobre os ombros)
     e calcinha de biquini (cos baixo e reto, cava subindo para o lado, costas cobrindo o bumbum).
     Medidas do corpo feminino em pose de bind; > 0 = dentro."""
     x, y, z = P[:, 0], P[:, 1], P[:, 2]
     ax = np.abs(x)
+    if FEMALE_BOTTOM == "shorts":       # bermuda igual a masculina
+        brief = np.minimum(y - (J0["hip"] - 0.16), (J0["waist"] + 0.01) - y)
+        return _bra_parts(P, J0, parts, brief, x, y, z, ax)
     # ---- calcinha ----
     leg_f = _pw([0.0, 0.025, 0.05, 0.08, 0.11, 0.17, 0.3], [0.876, 0.888, 0.897, 0.905, 0.914, 0.955, 0.955], ax)
     leg_b = _pw([0.0, 0.03, 0.07, 0.12, 0.17, 0.3], [0.835, 0.845, 0.868, 0.897, 0.955, 0.955], ax)
@@ -231,16 +239,26 @@ def bra_brief_field(P, J0, parts=False):
     if "down" in J0:
         gus = np.minimum(np.minimum((J0["down"](P) - 0.25) * 0.04, 0.026 - ax), np.minimum(y - 0.795, 0.9 - y))
         brief = np.maximum(brief, np.minimum(gus, top - y))
+    return _bra_parts(P, J0, parts, brief, x, y, z, ax)
+
+
+def _bra_parts(P, J0, parts, brief, x, y, z, ax):
     # ---- sutia ----
     lo = J0["chest"] - 0.076                     # base da faixa (embaixo do busto)
-    front_top = _pw([0.0, 0.02, 0.045, 0.065, 0.085, 0.12, 0.16, 0.3],
-                    [1.272, 1.285, 1.33, 1.36, 1.378, 1.36, 1.30, 1.30], ax)
+    if BRA_STRAPS:
+        front_top = _pw([0.0, 0.02, 0.045, 0.065, 0.085, 0.12, 0.16, 0.3],
+                        [1.272, 1.285, 1.33, 1.36, 1.378, 1.36, 1.30, 1.30], ax)
+    else:   # tomara que caia: borda de cima arredondada, sem os bicos onde as alcas prendiam
+        front_top = _pw([0.0, 0.02, 0.045, 0.07, 0.095, 0.12, 0.145, 0.17, 0.3],
+                        [1.274, 1.292, 1.33, 1.352, 1.358, 1.35, 1.325, 1.295, 1.29], ax)
     back_top = lo + 0.042
     kf = _sstep(-0.02, 0.06, z)
     btop = back_top + (front_top - back_top) * kf
     bra = np.minimum(y - lo, btop - y)
     # ---- alcas: faixa fina em x = +-0.085 que passa por cima do ombro ----
     strap = np.minimum(0.0068 - np.abs(ax - 0.087), np.minimum(y - (lo + 0.02), 1.52 - y))
+    if not BRA_STRAPS:
+        strap = np.full(len(y), -1.0)
     if parts:
         return brief, bra, strap
     return np.maximum.reduce([brief, bra, strap])
@@ -252,7 +270,7 @@ def under_cuts(female, J0):
         return [lambda P: under_field(P, False, J0)]
     cuts = [lambda P: bra_brief_field(P, J0, True)[0], lambda P: bra_brief_field(P, J0, True)[1]]
     # bordas das alcas: planos x = +-(0.087 +- 0.0068), so na altura do peito e ombros
-    for sx in (1.0, -1.0):
+    for sx in ((1.0, -1.0) if BRA_STRAPS else ()):
         for e in (-0.0068, 0.0068):
             def plane(P, sx=sx, e=e):
                 v = sx * P[:, 0] - (0.087 + e)
