@@ -336,6 +336,13 @@ def _right_arm(ch):
     return _arm_nodes(ch, "r")
 
 
+def pose_base(lib, ch, base):
+    """base = (clipe, t) ou ("mix", (clipeA, tA), (clipeB, tB), peso de B)."""
+    if base[0] == "mix":
+        return Keys._blend(lib.pose_locals(ch, *base[1]), lib.pose_locals(ch, *base[2]), base[3])
+    return lib.pose_locals(ch, *base)
+
+
 class Keys:
     """Clipe feito de poses-chave.
     Chave = (tempo, base, {osso: (x,y,z) graus no mundo}[, suavizacao do trecho ate ela]).
@@ -360,8 +367,26 @@ class Keys:
 
     @staticmethod
     def _sample(lib, ch, a, b, u):
-        if a[0] == b[0]:
+        if a[0] == "mix" and b[0] == "mix" and a[1][0] == b[1][0] and a[2][0] == b[2][0]:
+            ca = (a[1][0], a[1][1] + (b[1][1] - a[1][1]) * u)
+            cb = (a[2][0], a[2][1] + (b[2][1] - a[2][1]) * u)
+            return Keys._blend(lib.pose_locals(ch, *ca), lib.pose_locals(ch, *cb), a[3] + (b[3] - a[3]) * u)
+        if a[0] == b[0] and a[0] != "mix":
             return lib.pose_locals(ch, a[0], a[1] + (b[1] - a[1]) * u)
+        return Keys._blend(pose_base(lib, ch, a), pose_base(lib, ch, b), u)
+
+    @staticmethod
+    def _blend(la, lb, u):
+        loc = {}
+        for n in la:
+            ta, qa, sa = la[n]
+            tb, qb, sb = lb[n]
+            loc[n] = (np.asarray(ta, float) + (np.asarray(tb, float) - np.asarray(ta, float)) * u,
+                      gltf.slerp(np.asarray(qa, float), np.asarray(qb, float), u), sa)
+        return loc
+
+    @staticmethod
+    def _old_sample(lib, ch, a, b, u):
         la = lib.pose_locals(ch, *a)
         lb = lib.pose_locals(ch, *b)
         loc = {}
@@ -517,7 +542,7 @@ class Swing:
         return self.keys[-1]["t"]
 
     def _base(self, lib, ch, k):
-        loc = lib.pose_locals(ch, *k["base"])
+        loc = pose_base(lib, ch, k["base"])
         return apply_world_deltas(ch, loc, k.get("spine", {}))
 
     def _lparams(self, lib, ch, i):

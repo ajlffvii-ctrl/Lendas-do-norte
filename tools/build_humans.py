@@ -212,7 +212,8 @@ def _merge(*ds):
 # cortes curtos e rapidos com giro do tronco; o braco direito e posto por IK.
 #   A = corte da direita para a esquerda, B = corte de volta (esquerda -> direita),
 #   C = corte pesado na diagonal, de cima a direita para baixo a esquerda.
-IDLE0 = ("Idle_Loop", 0.0)          # corpo ereto (a guarda do Sword_Idle e muito agachada e de lado)
+# base no estilo do Skyrim: corpo ereto do Idle_Loop com 30% da guarda agachada (joelhos um pouco dobrados)
+IDLE0 = ("mix", ("Idle_Loop", 0.0), ("Sword_Idle", 0.0), 0.3)
 # giro do corpo: quadril leva uma parte (as pernas giram junto), a coluna o resto
 TW = lambda y, x=0.0: {"pelvis": (0, y * 0.30, 0), "spine_01": (x * 0.5, y * 0.30, 0),
                        "spine_02": (x * 0.3, y * 0.25, 0), "spine_03": (x * 0.2, y * 0.15, 0)}
@@ -221,11 +222,15 @@ DOWN_FWD = (0.0, -1.0, 0.6)         # cotovelo para baixo e a frente (golpe de r
 K = lambda t, base=IDLE0, **kw: dict(t=t, base=base, **kw)
 
 # guarda com a espada em pe, a frente e a direita do corpo
-G_HAND, G_BLADE, G_L = (30, 0.40, 1.14), (20, 64), (-40, 0.38, 1.06)
+# guarda do Skyrim: braco direito junto ao corpo, cotovelo dobrado, mao na altura da cintura ao lado
+# do quadril e espada em pe inclinada para a frente; braco esquerdo solto ao lado do corpo
+G_HAND, G_BLADE, G_L = (63, 0.335, 1.05), (10, 65), (-80, 0.30, 0.97)
+G_POLE, G_LPOLE = (0.0, -1.0, -0.5), (0.3, -0.2, -1.0)
 def GK(t, base=IDLE0, ease="io"):
-    return K(t, base=base, spine=TW(0), hand=G_HAND, blade=G_BLADE, pole=DOWN_OUT, lhand=G_L, ease=ease)
+    return K(t, base=base, spine=TW(0), hand=G_HAND, blade=G_BLADE, pole=G_POLE, lhand=G_L, lpole=G_LPOLE, ease=ease)
 
-GUARD = human.Swing("guard", [GK(0.0, ("Idle_Loop", 0.0)), GK(2.5, ("Idle_Loop", 2.5), "lin")])
+GUARD = human.Swing("guard", [GK(0.0, ("mix", ("Idle_Loop", 0.0), ("Sword_Idle", 0.0), 0.3)),
+                              GK(2.5, ("mix", ("Idle_Loop", 2.5), ("Sword_Idle", 0.0), 0.3), "lin")])
 
 # golpe 1: ergue a espada junto ao ombro direito e varre para a esquerda com o braco estendido
 A_END = dict(spine=TW(78, 8), hand=(-98, 0.52, 1.06), blade=(-122, -28), pole=(0.3, -1.0, 0.2), lhand=(-130, 0.42, 1.00))
