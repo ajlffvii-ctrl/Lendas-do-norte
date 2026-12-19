@@ -86,6 +86,8 @@ int plat_height(void) { return H; }
 int plat_running(void) { return host_frame < total_frames; }
 float plat_dt(void) { return 1.0f / 60.0f; }
 float plat_work_ms(void) { return 0.0f; }
+float plat_wait_ms(void) { return 0.0f; }
+int plat_tex_regs(int tex, unsigned long long r[3]) { r[0] = r[1] = r[2] = 0; return tex > 0 && tex < TX_COUNT; }
 
 void plat_input(Input *in)
 {

@@ -35,6 +35,8 @@ void plat_tri_tex(const SV *a, const SV *b, const SV *c, int tex);
 int  plat_tex_init(void);
 /* registrador TEX0 da textura para os lotes da VU1 (0 = textura indisponivel) */
 unsigned long long plat_tex0(int tex);
+/* TEX0, TEX1 (mipmap) e MIPTBP1 da textura; 0 se ela nao estiver na VRAM */
+int plat_tex_regs(int tex, unsigned long long r[3]);
 /* cor da neblina do GS (triangulos com textura) */
 void plat_set_fog(unsigned char r, unsigned char g, unsigned char b);
 /* retangulo 2D sempre por cima do 3D (HUD) */
@@ -44,5 +46,6 @@ void plat_end(void);
 float plat_dt(void);
 /* tempo de processamento do ultimo quadro, sem a espera do vsync (ms) */
 float plat_work_ms(void);
+float plat_wait_ms(void);     /* tempo esperando a VU1/GS terminar o quadro anterior */
 
 #endif

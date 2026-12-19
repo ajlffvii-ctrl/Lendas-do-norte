@@ -665,7 +665,7 @@ def preview(kit, out):
     import importlib
     bt = importlib.import_module("build_textures")
     T = {}
-    for name, n, mode, kk in bt.TEXTURES:
+    for name, n, mode, kk, _d in bt.TEXTURES:
         T[TX["TX_" + name.upper()]] = bt.make(name, n, mode, kk)[0]
     parts = []
     xoff = 0.0

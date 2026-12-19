@@ -20,10 +20,20 @@ static float frame_dt = 1.0f / 60.0f;
 static int prims;
 static float work_ms;
 
+static float wait_ms;
+static unsigned int frame_start;
+
 static void count_prim(void)
 {
-    /* envia a fila ao GS antes que ela encha */
-    if (++prims >= 1200) { gsKit_queue_exec(gs); prims = 0; }
+    prims++;
+}
+
+/* a fila so vai ao GS no fim do quadro (enquanto isso a VU1 desenha o quadro anterior);
+   se ela estiver quase cheia, o resto do quadro fica sem esses triangulos em vez de estourar */
+static int queue_room(void)
+{
+    GSQUEUE *q = gs->CurQueue;
+    return (u32)q->pool_cur + 65536 < (u32)q->pool_max[q->dbuf];
 }
 
 #define ZMAX 0xFFFFFF   /* Z buffer de 24 bits */
@@ -64,7 +74,7 @@ int plat_init(void)
     while (!SifIopSync()) {}
     SifInitRpc(0);
 
-    gs = gsKit_init_global();
+    gs = gsKit_init_global_custom(2560 * 1024, GS_RENDER_QUEUE_PER_POOLSIZE);
     gs->PSM = GS_PSM_CT24;
     gs->PSMZ = GS_PSMZ_24;
     gs->ZBuffering = GS_SETTING_ON;
@@ -82,7 +92,7 @@ int plat_init(void)
     init_pad();
     plat_tex_init();
     vu1_init();
-    last_count = read_count();
+    last_count = frame_start = read_count();
     return 1;
 }
 
@@ -154,6 +164,7 @@ static int zq(float q)
 
 void plat_tri(const SV *a, const SV *b, const SV *c)
 {
+    if (!queue_room()) return;
     gsKit_prim_triangle_gouraud_3d(gs,
         a->x, a->y, zq(a->q),
         b->x, b->y, zq(b->q),
@@ -166,7 +177,7 @@ void plat_tri(const SV *a, const SV *b, const SV *c)
 
 /* ---------- texturas ---------- */
 
-static u64 tex0v[TX_COUNT];
+static u64 tex0v[TX_COUNT], tex1v[TX_COUNT], mipv[TX_COUNT];
 static int cur_tex = -1;
 static unsigned char fog_r = 160, fog_g = 170, fog_b = 180;
 
@@ -177,29 +188,78 @@ static int ilog2(int v)
     return n;
 }
 
+/* paginas de 8 KB de uma textura com mipmaps: nivel 0 (e o nivel 1 se tiver 128 ou mais de lado)
+   em paginas proprias; os niveis de 64, 32 e 16 e a paleta dividem uma pagina */
+static int tex_pages(int w)
+{
+    int p = w * w / 8192;
+    if (w / 2 >= 128) p += (w / 2) * (w / 2) / 8192;
+    return p + 1;
+}
+
+/* blocos (256 bytes) dentro da pagina compartilhada, pela tabela de blocos do PSMT8/PSMCT32 */
+static int small_block(int w)
+{
+    return w == 64 ? 0 : w == 32 ? 16 : 20;
+}
+
 int plat_tex_init(void)
 {
-    /* 8 bits por pixel (PSMT8) + paleta de 256 cores CT32: 4x menos VRAM que CT32 */
+    /* 8 bits por pixel (PSMT8) + paleta CT32 + 3 niveis de mipmap com a mesma paleta.
+       O mipmap tira o chiado das texturas de longe e alivia o cache de textura do GS. */
     static u32 clut[256] __attribute__((aligned(64)));
-    int i, k, ok = 1;
+    u32 need = 0, base, page;
+    int i, k;
+    for (i = 1; i < TX_COUNT; i++) need += (u32)tex_pages(tex_images[i].w) * 8192;
+    base = gsKit_vram_alloc(gs, need + 8192, GSKIT_ALLOC_USERBUFFER);
+    for (i = 0; i < TX_COUNT; i++) tex0v[i] = tex1v[i] = mipv[i] = 0;
+    if (base == GSKIT_ALLOC_ERROR) return 0;      /* sem espaco: tudo sem textura */
+    page = (base + 8191) & ~8191u;
     for (i = 1; i < TX_COUNT; i++) {
         const TexImage *t = &tex_images[i];
-        u32 size = gsKit_texture_size(t->w, t->h, GS_PSM_T8);
-        u32 vram = gsKit_vram_alloc(gs, size, GSKIT_ALLOC_USERBUFFER);
-        u32 vclut = vram == GSKIT_ALLOC_ERROR ? vram : gsKit_vram_alloc(gs, gsKit_texture_size(16, 16, GS_PSM_CT32),
-                                                                         GSKIT_ALLOC_USERBUFFER);
-        tex0v[i] = 0;
-        if (vram == GSKIT_ALLOC_ERROR || vclut == GSKIT_ALLOC_ERROR) { ok = 0; continue; }  /* sem espaco: sem textura */
+        u32 a0 = page, shared, lv[4], vclut;
+        int w = t->w, tbw[4], lw, kk;
+        float lod;
+        page += (u32)(w * w);
+        lv[0] = a0;
+        tbw[0] = w / 64;
+        shared = page;
+        if (w / 2 >= 128) { lv[1] = page; tbw[1] = (w / 2) / 64; page += (u32)((w / 2) * (w / 2)); shared = page; }
+        page = shared + 8192;
+        for (k = 1, lw = w / 2; k < 4; k++, lw /= 2) {
+            if (lw >= 128) continue;
+            lv[k] = shared + (u32)small_block(lw) * 256;
+            tbw[k] = 2;     /* PSMT8 pede largura de buffer par */
+        }
+        vclut = shared + 24 * 256;
         /* CSM1: as entradas 8-15 e 16-23 de cada grupo de 32 trocam de lugar */
         for (k = 0; k < 256; k++) clut[(k & ~0x18) | ((k & 0x08) << 1) | ((k & 0x10) >> 1)] = t->pal[k];
         FlushCache(0);
-        gsKit_texture_send((u32 *)t->idx, t->w, t->h, vram, GS_PSM_T8, t->w / 64, GS_CLUT_TEXTURE);
+        gsKit_texture_send((u32 *)t->idx, w, w, lv[0], GS_PSM_T8, tbw[0], GS_CLUT_TEXTURE);
+        for (k = 1, lw = w / 2; k < 4; k++, lw /= 2)
+            gsKit_texture_send((u32 *)t->mip[k - 1], lw, lw, lv[k], GS_PSM_T8, tbw[k], GS_CLUT_TEXTURE);
         gsKit_texture_send(clut, 16, 16, vclut, GS_PSM_CT32, 1, GS_CLUT_PALLETE);
         /* TCC=0 (so RGB), TFX=0 (modula a cor do vertice); CLD=1 carrega a paleta junto */
-        tex0v[i] = GS_SETREG_TEX0(vram / 256, t->w / 64, GS_PSM_T8, ilog2(t->w), ilog2(t->h), 0, 0,
+        tex0v[i] = GS_SETREG_TEX0(lv[0] / 256, tbw[0], GS_PSM_T8, ilog2(w), ilog2(w), 0, 0,
                                   vclut / 256, GS_PSM_CT32, 0, 0, GS_CLUT_STOREMODE_LOAD);
+        mipv[i] = GS_SETREG_MIPTBP1(lv[1] / 256, tbw[1], lv[2] / 256, tbw[2], lv[3] / 256, tbw[3]);
+        /* LOD = log2(z) + K, com K = log2(texels por metro / distancia focal em pixels);
+           +0,25 nivel no chao (visto de lado ele encolhe mais do que a distancia diz) */
+        lod = logf(t->density / 457.0f) / logf(2.0f) + (t->density < 60.0f ? 0.25f : 0.0f);
+        kk = (int)(lod * 16.0f + (lod < 0 ? -0.5f : 0.5f));
+        /* MXL=3, MMAG=bilinear, MMIN=bilinear no mipmap mais proximo */
+        tex1v[i] = GS_SETREG_TEX1(0, 3, 1, 4, 0, 0, (u64)(kk & 0xfff));
     }
-    return ok;
+    return 1;
+}
+
+int plat_tex_regs(int tex, unsigned long long r[3])
+{
+    if (tex <= 0 || tex >= TX_COUNT || !tex0v[tex]) return 0;
+    r[0] = tex0v[tex];
+    r[1] = tex1v[tex];
+    r[2] = mipv[tex];
+    return 1;
 }
 
 unsigned long long plat_tex0(int tex)
@@ -216,11 +276,9 @@ void plat_set_fog(unsigned char r, unsigned char g, unsigned char b)
 /* registradores fixos do quadro para triangulos com textura: filtro bilinear, repeticao, cor da neblina */
 static void tex_frame_state(void)
 {
-    u64 *p = gsKit_heap_alloc(gs, 3, 3 * 16, GIF_AD);
+    u64 *p = gsKit_heap_alloc(gs, 2, 2 * 16, GIF_AD);
     u64 *p0 = p;
-    if (p0 == gs->CurQueue->last_tag) { *p++ = GIF_TAG_AD(3); *p++ = GIF_AD; }
-    *p++ = GS_SETREG_TEX1(0, 0, GS_FILTER_LINEAR, GS_FILTER_LINEAR, 0, 0, 0);
-    *p++ = GS_TEX1_1;
+    if (p0 == gs->CurQueue->last_tag) { *p++ = GIF_TAG_AD(2); *p++ = GIF_AD; }
     *p++ = GS_SETREG_CLAMP(GS_CMODE_REPEAT, GS_CMODE_REPEAT, 0, 0, 0, 0);
     *p++ = GS_CLAMP_1;
     *p++ = (u64)fog_r | ((u64)fog_g << 8) | ((u64)fog_b << 16);
@@ -242,10 +300,16 @@ void plat_tri_tex(const SV *a, const SV *b, const SV *c, int tex)
     int k, nq;
     if (tex <= 0 || tex >= TX_COUNT || !tex0v[tex]) { plat_tri(a, b, c); return; }
     v[0] = a; v[1] = b; v[2] = c;
-    nq = 1 + 9 + (tex != cur_tex);
+    if (!queue_room()) return;
+    nq = 1 + 9 + (tex != cur_tex ? 3 : 0);
     p = p0 = gsKit_heap_alloc(gs, nq, nq * 16, GIF_AD);
     if (p0 == gs->CurQueue->last_tag) { *p++ = GIF_TAG_AD(nq); *p++ = GIF_AD; }
-    if (tex != cur_tex) { *p++ = tex0v[tex]; *p++ = GS_TEX0_1; cur_tex = tex; }
+    if (tex != cur_tex) {
+        *p++ = tex0v[tex]; *p++ = GS_TEX0_1;
+        *p++ = tex1v[tex]; *p++ = GS_TEX1_1;
+        *p++ = mipv[tex]; *p++ = GS_MIPTBP1_1;
+        cur_tex = tex;
+    }
     *p++ = GS_SETREG_PRIM(GS_PRIM_PRIM_TRIANGLE, 1, 1, 1, 0, 0, 0, 0, 0);
     *p++ = GS_PRIM;
     for (k = 0; k < 3; k++) {
@@ -263,25 +327,33 @@ void plat_tri_tex(const SV *a, const SV *b, const SV *c, int tex)
 
 void plat_rect(float x, float y, float w, float h, unsigned char r, unsigned char g, unsigned char b)
 {
+    if (!queue_room()) return;
     gsKit_prim_sprite(gs, x, y, x + w, y + h, ZMAX, GS_SETREG_RGBAQ(r, g, b, 0x80, 0x00));
     count_prim();
 }
 
 void plat_end(void)
 {
-    unsigned int now;
-    gsKit_queue_exec(gs);
-    prims = 0;
-    /* o GS termina o fundo e o HUD; depois a VU1 desenha a cena 3D (o Z-buffer ordena) */
-    dmaKit_wait_fast();
-    vu1_frame_kick();
+    /* Quadro em paralelo: o EE ja montou este quadro inteiro; a VU1/GS pode ainda estar
+       desenhando o anterior. Espera ele acabar, mostra, e manda este para a VU1/GS
+       desenhar enquanto o EE ja calcula o proximo. */
+    unsigned int now = read_count(), t0;
+    work_ms = work_ms * 0.9f + 0.1f * ((float)(now - frame_start) / 294912.0f);
+    t0 = now;
     vu1_frame_wait();
     now = read_count();
-    work_ms = work_ms * 0.9f + 0.1f * ((float)(now - last_count) / 294912.0f);
+    wait_ms = wait_ms * 0.9f + 0.1f * ((float)(now - t0) / 294912.0f);
     gsKit_sync_flip(gs);
+    gsKit_queue_exec(gs);          /* fundo, triangulos do EE e HUD deste quadro */
+    prims = 0;
+    dmaKit_wait_fast();
+    vu1_frame_kick();              /* cena 3D deste quadro (o Z-buffer ordena) */
     now = read_count();
     frame_dt = (float)(now - last_count) / 294912000.0f;
     if (frame_dt < 1.0f / 120.0f) frame_dt = 1.0f / 120.0f;
     if (frame_dt > 1.0f / 15.0f) frame_dt = 1.0f / 15.0f;
     last_count = now;
+    frame_start = now;
 }
+
+float plat_wait_ms(void) { return wait_ms; }

@@ -2391,9 +2391,10 @@ void game_render(void)
     }
 
     if (show_perf) {
-        char pb[48];
-        sprintf(pb, "%d FPS  EE %d MS  %d+%d TRI%s", (int)(fps_avg + 0.5f), (int)(plat_work_ms() + 0.5f), r_tri_count,
-                vu1_tri_count(), vu1_active() ? " VU1" : "");
+        char pb[72];
+        /* EE = calculo do quadro; GS = espera pelo desenho do quadro anterior (VU1 + GS) */
+        sprintf(pb, "%d FPS  EE %d MS  GS %d MS  %d+%d TRI%s", (int)(fps_avg + 0.5f), (int)(plat_work_ms() + 0.5f),
+                (int)(plat_wait_ms() + 0.5f), r_tri_count, vu1_tri_count(), vu1_active() ? " VU1" : "");
         font_draw(W - (float)font_width(pb, 1) - 10, 46, 1, pb, 255, 255, 120);
     }
     plat_end();

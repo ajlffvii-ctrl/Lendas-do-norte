@@ -15,7 +15,7 @@ extern u32 VU1Lendas_CodeEnd __attribute__((section(".vudata")));
 #define VU_BUF_BASE   272
 #define VU_BUF_SIZE   376
 #define BATCH_VERTS   60          /* 3 + 6*60 = 363 <= 376 */
-#define BATCH_TEX     51          /* com textura: 4 + 4*51 entrada, 3 + 3*51 saida = 364 <= 376 */
+#define BATCH_TEX     51          /* com textura: 6 + 4*51 entrada, 5 + 3*51 saida = 368 <= 376 */
 #define CONST_QW      9
 #define MAX_MESHES    700
 #define GUARD         1600.0f
@@ -38,8 +38,11 @@ static unsigned char *build_tex;
 static int build_n, build_max;
 
 /* quadro */
-static packet2_t *frame_pk;
-static float arena[(CONST_QW + 4 * VU1_MAX_BONES) * 4 * 24] __attribute__((aligned(64)));
+static packet2_t *frame_pks[2], *frame_pk;
+#define ARENA_FLOATS ((CONST_QW + 4 * VU1_MAX_BONES) * 4 * 32)
+static float arenas[2][ARENA_FLOATS] __attribute__((aligned(64)));
+static float *arena = arenas[0];
+static int cur_buf, in_flight;
 static int arena_qw;
 static float consts[CONST_QW * 4] __attribute__((aligned(16)));
 static int static_set, frame_tris, kicked, skin_ok;
@@ -73,8 +76,11 @@ int vu1_init(void)
     dma_channel_wait(DMA_CHANNEL_VIF1, 0);
     packet2_free(p);
 
-    frame_pk = packet2_create(16000, P2_TYPE_NORMAL, P2_MODE_CHAIN, 1);
-    ready = frame_pk != NULL;
+    frame_pks[0] = packet2_create(24000, P2_TYPE_NORMAL, P2_MODE_CHAIN, 1);
+    frame_pks[1] = packet2_create(24000, P2_TYPE_NORMAL, P2_MODE_CHAIN, 1);
+    frame_pk = frame_pks[0];
+    ready = frame_pks[0] != NULL && frame_pks[1] != NULL;
+    enabled = ready;           /* desenho pela VU1 ligado por padrao */
     return ready;
 }
 
@@ -104,7 +110,7 @@ void vu1_mesh_vertex(float x, float y, float z, float w0,
     iv = (int *)v;
     v[0] = x; v[1] = y; v[2] = z; v[3] = w0;
     v[4] = nx; v[5] = ny; v[6] = nz; v[7] = amb;
-    v[8] = r; v[9] = g; v[10] = b; v[11] = 0.0f;
+    v[8] = r; v[9] = g; v[10] = b; v[11] = 128.0f;     /* alfa do GS (a VU converte junto) */
     iv[12] = CONST_QW + 4 * bone0; iv[13] = CONST_QW + 4 * bone1; iv[14] = 0; iv[15] = 0;
     build_tex[build_n] = 0;
     build_n++;
@@ -116,7 +122,7 @@ void vu1_mesh_vertex_tex(float x, float y, float z, float r, float g, float b, f
     if (!build_buf || build_n >= build_max) return;
     vu1_mesh_vertex(x, y, z, 1.0f, 0, 0, 0, 1.0f, r, g, b, 0, 0);
     d = build_buf + (build_n - 1) * 16;
-    d[14] = u; d[15] = v;                    /* (osso0, osso1, u, v) */
+    d[12] = u; d[13] = v; d[14] = 1.0f; d[15] = 0.0f;   /* (u, v, 1): a VU faz (u, v, 1) * q = STQ */
     build_tex[build_n - 1] = (unsigned char)(plat_tex0(tex) ? tex : 0);
 }
 
@@ -129,13 +135,17 @@ static void gif_tag(u64 *t, int nloop)
 
 static void tex_tags(u64 *t, int nloop, int tex)
 {
-    /* A+D com o TEX0 da textura, depois triangulos com textura (STQ) e neblina: ST, RGBAQ, XYZF2 */
-    t[0] = 1ull | (1ull << 60);
+    /* A+D com TEX0, TEX1 (mipmap) e MIPTBP1 da textura, depois triangulos com textura (STQ)
+       e neblina: ST, RGBAQ, XYZF2 */
+    unsigned long long r[3] = { 0, 0, 0 };
+    plat_tex_regs(tex, r);
+    t[0] = 3ull | (1ull << 60);
     t[1] = 0x0Eull;
-    t[2] = plat_tex0(tex);
-    t[3] = 0x06ull;                           /* TEX0_1 */
-    t[4] = (u64)nloop | (1ull << 15) | (1ull << 46) | (0x3Bull << 47) | (3ull << 60);
-    t[5] = 0x412ull;
+    t[2] = r[0]; t[3] = 0x06ull;              /* TEX0_1 */
+    t[4] = r[1]; t[5] = 0x14ull;              /* TEX1_1 */
+    t[6] = r[2]; t[7] = 0x34ull;              /* MIPTBP1_1 */
+    t[8] = (u64)nloop | (1ull << 15) | (1ull << 46) | (0x3Bull << 47) | (3ull << 60);
+    t[9] = 0x412ull;
 }
 
 int vu1_mesh_end(void)
@@ -166,7 +176,7 @@ int vu1_mesh_end(void)
             int per = t ? BATCH_TEX : BATCH_VERTS;
             int nv = cnt * 3, nbg = (nv + per - 1) / per;
             nb += nbg;
-            qw_total += nbg * (t ? 4 : 2) + 4 * nv;
+            qw_total += nbg * (t ? 6 : 2) + 4 * nv;
             if (t) m->textured = 1;
         }
         if (k == ntri) break;
@@ -185,7 +195,7 @@ int vu1_mesh_end(void)
     i = 0;   /* vertice atual (na ordem agrupada) */
     while (i < build_n) {
         int tex = build_tex[order[i / 3] * 3];
-        int per = tex ? BATCH_TEX : BATCH_VERTS, cnt = 0, hq = tex ? 4 : 2;
+        int per = tex ? BATCH_TEX : BATCH_VERTS, cnt = 0, hq = tex ? 6 : 2;
         float *blk = m->data + off * 4;
         int *hdr = (int *)blk;
         while (i + cnt < build_n && cnt < per && build_tex[order[(i + cnt) / 3] * 3] == tex) cnt += 3;
@@ -228,6 +238,10 @@ void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b)
 void vu1_frame_begin(void)
 {
     if (!ready) return;
+    /* troca de buffer: o outro ainda pode estar sendo desenhado (quadro anterior) */
+    cur_buf ^= 1;
+    frame_pk = frame_pks[cur_buf];
+    arena = arenas[cur_buf];
     packet2_reset(frame_pk, 0);
     arena_qw = 0;
     static_set = 0;
@@ -250,13 +264,16 @@ void vu1_set_camera(const float view[12], float fx, float fy, float cx, float cy
     c[20] = fx; c[21] = -fy;
     c[26] = ZMAX * near_;
     c[28] = 2048.0f + cx; c[29] = 2048.0f + cy;
+    /* neblina do GS (lotes com textura): F = clamp(a * z + b), 255 = sem neblina */
+    c[23] = -255.0f / (fog_far - fog_near);
+    c[31] = 255.0f * (1.0f + fog_near / (fog_far - fog_near));
     memcpy(static_view, view, sizeof(static_view));
 }
 
 static float *arena_alloc(int qw)
 {
     float *p;
-    if ((arena_qw + qw) * 4 > (int)(sizeof(arena) / sizeof(float))) return NULL;
+    if ((arena_qw + qw) * 4 > ARENA_FLOATS) return NULL;
     p = arena + arena_qw * 4;
     arena_qw += qw;
     return p;
@@ -347,12 +364,23 @@ void vu1_frame_kick(void)
     if (!ready || kicked) return;
     kicked = 1;
     if (frame_tris == 0) return;
+    /* FLUSH espera a VU1 e o GIF (PATH1) terminarem; os NOPs depois enchem a FIFO do VIF,
+       entao o fim do DMA so chega depois que o desenho acabou de verdade */
+    packet2_chain_open_cnt(frame_pk, 0, 0, 0);
+    packet2_vif_flush(frame_pk, 0);
+    {
+        int k;
+        for (k = 0; k < 71; k++) packet2_vif_nop(frame_pk, 0);
+    }
+    packet2_chain_close_tag(frame_pk);
     packet2_utils_vu_add_end_tag(frame_pk);
-    dma_channel_send_packet2(frame_pk, DMA_CHANNEL_VIF1, 1);
+    dma_channel_send_packet2(frame_pk, DMA_CHANNEL_VIF1, 1);   /* sem esperar: roda junto com o EE */
+    in_flight = 1;
 }
 
 void vu1_frame_wait(void)
 {
-    if (!ready || frame_tris == 0) return;
+    if (!ready || !in_flight) return;
     dma_channel_wait(DMA_CHANNEL_VIF1, 0);
+    in_flight = 0;
 }

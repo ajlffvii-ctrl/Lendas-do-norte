@@ -17,6 +17,9 @@ jobs:
       - name: Compilar o ELF
         run: make
 
+      - name: Tamanho na memoria do PS2
+        run: mips64r5900el-ps2-elf-size lendas.elf || true
+
       - name: Montar a ISO
         run: |
           mkdir -p iso_root

@@ -25,26 +25,28 @@ import make_textures as mt      # noqa: E402
 CHROMA = 0.35
 ASSETS = os.path.join(HERE, "..", "assets", "textures")
 
-# ordem = enum de src/tex.h (sem TX_NONE): nome, lado, modo, contraste
+# ordem = enum de src/tex.h (sem TX_NONE): nome, lado, modo, contraste, texels por metro no jogo
+# (a densidade escolhe o nivel de mipmap pela distancia: K = log2(densidade / distancia focal))
 TEXTURES = [
-    ("grass", 128, "mod", 1.5),
-    ("dirt", 128, "mod", 1.2),
-    ("rock", 128, "mod", 1.1),
-    ("snow", 128, "mod", 1.3),
-    ("sand", 128, "mod", 1.3),
-    ("bark", 128, "mod", 1.0),
-    ("needles", 128, "proc", 1.0),
-    ("wood", 128, "mod", 1.0),
-    ("plank", 128, "mod", 1.1),
-    ("shingle", 128, "mod", 1.0),
-    ("masonry", 128, "mod", 1.0),
-    ("ruin", 128, "mod", 1.0),
-    ("water", 128, "proc", 1.0),
-    ("kwood", 256, "col", 1.0),
-    ("kwear", 256, "col", 1.0),
-    ("krock", 128, "col", 1.0),
-    ("kplaster", 128, "col", 1.0),
+    ("grass", 128, "mod", 1.5, 54),
+    ("dirt", 128, "mod", 1.2, 54),
+    ("rock", 128, "mod", 1.1, 54),
+    ("snow", 128, "mod", 1.3, 54),
+    ("sand", 128, "mod", 1.3, 54),
+    ("bark", 128, "mod", 1.0, 128),
+    ("needles", 128, "proc", 1.0, 160),
+    ("wood", 128, "mod", 1.0, 64),
+    ("plank", 128, "mod", 1.1, 64),
+    ("shingle", 128, "mod", 1.0, 64),
+    ("masonry", 128, "mod", 1.0, 72),
+    ("ruin", 128, "mod", 1.0, 64),
+    ("water", 128, "proc", 1.0, 23),
+    ("kwood", 256, "col", 1.0, 170),
+    ("kwear", 256, "col", 1.0, 170),
+    ("krock", 128, "col", 1.0, 45),
+    ("kplaster", 128, "col", 1.0, 64),
 ]
+NMIP = 3     # niveis extras de mipmap (1/2, 1/4, 1/8)
 
 
 def source(name, n):
@@ -79,7 +81,26 @@ def quantize(rgb):
     q = im.quantize(256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.FLOYDSTEINBERG)
     pal = np.array(q.getpalette()[:768], np.uint32).reshape(-1, 3)
     pal = np.vstack([pal, np.zeros((256 - len(pal), 3), np.uint32)])
-    return np.asarray(q, np.uint8), pal
+    return np.asarray(q, np.uint8), pal, q
+
+
+def mips(rgb, qimg):
+    """niveis menores (media 2x2, que repete sem emenda) com a MESMA paleta do nivel 0"""
+    out, cur = [], rgb
+    for _ in range(NMIP):
+        h, w = cur.shape[:2]
+        cur = cur.reshape(h // 2, 2, w // 2, 2, 3).mean(axis=(1, 3))
+        im = Image.fromarray(np.round(cur).astype(np.uint8))
+        out.append(np.asarray(im.quantize(palette=qimg, dither=Image.Dither.FLOYDSTEINBERG), np.uint8))
+    return out
+
+
+def carr(lines, name, data):
+    flat = data.reshape(-1)
+    lines.append("static const unsigned char %s[%d] __attribute__((aligned(16))) = {" % (name, len(flat)))
+    for i in range(0, len(flat), 32):
+        lines.append("    " + ",".join(str(int(v)) for v in flat[i:i + 32]) + ",")
+    lines.append("};")
 
 
 def main():
@@ -87,9 +108,9 @@ def main():
     lines = ["/* gerado por tools/build_textures.py: texturas do cenario (8 bits + paleta RGBA, A = 0x80) */",
              '#include "tex.h"', ""]
     gains, prev, total = {}, [], 0
-    for name, n, mode, k in TEXTURES:
+    for name, n, mode, k, dens in TEXTURES:
         rgb, s = make(name, n, mode, k)
-        idx, pal = quantize(rgb)
+        idx, pal, qimg = quantize(rgb)
         if mode == "col":
             gains[name] = 128.0 / s
         vals = pal[:, 0] | (pal[:, 1] << 8) | (pal[:, 2] << 16) | (0x80 << 24)
@@ -97,18 +118,17 @@ def main():
         for i in range(0, 256, 8):
             lines.append("    " + ", ".join("0x%08x" % v for v in vals[i:i + 8]) + ",")
         lines.append("};")
-        flat = idx.reshape(-1)
-        lines.append("static const unsigned char ti_%s[%d] __attribute__((aligned(16))) = {" % (name, n * n))
-        for i in range(0, len(flat), 32):
-            lines.append("    " + ",".join(str(int(v)) for v in flat[i:i + 32]) + ",")
-        lines.append("};")
+        carr(lines, "ti_%s" % name, idx)
+        for lv, m in enumerate(mips(rgb, qimg)):
+            carr(lines, "ti_%s_m%d" % (name, lv + 1), m)
         prev.append((name, pal[idx].astype(np.uint8)))
-        total += n * n + 1024
+        total += (n * n * 4) // 3 + 1024
     lines.append("")
     lines.append("const TexImage tex_images[TX_COUNT] = {")
-    lines.append("    { 0, 0, 0, 0 },")
-    for name, n, _, _ in TEXTURES:
-        lines.append("    { %d, %d, ti_%s, tp_%s }," % (n, n, name, name))
+    lines.append("    { 0, 0, 0, 0, { 0, 0, 0 }, 0 },")
+    for name, n, _, _, dens in TEXTURES:
+        lines.append("    { %d, %d, ti_%s, tp_%s, { ti_%s_m1, ti_%s_m2, ti_%s_m3 }, %.1ff }," %
+                     (n, n, name, name, name, name, name, dens))
     lines.append("};")
     open(os.path.join(out, "tex_data.c"), "w").write("\n".join(lines) + "\n")
     json.dump(gains, open(os.path.join(ASSETS, "gain.json"), "w"), indent=1)

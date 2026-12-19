@@ -14,6 +14,8 @@ typedef struct {
     int w, h;
     const unsigned char *idx;  /* 8 bits por pixel (indice na paleta) */
     const unsigned int *pal;   /* 256 cores RGBA 32 bits (R no byte baixo), A = 0x80, ordem natural */
+    const unsigned char *mip[3];   /* mipmaps 1/2, 1/4, 1/8 (mesma paleta) */
+    float density;             /* texels por metro no jogo (escolhe o mipmap pela distancia) */
 } TexImage;
 
 extern const TexImage tex_images[TX_COUNT];
