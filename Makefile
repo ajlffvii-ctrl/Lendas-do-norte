@@ -8,15 +8,16 @@ EE_INCS    += -I$(GSKIT)/include -Isrc
 EE_LDFLAGS += -L$(GSKIT)/lib
 EE_LIBS    += -lgskit -ldmakit -lpacket2 -ldma -lpad -lm
 EE_DVP     ?= dvp-as
-EE_CFLAGS  += -O2 -Wall -fsingle-precision-constant
+EE_CFLAGS  += -O2 -Wall -fsingle-precision-constant $(VARIANT_FLAGS)
+VSM        ?= src/vu1_draw.vsm
 
 .PHONY: all clean host
 
 all: $(EE_BIN)
 
 # microprograma da VU1
-src/vu1_draw.o: src/vu1_draw.vsm
-	$(EE_DVP) $< -o $@
+src/vu1_draw.o: $(VSM)
+	$(EE_DVP) $(VSM) -o $@
 
 clean:
 	rm -f $(EE_BIN) $(EE_OBJS)

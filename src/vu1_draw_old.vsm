@@ -1,0 +1,250 @@
+; Lendas do Norte - microprograma da VU1
+; Para cada vertice: skinning com 2 ossos, luz, cor (tinta + neblina),
+; recorte (perto da camera e banda de guarda), projecao e envio ao GS (XGKICK).
+;
+; Memoria da VU1 (qwords):
+;   0  luz em espaco de camera (xyz), w = intensidade difusa
+;   1  cor da neblina (xyz)
+;   2  x = inicio da neblina, y = 1/(fim-inicio), z = 255
+;   3  escala de recorte (x, y, -1)
+;   4  deslocamento de recorte (0, 0, 2*near)
+;   5  projecao (fx, -fy)
+;   6  (0, 0, zmax*near)
+;   7  centro da tela em coordenadas do GS (2048+cx, 2048+cy)
+;   8  tinta (rgb, quantidade)
+;   9+ ossos: 4 colunas por osso
+;   buffers duplos a partir de 272 (xtop):
+;     +0 x = numero de vertices, +1 GIFtag, +2 vertices (4 qwords cada)
+;     depois dos vertices: saida (GIFtag + 2 qwords por vertice)
+;   vertice: (x y z peso0) (nx ny nz ambiente) (r g b -) (osso0 osso1 u v)
+;   lote com textura (cabecalho y = 1): +1 GIFtag A+D, +2 TEX0, +3 GIFtag dos triangulos,
+;     +4 vertices; geometria estatica ja iluminada (so o osso 0 = camera); saida por vertice:
+;     ST (s t q) + RGBAQ + XYZF2 (neblina feita pelo GS: F = 255 sem neblina)
+
+        .vu
+        .align 4
+        .global VU1Lendas_CodeStart
+        .global VU1Lendas_CodeEnd
+VU1Lendas_CodeStart:
+         NOP                                lq          VF01,0(VI00)
+         NOP                                lq          VF02,1(VI00)
+         NOP                                lq          VF03,2(VI00)
+         NOP                                lq          VF04,3(VI00)
+         NOP                                lq          VF05,4(VI00)
+         NOP                                lq          VF06,5(VI00)
+         NOP                                lq          VF07,6(VI00)
+         NOP                                lq          VF08,7(VI00)
+         NOP                                lq          VF09,8(VI00)
+         NOP                                xtop        VI02
+         NOP                                fcset       0
+         NOP                                ilw.y       VI11,0(VI02)
+         NOP                                ilw.x       VI03,0(VI02)
+         NOP                                NOP
+         NOP                                NOP
+         NOP                                NOP
+         NOP                                ibne        VI11,VI00,texSetup
+         NOP                                NOP
+         NOP                                lq          VF10,1(VI02)
+         NOP                                iaddiu      VI04,VI02,2
+         NOP                                iadd        VI10,VI03,VI03
+         NOP                                iadd        VI10,VI10,VI10
+         NOP                                iadd        VI05,VI04,VI10
+         NOP                                iaddiu      VI06,VI05,0
+         NOP                                iaddiu      VI09,VI00,128
+         NOP                                sq          VF10,0(VI05)
+         NOP                                iaddiu      VI05,VI05,1
+vertexLoop:
+         NOP                                lq          VF11,0(VI04)
+         NOP                                lq          VF12,1(VI04)
+         NOP                                lq          VF13,2(VI04)
+         NOP                                ilw.x       VI07,3(VI04)
+         NOP                                ilw.y       VI08,3(VI04)
+         NOP                                NOP
+         NOP                                NOP
+         NOP                                lq          VF14,0(VI07)
+         NOP                                lq          VF15,1(VI07)
+         NOP                                lq          VF16,2(VI07)
+         NOP                                lq          VF17,3(VI07)
+         mulax         ACC,VF14,VF11x       NOP
+         madday        ACC,VF15,VF11y       NOP
+         maddaz        ACC,VF16,VF11z       NOP
+         maddw         VF18,VF17,VF00w      NOP
+         mulax         ACC,VF14,VF12x       NOP
+         madday        ACC,VF15,VF12y       NOP
+         maddz         VF19,VF16,VF12z      NOP
+         NOP                                lq          VF14,0(VI08)
+         NOP                                lq          VF15,1(VI08)
+         NOP                                lq          VF16,2(VI08)
+         NOP                                lq          VF17,3(VI08)
+         mulax         ACC,VF14,VF11x       NOP
+         madday        ACC,VF15,VF11y       NOP
+         maddaz        ACC,VF16,VF11z       NOP
+         maddw         VF20,VF17,VF00w      NOP
+         sub.xyz       VF21,VF18,VF20       NOP
+         mulw.xyz      VF21,VF21,VF11w      NOP
+         add.xyz       VF18,VF20,VF21       NOP
+; luz: k = ambiente + kd * max(0, dot(normal, luz))
+         mul.xyz       VF21,VF19,VF01       NOP
+         mulax.w       ACC,VF00,VF21x       NOP
+         madday.w      ACC,VF00,VF21y       NOP
+         maddz.w       VF22,VF00,VF21z      NOP
+         maxx.w        VF22,VF22,VF00x      NOP
+         mulw.w        VF22,VF22,VF01w      NOP
+         add.w         VF22,VF22,VF12w      NOP
+         mulw.xyz      VF13,VF13,VF22w      NOP
+; tinta
+         sub.xyz       VF21,VF09,VF13       NOP
+         mulw.xyz      VF21,VF21,VF09w      NOP
+         add.xyz       VF13,VF13,VF21       NOP
+; neblina
+         subx.z        VF25,VF18,VF03x      NOP
+         muly.z        VF25,VF25,VF03y      NOP
+         maxx.z        VF25,VF25,VF00x      NOP
+         miniw.z       VF25,VF25,VF00w      NOP
+         sub.xyz       VF21,VF02,VF13       NOP
+         mulz.xyz      VF21,VF21,VF25z      NOP
+         add.xyz       VF13,VF13,VF21       NOP
+         maxx.xyz      VF13,VF13,VF00x      NOP
+         miniz.xyz     VF13,VF13,VF03z      NOP
+; recorte: (x*sx, y*sy, 2*near - z) contra w = z
+         mul.xyz       VF23,VF18,VF04       NOP
+         add.xyz       VF23,VF23,VF05       NOP
+         mulz.w        VF23,VF00,VF18z      NOP
+         clipw.xyz     VF23xyz,VF23w        div         Q,VF00w,VF18z
+; projecao
+         mul.xy        VF24,VF18,VF06       NOP
+         add.z         VF24,VF00,VF07       NOP
+         NOP                                waitq
+         mulq.xyz      VF24,VF24,Q          NOP
+         add.xy        VF24,VF24,VF08       NOP
+         ftoi4.xy      VF24,VF24            NOP
+         ftoi0.z       VF24,VF24            NOP
+         ftoi0.xyz     VF13,VF13            NOP
+         NOP                                NOP
+         NOP                                NOP
+         NOP                                NOP
+; triangulo com algum vertice fora: ADC liga e o GS nao desenha
+         NOP                                fcand       VI01,262143
+         NOP                                iaddiu      VI01,VI01,0x7fff
+         NOP                                sq.xyz      VF13,0(VI05)
+         NOP                                isw.w       VI09,0(VI05)
+         NOP                                sq.xyz      VF24,1(VI05)
+         NOP                                isw.w       VI01,1(VI05)
+         NOP                                iaddiu      VI05,VI05,2
+         NOP                                iaddiu      VI04,VI04,4
+         NOP                                isubiu      VI03,VI03,1
+         NOP                                NOP
+         NOP                                ibne        VI03,VI00,vertexLoop
+         NOP                                NOP
+         NOP                                xgkick      VI06
+         NOP[E]                             NOP
+         NOP                                NOP
+
+; ---------- lote com textura ----------
+texSetup:
+         NOP                                lq          VF10,1(VI02)
+         NOP                                lq          VF26,2(VI02)
+         NOP                                lq          VF27,3(VI02)
+         NOP                                iaddiu      VI04,VI02,4
+         NOP                                iadd        VI10,VI03,VI03
+         NOP                                iadd        VI10,VI10,VI10
+         NOP                                iadd        VI05,VI04,VI10
+         NOP                                iaddiu      VI06,VI05,0
+         NOP                                sq          VF10,0(VI05)
+         NOP                                sq          VF26,1(VI05)
+         NOP                                sq          VF27,2(VI05)
+         NOP                                iaddiu      VI05,VI05,3
+         NOP                                iaddiu      VI13,VI00,0x7fff
+         NOP                                iaddiu      VI14,VI13,1
+         NOP                                iaddiu      VI09,VI00,128
+         NOP                                lq          VF14,9(VI00)
+         NOP                                lq          VF15,10(VI00)
+         NOP                                lq          VF16,11(VI00)
+         NOP                                lq          VF17,12(VI00)
+texLoop:
+         NOP                                lq          VF11,0(VI04)
+         NOP                                lq          VF13,2(VI04)
+         NOP                                lq          VF28,3(VI04)
+         NOP                                NOP
+         NOP                                NOP
+         NOP                                NOP
+         mulax         ACC,VF14,VF11x       NOP
+         madday        ACC,VF15,VF11y       NOP
+         maddaz        ACC,VF16,VF11z       NOP
+         maddw         VF18,VF17,VF00w      NOP
+         NOP                                NOP
+         NOP                                NOP
+         NOP                                NOP
+; neblina: f = clamp((z - inicio) / (fim - inicio)); F = (1 - f) * 255
+         subx.z        VF25,VF18,VF03x      NOP
+         NOP                                NOP
+         NOP                                NOP
+         NOP                                NOP
+         muly.z        VF25,VF25,VF03y      NOP
+         NOP                                NOP
+         NOP                                NOP
+         NOP                                NOP
+         maxx.z        VF25,VF25,VF00x      NOP
+         NOP                                NOP
+         NOP                                NOP
+         NOP                                NOP
+         miniw.z       VF25,VF25,VF00w      NOP
+         NOP                                NOP
+         NOP                                NOP
+         NOP                                NOP
+         subz.w        VF25,VF00,VF25z      NOP
+         NOP                                NOP
+         NOP                                NOP
+         NOP                                NOP
+         mulz.w        VF25,VF25,VF03z      NOP
+; recorte e projecao (igual ao laco sem textura)
+         mul.xyz       VF23,VF18,VF04       NOP
+         NOP                                NOP
+         NOP                                NOP
+         NOP                                NOP
+         add.xyz       VF23,VF23,VF05       NOP
+         mulz.w        VF23,VF00,VF18z      NOP
+         NOP                                NOP
+         NOP                                NOP
+         NOP                                NOP
+         clipw.xyz     VF23xyz,VF23w        div         Q,VF00w,VF18z
+         mul.xy        VF24,VF18,VF06       NOP
+         add.z         VF24,VF00,VF07       NOP
+         NOP                                waitq
+         mulq.xyz      VF24,VF24,Q          NOP
+         mulq.zw       VF28,VF28,Q          NOP
+         addq.z        VF29,VF00,Q          NOP
+         NOP                                NOP
+         NOP                                NOP
+         add.xy        VF24,VF24,VF08       NOP
+         addz.x        VF29,VF00,VF28z      NOP
+         addw.y        VF29,VF00,VF28w      NOP
+         NOP                                NOP
+         ftoi4.xyz     VF24,VF24            NOP
+         ftoi4.w       VF25,VF25            NOP
+         ftoi0.xyz     VF13,VF13            NOP
+         NOP                                NOP
+         NOP                                NOP
+         NOP                                NOP
+         NOP                                NOP
+         NOP                                fcand       VI01,262143
+         NOP                                mtir        VI12,VF25w
+         NOP                                iadd        VI01,VI01,VI13
+         NOP                                iand        VI01,VI01,VI14
+         NOP                                ior         VI01,VI01,VI12
+         NOP                                sq.xyz      VF29,0(VI05)
+         NOP                                sq.xyz      VF13,1(VI05)
+         NOP                                isw.w       VI09,1(VI05)
+         NOP                                sq.xyz      VF24,2(VI05)
+         NOP                                isw.w       VI01,2(VI05)
+         NOP                                iaddiu      VI05,VI05,3
+         NOP                                iaddiu      VI04,VI04,4
+         NOP                                isubiu      VI03,VI03,1
+         NOP                                NOP
+         NOP                                ibne        VI03,VI00,texLoop
+         NOP                                NOP
+         NOP                                xgkick      VI06
+         NOP[E]                             NOP
+         NOP                                NOP
+        .align 4
+VU1Lendas_CodeEnd:

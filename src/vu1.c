@@ -80,7 +80,11 @@ int vu1_init(void)
     frame_pks[1] = packet2_create(16000, P2_TYPE_NORMAL, P2_MODE_CHAIN, 1);
     frame_pk = frame_pks[0];
     ready = frame_pks[0] != NULL && frame_pks[1] != NULL;
+#ifdef LDN_VUOFF
+    enabled = 0;
+#else
     enabled = ready;           /* desenho pela VU1 ligado por padrao */
+#endif
     return ready;
 }
 
@@ -125,7 +129,11 @@ void vu1_mesh_vertex_tex(float x, float y, float z, float r, float g, float b, f
     build_tex[build_n - 1] = (unsigned char)(plat_tex0(tex) ? tex : 0);
     /* (u, v, 1): a VU faz (u, v, 1) * q = STQ; sem textura na VRAM o vertice fica no laco
        comum, que le os ossos daqui, entao so troca quando tiver textura */
+#ifdef LDN_OLDVU
+    d[14] = u; d[15] = v;
+#else
     if (build_tex[build_n - 1]) { d[12] = u; d[13] = v; d[14] = 1.0f; d[15] = 0.0f; }
+#endif
 }
 
 static void gif_tag(u64 *t, int nloop)
@@ -135,6 +143,19 @@ static void gif_tag(u64 *t, int nloop)
     t[1] = 0x51ull;
 }
 
+#ifdef LDN_OLDVU
+#define TEX_HQ 4
+static void tex_tags(u64 *t, int nloop, int tex)
+{
+    t[0] = 1ull | (1ull << 60);
+    t[1] = 0x0Eull;
+    t[2] = plat_tex0(tex);
+    t[3] = 0x06ull;
+    t[4] = (u64)nloop | (1ull << 15) | (1ull << 46) | (0x3Bull << 47) | (3ull << 60);
+    t[5] = 0x412ull;
+}
+#else
+#define TEX_HQ 6
 static void tex_tags(u64 *t, int nloop, int tex)
 {
     /* A+D com TEX0, TEX1 (mipmap) e MIPTBP1 da textura, depois triangulos com textura (STQ)
@@ -149,6 +170,7 @@ static void tex_tags(u64 *t, int nloop, int tex)
     t[8] = (u64)nloop | (1ull << 15) | (1ull << 46) | (0x3Bull << 47) | (3ull << 60);
     t[9] = 0x412ull;
 }
+#endif
 
 int vu1_mesh_end(void)
 {
@@ -178,7 +200,7 @@ int vu1_mesh_end(void)
             int per = t ? BATCH_TEX : BATCH_VERTS;
             int nv = cnt * 3, nbg = (nv + per - 1) / per;
             nb += nbg;
-            qw_total += nbg * (t ? 6 : 2) + 4 * nv;
+            qw_total += nbg * (t ? TEX_HQ : 2) + 4 * nv;
             if (t) m->textured = 1;
         }
         if (k == ntri) break;
@@ -197,7 +219,7 @@ int vu1_mesh_end(void)
     i = 0;   /* vertice atual (na ordem agrupada) */
     while (i < build_n) {
         int tex = build_tex[order[i / 3] * 3];
-        int per = tex ? BATCH_TEX : BATCH_VERTS, cnt = 0, hq = tex ? 6 : 2;
+        int per = tex ? BATCH_TEX : BATCH_VERTS, cnt = 0, hq = tex ? TEX_HQ : 2;
         float *blk = m->data + off * 4;
         int *hdr = (int *)blk;
         while (i + cnt < build_n && cnt < per && build_tex[order[(i + cnt) / 3] * 3] == tex) cnt += 3;

@@ -27,7 +27,11 @@ static unsigned int frame_start;
 
 static void count_prim(void)
 {
+#ifdef LDN_SERIAL
+    if (++prims >= 1200) { gsKit_queue_exec(gs); prims = 0; }
+#else
     prims++;
+#endif
 }
 
 /* a fila so vai ao GS no fim do quadro (enquanto isso a VU1 desenha o quadro anterior);
@@ -238,8 +242,10 @@ int plat_tex_init(void)
         for (k = 0; k < 256; k++) clut[(k & ~0x18) | ((k & 0x08) << 1) | ((k & 0x10) >> 1)] = t->pal[k];
         FlushCache(0);
         gsKit_texture_send((u32 *)t->idx, w, w, lv[0], GS_PSM_T8, tbw[0], GS_CLUT_TEXTURE);
+#ifndef LDN_NOMIP
         for (k = 1, lw = w / 2; k < 4; k++, lw /= 2)
             gsKit_texture_send((u32 *)t->mip[k - 1], lw, lw, lv[k], GS_PSM_T8, tbw[k], GS_CLUT_TEXTURE);
+#endif
         gsKit_texture_send(clut, 16, 16, vclut, GS_PSM_CT32, 1, GS_CLUT_PALLETE);
         /* TCC=0 (so RGB), TFX=0 (modula a cor do vertice); CLD=1 carrega a paleta junto */
         tex0v[i] = GS_SETREG_TEX0(lv[0] / 256, tbw[0], GS_PSM_T8, ilog2(w), ilog2(w), 0, 0,
@@ -250,7 +256,12 @@ int plat_tex_init(void)
         lod = logf(t->density / 457.0f) / logf(2.0f) + (t->density < 60.0f ? 0.25f : 0.0f);
         kk = (int)(lod * 16.0f + (lod < 0 ? -0.5f : 0.5f));
         /* MXL=3, MMAG=bilinear, MMIN=bilinear no mipmap mais proximo */
+#if defined(LDN_NOMIP) || defined(LDN_OLDVU)
+        tex1v[i] = GS_SETREG_TEX1(0, 0, 1, 1, 0, 0, 0);
+        (void)kk;
+#else
         tex1v[i] = GS_SETREG_TEX1(0, 3, 1, 4, 0, 0, (u64)(kk & 0xfff));
+#endif
     }
     return 1;
 }
@@ -278,9 +289,11 @@ void plat_set_fog(unsigned char r, unsigned char g, unsigned char b)
 /* registradores fixos do quadro para triangulos com textura: filtro bilinear, repeticao, cor da neblina */
 static void tex_frame_state(void)
 {
-    u64 *p = gsKit_heap_alloc(gs, 2, 2 * 16, GIF_AD);
+    u64 *p = gsKit_heap_alloc(gs, 3, 3 * 16, GIF_AD);
     u64 *p0 = p;
-    if (p0 == gs->CurQueue->last_tag) { *p++ = GIF_TAG_AD(2); *p++ = GIF_AD; }
+    if (p0 == gs->CurQueue->last_tag) { *p++ = GIF_TAG_AD(3); *p++ = GIF_AD; }
+    *p++ = GS_SETREG_TEX1(0, 0, 1, 1, 0, 0, 0);    /* sem mipmap ate a primeira textura trocar */
+    *p++ = GS_TEX1_1;
     *p++ = GS_SETREG_CLAMP(GS_CMODE_REPEAT, GS_CMODE_REPEAT, 0, 0, 0, 0);
     *p++ = GS_CLAMP_1;
     *p++ = (u64)fog_r | ((u64)fog_g << 8) | ((u64)fog_b << 16);
@@ -336,6 +349,22 @@ void plat_rect(float x, float y, float w, float h, unsigned char r, unsigned cha
 
 void plat_end(void)
 {
+#ifdef LDN_SERIAL
+    /* modo antigo (teste): tudo em serie */
+    unsigned int now, t0;
+    gsKit_queue_exec(gs);
+    prims = 0;
+    dmaKit_wait_fast();
+    now = read_count();
+    work_ms = work_ms * 0.9f + 0.1f * ((float)(now - frame_start) / 294912.0f);
+    t0 = now;
+    vu1_frame_kick();
+    vu1_frame_wait();
+    now = read_count();
+    wait_ms = wait_ms * 0.9f + 0.1f * ((float)(now - t0) / 294912.0f);
+    gsKit_sync_flip(gs);
+#else
+
     /* Quadro em paralelo: o EE ja montou este quadro inteiro; a VU1/GS pode ainda estar
        desenhando o anterior. Espera ele acabar, mostra, e manda este para a VU1/GS
        desenhar enquanto o EE ja calcula o proximo. */
@@ -350,6 +379,7 @@ void plat_end(void)
     prims = 0;
     dmaKit_wait_fast();
     vu1_frame_kick();              /* cena 3D deste quadro (o Z-buffer ordena) */
+#endif
     now = read_count();
     frame_dt = (float)(now - last_count) / 294912000.0f;
     if (frame_dt < 1.0f / 120.0f) frame_dt = 1.0f / 120.0f;
