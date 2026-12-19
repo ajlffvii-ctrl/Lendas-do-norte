@@ -194,8 +194,8 @@ def bra_brief_field(P, J0, parts=False):
     x, y, z = P[:, 0], P[:, 1], P[:, 2]
     ax = np.abs(x)
     # ---- calcinha ----
-    leg_f = _pw([0.0, 0.03, 0.05, 0.11, 0.17, 0.3], [0.78, 0.79, 0.85, 0.905, 0.955, 0.955], ax)
-    leg_b = _pw([0.0, 0.03, 0.06, 0.12, 0.17, 0.3], [0.78, 0.79, 0.84, 0.895, 0.955, 0.955], ax)
+    leg_f = _pw([0.0, 0.018, 0.045, 0.11, 0.17, 0.3], [0.80, 0.81, 0.855, 0.905, 0.955, 0.955], ax)
+    leg_b = _pw([0.0, 0.018, 0.055, 0.12, 0.17, 0.3], [0.80, 0.81, 0.845, 0.895, 0.955, 0.955], ax)
     k = _sstep(-0.03, 0.03, z)
     leg = leg_b + (leg_f - leg_b) * k
     top = 0.995 - 0.008 * k * (1.0 - np.clip(ax / 0.08, 0, 1))      # leve curva para baixo no meio da frente
@@ -239,6 +239,52 @@ def under_field(P, female, J0, panty=None):
         lo, hi = J0["hip"] - 0.16, J0["waist"] + 0.01
         return np.minimum(y - lo, hi - y)
     return bra_brief_field(P, J0)
+
+
+def refine_near(p, t, c, b, w, field, eps):
+    """Subdivide (1 -> 4, sem rachaduras) os triangulos perto do zero de field, para o corte
+    acompanhar melhor a curva onde a malha reduzida tem triangulos grandes."""
+    p = [np.asarray(v, float) for v in p]
+    b = [np.asarray(v) for v in b]
+    w = [np.asarray(v, float) for v in w]
+    f = field(np.asarray(p))
+    flag = [(min(f[v] for v in tri) < eps) and (max(f[v] for v in tri) > -eps) for tri in t]
+    split = set()
+    for tri, fl in zip(t, flag):
+        if fl:
+            for k in range(3):
+                i, j = tri[k], tri[(k + 1) % 3]
+                split.add((min(i, j), max(i, j)))
+    mids = {}
+    for (i, j) in split:
+        p.append((p[i] + p[j]) * 0.5)
+        if set(b[i].tolist()) == set(b[j].tolist()) and b[i][0] == b[j][0]:
+            b.append(b[i]); w.append((w[i] + w[j]) * 0.5)
+        else:
+            k = i if w[i][0] >= w[j][0] else j
+            b.append(b[k]); w.append(w[k])
+        mids[(i, j)] = len(p) - 1
+    m = lambda i, j: mids.get((min(i, j), max(i, j)))
+    nt, nc = [], []
+    for tri, col in zip(t, c):
+        a_, b_, c_ = tri
+        ab, bc, ca = m(a_, b_), m(b_, c_), m(c_, a_)
+        n = (ab is not None) + (bc is not None) + (ca is not None)
+        if n == 0:
+            out = [[a_, b_, c_]]
+        elif n == 3:
+            out = [[a_, ab, ca], [ab, b_, bc], [ca, bc, c_], [ab, bc, ca]]
+        elif n == 1:
+            if ab is not None: out = [[a_, ab, c_], [ab, b_, c_]]
+            elif bc is not None: out = [[a_, b_, bc], [a_, bc, c_]]
+            else: out = [[a_, b_, ca], [ca, b_, c_]]
+        else:
+            if ab is None: out = [[a_, b_, bc], [a_, bc, ca], [ca, bc, c_]]
+            elif bc is None: out = [[a_, ab, ca], [ab, b_, c_], [ab, c_, ca]]
+            else: out = [[a_, ab, c_], [ab, b_, bc], [ab, bc, c_]]
+        for o in out:
+            nt.append(o); nc.append(col)
+    return np.array(p), np.array(nt), np.array(nc), np.array(b), np.array(w)
 
 
 def cut_mesh(p, t, c, b, w, field):
@@ -547,7 +593,7 @@ MODELS = [
          eyes=(34, 26, 22), brows=NEUTRAL, clips=HERO_CLIPS,
          hair=[("Hair_Long.gltf", NEUTRAL, 450, 130), ("Hair_SimpleParted.gltf", NEUTRAL, 300, 90),
                ("Hair_Buzzed.gltf", NEUTRAL, 160, 60), ("Hair_Beard.gltf", NEUTRAL, 200, 60)]),
-    dict(cname="hero_f", body=FEMALE, gear=gear_hero, equip=EQUIP_TAGS, scheme=WARRIOR, budget=(2300, 700), skin_flag=True,
+    dict(cname="hero_f", body=FEMALE, gear=gear_hero, equip=EQUIP_TAGS, scheme=WARRIOR, budget=(2050, 760), skin_flag=True,
          eyes=(34, 26, 22), brows=NEUTRAL, clips=HERO_CLIPS,
          hair=[("Hair_Long.gltf", NEUTRAL, 450, 130), ("Hair_Buns.gltf", NEUTRAL, 350, 100),
                ("Hair_BuzzedFemale.gltf", NEUTRAL, 160, 60), ("Hair_SimpleParted.gltf", NEUTRAL, 300, 90)]),
@@ -684,7 +730,10 @@ def build_model(m, lib, out, preview):
             fem = m["body"] is FEMALE
             J0 = dict(hip=J(ch, "thigh_l")[1], waist=J(ch, "spine_01")[1], chest=J(ch, "spine_03")[1])
             fld = lambda P: under_field(P, fem, J0, panty)
-            for cf in under_cuts(fem, J0):
+            if fem:
+                brief_f = lambda P: bra_brief_field(P, J0, True)[0]
+                p, t, c4, b, w = refine_near(p, t, c4, b, w, brief_f, 0.008 if lod == 0 else 0.0)
+            for cf in under_cuts(fem, J0)[:(None if lod == 0 else 2)]:   # longe: sem os cortes das alcas
                 p, t, c4, b, w = cut_mesh(p, t, c4, b, w, cf)
             rb = np.round(c4[:, 4] / 12.0).astype(int) & 15
             inside = fld(p[t].mean(1)) > 0
