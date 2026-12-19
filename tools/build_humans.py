@@ -11,7 +11,7 @@ import decimate
 FPS = 15.0
 SLOTS = ["IDLE", "WALK", "RUN", "ATTACK", "DEATH", "HIT", "CAST", "SPRINT", "TALK",
          "ATTACK2", "ATTACK3", "JUMP", "FALL", "LAND", "POWER",
-         "UIDLE", "UATK1", "UATK2", "UATK3", "UPOWER", "SBACK", "SLEFT", "SRIGHT", "SFWD", "BLOCK", "RIDLE", "DRAW", "SHEATHE"]
+         "UIDLE", "UATK1", "UATK2", "UATK3", "UPOWER", "SBACK", "SLEFT", "SRIGHT", "SFWD", "BLOCK", "RIDLE", "DRAW", "SHEATHE", "DRAW_S", "SHEATHE_S"]
 LOOP = {"IDLE", "WALK", "RUN", "SPRINT", "TALK", "FALL", "UIDLE", "SBACK", "SLEFT", "SRIGHT", "SFWD", "BLOCK", "RIDLE"}
 F_FLAT, F_TWO, F_EMIS, F_SKIN, F_HAIR = 1, 2, 4, 8, 16
 LUM_SKIN = 150.0
@@ -579,11 +579,12 @@ def gear_hero(ch):
     # ---- arma embainhada (quadril esquerdo, lamina para baixo e para tras) e escudo nas costas ----
     Hh = J(ch, "hand_r")
     TL, PV = J(ch, "thigh_l"), J(ch, "pelvis")
-    hip = np.array([TL[0] + 0.105 * sc, PV[1] + 0.05, PV[2] + 0.07])
-    dz = np.array([0.12, -0.8, -0.55]); dz /= np.linalg.norm(dz)
+    # posicao escolhida por busca: a bainha nao encosta nas pernas em nenhum clipe (andar, correr, golpes...)
+    hip = np.array([TL[0] + 0.19 * sc, PV[1] + 0.10, PV[2] - 0.04])
+    dz = np.array([0.28, -0.8, -0.8]); dz /= np.linalg.norm(dz)
     dx = np.array([1.0, 0.0, 0.0]); dx -= dz * np.dot(dx, dz); dx /= np.linalg.norm(dx)
     Rw = np.c_[dx, np.cross(dz, dx), dz]
-    P0 = hip - dz * 0.1                          # a guarda fica na cintura
+    P0 = hip - dz * 0.1                          # a guarda fica na cintura (hip)
 
     def she_xf(v):
         return (np.asarray(v, float) - Hh) @ Rw.T + P0
@@ -593,16 +594,17 @@ def gear_hero(ch):
         v, t = vt
         world_part(ch_, "pelvis", (she_xf(v), t), color, tag.replace("wpn_", "she_"))
 
-    # escudo: centro do escudo (c) vai para as costas, por fora da capa; face para tras, ponta para baixo
-    zb = surface_z(pts, S3[1] + 0.05, front=False, xmax=0.15)
-    back = np.array([0.0, S3[1] - 0.07, zb - 0.12])
-    Rs = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])   # x->-y, y->-z, z->x
-    cS = J(ch, "lowerarm_l") + np.array([0.097, 0.045, 0.003])
+    # escudo nas costas: exatamente onde o antebraco o deixa no quadro em que a mao o pega/solta
+    lib_ = human.AnimLib()
+    Ssw = lib_.skin_mats(ch, SHIELD_SWAP[0], SHIELD_SWAP[1])
+    human._BODYCACHE.pop(id(ch), None)
+    Mb = np.linalg.inv(Ssw[ch.jidx["spine_03"]]) @ Ssw[ch.jidx["lowerarm_l"]]
 
     def spart(ch_, bone, vt, color, tag):
         world_part(ch_, bone, vt, color, tag)
         v, t = vt
-        world_part(ch_, "spine_03", ((np.asarray(v, float) - cS) @ Rs.T + back, t), color, tag.replace("shd_", "shb_"))
+        vb = (np.c_[np.asarray(v, float), np.ones(len(v))] @ Mb.T)[:, :3]
+        world_part(ch_, "spine_03", (vb, t), color, tag.replace("shd_", "shb_"))
 
     # bainhas das espadas (ficam na cintura sempre que a espada estiver equipada)
     for tag, zl, cc in (("scab_iron", 0.98, (58, 40, 26)), ("scab_steel", 1.18, (44, 36, 32))):
@@ -815,8 +817,8 @@ SW_POWER = human.Strike("sw_power", IDLE0, REST, [
 
 # ---- sacar e guardar a espada (bainha no quadril esquerdo) ----
 RELAX = dict(hand=(118, 0.30, 0.95), blade=(0, -80), pole=(-0.5, -1.0, -0.3), lhand=(-87, 0.30, 0.94))
-GRIP = (-66, 0.21, 1.07)          # mao no punho da espada embainhada
-SHEATH_DIR = (-167.7, -54.9)      # direcao da lamina na bainha
+GRIP = (-93.5, 0.25, 1.11)        # mao no punho da espada embainhada
+SHEATH_DIR = (-160.7, -43.3)      # direcao da lamina na bainha
 DRAW = human.Strike("draw", IDLE0, REST, [
     dict(t=0.00, **RELAX),
     dict(t=0.22, twist=14, lean=3, hand=GRIP, blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0), lhand=(-87, 0.30, 0.94)),
@@ -828,11 +830,40 @@ DRAW = human.Strike("draw", IDLE0, REST, [
 SHEATHE = human.Strike("sheathe", IDLE0, REST, [
     dict(t=0.00),
     dict(t=0.20, twist=6, lean=2, hand=(0, 0.42, 1.30), blade=(-120, 10), pole=(-1.0, -0.6, 0.0)),
-    dict(t=0.36, twist=14, lean=3, hand=(-58, 0.33, 1.30), blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0)),
+    dict(t=0.36, twist=14, lean=3, hand=(-80, 0.36, 1.32), blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0)),
     dict(t=0.50, twist=14, lean=3, hand=GRIP, blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0)),
     dict(t=0.62, twist=10, lean=2, hand=GRIP, blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0)),
     dict(t=0.85, **RELAX),
 ])
+
+# com escudo: a mao esquerda busca o escudo nas costas (por cima do ombro) e traz para o braco
+BACK_L = (-170, 0.20, 1.25)       # mao esquerda atras das costas, no escudo
+BACK_LP = (0.8, -0.2, -1.0)        # cotovelo para fora e para tras
+UP_L = (-70, 0.34, 1.32)
+FACE_BACK = dict(lface=(0.0, 0.0, -1.0), lfw=1.0)     # escudo deitado nas costas (face para tras)
+DRAW_S = human.Strike("draw_s", IDLE0, REST, [
+    dict(t=0.00, **RELAX),
+    dict(t=0.20, twist=14, lean=3, hand=GRIP, blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0), lhand=BACK_L, lpole=BACK_LP,
+         **FACE_BACK),
+    dict(t=0.34, twist=14, lean=3, hand=GRIP, blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0), lhand=BACK_L, lpole=BACK_LP,
+         **FACE_BACK),
+    dict(t=0.48, twist=4, lean=2, hand=(15, 0.44, 1.32), blade=(-40, 35), pole=(-1.0, -0.6, 0.0), lhand=UP_L,
+         lpole=(1.0, -0.2, 0.0), lface=(1.0, 0.0, 0.4), lfw=0.8),
+    dict(t=0.66),
+    dict(t=0.82),
+])
+SHEATHE_S = human.Strike("sheathe_s", IDLE0, REST, [
+    dict(t=0.00),
+    dict(t=0.20, twist=6, lean=2, hand=(0, 0.42, 1.30), blade=(-120, 10), pole=(-1.0, -0.6, 0.0), lhand=UP_L,
+         lpole=(1.0, -0.2, 0.0), lface=(1.0, 0.0, 0.4), lfw=0.8),
+    dict(t=0.36, twist=14, lean=3, hand=(-80, 0.36, 1.32), blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0), lhand=BACK_L,
+         lpole=BACK_LP, **FACE_BACK),
+    dict(t=0.52, twist=14, lean=3, hand=GRIP, blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0), lhand=BACK_L, lpole=BACK_LP,
+         **FACE_BACK),
+    dict(t=0.64, twist=10, lean=2, hand=GRIP, blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0), lhand=(-95, 0.28, 1.05)),
+    dict(t=0.88, **RELAX),
+])
+SHIELD_SWAP = (DRAW_S, 0.28)      # quadro em que o escudo passa das costas para o braco (o mesmo ao guardar)
 
 # ---- desarmado: guarda de boxe e socos ----
 PCG = ("Punch_Cross", 0.0)                       # guarda de boxe (punhos levantados)
@@ -879,7 +910,7 @@ HERO_CLIPS = dict(IDLE=GUARD, WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK=SW_A,
                   ATTACK2=SW_B, ATTACK3=SW_C, JUMP=JUMP_UP, FALL=JUMP_AIR, LAND=JUMP_LAND,
                   POWER=SW_POWER, UIDLE=BOX_IDLE, UATK1="Punch_Jab", UATK2="Punch_Cross", UATK3=HOOK,
                   UPOWER=HAYMAKER, BLOCK=BLOCK, RIDLE="Idle_Loop", DRAW=DRAW,
-                  SHEATHE=SHEATHE, **STRAFE)
+                  SHEATHE=SHEATHE, DRAW_S=DRAW_S, SHEATHE_S=SHEATHE_S, **STRAFE)
 
 MODELS = [
     dict(cname="hero_m", body=MALE, gear=gear_hero, equip=EQUIP_TAGS, scheme=WARRIOR, budget=(2600, 800), skin_flag=True,
@@ -898,7 +929,8 @@ MODELS = [
                     ATTACK2="Punch_Cross", ATTACK3="Punch_Cross", JUMP="Idle_Loop", FALL="Idle_Loop", LAND="Idle_Loop", POWER="Punch_Cross",
                     UIDLE="Idle_Loop", UATK1="Punch_Cross", UATK2="Punch_Cross", UATK3="Punch_Cross", UPOWER="Punch_Cross",
                     SBACK=WALK_BACK, SLEFT="Walk_Loop", SRIGHT="Walk_Loop", SFWD="Walk_Loop", BLOCK="Idle_Loop",
-                    RIDLE="Idle_Loop", DRAW="Idle_Loop", SHEATHE="Idle_Loop")),
+                    RIDLE="Idle_Loop", DRAW="Idle_Loop", SHEATHE="Idle_Loop",
+                    DRAW_S="Idle_Loop", SHEATHE_S="Idle_Loop")),
     dict(cname="draugr", body=MALE, gear=gear_draugr, scheme=DRAUGR, budget=(1700, 600), skin_flag=False,
          eyes=(140, 220, 255), eye_tag="glow", brows=(170, 170, 164),
          hair=[("Hair_Long.gltf", (186, 186, 180), 320, 90), ("Hair_Beard.gltf", (160, 160, 152), 160, 50)],
@@ -907,7 +939,8 @@ MODELS = [
                     ATTACK2=SW_A, ATTACK3=SW_C, JUMP="Sword_Idle", FALL="Sword_Idle", LAND="Sword_Idle",
                     POWER="Sword_Attack", UIDLE="Sword_Idle", UATK1="Sword_Attack", UATK2="Sword_Attack",
                     UATK3="Sword_Attack", UPOWER="Sword_Attack", BLOCK="Sword_Idle", RIDLE="Idle_Loop",
-                    DRAW="Sword_Idle", SHEATHE="Sword_Idle", **STRAFE)),
+                    DRAW="Sword_Idle", SHEATHE="Sword_Idle",
+                    DRAW_S="Sword_Idle", SHEATHE_S="Sword_Idle", **STRAFE)),
 ]
 
 

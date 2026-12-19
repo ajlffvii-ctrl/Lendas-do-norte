@@ -46,7 +46,7 @@ typedef struct {
     float spd, mfwd, mright;      /* velocidade no chao (m/s) e direcao do movimento relativa ao corpo */
     int blocking;                 /* L1 com escudo */
     int drawn;                    /* arma na mao (1) ou na bainha (0) */
-    float draw_t, draw_len, draw_swap;   /* animacao de sacar/guardar: tempo restante, duracao, troca */
+    float draw_t, draw_len, draw_swap, shield_swap;   /* sacar/guardar: tempo restante, duracao, trocas */
     int draw_to, draw_q;          /* draw_q: Quadrado apertado durante o movimento (fica guardado) */
 } Player;
 
@@ -203,18 +203,19 @@ static void equip_defaults(void)
 
 static const SkinModel *hero_model(void) { return hero_sex ? &skin_hero_f : &skin_hero_m; }
 
-/* arma e escudo na mao? (durante sacar/guardar troca no meio do movimento) */
-static int in_hand(void)
+/* arma (shield=0) ou escudo (shield=1) na mao? durante sacar/guardar cada um troca num momento do movimento */
+static int in_hand(int shield)
 {
     if (state == ST_EQUIP) return 1;
-    if (pl.draw_t > 0.0f) return (pl.draw_len - pl.draw_t >= pl.draw_swap) ? pl.draw_to : !pl.draw_to;
+    if (pl.draw_t > 0.0f)
+        return (pl.draw_len - pl.draw_t >= (shield ? pl.shield_swap : pl.draw_swap)) ? pl.draw_to : !pl.draw_to;
     return pl.drawn;
 }
 
 static unsigned hero_parts(void)
 {
     unsigned m = 1u;
-    int c, hand = in_hand();
+    int c, hand = in_hand(0), shand = in_hand(1);
     for (c = 0; c < EQ_NCAT; c++) {
         int p;
         if (equipped[c] < 0 || !(p = items[equipped[c]].part)) continue;
@@ -222,7 +223,7 @@ static unsigned hero_parts(void)
             m |= 1u << (hand ? p : HP_SHE_IRON + (p - HP_WPN_IRON));
             if (p == HP_WPN_IRON) m |= 1u << HP_SCAB_IRON;
             if (p == HP_WPN_STEEL) m |= 1u << HP_SCAB_STEEL;
-        } else if (c == EQ_SHIELD) m |= 1u << (hand ? p : HP_SHB_WOOD + (p - HP_SHD_WOOD));
+        } else if (c == EQ_SHIELD) m |= 1u << (shand ? p : HP_SHB_WOOD + (p - HP_SHD_WOOD));
         else m |= 1u << p;
     }
     if (equipped[EQ_ARMOR] < 0) m |= 1u << HP_UNDER;      /* sem armadura: roupa de baixo */
@@ -693,12 +694,21 @@ static void start_attack(int k)
 /* Quadrado: saca ou guarda a arma (com animacao quando ha arma; os punhos so sobem/descem) */
 static void start_draw(int to)
 {
+    int sh = equipped[EQ_SHIELD] >= 0;
     if (pl.draw_t > 0.0f || pl.drawn == to) return;
-    if (unarmed()) { pl.drawn = to; return; }
+    if (unarmed() && !sh) { pl.drawn = to; return; }          /* so os punhos */
     pl.draw_to = to;
-    pl.draw_len = pl.draw_t = to ? 0.8f : 0.85f;
-    pl.draw_swap = to ? 0.30f : 0.50f;
-    skin_play(&pl_sa, to ? CLIP_DRAW : CLIP_SHEATHE, 1, 1.0f);
+    if (sh) {   /* com escudo: a mao esquerda busca/guarda o escudo nas costas */
+        pl.draw_len = pl.draw_t = to ? 0.82f : 0.88f;
+        pl.draw_swap = to ? 0.30f : 0.55f;
+        pl.shield_swap = to ? 0.28f : 0.45f;
+        skin_play(&pl_sa, to ? CLIP_DRAW_S : CLIP_SHEATHE_S, 1, 1.0f);
+    } else {
+        pl.draw_len = pl.draw_t = to ? 0.8f : 0.85f;
+        pl.draw_swap = to ? 0.30f : 0.50f;
+        pl.shield_swap = pl.draw_swap;
+        skin_play(&pl_sa, to ? CLIP_DRAW : CLIP_SHEATHE, 1, 1.0f);
+    }
 }
 
 /* toque = golpe leve, segurar = golpe forte; durante um golpe o pedido fica guardado para emendar */

@@ -56,7 +56,7 @@ typedef enum { CLIP_IDLE, CLIP_WALK, CLIP_RUN, CLIP_ATTACK, CLIP_DEATH, CLIP_HIT
                CLIP_SPRINT, CLIP_TALK, CLIP_ATTACK2, CLIP_ATTACK3, CLIP_JUMP, CLIP_FALL,
                CLIP_LAND, CLIP_POWER, CLIP_UIDLE, CLIP_UATK1, CLIP_UATK2, CLIP_UATK3, CLIP_UPOWER,
                CLIP_SBACK, CLIP_SLEFT, CLIP_SRIGHT, CLIP_SFWD, CLIP_BLOCK, CLIP_RIDLE, CLIP_DRAW,
-               CLIP_SHEATHE } SkinClipId;
+               CLIP_SHEATHE, CLIP_DRAW_S, CLIP_SHEATHE_S } SkinClipId;
 
 /* estado de animacao de uma instancia, com transicao suave entre clipes */
 typedef struct SkinAnim_ {

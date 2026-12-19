@@ -752,6 +752,13 @@ def _torso_cloud(ch, loc):
         dom = wb[np.arange(len(wb)), np.argmax(ww, 1)]
         keep = np.array([ch.jname[b].startswith(("spine", "pelvis", "neck", "Head", "clavicle")) for b in dom])
         keep &= pos[:, 1] > 0.85
+        # arma embainhada, bainha e escudo nas costas nao contam como corpo
+        tt = np.array(ch.tag)
+        if len(tt) == len(tris):
+            off = np.zeros(len(pos), bool)
+            sel = np.array([str(g).startswith(("she_", "scab_", "shb_")) for g in tt])
+            off[np.unique(tris[sel])] = True
+            keep &= ~off
         idx = np.where(keep)[0][::2]
         # grossura do braco deste corpo (o masculino e bem mais grosso)
         rest = {}
@@ -824,6 +831,26 @@ def arm_clear(ch, loc, S, L1, L2, T, pole, reach):
     return T, pole
 
 
+def shield_roll(ch, loc, face, w=1.0):
+    """Gira o antebraco esquerdo em torno do proprio eixo para a face do escudo (preso nele, normal = 'up'
+    do osso na pose de bind) apontar para 'face'; w = quanto do giro aplicar."""
+    face = np.asarray(face, float)
+    face = face / (np.linalg.norm(face) + 1e-9)
+    j = ch.jidx["lowerarm_l"]
+    G = ch.g.globals(loc)[ch.joints[j]][:3, :3]
+    n = G @ np.linalg.inv(ch.bindG[j][:3, :3]) @ np.array([0.0, 1.0, 0.0])
+    a = _jpos(ch, loc, "hand_l") - _jpos(ch, loc, "lowerarm_l")
+    a = a / np.linalg.norm(a)
+    pn = n - a * np.dot(n, a)
+    pw = face - a * np.dot(face, a)
+    if np.linalg.norm(pn) < 1e-6 or np.linalg.norm(pw) < 1e-6:
+        return loc
+    pn, pw = pn / np.linalg.norm(pn), pw / np.linalg.norm(pw)
+    ang = np.arctan2(np.dot(np.cross(pn, pw), a), np.dot(pn, pw)) * w
+    apply_world_rot(ch, loc, "lowerarm_l", _axis_rot(a, ang))
+    return loc
+
+
 class Strike:
     """Golpe de espada feito de poses-chave, mas com:
     - curvas suaves (PCHIP) em todos os canais, sem paradas entre as chaves;
@@ -833,11 +860,12 @@ class Strike:
     Chave: dict(t, twist, lean, hip=(x,y,z), lstep=(x,y,z), rstep, hand=(ang,r,h), blade=(yaw,pitch),
                 pole, lhand, lpole, reach). O que faltar vem de 'rest'."""
 
-    CH = ("twist", "lean", "hip", "lstep", "rstep", "hand", "blade", "pole", "lhand", "lpole", "reach")
+    CH = ("twist", "lean", "hip", "lstep", "rstep", "hand", "blade", "pole", "lhand", "lpole", "reach", "lface", "lfw")
 
     def __init__(self, name, base, rest, keys, lead=0.03, lag=0.022, llag=0.06):
         from scipy.interpolate import PchipInterpolator
         self.name, self.base, self.rest = name, base, rest
+        rest = dict(dict(lface=(0.0, 0.0, 1.0), lfw=0.0), **rest)
         self.keys = [dict(rest, **k) for k in keys]
         self.lead, self.lag, self.llag = lead, lag, llag
         ts = np.array([k["t"] for k in self.keys], float)
@@ -886,6 +914,9 @@ class Strike:
         # braco esquerdo (atrasado)
         lh = self._v("lhand", tl); lp = self._v("lpole", tl)
         loc = ik_arm(ch, loc, hand_from(*lh), lp, None, "l", 0.9)   # braco esquerdo: animacao antiga
+        lfw = float(self._v("lfw", tl)[0])
+        if lfw > 1e-3:
+            shield_roll(ch, loc, self._v("lface", tl), lfw)
         # braco da espada; a lamina vem um pouco depois da mao (chicote)
         h = self._v("hand", ta); pole = self._v("pole", ta); reach = float(self._v("reach", ta)[0])
         bl = self._v("blade", tw)
