@@ -4,7 +4,7 @@ import heapq
 import numpy as np
 
 
-def decimate(pos, tris, cols, wb, ww, target, seam_w=4.0, bone_w=0.6):
+def decimate(pos, tris, cols, wb, ww, target, seam_w=4.0, bone_w=0.6, lock_border=False):
     pos = np.asarray(pos, float)
     tris = [list(t) for t in tris]
     cols = np.asarray(cols, float)
@@ -61,6 +61,11 @@ def decimate(pos, tris, cols, wb, ww, target, seam_w=4.0, bone_w=0.6):
 
     ver = [0] * nv
     removed = [False] * nv
+    locked = [False] * nv
+    if lock_border:      # vertices da borda aberta nunca saem do lugar
+        for (a, b), fs in edge_faces.items():
+            if len(fs) == 1:
+                locked[a] = locked[b] = True
 
     def cost(u, v):
         q = Q[u] + Q[v]
@@ -97,7 +102,7 @@ def decimate(pos, tris, cols, wb, ww, target, seam_w=4.0, bone_w=0.6):
     live = sum(alive)
     while live > target and heap:
         c, u, v, vu, vv = heapq.heappop(heap)
-        if removed[u] or removed[v] or ver[u] != vu or ver[v] != vv:
+        if removed[u] or removed[v] or ver[u] != vu or ver[v] != vv or locked[u]:
             continue
         shared = vfaces[u] & vfaces[v]
         if not shared:

@@ -1,11 +1,13 @@
 /* Lendas do Norte - animacao por esqueleto (skinning) no EE */
 #include "skin.h"
+#include <stdio.h>
+#include <stdlib.h>
 #include "render.h"
 #include "vu1.h"
 #include <string.h>
 
 #define MAX_BONES 72
-#define MAX_VERTS 2400
+#define MAX_VERTS 4096
 #define LOD_FAR   7.5f
 
 #define POSE_CACHE 12
@@ -123,6 +125,8 @@ static V3 xform(int b, const float *p)
 
 static float bv[MAX_BONES][12];      /* osso -> camera */
 static float vfog[MAX_VERTS];
+#define MAX_ANC 2048
+static float anc_p[MAX_ANC][3], anc_n[MAX_ANC][3];
 
 static void mul34(float *o, const float *A, const float *B)
 {
@@ -168,6 +172,52 @@ static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, cons
     float inv_n = 1.0f / (127.0f * nscale);
     if (s->nverts > MAX_VERTS) return;
 
+    if (s->nanc && s->nanc <= MAX_ANC) {
+        /* roupa presa a pele: transforma as ancoras como o corpo e interpola */
+        for (i = 0; i < s->nanc; i++) {
+            const float *p = s->apos + i * 3;
+            int b0 = s->awb[i * 2], b1 = s->awb[i * 2 + 1];
+            const float *M = bv[b0];
+            float nx = (float)s->anrm[i * 3], ny = (float)s->anrm[i * 3 + 1], nz = (float)s->anrm[i * 3 + 2];
+            float x = M[0] * p[0] + M[1] * p[1] + M[2] * p[2] + M[3];
+            float y = M[4] * p[0] + M[5] * p[1] + M[6] * p[2] + M[7];
+            float z = M[8] * p[0] + M[9] * p[1] + M[10] * p[2] + M[11];
+            float qx = M[0] * nx + M[1] * ny + M[2] * nz, qy = M[4] * nx + M[5] * ny + M[6] * nz;
+            float qz = M[8] * nx + M[9] * ny + M[10] * nz;
+            if (b1 != b0 && s->aww[i] < 253) {
+                const float *N = bv[b1];
+                float w0 = (float)s->aww[i] * (1.0f / 255.0f), w1 = 1.0f - w0;
+                x = x * w0 + (N[0] * p[0] + N[1] * p[1] + N[2] * p[2] + N[3]) * w1;
+                y = y * w0 + (N[4] * p[0] + N[5] * p[1] + N[6] * p[2] + N[7]) * w1;
+                z = z * w0 + (N[8] * p[0] + N[9] * p[1] + N[10] * p[2] + N[11]) * w1;
+                qx = qx * w0 + (N[0] * nx + N[1] * ny + N[2] * nz) * w1;
+                qy = qy * w0 + (N[4] * nx + N[5] * ny + N[6] * nz) * w1;
+                qz = qz * w0 + (N[8] * nx + N[9] * ny + N[10] * nz) * w1;
+            }
+            anc_p[i][0] = x; anc_p[i][1] = y; anc_p[i][2] = z;
+            anc_n[i][0] = qx; anc_n[i][1] = qy; anc_n[i][2] = qz;
+        }
+        for (i = 0; i < s->nverts; i++) {
+            const unsigned short *a = s->att + i * 3;
+            float w0 = (float)s->attw[i * 2] * (1.0f / 255.0f), w1 = (float)s->attw[i * 2 + 1] * (1.0f / 255.0f);
+            float w2 = 1.0f - w0 - w1, x, y, z, nx, ny, nz, l, off, d;
+            VV *v = &vview[i];
+            nx = anc_n[a[0]][0] * w0 + anc_n[a[1]][0] * w1 + anc_n[a[2]][0] * w2;
+            ny = anc_n[a[0]][1] * w0 + anc_n[a[1]][1] * w1 + anc_n[a[2]][1] * w2;
+            nz = anc_n[a[0]][2] * w0 + anc_n[a[1]][2] * w1 + anc_n[a[2]][2] * w2;
+            l = sqrtf(nx * nx + ny * ny + nz * nz) + 1e-6f;
+            nx /= l; ny /= l; nz /= l;
+            off = (float)s->aoff[i] * (1.0f / 20000.0f) * nscale;
+            x = anc_p[a[0]][0] * w0 + anc_p[a[1]][0] * w1 + anc_p[a[2]][0] * w2 + nx * off;
+            y = anc_p[a[0]][1] * w0 + anc_p[a[1]][1] * w1 + anc_p[a[2]][1] * w2 + ny * off;
+            z = anc_p[a[0]][2] * w0 + anc_p[a[1]][2] * w1 + anc_p[a[2]][2] * w2 + nz * off;
+            v->x = x; v->y = y; v->z = z;
+            r_vv_prep(v);
+            vfog[i] = r_fog_factor(z);
+            d = nx * L.x + ny * L.y + nz * L.z;
+            vlight[i] = 0.55f + 0.62f * (d > 0.0f ? d : 0.0f);
+        }
+    } else
     for (i = 0; i < s->nverts; i++) {
         const float *p = s->pos + i * 3;
         int b0 = s->wb[i * 2], b1 = s->wb[i * 2 + 1];
@@ -193,6 +243,20 @@ static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, cons
         vlight[i] = 0.55f + 0.62f * (d > 0.0f ? d : 0.0f);
     }
 
+#ifdef HOST_BUILD
+    {
+        static int dumped;
+        const char *dn = getenv("DUMPMESH");
+        if (dn && !dumped && s->ntris == atoi(dn)) {
+            FILE *fo = fopen("/tmp/zz/dump.txt", "w");
+            int k;
+            dumped = 1;
+            for (k = 0; k < s->nverts; k++) fprintf(fo, "v %f %f %f\n", vview[k].x, vview[k].y, vview[k].z);
+            for (k = 0; k < s->ntris; k++) fprintf(fo, "t %d %d %d\n", s->tris[k * 3], s->tris[k * 3 + 1], s->tris[k * 3 + 2]);
+            fclose(fo);
+        }
+    }
+#endif
     for (i = 0; i < s->ntris; i++) {
         int i0 = s->tris[i * 3], i1 = s->tris[i * 3 + 1], i2 = s->tris[i * 3 + 2];
         int fl = s->flags[i];
@@ -295,7 +359,7 @@ void skin_vu_prepare(const SkinModel *m, const SkinLook *look)
             const SkinMesh *s = m->parts[k].lod[l];
             if (vu_of(s) >= 0 || nvumap >= 128) continue;
             vumap[nvumap].s = s;
-            vumap[nvumap].vu = build_vu_mesh(s, look);
+            vumap[nvumap].vu = s->nanc ? -1 : build_vu_mesh(s, look);   /* roupa presa a pele: so no EE */
             nvumap++;
         }
     if (look) {

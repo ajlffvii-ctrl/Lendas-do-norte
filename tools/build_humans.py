@@ -198,7 +198,7 @@ def bra_brief_field(P, J0, parts=False):
     leg_b = _pw([0.0, 0.018, 0.055, 0.12, 0.17, 0.3], [0.80, 0.81, 0.845, 0.895, 0.955, 0.955], ax)
     k = _sstep(-0.03, 0.03, z)
     leg = leg_b + (leg_f - leg_b) * k
-    top = 0.995 - 0.008 * k * (1.0 - np.clip(ax / 0.08, 0, 1))      # leve curva para baixo no meio da frente
+    top = 0.995 + 0.0 * k
     brief = np.minimum(top - y, y - leg)
     # ---- sutia ----
     lo = J0["chest"] - 0.076                     # base da faixa (embaixo do busto)
@@ -241,7 +241,31 @@ def under_field(P, female, J0, panty=None):
     return bra_brief_field(P, J0)
 
 
-def refine_near(p, t, c, b, w, field, eps):
+def blend_skin(bi, wi, bj, wj, s):
+    """Pesos de osso de um ponto entre dois vertices (fracao s de i para j): junta as 4 influencias
+    e fica com as 2 maiores. Assim o ponto novo acompanha a pele quando o corpo se mexe."""
+    acc = {}
+    for bb, ww_, k in ((bi, wi, 1.0 - s), (bj, wj, s)):
+        for n in range(2):
+            acc[int(bb[n])] = acc.get(int(bb[n]), 0.0) + float(ww_[n]) * k
+    top = sorted(acc.items(), key=lambda kv: -kv[1])[:2]
+    if len(top) == 1:
+        top.append((top[0][0], 0.0))
+    tot = top[0][1] + top[1][1]
+    w0 = top[0][1] / tot if tot > 0 else 1.0
+    return np.array([top[0][0], top[1][0]]), np.array([w0, 1.0 - w0])
+
+
+def _mix(ra, rb, s):
+    out = {}
+    for k, v in ra.items():
+        out[k] = out.get(k, 0.0) + v * (1.0 - s)
+    for k, v in rb.items():
+        out[k] = out.get(k, 0.0) + v * s
+    return out
+
+
+def refine_near(p, t, c, b, w, field, eps, rep=None):
     """Subdivide (1 -> 4, sem rachaduras) os triangulos perto do zero de field, para o corte
     acompanhar melhor a curva onde a malha reduzida tem triangulos grandes."""
     p = [np.asarray(v, float) for v in p]
@@ -258,11 +282,10 @@ def refine_near(p, t, c, b, w, field, eps):
     mids = {}
     for (i, j) in split:
         p.append((p[i] + p[j]) * 0.5)
-        if set(b[i].tolist()) == set(b[j].tolist()) and b[i][0] == b[j][0]:
-            b.append(b[i]); w.append((w[i] + w[j]) * 0.5)
-        else:
-            k = i if w[i][0] >= w[j][0] else j
-            b.append(b[k]); w.append(w[k])
+        nb_, nw_ = blend_skin(b[i], w[i], b[j], w[j], 0.5)
+        b.append(nb_); w.append(nw_)
+        if rep is not None:
+            rep.append(_mix(rep[i], rep[j], 0.5))
         mids[(i, j)] = len(p) - 1
     m = lambda i, j: mids.get((min(i, j), max(i, j)))
     nt, nc = [], []
@@ -284,10 +307,114 @@ def refine_near(p, t, c, b, w, field, eps):
             else: out = [[a_, ab, c_], [ab, b_, bc], [ab, bc, c_]]
         for o in out:
             nt.append(o); nc.append(col)
+    if rep is not None:
+        return np.array(p), np.array(nt), np.array(nc), np.array(b), np.array(w), rep
     return np.array(p), np.array(nt), np.array(nc), np.array(b), np.array(w)
 
 
-def cut_mesh(p, t, c, b, w, field):
+GARMENT_POSES = None
+
+
+def garment_poses(ch, lib):
+    """Poses de teste (varios clipes) para conferir a roupa sobre a pele."""
+    specs = [(GUARD, 0.0), (GUARD, 1.2), (BOX_IDLE, 0.5), ("Walk_Loop", 0.3), ("Walk_Loop", 0.9),
+             ("Jog_Fwd_Loop", 0.2), ("Jog_Fwd_Loop", 0.6), ("Sprint_Loop", 0.3), (SW_A, 0.15), (SW_A, 0.36),
+             (SW_B, 0.24), (SW_C, 0.4), (SW_POWER, 0.3), (SW_POWER, 0.6), (JUMP_UP, 0.2), (JUMP_LAND, 0.2),
+             ("Punch_Jab", 0.3), ("Punch_Cross", 0.4), (HAYMAKER, 0.46), ("Death01", 1.5), ("Hit_Chest", 0.2),
+             ("Spell_Simple_Shoot", 0.25), ("Idle_Loop", 0.0)]
+    return [lib.skin_mats(ch, c_, t_) for c_, t_ in specs]
+
+
+def _skin(P, B, W, S):
+    a = np.einsum("nij,nj->ni", S[B[:, 0]], np.c_[P, np.ones(len(P))])[:, :3]
+    b = np.einsum("nij,nj->ni", S[B[:, 1]], np.c_[P, np.ones(len(P))])[:, :3]
+    return a * W[:, :1] + b * W[:, 1:2]
+
+
+def under_garment(ch, body, female, target=None, levels=(0.024, 0.01), lib=None):
+    """Roupa de baixo como camada propria, feita sobre a MESMA malha reduzida do corpo: subdivide perto
+    do contorno, recorta exatamente no contorno e afasta da pele pela normal. Os vertices novos ganham
+    os pesos de osso que melhor os mantem sobre a pele em varias poses, e o afastamento cobre o erro
+    que sobra. body = (p, t, b, w) do corpo de perto. Volta (p, t, b, w)."""
+    J0 = dict(hip=J(ch, "thigh_l")[1], waist=J(ch, "spine_01")[1], chest=J(ch, "spine_03")[1])
+    p, t, b, w = body
+    p0, b0, w0 = p, b, w
+    rep = [{i: 1.0} for i in range(len(p))]
+    c = np.zeros((len(t), 3))
+    fields = under_cuts(female, J0)
+    for eps in levels:                         # niveis de subdivisao junto da borda
+        for f_ in fields[:2]:
+            p, t, c, b, w, rep = refine_near(p, t, c, b, w, f_, eps, rep)
+    for f_ in fields:
+        p, t, c, b, w, rep = cut_mesh(p, t, c, b, w, f_, rep)
+    nrm = vertex_normals(p, t)
+    inside = under_field(p[t].mean(1), female, J0) > 0
+    nm = dominant_joint(ch, t, b)
+    ok = np.array([not n.startswith(("upperarm", "lowerarm", "hand", "thumb", "index", "middle", "ring",
+                                     "pinky", "Head", "calf", "foot", "ball", "neck")) for n in nm])
+    keep = np.where(inside & ok)[0]
+    tt = t[keep]
+    used = np.unique(tt)
+    remap = -np.ones(len(p), int)
+    remap[used] = np.arange(len(used))
+    gp, gt, gb, gw, gn = p[used], remap[tt], np.array(b[used]), np.array(w[used], float), nrm[used]
+    grep = [rep[i] for i in used]
+    # pesos dos vertices novos: o par de ossos e o peso que melhor seguem a pele nas poses de teste
+    global GARMENT_POSES
+    if GARMENT_POSES is None or GARMENT_POSES[0] is not ch.g:
+        GARMENT_POSES = (ch.g, garment_poses(ch, lib or human.AnimLib()))
+    poses = GARMENT_POSES[1]
+    bodyS = [_skin(p0, np.asarray(b0), np.asarray(w0, float), S) for S in poses]
+    err = np.zeros(len(gp))
+    for i, rp in enumerate(grep):
+        target_pts = np.array([sum(cf * bs[k] for k, cf in rp.items()) for bs in bodyS])    # ponto exato na pele
+        if len(rp) == 1:
+            k = next(iter(rp))
+            err[i] = np.linalg.norm(target_pts - np.array([_skin(gp[i:i + 1], gb[i:i + 1], gw[i:i + 1], S)[0]
+                                                            for S in poses]), axis=1).max()
+            continue
+        cand = sorted({int(x) for k in rp for x in np.asarray(b0)[k]})
+        pt = np.append(gp[i], 1.0)
+        X = {bn: np.array([(S[bn] @ pt)[:3] for S in poses]) for bn in cand}
+        best = None
+        for ia in range(len(cand)):
+            for ib in range(ia, len(cand)):
+                A, Bm = X[cand[ia]], X[cand[ib]]
+                d = A - Bm
+                den = (d * d).sum()
+                wa = 1.0 if den < 1e-12 else float(np.clip(((target_pts - Bm) * d).sum() / den, 0.0, 1.0))
+                e = np.linalg.norm(A * wa + Bm * (1 - wa) - target_pts, axis=1).max()
+                if best is None or e < best[0]:
+                    best = (e, cand[ia], cand[ib], wa)
+        err[i], ba, bb_, wa = best
+        if wa < 0.5:
+            ba, bb_, wa = bb_, ba, 1.0 - wa
+        gb[i] = [ba, bb_]; gw[i] = [wa, 1.0 - wa]
+    base = np.where(gp[:, 1] > J0["chest"] - 0.12, 0.0042, 0.003) if female else np.full(len(gp), 0.003)
+    # ligacao exata com a pele: cada vertice da roupa = combinacao de ate 3 vertices do corpo (+ afastamento)
+    anc = sorted({k for rp in grep for k in rp})
+    amap = {k: i for i, k in enumerate(anc)}
+    att = np.zeros((len(gp), 3), int)
+    attw = np.zeros((len(gp), 3))
+    for i, rp in enumerate(grep):
+        items = sorted(rp.items(), key=lambda kv: -kv[1])[:3]
+        tot = sum(v for _, v in items)
+        for j, (k, v) in enumerate(items):
+            att[i, j] = amap[k]; attw[i, j] = v / tot
+        for j in range(len(items), 3):
+            att[i, j] = att[i, 0]
+    attach = dict(apos=np.asarray(p0)[anc], anrm=vertex_normals(np.asarray(p0), np.asarray(body[1]))[anc],
+                  awb=np.asarray(b0)[anc], aww=np.asarray(w0, float)[anc], att=att, attw=attw, off=base)
+    off = base + np.minimum(err, 0.02)       # (copia simples, usada so pela VU1)
+    gp = gp + gn * off[:, None]
+    print("    roupa: %d ancoras; erro da copia simples: medio %.1f mm" % (len(anc), err.mean() * 1000), file=sys.stderr)
+    if target and len(gt) > target:      # (so longe) simplifica o miolo; a borda fica como esta
+        gp, gt, _, gb, gw = decimate.decimate(gp, gt, np.zeros((len(gt), 3)), gb, gw, target, lock_border=True)
+        attach = None
+    return gp, gt, gb, gw, attach
+
+
+def cut_mesh(p, t, c, b, w, field, rep=None):
     """Divide os triangulos que cruzam o zero de field: a borda vira uma linha lisa."""
     p = [np.asarray(v, float) for v in p]
     b = [np.asarray(v) for v in b]
@@ -302,8 +429,10 @@ def cut_mesh(p, t, c, b, w, field):
         a, bb = (i, j) if i < j else (j, i)
         s_ = f[a] / (f[a] - f[bb])
         p.append(p[a] + (p[bb] - p[a]) * s_)
-        k = a if s_ < 0.5 else bb
-        b.append(b[k]); w.append(w[k]); f.append(0.0)
+        nb_, nw_ = blend_skin(b[a], w[a], b[bb], w[bb], s_)
+        b.append(nb_); w.append(nw_); f.append(0.0)
+        if rep is not None:
+            rep.append(_mix(rep[a], rep[bb], s_))
         edge[key] = len(p) - 1
         return edge[key]
 
@@ -318,6 +447,8 @@ def cut_mesh(p, t, c, b, w, field):
         m1, m2 = mid(a_, b_), mid(a_, c_)
         for nt_ in ([a_, m1, m2], [m1, b_, c_], [m1, c_, m2]):
             nt.append(nt_); nc.append(col)
+    if rep is not None:
+        return np.array(p), np.array(nt), np.array(nc), np.array(b), np.array(w), rep
     return np.array(p), np.array(nt), np.array(nc), np.array(b), np.array(w)
 
 
@@ -363,7 +494,7 @@ def prism(poly, y0, y1):
 # pecas equipaveis do heroi, na ordem das partes do modelo (depois dos cabelos)
 EQUIP_TAGS = ["arm_leather", "arm_iron", "arm_steel",
               "wpn_iron", "wpn_steel", "wpn_axe", "wpn_mace",
-              "shd_wood", "shd_iron"]
+              "shd_wood", "shd_iron", "under", "cover"]
 
 
 def gear_hero(ch):
@@ -593,7 +724,7 @@ MODELS = [
          eyes=(34, 26, 22), brows=NEUTRAL, clips=HERO_CLIPS,
          hair=[("Hair_Long.gltf", NEUTRAL, 450, 130), ("Hair_SimpleParted.gltf", NEUTRAL, 300, 90),
                ("Hair_Buzzed.gltf", NEUTRAL, 160, 60), ("Hair_Beard.gltf", NEUTRAL, 200, 60)]),
-    dict(cname="hero_f", body=FEMALE, gear=gear_hero, equip=EQUIP_TAGS, scheme=WARRIOR, budget=(2050, 760), skin_flag=True,
+    dict(cname="hero_f", body=FEMALE, gear=gear_hero, equip=EQUIP_TAGS, scheme=WARRIOR, budget=(2600, 800), skin_flag=True,
          eyes=(34, 26, 22), brows=NEUTRAL, clips=HERO_CLIPS,
          hair=[("Hair_Long.gltf", NEUTRAL, 450, 130), ("Hair_Buns.gltf", NEUTRAL, 350, 100),
                ("Hair_BuzzedFemale.gltf", NEUTRAL, 160, 60), ("Hair_SimpleParted.gltf", NEUTRAL, 300, 90)]),
@@ -670,13 +801,25 @@ def carr(name, ctype, vals, per_line=12):
     return "\n".join(s)
 
 
-def mesh_c(pre, p, t, c, b, w, f, reg=None, mod=None):
+def mesh_c(pre, p, t, c, b, w, f, reg=None, mod=None, attach=None):
     nrm = vertex_normals(p, t)
     extra = []
     if reg is not None:
         extra = [carr(pre + "_reg", "unsigned char", [int(x) for x in reg], 32),
                  carr(pre + "_mod", "unsigned char", [int(np.clip(round(x * 100), 0, 255)) for x in mod], 32)]
     regs = (pre + "_reg", pre + "_mod") if reg is not None else ("0", "0")
+    if attach is not None:
+        A = attach
+        extra += [carr(pre + "_apos", "float", [ff(x) for x in A["apos"].ravel()]),
+                  carr(pre + "_anrm", "signed char", [int(round(x * 127)) for x in A["anrm"].ravel()], 24),
+                  carr(pre + "_awb", "unsigned char", [int(x) for x in A["awb"].ravel()], 24),
+                  carr(pre + "_aww", "unsigned char", [int(round(x * 255)) for x in A["aww"][:, 0]], 24),
+                  carr(pre + "_att", "unsigned short", [int(x) for x in A["att"].ravel()], 24),
+                  carr(pre + "_attw", "unsigned char", [int(round(x * 255)) for x in A["attw"][:, :2].ravel()], 24),
+                  carr(pre + "_aoff", "unsigned char", [int(round(x * 20000)) for x in A["off"]], 32)]
+        atts = "%d, %s_apos, %s_anrm, %s_awb, %s_aww, %s_att, %s_attw, %s_aoff" % ((len(A["apos"]),) + (pre,) * 7)
+    else:
+        atts = "0, 0, 0, 0, 0, 0, 0, 0"
     return "\n".join(extra + [
         carr(pre + "_pos", "float", [ff(x) for x in p.ravel()]),
         carr(pre + "_nrm", "signed char", [int(round(x * 127)) for x in nrm.ravel()], 24),
@@ -685,8 +828,8 @@ def mesh_c(pre, p, t, c, b, w, f, reg=None, mod=None):
         carr(pre + "_tri", "unsigned short", list(t.ravel()), 24),
         carr(pre + "_col", "unsigned char", [int(x) for x in c.ravel()], 24),
         carr(pre + "_flg", "unsigned char", [int(x) for x in f], 32),
-        "static const SkinMesh %s = { %d, %d, %s_pos, %s_nrm, %s_wb, %s_ww, %s_tri, %s_col, %s_flg, %s, %s };" %
-        ((pre, len(p), len(t)) + (pre,) * 7 + regs)])
+        "static const SkinMesh %s = { %d, %d, %s_pos, %s_nrm, %s_wb, %s_ww, %s_tri, %s_col, %s_flg, %s, %s, %s };" %
+        ((pre, len(p), len(t)) + (pre,) * 7 + regs + (atts,))])
 
 
 ANIM_CACHE = {}
@@ -708,43 +851,65 @@ def build_model(m, lib, out, preview):
         sat = orig[:, 0] - orig[:, 2]
         body_t = tags == "body"
         skin_avg = orig[body_t & (sat > 52)].mean(0)
-        grey = body_t & (sat < 42) & np.array([not nm.startswith(("Head", "neck")) for nm in names])
+        grey = body_t & (sat < 50) & np.array([not nm.startswith(("Head", "neck")) for nm in names])
         # cada triangulo cinza copia a cor do triangulo de pele mais proximo (o tom combina com o redor)
         from scipy.spatial import cKDTree
         cen_all = pos[tris].mean(1)
-        good = np.where(body_t & (sat > 45))[0]
+        good = np.where(body_t & (sat > 55))[0]
         _, nn = cKDTree(cen_all[good]).query(cen_all[grey], k=4)
         orig = orig.copy()
         orig[grey] = orig[good[nn]].mean(1)
+        # manchas claras que sobraram da roupa pintada na textura: compara com a vizinhanca e corrige
+        bidx = np.where(body_t & np.array([not nm.startswith(("Head", "neck", "hand", "thumb", "index", "middle",
+                                                                 "ring", "pinky")) for nm in names]))[0]
+        tree = cKDTree(cen_all[bidx])
+        for _ in range(3):
+            lumv = orig[bidx].mean(1)
+            satv = orig[bidx, 0] - orig[bidx, 2]
+            _, nb = tree.query(cen_all[bidx], k=14)
+            loc_l = np.median(lumv[nb], axis=1)
+            loc_s = np.median(satv[nb], axis=1)
+            bad = (lumv > loc_l * 1.08) | (satv < loc_s * 0.8)
+            if not bad.any():
+                break
+            for j in np.where(bad)[0]:
+                nbj = nb[j][~bad[nb[j]]]
+                if len(nbj):
+                    orig[bidx[j]] = orig[bidx[nbj]].mean(0)
         cols = np.where(reg[:, None] > 0, orig, cols)
     cname = m["cname"]
     hair_flag = F_HAIR if m["skin_flag"] else 0
     show = []
+    body_full, cover = {}, {}
 
     for lod in (0, 1):
         groups = []
         sel = np.where(tags == "body")[0]
         p, t, c4, b, w = subset(pos, tris, np.c_[cols, skin * 255.0, reg * 12.0, modv * 20.0], wb, ww, sel)
         p, t, c4, b, w = reduce(p, t, c4, b, w, m["budget"][lod])
-        if has_reg:
-            fem = m["body"] is FEMALE
-            J0 = dict(hip=J(ch, "thigh_l")[1], waist=J(ch, "spine_01")[1], chest=J(ch, "spine_03")[1])
-            fld = lambda P: under_field(P, fem, J0, panty)
-            if fem:
-                brief_f = lambda P: bra_brief_field(P, J0, True)[0]
-                p, t, c4, b, w = refine_near(p, t, c4, b, w, brief_f, 0.008 if lod == 0 else 0.0)
-            for cf in under_cuts(fem, J0)[:(None if lod == 0 else 2)]:   # longe: sem os cortes das alcas
-                p, t, c4, b, w = cut_mesh(p, t, c4, b, w, cf)
-            rb = np.round(c4[:, 4] / 12.0).astype(int) & 15
-            inside = fld(p[t].mean(1)) > 0
-            nm = dominant_joint(ch, t, b)
-            ok = np.array([not n.startswith(("upperarm", "lowerarm", "hand", "thumb", "index", "middle", "ring",
-                                             "pinky", "Head", "calf", "foot", "ball")) for n in nm])
+        if has_reg:   # roupa de baixo agora e uma camada separada (parte "under"): o corpo fica so com pele
             c4 = c4.copy()
-            c4[:, 4] = (rb | np.where(inside & ok, UNDER, 0)) * 12.0
+            c4[:, 4] = (np.round(c4[:, 4] / 12.0).astype(int) & 15) * 12.0
         fl = np.where(c4[:, 3] > 127, F_SKIN if m["skin_flag"] else 0, 0)
         body_reg = np.round(c4[:, 4] / 12.0).astype(int)
         body_mod = c4[:, 5] / 20.0
+        if has_reg:
+            fem = m["body"] is FEMALE
+            J0 = dict(hip=J(ch, "thigh_l")[1], waist=J(ch, "spine_01")[1], chest=J(ch, "spine_03")[1])
+            body_full[lod] = (p, t, b, w)
+            # triangulos bem por dentro da roupa de baixo viram uma parte propria: some quando ela aparece
+            fv = under_field(p, fem, J0)
+            nmj = dominant_joint(ch, t, b)
+            okj = np.array([not n.startswith(("upperarm", "lowerarm", "hand", "thumb", "index", "middle", "ring",
+                                              "pinky", "Head", "calf", "foot", "ball", "neck")) for n in nmj])
+            cov = (fv[t] > 0.002).all(1) & okj
+            ci = np.where(cov)[0]
+            usedc = np.unique(t[ci]); rm = -np.ones(len(p), int); rm[usedc] = np.arange(len(usedc))
+            cover[lod] = (p[usedc], rm[t[ci]], c4[ci, :3], b[usedc], w[usedc], fl[ci], body_reg[ci], body_mod[ci])
+            ki = np.where(~cov)[0]
+            usedk = np.unique(t[ki]); rm = -np.ones(len(p), int); rm[usedk] = np.arange(len(usedk))
+            p, t, b, w = p[usedk], rm[t[ki]], b[usedk], w[usedk]
+            c4, fl, body_reg, body_mod = c4[ki], fl[ki], body_reg[ki], body_mod[ki]
         groups.append((p, t, c4[:, :3], b, w, fl))
         sel = np.where(tags == "brow")[0]
         if len(sel):
@@ -783,12 +948,28 @@ def build_model(m, lib, out, preview):
                     show.append((p, t, c, b, w, None))
     equip = m.get("equip", [])
     for k, tg in enumerate(equip):
+        if tg == "under":
+            fem = m["body"] is FEMALE
+            for lod in (0, 1):
+                gp, gt, gb, gw, att = (under_garment(ch, body_full[0], fem, lib=lib) if lod == 0 else
+                                       under_garment(ch, body_full[1], fem, None, (0.03,), lib=lib))
+                n = len(gt)
+                out.append(mesh_c("%s_e%d_l%d" % (cname, k, lod), gp, gt, np.full((n, 3), 40), gb, gw, np.zeros(n),
+                                  reg=np.full(n, UNDER | 5), mod=np.ones(n), attach=att))
+                print(cname, "roupa de baixo lod%d" % lod, n, "triangulos", file=sys.stderr)
+            continue
+        if tg == "cover":
+            for lod in (0, 1):
+                cp, ct, cc, cb, cw, cf, cr, cm = cover[lod]
+                out.append(mesh_c("%s_e%d_l%d" % (cname, k, lod), cp, ct, cc, cb, cw, cf, reg=cr, mod=cm))
+            continue
         sel = np.where(tags == tg)[0]
         p, t, c, b, w = subset(pos, tris, cols, wb, ww, sel)
         out.append(mesh_c("%s_e%d" % (cname, k), p, t, c, b, w, np.full(len(t), F_FLAT)))
     nh = len(m["hair"]) + 1
     plist = ["{ { &%s_p%d_l0, &%s_p%d_l1 } }" % (cname, k, cname, k) for k in range(nh)]
-    plist += ["{ { &%s_e%d, &%s_e%d } }" % (cname, k, cname, k) for k in range(len(equip))]
+    plist += ["{ { &%s_e%d_l0, &%s_e%d_l1 } }" % (cname, k, cname, k) if equip[k] in ("under", "cover") else
+              "{ { &%s_e%d, &%s_e%d } }" % (cname, k, cname, k) for k in range(len(equip))]
     out.append("static const SkinPart %s_parts[%d] = { %s };" % (cname, len(plist), ", ".join(plist)))
 
     if preview:

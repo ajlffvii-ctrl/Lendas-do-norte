@@ -15,6 +15,15 @@ typedef struct {
     const unsigned char *flags;  /* ntris: 1 plano, 2 dois lados, 4 emissivo */
     const unsigned char *reg;    /* ntris: regiao de roupa 1..7 (0 = fixa) ou NULL */
     const unsigned char *mod;    /* ntris: sombreado da textura x100 para a regiao */
+    /* roupa presa a pele (opcional): cada vertice = ate 3 "ancoras" (vertices do corpo) + afastamento */
+    int nanc;
+    const float *apos;           /* nanc*3 */
+    const signed char *anrm;     /* nanc*3 */
+    const unsigned char *awb;    /* nanc*2 */
+    const unsigned char *aww;    /* nanc */
+    const unsigned short *att;   /* nverts*3 indices de ancora */
+    const unsigned char *attw;   /* nverts*2 pesos (o 3o = 255 - os dois) */
+    const unsigned char *aoff;   /* nverts afastamento em 1/20 mm */
 } SkinMesh;
 
 typedef struct {
@@ -59,7 +68,7 @@ typedef struct { Col skin; Col hair; const Col *armor; Col under; } SkinLook;
 
 /* partes dos modelos do heroi: 0 corpo, 1..4 cabelos/barba, depois os equipamentos */
 enum { HP_ARM_LEATHER = 5, HP_ARM_IRON, HP_ARM_STEEL, HP_WPN_IRON, HP_WPN_STEEL, HP_WPN_AXE, HP_WPN_MACE,
-       HP_SHD_WOOD, HP_SHD_IRON };
+       HP_SHD_WOOD, HP_SHD_IRON, HP_UNDER, HP_COVER };   /* COVER = pele/roupa sob a roupa de baixo */
 
 extern const SkinModel skin_hero_m, skin_hero_f, skin_elder, skin_draugr;
 #define SKIN_ALL_PARTS 0xFFFFu

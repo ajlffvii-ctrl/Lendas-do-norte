@@ -203,6 +203,11 @@ static unsigned hero_parts(void)
     int c;
     for (c = 0; c < EQ_NCAT; c++)
         if (equipped[c] >= 0 && items[equipped[c]].part) m |= 1u << items[equipped[c]].part;
+    if (equipped[EQ_ARMOR] < 0) m |= 1u << HP_UNDER;      /* sem armadura: roupa de baixo */
+    else m |= 1u << HP_COVER;                             /* com armadura: o corpo inteiro com a roupa */
+#ifdef HOST_BUILD
+    if (getenv("HIDEBODY")) m &= ~1u;
+#endif
     if (hero_sex) m |= 1u << (1 + hero_hair);
     else {
         if (hero_hair < 3) m |= 1u << (1 + hero_hair);
@@ -1648,6 +1653,12 @@ void game_render(void)
         cam.yaw = y;
         cam.pitch = 0.06f;
         cam.pos = v3(pl.x + rx * 1.0f - fx * 2.9f, pl.y + 1.2f, pl.z + rz * 1.0f - fz * 2.9f);
+#ifdef HOST_BUILD
+        if (getenv("EQZOOM") && state == ST_EQUIP) {   /* teste: close no tronco */
+            float zd = (float)atof(getenv("EQZOOM"));
+            cam.pos = v3(pl.x - fx * zd, pl.y + 1.05f, pl.z - fz * zd);
+        }
+#endif
     } else {
         float gh, hd, dist = cam_dist;
         int i;
@@ -1714,7 +1725,11 @@ void game_render(void)
     draw_enemies();
     if (state != ST_TITLE && dlg_blend < 0.6f) draw_player();
     if (state == ST_CREATE) draw_create();
+#ifdef HOST_BUILD
+    if (state == ST_EQUIP && !getenv("EQZOOM")) draw_equip();
+#else
     if (state == ST_EQUIP) draw_equip();
+#endif
     PROF_MARK(3);
     draw_effects();
 
