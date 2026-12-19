@@ -136,16 +136,36 @@ def paint(ch, pos, tris, cols, wb, tags, scheme, top=False):
         out[i] = c(cols[i]) if callable(c) else np.array(c, float) * mod[i]
         if region in REGIONS:
             reg[i] = REGIONS.index(region) + 1
-            # roupa de baixo (aparece sem armadura): bermuda; no corpo feminino tambem um top
-            if region in ("pants", "belt") and hip_y - 0.16 < y < waist_y - 0.015:
-                reg[i] |= UNDER
-            elif top and region == "torso" and chest_y - 0.03 < y < chest_y + 0.135:
+            # roupa de baixo (aparece sem armadura): bermuda no masculino; calcinha e sutia no feminino
+            if top:
+                if bikini(cen[i], n, chest_y):
+                    reg[i] |= UNDER
+            elif region in ("pants", "belt") and hip_y - 0.16 < y < waist_y + 0.01:
                 reg[i] |= UNDER
     return np.clip(out, 0, 255), skin, reg, mod[:, 0]
 
 
 # regioes de roupa que a armadura escolhida no jogo recolore (1..7)
 REGIONS = ["boots", "cuff", "pants", "belt", "torso", "sleeve", "forearm"]
+
+
+def bikini(c, name, chest_y):
+    """Calcinha (triangulo do quadril ao entreperna, frente e costas) e sutia (bojos na frente,
+    faixa nas costas). Medidas do corpo feminino em pose de bind."""
+    x, y, z = c
+    if name.startswith(("upperarm", "lowerarm", "hand", "neck", "Head")):
+        return False
+    ytop, ybot, wtop, wbot = 1.0, 0.84, 0.19, 0.035
+    if ybot <= y <= ytop and abs(x) <= wbot + (wtop - wbot) * (y - ybot) / (ytop - ybot):
+        return True
+    by = chest_y + 0.01                      # centro dos bojos
+    if z > 0.06:
+        for sx in (1, -1):
+            if ((x - sx * 0.092) / 0.078) ** 2 + ((y - by) / 0.068) ** 2 <= 1.0:
+                return True
+        return abs(x) < 0.03 and by - 0.055 < y < by
+    return by - 0.04 < y < by
+
 UNDER = 16
 
 
@@ -510,6 +530,14 @@ def build_model(m, lib, out, preview):
     cols, skin, reg, modv = paint(ch, pos, tris, cols, wb, tags, m["scheme"], top=m["body"] is FEMALE)
     has_reg = bool(m.get("equip"))
     if has_reg:   # roupa recolorida no jogo: guarda a cor da pele original (aparece sem armadura)
+        # a textura base tem faixas cinza (roupa de baixo pintada); viram pele
+        names = dominant_joint(ch, tris, wb)
+        sat = orig[:, 0] - orig[:, 2]
+        body_t = tags == "body"
+        skin_avg = orig[body_t & (sat > 52)].mean(0)
+        grey = body_t & (sat < 42) & np.array([not nm.startswith(("Head", "neck")) for nm in names])
+        lum = np.clip(orig.mean(1) / skin_avg.mean() * 0.66, 0.7, 0.88)[:, None]
+        orig = np.where(grey[:, None], skin_avg * lum, orig)
         cols = np.where(reg[:, None] > 0, orig, cols)
     cname = m["cname"]
     hair_flag = F_HAIR if m["skin_flag"] else 0
