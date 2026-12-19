@@ -547,6 +547,20 @@ EQUIP_TAGS = ["arm_leather", "arm_iron", "arm_steel",
               "she_iron", "she_steel", "she_axe", "she_mace", "scab_iron", "scab_steel", "shb_wood", "shb_iron"]
 
 
+def sheath_grip(ch):
+    """Mao no punho da espada embainhada (pose de bind) e direcao da lamina. Posicao escolhida por busca:
+    a bainha nao encosta nas pernas em nenhum clipe (andar, correr, golpes...) e o punho fica onde a mao
+    direita chega sem o braco entrar no corpo."""
+    sc = J(ch, "upperarm_l")[0] / 0.212
+    TL, PV = J(ch, "thigh_l"), J(ch, "pelvis")
+    hip = np.array([TL[0] + 0.19 * sc, PV[1] + 0.14, PV[2] + 0.16])
+    dz = np.array([0.4, -0.8, -1.05]); dz /= np.linalg.norm(dz)
+    return hip - dz * 0.1, dz                    # a guarda fica na cintura (hip)
+
+
+human.SHEATH = sheath_grip
+
+
 def gear_hero(ch):
     metal, steel, fur, wood = (146, 148, 156), (178, 180, 190), (156, 134, 100), (118, 82, 48)
     gold, leather, dleather = (206, 172, 80), (104, 70, 42), (72, 50, 32)
@@ -579,12 +593,9 @@ def gear_hero(ch):
     # ---- arma embainhada (quadril esquerdo, lamina para baixo e para tras) e escudo nas costas ----
     Hh = J(ch, "hand_r")
     TL, PV = J(ch, "thigh_l"), J(ch, "pelvis")
-    # posicao escolhida por busca: a bainha nao encosta nas pernas em nenhum clipe (andar, correr, golpes...)
-    hip = np.array([TL[0] + 0.19 * sc, PV[1] + 0.10, PV[2] - 0.04])
-    dz = np.array([0.28, -0.8, -0.8]); dz /= np.linalg.norm(dz)
+    P0, dz = sheath_grip(ch)
     dx = np.array([1.0, 0.0, 0.0]); dx -= dz * np.dot(dx, dz); dx /= np.linalg.norm(dx)
     Rw = np.c_[dx, np.cross(dz, dx), dz]
-    P0 = hip - dz * 0.1                          # a guarda fica na cintura (hip)
 
     def she_xf(v):
         return (np.asarray(v, float) - Hh) @ Rw.T + P0
@@ -817,50 +828,53 @@ SW_POWER = human.Strike("sw_power", IDLE0, REST, [
 
 # ---- sacar e guardar a espada (bainha no quadril esquerdo) ----
 RELAX = dict(hand=(118, 0.30, 0.95), blade=(0, -80), pole=(-0.5, -1.0, -0.3), lhand=(-87, 0.30, 0.94))
-GRIP = (-93.5, 0.25, 1.11)        # mao no punho da espada embainhada
-SHEATH_DIR = (-160.7, -43.3)      # direcao da lamina na bainha
+GRIP = (-72, 0.29, 1.08)          # mao no punho da espada embainhada (aproximado; o exato vem do quadril, hpel)
+SHEATH_DIR = (-160.8, -43.7)      # direcao da lamina na bainha
+# pose de pegar o punho: tronco gira e inclina bem para a mao direita alcancar o quadril esquerdo sem o
+# braco passar por dentro do corpo (escolhida por busca, medindo o braco contra o corpo)
+GK = dict(twist=75, lean=28, hand=GRIP, blade=SHEATH_DIR, pole=(-0.5, -1.0, 0.3), hpel=1.0)
+REACH = dict(twist=40, lean=14, hand=(-35, 0.40, 1.08), blade=(-125, -40), pole=(-0.5, -1.0, 0.3))
+PULL = dict(twist=22, lean=8, hand=(15, 0.44, 1.32), blade=(-40, 35), pole=(-1.0, -0.6, 0.0))
 DRAW = human.Strike("draw", IDLE0, REST, [
     dict(t=0.00, **RELAX),
-    dict(t=0.22, twist=14, lean=3, hand=GRIP, blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0), lhand=(-87, 0.30, 0.94)),
-    dict(t=0.30, twist=14, lean=3, hand=GRIP, blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0), lhand=(-87, 0.30, 0.94)),
-    dict(t=0.45, twist=4, lean=2, hand=(15, 0.44, 1.32), blade=(-40, 35), pole=(-1.0, -0.6, 0.0), lhand=(-84, 0.30, 0.95)),
-    dict(t=0.64),
-    dict(t=0.80),
+    dict(t=0.12, lhand=(-87, 0.30, 0.94), **REACH),
+    dict(t=0.22, lhand=(-87, 0.30, 0.94), **GK),
+    dict(t=0.30, lhand=(-87, 0.30, 0.94), **GK),
+    dict(t=0.46, lhand=(-84, 0.30, 0.95), **PULL),
+    dict(t=0.66),
+    dict(t=0.82),
 ])
 SHEATHE = human.Strike("sheathe", IDLE0, REST, [
     dict(t=0.00),
-    dict(t=0.20, twist=6, lean=2, hand=(0, 0.42, 1.30), blade=(-120, 10), pole=(-1.0, -0.6, 0.0)),
-    dict(t=0.36, twist=14, lean=3, hand=(-80, 0.36, 1.32), blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0)),
-    dict(t=0.50, twist=14, lean=3, hand=GRIP, blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0)),
-    dict(t=0.62, twist=10, lean=2, hand=GRIP, blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0)),
-    dict(t=0.85, **RELAX),
+    dict(t=0.20, twist=10, lean=2, hand=(0, 0.42, 1.30), blade=(-120, 10), pole=(-1.0, -0.6, 0.0)),
+    dict(t=0.36, **REACH),
+    dict(t=0.50, **GK),
+    dict(t=0.62, **GK),
+    dict(t=0.86, **RELAX),
 ])
 
-# com escudo: a mao esquerda busca o escudo nas costas (por cima do ombro) e traz para o braco
+# com escudo: a mao esquerda busca o escudo nas costas e traz para o braco (alvos no espaco do tronco)
 BACK_L = (-170, 0.20, 1.25)       # mao esquerda atras das costas, no escudo
 BACK_LP = (0.8, -0.2, -1.0)        # cotovelo para fora e para tras
 UP_L = (-70, 0.34, 1.32)
 FACE_BACK = dict(lface=(0.0, 0.0, -1.0), lfw=1.0)     # escudo deitado nas costas (face para tras)
+LBACK = dict(lhand=BACK_L, lpole=BACK_LP, lhsp=1.0, **FACE_BACK)
 DRAW_S = human.Strike("draw_s", IDLE0, REST, [
     dict(t=0.00, **RELAX),
-    dict(t=0.20, twist=14, lean=3, hand=GRIP, blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0), lhand=BACK_L, lpole=BACK_LP,
-         **FACE_BACK),
-    dict(t=0.34, twist=14, lean=3, hand=GRIP, blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0), lhand=BACK_L, lpole=BACK_LP,
-         **FACE_BACK),
-    dict(t=0.48, twist=4, lean=2, hand=(15, 0.44, 1.32), blade=(-40, 35), pole=(-1.0, -0.6, 0.0), lhand=UP_L,
-         lpole=(1.0, -0.2, 0.0), lface=(1.0, 0.0, 0.4), lfw=0.8),
-    dict(t=0.66),
-    dict(t=0.82),
+    dict(t=0.10, **REACH),
+    dict(t=0.20, **GK, **LBACK),
+    dict(t=0.34, **GK, **LBACK),
+    dict(t=0.50, lhand=UP_L, lpole=(1.0, -0.2, 0.0), lface=(1.0, 0.0, 0.4), lfw=0.8, **PULL),
+    dict(t=0.68),
+    dict(t=0.84),
 ])
 SHEATHE_S = human.Strike("sheathe_s", IDLE0, REST, [
     dict(t=0.00),
-    dict(t=0.20, twist=6, lean=2, hand=(0, 0.42, 1.30), blade=(-120, 10), pole=(-1.0, -0.6, 0.0), lhand=UP_L,
+    dict(t=0.20, twist=10, lean=2, hand=(0, 0.42, 1.30), blade=(-120, 10), pole=(-1.0, -0.6, 0.0), lhand=UP_L,
          lpole=(1.0, -0.2, 0.0), lface=(1.0, 0.0, 0.4), lfw=0.8),
-    dict(t=0.36, twist=14, lean=3, hand=(-80, 0.36, 1.32), blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0), lhand=BACK_L,
-         lpole=BACK_LP, **FACE_BACK),
-    dict(t=0.52, twist=14, lean=3, hand=GRIP, blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0), lhand=BACK_L, lpole=BACK_LP,
-         **FACE_BACK),
-    dict(t=0.64, twist=10, lean=2, hand=GRIP, blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0), lhand=(-95, 0.28, 1.05)),
+    dict(t=0.36, **dict(GK, hpel=0.0), **LBACK),
+    dict(t=0.52, **GK, **LBACK),
+    dict(t=0.64, **GK, lhand=(-95, 0.28, 1.05)),
     dict(t=0.88, **RELAX),
 ])
 SHIELD_SWAP = (DRAW_S, 0.28)      # quadro em que o escudo passa das costas para o braco (o mesmo ao guardar)

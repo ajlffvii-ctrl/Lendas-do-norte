@@ -477,7 +477,7 @@ def _rot_of(q):
     return gltf.quat_mat(q / np.linalg.norm(q))
 
 
-def ik_arm(ch, loc, target, pole, blade=None, side="r", reach=0.93, clear=False):
+def ik_arm(ch, loc, target, pole, blade=None, side="r", reach=0.93, clear=False, push=True):
     up, lo, ha = "upperarm_" + side, "lowerarm_" + side, "hand_" + side
     S, E, W = _jpos(ch, loc, up), _jpos(ch, loc, lo), _jpos(ch, loc, ha)
     L1, L2 = np.linalg.norm(E - S), np.linalg.norm(W - E)
@@ -499,7 +499,7 @@ def ik_arm(ch, loc, target, pole, blade=None, side="r", reach=0.93, clear=False)
         apply_world_rot(ch, loc, "clavicle_" + side, rot_between(cn, c2))
         S, E, W = _jpos(ch, loc, up), _jpos(ch, loc, lo), _jpos(ch, loc, ha)
     if clear:
-        target, pole = arm_clear(ch, loc, S, L1, L2, target, pole, reach)
+        target, pole = arm_clear(ch, loc, S, L1, L2, target, pole, reach, push)
     d = target - S
     dist = np.clip(np.linalg.norm(d), abs(L1 - L2) + 1e-3, (L1 + L2) * reach)   # nunca estica o braco todo
     u = d / np.linalg.norm(d)
@@ -799,7 +799,7 @@ def _clear(P, N, pts, rad):
     return np.maximum(-c, 0.0).sum(), c[i], i, N[k[i, 0]]
 
 
-def arm_clear(ch, loc, S, L1, L2, T, pole, reach):
+def arm_clear(ch, loc, S, L1, L2, T, pole, reach, push=True):
     """Escolhe o giro do cotovelo e afasta a mao do corpo para o braco nao entrar no tronco/cabeca."""
     P, N = _torso_cloud(ch, loc)
     th = _BODYCACHE[id(ch)][5]
@@ -823,7 +823,7 @@ def arm_clear(ch, loc, S, L1, L2, T, pole, reach):
                 break
         _, pen, c, pl, i, n = best
         pole = pl
-        if pen == 0.0:
+        if pen == 0.0 or not push:
             break
         nh = np.array([n[0], 0.0, n[2]])
         nh = nh / (np.linalg.norm(nh) + 1e-9)
@@ -851,6 +851,9 @@ def shield_roll(ch, loc, face, w=1.0):
     return loc
 
 
+SHEATH = None      # funcao(ch) -> (posicao da mao no punho embainhado, direcao da lamina), na pose de bind
+
+
 class Strike:
     """Golpe de espada feito de poses-chave, mas com:
     - curvas suaves (PCHIP) em todos os canais, sem paradas entre as chaves;
@@ -860,12 +863,13 @@ class Strike:
     Chave: dict(t, twist, lean, hip=(x,y,z), lstep=(x,y,z), rstep, hand=(ang,r,h), blade=(yaw,pitch),
                 pole, lhand, lpole, reach). O que faltar vem de 'rest'."""
 
-    CH = ("twist", "lean", "hip", "lstep", "rstep", "hand", "blade", "pole", "lhand", "lpole", "reach", "lface", "lfw")
+    CH = ("twist", "lean", "hip", "lstep", "rstep", "hand", "blade", "pole", "lhand", "lpole", "reach", "lface", "lfw",
+          "hpel", "lhsp")
 
     def __init__(self, name, base, rest, keys, lead=0.03, lag=0.022, llag=0.06):
         from scipy.interpolate import PchipInterpolator
         self.name, self.base, self.rest = name, base, rest
-        rest = dict(dict(lface=(0.0, 0.0, 1.0), lfw=0.0), **rest)
+        rest = dict(dict(lface=(0.0, 0.0, 1.0), lfw=0.0, hpel=0.0, lhsp=0.0), **rest)
         self.keys = [dict(rest, **k) for k in keys]
         self.lead, self.lag, self.llag = lead, lag, llag
         ts = np.array([k["t"] for k in self.keys], float)
@@ -892,6 +896,8 @@ class Strike:
             loc = lib.pose_locals(ch, base[0], base[1])
         # pes plantados (da pose base, antes de girar o quadril)
         feet = {s: (_jpos(ch, loc, "foot_" + s), _grot(ch, loc, "foot_" + s)) for s in ("l", "r")}
+        js3 = ch.jidx["spine_03"]
+        Sref = ch.g.globals(loc)[ch.joints[js3]] @ ch.ibm[js3]       # tronco da pose base (sem giro)
         tb, ta, tw, tl = t + self.lead, t, t - self.lag, t - self.llag
         twist = float(self._v("twist", tb)[0]); lean = float(self._v("lean", tb)[0])
         d = {"pelvis": (0, twist * 0.28, 0), "spine_01": (lean * 0.45, twist * 0.30, 0),
@@ -913,14 +919,36 @@ class Strike:
             apply_world_rot(ch, loc, "foot_" + s, fr @ _grot(ch, loc, "foot_" + s).T)
         # braco esquerdo (atrasado)
         lh = self._v("lhand", tl); lp = self._v("lpole", tl)
-        loc = ik_arm(ch, loc, hand_from(*lh), lp, None, "l", 0.9)   # braco esquerdo: animacao antiga
+        ltg, lface = hand_from(*lh), self._v("lface", tl)
+        sw = float(np.clip(self._v("lhsp", tl)[0], 0.0, 1.0))
+        if sw > 1e-3:
+            # alvo da mao esquerda preso ao tronco: o alvo vale para o tronco sem giro e acompanha o giro
+            # e a inclinacao (ex.: o escudo nas costas)
+            Ss = ch.g.globals(loc)[ch.joints[js3]] @ ch.ibm[js3] @ np.linalg.inv(Sref)
+            ltg = ltg * (1 - sw) + (Ss @ np.append(ltg, 1.0))[:3] * sw
+            lface = np.asarray(lface, float) * (1 - sw) + (Ss[:3, :3] @ np.asarray(lface, float)) * sw
+            lp = np.asarray(lp, float) * (1 - sw) + (Ss[:3, :3] @ np.asarray(lp, float)) * sw
+        loc = ik_arm(ch, loc, ltg, lp, None, "l", 0.9)   # braco esquerdo: animacao antiga
         lfw = float(self._v("lfw", tl)[0])
         if lfw > 1e-3:
-            shield_roll(ch, loc, self._v("lface", tl), lfw)
+            shield_roll(ch, loc, lface, lfw)
         # braco da espada; a lamina vem um pouco depois da mao (chicote)
         h = self._v("hand", ta); pole = self._v("pole", ta); reach = float(self._v("reach", ta)[0])
         bl = self._v("blade", tw)
-        loc = ik_arm(ch, loc, hand_from(*h), pole, dir_from(bl[0], bl[1]), "r", reach, clear=True)
+        tgt, bdir = hand_from(*h), dir_from(bl[0], bl[1])
+        hw = float(np.clip(self._v("hpel", ta)[0], 0.0, 1.0))
+        if hw > 1e-3 and SHEATH is not None:
+            # mao no punho da espada embainhada: o alvo acompanha o quadril (onde a bainha esta presa)
+            P0, dz = SHEATH(ch)
+            j = ch.jidx["pelvis"]
+            Sp = ch.g.globals(loc)[ch.joints[j]] @ ch.ibm[j]
+            gp = (Sp @ np.append(P0, 1.0))[:3]
+            gd = Sp[:3, :3] @ dz
+            tgt = tgt * (1 - hw) + gp * hw
+            bdir = bdir * (1 - hw) + gd / np.linalg.norm(gd) * hw
+            bdir = bdir / np.linalg.norm(bdir)
+        # no punho a mao fica presa a ele (so o cotovelo gira para desviar do corpo)
+        loc = ik_arm(ch, loc, tgt, pole, bdir, "r", reach, clear=True, push=hw < 0.5)
         return loc
 
 
