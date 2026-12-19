@@ -315,10 +315,11 @@ _EASE = {
 }
 
 
-def _right_arm(ch):
-    """Nos do braco direito (clavicula para baixo)."""
-    if getattr(ch, "_arm_r", None) is None:
-        top = ch.joints[ch.jidx["clavicle_r"]]
+def _arm_nodes(ch, side):
+    """Nos de um braco (clavicula para baixo)."""
+    cache = ch.__dict__.setdefault("_arms", {})
+    if side not in cache:
+        top = ch.joints[ch.jidx["clavicle_" + side]]
         out = set()
         for node in ch.joints:
             n = node
@@ -327,8 +328,12 @@ def _right_arm(ch):
                     out.add(node)
                     break
                 n = ch.g.parent.get(n)
-        ch._arm_r = out
-    return ch._arm_r
+        cache[side] = out
+    return cache[side]
+
+
+def _right_arm(ch):
+    return _arm_nodes(ch, "r")
 
 
 class Keys:
@@ -438,11 +443,21 @@ def hand_from(ang, r, h):
     return np.array([-r * np.sin(a), h, r * np.cos(a)])
 
 
-def ik_arm(ch, loc, target, pole, blade):
-    S, E, W = _jpos(ch, loc, "upperarm_r"), _jpos(ch, loc, "lowerarm_r"), _jpos(ch, loc, "hand_r")
+def _quat_of(R):
+    q = mat_quat(R)          # x, y, z, w
+    return q
+
+
+def _rot_of(q):
+    return gltf.quat_mat(q / np.linalg.norm(q))
+
+
+def ik_arm(ch, loc, target, pole, blade=None, side="r", reach=0.93):
+    up, lo, ha = "upperarm_" + side, "lowerarm_" + side, "hand_" + side
+    S, E, W = _jpos(ch, loc, up), _jpos(ch, loc, lo), _jpos(ch, loc, ha)
     L1, L2 = np.linalg.norm(E - S), np.linalg.norm(W - E)
     d = target - S
-    dist = np.clip(np.linalg.norm(d), abs(L1 - L2) + 1e-3, (L1 + L2) * 0.985)
+    dist = np.clip(np.linalg.norm(d), abs(L1 - L2) + 1e-3, (L1 + L2) * reach)   # nunca estica o braco todo
     u = d / np.linalg.norm(d)
     T = S + u * dist
     a = (L1 * L1 - L2 * L2 + dist * dist) / (2 * dist)
@@ -450,10 +465,26 @@ def ik_arm(ch, loc, target, pole, blade):
     pv = np.asarray(pole, float) - u * np.dot(pole, u)
     pv = pv / (np.linalg.norm(pv) + 1e-9)
     E2 = S + u * a + pv * h
-    apply_world_rot(ch, loc, "upperarm_r", rot_between(E - S, E2 - S))
-    E3, W3 = _jpos(ch, loc, "lowerarm_r"), _jpos(ch, loc, "hand_r")
-    apply_world_rot(ch, loc, "lowerarm_r", rot_between(W3 - E3, T - E3))
-    apply_world_rot(ch, loc, "hand_r", rot_between(blade_dir(ch, loc), blade))
+    apply_world_rot(ch, loc, up, rot_between(E - S, E2 - S))
+    E3, W3 = _jpos(ch, loc, lo), _jpos(ch, loc, ha)
+    apply_world_rot(ch, loc, lo, rot_between(W3 - E3, T - E3))
+    if blade is None:
+        return loc
+    # giro que falta para a lamina: a parte em torno do antebraco vai para o antebraco (pronacao),
+    # o resto dobra o pulso -- o pulso nao fica torcido sobre um antebraco parado
+    R = rot_between(blade_dir(ch, loc), blade)
+    f = T - _jpos(ch, loc, lo)
+    f = f / np.linalg.norm(f)
+    q = _quat_of(R)
+    v = np.dot(q[:3], f) * f
+    tw = np.array([v[0], v[1], v[2], q[3]])
+    if np.linalg.norm(tw) < 1e-6:
+        tw = np.array([0, 0, 0, 1.0])
+    tw = tw / np.linalg.norm(tw)
+    Rt = _rot_of(tw)
+    Rs = R @ Rt.T
+    apply_world_rot(ch, loc, lo, Rt)
+    apply_world_rot(ch, loc, ha, Rs)
     return loc
 
 
@@ -476,6 +507,17 @@ class Swing:
     def _base(self, lib, ch, k):
         loc = lib.pose_locals(ch, *k["base"])
         return apply_world_deltas(ch, loc, k.get("spine", {}))
+
+    def _lparams(self, lib, ch, i):
+        k = self.keys[i]
+        if k.get("lhand") is not None:
+            return np.array(k["lhand"], float), np.array(k.get("lpole", (0.5, -1.0, -0.3)), float)
+        key = ("l", id(ch), i)
+        if key not in self._meas:
+            loc = self._base(lib, ch, k)
+            W = _jpos(ch, loc, "hand_l")
+            self._meas[key] = np.array([np.degrees(np.arctan2(-W[0], W[2])), np.hypot(W[0], W[2]), W[1]])
+        return self._meas[key], np.array(k.get("lpole", (0.5, -1.0, -0.3)), float)
 
     def _ikparams(self, lib, ch, i):
         k = self.keys[i]
@@ -502,6 +544,16 @@ class Swing:
         d = {nm: tuple(np.array(a.get("spine", {}).get(nm, (0, 0, 0)), float) * (1 - u) +
                        np.array(b.get("spine", {}).get(nm, (0, 0, 0)), float) * u) for nm in names}
         loc = apply_world_deltas(ch, loc, d)
+        wl = (1 - u) * (a.get("lhand") is not None) + u * (b.get("lhand") is not None)
+        if wl > 1e-4:
+            pa, pola = self._lparams(lib, ch, i)
+            pb, polb = self._lparams(lib, ch, i + 1)
+            p = pa + (pb - pa) * u
+            ik = ik_arm(ch, dict(loc), hand_from(*p), pola + (polb - pola) * u, None, "l", 0.9)
+            for n in _arm_nodes(ch, "l"):
+                ta, qa, sa = loc[n]
+                tb, qb, sb = ik[n]
+                loc[n] = (ta, gltf.slerp(np.asarray(qa, float), np.asarray(qb, float), wl), sa)
         w = (1 - u) * (a.get("hand") is not None) + u * (b.get("hand") is not None)
         if w <= 1e-4:
             return loc

@@ -219,26 +219,28 @@ DOWN_OUT = (-0.5, -1.0, -0.1)       # cotovelo para baixo e para fora
 DOWN_FWD = (0.0, -1.0, 0.6)         # cotovelo para baixo e a frente (golpe de revés)
 K = lambda t, **kw: dict(t=t, base=IDLE0, **kw)
 
+LB = (-115, 0.36, 0.92)      # mao esquerda puxada para tras (fim de corte para a esquerda)
+LF = (-25, 0.42, 1.02)       # mao esquerda a frente, equilibrando
 SW_A = human.Swing("sw_a", [
     K(0.00),
-    K(0.17, spine=TW(-32), hand=(105, 0.40, 1.42), blade=(150, 35), pole=DOWN_OUT, ease="io"),
-    K(0.29, spine=TW(0), hand=(8, 0.50, 1.20), blade=(10, 0), pole=DOWN_OUT, ease="in"),
-    K(0.40, spine=TW(30, 6), hand=(-72, 0.42, 1.00), blade=(-120, -20), pole=(0.3, -1.0, 0.2), ease="out"),
+    K(0.17, spine=TW(-32), hand=(105, 0.40, 1.42), blade=(150, 35), pole=DOWN_OUT, lhand=(-20, 0.42, 1.02), ease="io"),
+    K(0.29, spine=TW(0), hand=(8, 0.50, 1.20), blade=(10, 0), pole=DOWN_OUT, lhand=(-55, 0.40, 0.95), ease="in"),
+    K(0.40, spine=TW(30, 6), hand=(-72, 0.42, 1.00), blade=(-120, -20), pole=(0.3, -1.0, 0.2), lhand=LB, ease="out"),
     K(0.78, ease="io"),
 ])
 SW_B = human.Swing("sw_b", [
-    K(0.00, spine=TW(30, 6), hand=(-72, 0.42, 1.00), blade=(-120, -20), pole=(0.3, -1.0, 0.2)),
-    K(0.14, spine=TW(34), hand=(-95, 0.34, 1.36), blade=(-160, 25), pole=DOWN_FWD, ease="io"),
-    K(0.26, spine=TW(0), hand=(-5, 0.50, 1.20), blade=(-10, 0), pole=DOWN_FWD, ease="in"),
-    K(0.38, spine=TW(-28, 4), hand=(85, 0.45, 1.08), blade=(115, -10), pole=DOWN_OUT, ease="out"),
+    K(0.00, spine=TW(30, 6), hand=(-72, 0.42, 1.00), blade=(-120, -20), pole=(0.3, -1.0, 0.2), lhand=LB),
+    K(0.14, spine=TW(34), hand=(-95, 0.34, 1.36), blade=(-160, 25), pole=DOWN_FWD, lhand=(-135, 0.32, 0.92), ease="io"),
+    K(0.26, spine=TW(0), hand=(-5, 0.50, 1.20), blade=(-10, 0), pole=DOWN_FWD, lhand=(-60, 0.40, 0.95), ease="in"),
+    K(0.38, spine=TW(-28, 4), hand=(85, 0.45, 1.08), blade=(115, -10), pole=DOWN_OUT, lhand=LF, ease="out"),
     K(0.76, ease="io"),
 ])
 SW_C = human.Swing("sw_c", [
-    K(0.00, spine=TW(-28, 4), hand=(85, 0.45, 1.08), blade=(115, -10), pole=DOWN_OUT),
-    K(0.22, spine=TW(-18, -6), hand=(55, 0.22, 1.72), blade=(165, 45), pole=(-1.0, -0.3, -0.2), ease="io"),
-    K(0.36, spine=TW(0, 8), hand=(0, 0.50, 1.28), blade=(0, -5), pole=DOWN_OUT, ease="in"),
-    K(0.48, spine=TW(24, 16), hand=(-48, 0.46, 0.86), blade=(-60, -45), pole=(0.2, -1.0, 0.3), ease="out"),
-    K(0.62, spine=TW(24, 16), hand=(-50, 0.46, 0.84), blade=(-62, -46), pole=(0.2, -1.0, 0.3), ease="io"),
+    K(0.00, spine=TW(-28, 4), hand=(85, 0.45, 1.08), blade=(115, -10), pole=DOWN_OUT, lhand=LF),
+    K(0.22, spine=TW(-18, -6), hand=(55, 0.22, 1.72), blade=(165, 45), pole=(-1.0, -0.3, -0.2), lhand=(-15, 0.40, 1.12), ease="io"),
+    K(0.36, spine=TW(0, 8), hand=(0, 0.50, 1.28), blade=(0, -5), pole=DOWN_OUT, lhand=(-55, 0.40, 0.98), ease="in"),
+    K(0.48, spine=TW(24, 16), hand=(-48, 0.46, 0.86), blade=(-60, -45), pole=(0.2, -1.0, 0.3), lhand=(-110, 0.34, 0.88), ease="out"),
+    K(0.62, spine=TW(24, 16), hand=(-50, 0.46, 0.84), blade=(-62, -46), pole=(0.2, -1.0, 0.3), lhand=(-112, 0.34, 0.88), ease="io"),
     K(1.02, ease="io"),
 ])
 JUMP_UP = human.Seg("Jump_Start", 0.19, 0.60, flat_root=True)
