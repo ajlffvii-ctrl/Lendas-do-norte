@@ -1,0 +1,272 @@
+"""Gera as texturas do cenario (procedurais, sem arquivos de fora) -> src/tex_data.c
+
+As texturas MODULAM a cor do vertice no GS (TFX=MODULATE: cor = textura * vertice / 128),
+entao a media de cada textura fica perto de 128: a cor e a luz vem do vertice e a textura
+so acrescenta o detalhe (veios da madeira, rachaduras da pedra, folhas da grama...).
+Todas repetem sem emenda (ruido periodico feito por FFT).
+
+uso: python3 tools/make_textures.py [pasta_saida]   (padrao: src)
+     PREVIEW=arquivo.png  grava uma folha com todas as texturas para conferir
+"""
+import os
+import sys
+import numpy as np
+
+RNG = np.random.default_rng(20261219)
+
+# (nome, tamanho) na ordem dos ids do jogo (TX_* em src/tex.h; 0 = sem textura)
+TEXTURES = [("grass", 128), ("dirt", 64), ("rock", 64), ("snow", 64), ("sand", 64), ("bark", 64),
+            ("needles", 64), ("wood", 64), ("plank", 64), ("shingle", 64), ("masonry", 64),
+            ("ruin", 64), ("water", 64)]
+
+
+def pnoise(n, beta, sx=1.0, sy=1.0, seed=None):
+    """ruido periodico n x n com espectro 1/f^beta (sx, sy esticam as frequencias)"""
+    rng = RNG if seed is None else np.random.default_rng(seed)
+    fy = np.fft.fftfreq(n)[:, None] * sy
+    fx = np.fft.fftfreq(n)[None, :] * sx
+    f = np.sqrt(fx * fx + fy * fy)
+    f[0, 0] = 1.0
+    amp = 1.0 / f ** beta
+    amp[0, 0] = 0.0
+    ph = rng.uniform(0, 2 * np.pi, (n, n))
+    z = np.real(np.fft.ifft2(amp * np.exp(1j * ph)))
+    z -= z.mean()
+    return z / (z.std() + 1e-9)
+
+
+def blur(a, k=1):
+    out = a.copy()
+    for _ in range(k):
+        out = (out + np.roll(out, 1, 0) + np.roll(out, -1, 0) + np.roll(out, 1, 1) + np.roll(out, -1, 1)) / 5.0
+    return out
+
+
+def strokes(n, count, length, angle, jitter, width=1, seed=None):
+    """tracos curtos (laminas de grama, agulhas): +1 claro, -1 escuro"""
+    rng = RNG if seed is None else np.random.default_rng(seed)
+    a = np.zeros((n, n))
+    for _ in range(count):
+        x, y = rng.uniform(0, n, 2)
+        ang = angle + rng.normal(0, jitter)
+        s = rng.choice([-1.0, 1.0]) * rng.uniform(0.5, 1.0)
+        L = length * rng.uniform(0.6, 1.3)
+        for t in np.linspace(0, 1, int(L * 2) + 2):
+            px, py = int(x + np.cos(ang) * L * t) % n, int(y + np.sin(ang) * L * t) % n
+            fade = 1.0 - 0.5 * t
+            a[py, px] += s * fade
+            if width > 1:
+                a[py, (px + 1) % n] += s * fade * 0.5
+    return a
+
+
+def to_rgb(lum, tint=(1.0, 1.0, 1.0), mean=128.0):
+    """lum ~ media 0; devolve RGB com media ~mean e matiz leve"""
+    rgb = np.stack([mean * (1.0 + lum) * t for t in tint], axis=-1)
+    m = rgb.reshape(-1, 3).mean(0)
+    rgb = rgb * (mean / m)[None, None, :] * np.array(tint)[None, None, :] / np.mean(tint)
+    return np.clip(rgb, 0, 255)
+
+
+def tex_grass(n):
+    base = pnoise(n, 1.2) * 0.07 + pnoise(n, 0.6) * 0.04
+    st = (strokes(n, 4200, 4, -1.3, 0.6, seed=1) + strokes(n, 2500, 3, 1.9, 0.6, seed=4)) * 0.10
+    rgb = to_rgb(base + st)
+    # manchas um pouco mais secas/amareladas (variacao de cor da tundra)
+    patch = np.clip(pnoise(n, 2.2), -1.5, 1.5)
+    rgb[..., 0] *= 1.0 + 0.035 * patch
+    rgb[..., 2] *= 1.0 - 0.05 * patch
+    flk = RNG.random((n, n)) > 0.994
+    rgb[flk] = rgb[flk] * np.array([1.2, 1.18, 0.92])
+    return rgb
+
+
+def tex_dirt(n):
+    lum = pnoise(n, 1.4) * 0.12 + pnoise(n, 0.4) * 0.05
+    rgb = to_rgb(lum)
+    # pedrinhas: pontos claros com sombra embaixo
+    for _ in range(90):
+        x, y = RNG.integers(0, n, 2)
+        r = RNG.integers(1, 3)
+        b = RNG.uniform(1.08, 1.25)
+        for dy in range(-r, r + 1):
+            for dx in range(-r, r + 1):
+                if dx * dx + dy * dy <= r * r:
+                    rgb[(y + dy) % n, (x + dx) % n] *= b
+        rgb[(y + r + 1) % n, x % n] *= 0.7
+    return rgb
+
+
+def ridges(n, beta, sx=1.0, sy=1.0, seed=None):
+    """linhas finas onde o ruido cruza zero (rachaduras, sulcos)"""
+    z = pnoise(n, beta, sx, sy, seed)
+    return np.exp(-(z / 0.12) ** 2)
+
+
+def tex_rock(n):
+    lum = pnoise(n, 1.7) * 0.16 + pnoise(n, 0.7) * 0.07
+    lum -= ridges(n, 1.6) * 0.30 + ridges(n, 2.0) * 0.18
+    rgb = to_rgb(lum)
+    lich = pnoise(n, 2.4) > 1.3                      # liquen amarelado
+    rgb[lich] = rgb[lich] * np.array([1.04, 1.06, 0.88])
+    return rgb
+
+
+def tex_snow(n):
+    rgb = to_rgb(pnoise(n, 1.6) * 0.06 + pnoise(n, 0.5) * 0.02)
+    sp = RNG.random((n, n)) > 0.995
+    rgb[sp] *= 1.25
+    return rgb
+
+
+def tex_sand(n):
+    y = np.arange(n)[:, None] * np.ones((1, n))
+    rip = np.sin((y + pnoise(n, 2.0) * 4.0) * 2 * np.pi * 6 / n) * 0.05
+    return to_rgb(rip + pnoise(n, 0.3) * 0.06 + pnoise(n, 1.5) * 0.05)
+
+
+def tex_bark(n):
+    # sulcos verticais (v = altura no tronco)
+    lum = pnoise(n, 1.2, sx=1.0, sy=6.0) * 0.20
+    lum -= ridges(n, 1.0, sx=1.0, sy=8.0) * 0.45
+    lum += pnoise(n, 0.5) * 0.05
+    return to_rgb(lum)
+
+
+def tex_needles(n):
+    lum = strokes(n, 1800, 6, 0.9, 0.35, width=2, seed=2) * 0.16
+    lum += strokes(n, 900, 5, 2.2, 0.35, seed=3) * 0.12
+    lum = blur(lum, 1) * 0.9 + pnoise(n, 1.5) * 0.08
+    rgb = to_rgb(lum)
+    tips = RNG.random((n, n)) > 0.985
+    rgb[tips] = rgb[tips] * np.array([1.05, 1.15, 1.0])
+    return rgb
+
+
+def wood_grain(n, along_u=True):
+    # veios ao longo de u (madeira deitada) ou de v (tabuas de pe)
+    if along_u:
+        lum = pnoise(n, 1.0, sx=10.0, sy=0.6) * 0.14
+        lum += np.sin(np.arange(n)[:, None] * 2 * np.pi * 9 / n + pnoise(n, 1.5, sx=6.0, sy=1.0) * 2.0) * 0.06
+    else:
+        lum = pnoise(n, 1.0, sx=0.6, sy=10.0) * 0.14
+        lum += np.sin(np.arange(n)[None, :] * 2 * np.pi * 9 / n + pnoise(n, 1.5, sx=1.0, sy=6.0) * 2.0) * 0.06
+    return lum
+
+
+def tex_wood(n):
+    lum = wood_grain(n, True)
+    # nos da madeira
+    for _ in range(3):
+        x, y = RNG.integers(0, n, 2)
+        yy, xx = np.mgrid[0:n, 0:n]
+        dx = (xx - x + n // 2) % n - n // 2
+        dy = (yy - y + n // 2) % n - n // 2
+        d = np.sqrt((dx / 2.2) ** 2 + dy ** 2)
+        lum -= np.exp(-(d / 1.6) ** 2) * 0.5
+    return to_rgb(lum, tint=(1.02, 1.0, 0.97))
+
+
+def tex_plank(n):
+    lum = wood_grain(n, False)
+    x = np.arange(n)[None, :] * np.ones((n, 1))
+    w = n / 4
+    edge = np.minimum(x % w, w - x % w)
+    lum -= np.exp(-(edge / 0.9) ** 2) * 0.55                # vao entre as tabuas
+    lum += (np.floor(x / w) % 2) * 0.05
+    return to_rgb(lum)
+
+
+def tex_shingle(n):
+    yy, xx = np.mgrid[0:n, 0:n].astype(float)
+    rows = 6
+    h = n / rows
+    r = np.floor(yy / h)
+    fy = (yy % h) / h                                        # 0 = topo da fileira, 1 = borda de baixo
+    off = (r % 2) * (n / 8)
+    w = n / 4
+    col_ = np.floor((xx + off) / w)
+    fx = ((xx + off) % w) / w
+    lum = 0.12 * (fy - 0.5)                                  # cada telha clareia para a borda
+    lum -= np.exp(-((1.0 - fy) / 0.08) ** 2) * 0.0
+    lum -= np.exp(-(fy / 0.12) ** 2) * 0.45                  # sombra da fileira de cima
+    lum -= np.exp(-(np.minimum(fx, 1 - fx) / 0.05) ** 2) * 0.35   # fresta entre telhas
+    rnd = np.random.default_rng(7).uniform(-0.08, 0.08, (rows + 1, 8))
+    lum += rnd[r.astype(int) % (rows + 1), col_.astype(int) % 8]
+    lum += wood_grain(n, False) * 0.6
+    return to_rgb(lum)
+
+
+def blocks(n, rows, cols, mortar, rough, seed):
+    yy, xx = np.mgrid[0:n, 0:n].astype(float)
+    h = n / rows
+    r = np.floor(yy / h)
+    off = (r % 2) * (n / cols / 2)
+    w = n / cols
+    c = np.floor(((xx + off) % n) / w)
+    fy = (yy % h)
+    fx = ((xx + off) % w)
+    d = np.minimum(np.minimum(fy, h - fy), np.minimum(fx, w - fx))
+    d = d + pnoise(n, 1.8, seed=seed) * rough
+    lum = -np.exp(-(np.maximum(d, 0) / mortar) ** 2) * 0.42
+    rnd = np.random.default_rng(seed).uniform(-0.12, 0.12, (rows + 1, cols + 2))
+    lum += rnd[r.astype(int) % (rows + 1), c.astype(int) % (cols + 2)]
+    lum += 0.10 * np.clip(d / (h * 0.5), 0, 1)              # pedra mais clara no meio (volume)
+    return lum
+
+
+def tex_masonry(n):
+    lum = blocks(n, 4, 3, 1.3, 1.2, 11) + pnoise(n, 1.5) * 0.10 - ridges(n, 2.0) * 0.12
+    return to_rgb(lum)
+
+
+def tex_ruin(n):
+    lum = blocks(n, 3, 2, 1.6, 2.2, 13) + pnoise(n, 1.4) * 0.14 - ridges(n, 1.8) * 0.2
+    rgb = to_rgb(lum)
+    moss = pnoise(n, 2.3, seed=21) > 0.9                   # musgo
+    rgb[moss] = rgb[moss] * np.array([0.93, 1.06, 0.88])
+    return rgb
+
+
+def tex_water(n):
+    lum = pnoise(n, 2.2, sx=1.0, sy=2.5) * 0.06 + ridges(n, 1.8, sx=1.0, sy=2.0) * 0.08
+    return to_rgb(lum, tint=(0.97, 1.0, 1.03))
+
+
+def main():
+    out = sys.argv[1] if len(sys.argv) > 1 else "src"
+    texs = []
+    for name, n in TEXTURES:
+        rgb = globals()["tex_" + name](n)
+        texs.append((name, n, np.clip(np.round(rgb), 0, 255).astype(np.uint8)))
+    lines = ["/* gerado por tools/make_textures.py: texturas procedurais do cenario (RGBA 32 bits, A = 0x80) */",
+             '#include "tex.h"', ""]
+    for name, n, rgb in texs:
+        px = rgb.reshape(-1, 3).astype(np.uint32)
+        vals = px[:, 0] | (px[:, 1] << 8) | (px[:, 2] << 16) | (0x80 << 24)
+        lines.append("static const unsigned int tx_%s[%d] __attribute__((aligned(16))) = {" % (name, n * n))
+        for i in range(0, len(vals), 8):
+            lines.append("    " + ", ".join("0x%08x" % v for v in vals[i:i + 8]) + ",")
+        lines.append("};")
+    lines.append("")
+    lines.append("const TexImage tex_images[TX_COUNT] = {")
+    lines.append("    { 0, 0, 0 },")
+    for name, n, _ in texs:
+        lines.append("    { %d, %d, tx_%s }," % (n, n, name))
+    lines.append("};")
+    open(os.path.join(out, "tex_data.c"), "w").write("\n".join(lines) + "\n")
+    prev = os.environ.get("PREVIEW")
+    if prev:
+        from PIL import Image
+        S = Image.new("RGB", (len(texs) * 136, 290), (40, 40, 40))
+        for i, (name, n, rgb) in enumerate(texs):
+            im = Image.fromarray(rgb).resize((128, 128), Image.NEAREST)
+            S.paste(im, (i * 136, 0))
+            t = np.tile(rgb, (2, 2, 1))
+            S.paste(Image.fromarray(t).resize((128, 128)), (i * 136, 150))
+        S.save(prev)
+    print("texturas:", ", ".join("%s %dx%d" % (nm, n, n) for nm, n, _ in texs))
+
+
+if __name__ == "__main__":
+    main()

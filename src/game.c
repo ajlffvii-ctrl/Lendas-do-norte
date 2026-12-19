@@ -1868,6 +1868,16 @@ void game_render(void)
         cam.pitch = cam.pitch + (cpitch - cam.pitch) * k;
     }
 
+#ifdef HOST_BUILD
+    {   /* camera fixa para comparar cenario no simulador: CAM="x,y,z,yaw,pitch" */
+        const char *cs = getenv("CAM");
+        if (cs) {
+            float v[5] = { 0 };
+            sscanf(cs, "%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4]);
+            cam.pos = v3(v[0], v[1], v[2]); cam.yaw = v[3]; cam.pitch = v[4];
+        }
+    }
+#endif
     r_begin(&cam, sky, fog);
     r_sky();
     PROF_MARK(0);
@@ -1896,7 +1906,11 @@ void game_render(void)
         if (((int)(gtime * 2.0f)) % 2 == 0)
             font_draw_centered(W * 0.5f, H * 0.72f, 2, "PRESSIONE START", 255, 255, 255, 1);
         break;
-    case ST_PLAY: draw_hud(); draw_lock_hud(); break;
+    case ST_PLAY:
+#ifdef HOST_BUILD
+        if (getenv("NOHUD")) break;
+#endif
+        draw_hud(); draw_lock_hud(); break;
     case ST_DIALOG: draw_dialog(); break;
     case ST_DEAD:
         plat_rect(0, H * 0.35f, W, 110, 20, 8, 8);

@@ -9,6 +9,7 @@
 #include <dmaKit.h>
 #include "platform.h"
 #include "vu1.h"
+#include "tex.h"
 
 static GSGLOBAL *gs;
 static char pad_buf[256] __attribute__((aligned(64)));
@@ -78,6 +79,7 @@ int plat_init(void)
     gsKit_set_test(gs, GS_ZTEST_ON);
 
     init_pad();
+    plat_tex_init();
     vu1_init();
     last_count = read_count();
     return 1;
@@ -134,9 +136,12 @@ void plat_input(Input *in)
     }
 }
 
+static void tex_frame_state(void);
+
 void plat_begin(unsigned char r, unsigned char g, unsigned char b)
 {
     gsKit_clear(gs, GS_SETREG_RGBAQ(r, g, b, 0x80, 0x00));
+    tex_frame_state();
 }
 
 static int zq(float q)
@@ -155,6 +160,96 @@ void plat_tri(const SV *a, const SV *b, const SV *c)
         GS_SETREG_RGBAQ(a->r, a->g, a->b, 0x80, 0x00),
         GS_SETREG_RGBAQ(b->r, b->g, b->b, 0x80, 0x00),
         GS_SETREG_RGBAQ(c->r, c->g, c->b, 0x80, 0x00));
+    count_prim();
+}
+
+/* ---------- texturas ---------- */
+
+static u64 tex0v[TX_COUNT];
+static int cur_tex = -1;
+static unsigned char fog_r = 160, fog_g = 170, fog_b = 180;
+
+static int ilog2(int v)
+{
+    int n = 0;
+    while ((1 << n) < v) n++;
+    return n;
+}
+
+int plat_tex_init(void)
+{
+    int i, ok = 1;
+    for (i = 1; i < TX_COUNT; i++) {
+        const TexImage *t = &tex_images[i];
+        u32 size = gsKit_texture_size(t->w, t->h, GS_PSM_CT32);
+        u32 vram = gsKit_vram_alloc(gs, size, GSKIT_ALLOC_USERBUFFER);
+        tex0v[i] = 0;
+        if (vram == GSKIT_ALLOC_ERROR) { ok = 0; continue; }     /* sem espaco: fica sem textura */
+        FlushCache(0);
+        gsKit_texture_send((u32 *)t->px, t->w, t->h, vram, GS_PSM_CT32, t->w / 64, GS_CLUT_NONE);
+        /* TCC=0 (so RGB), TFX=0 (modula a cor do vertice) */
+        tex0v[i] = GS_SETREG_TEX0(vram / 256, t->w / 64, GS_PSM_CT32, ilog2(t->w), ilog2(t->h), 0, 0,
+                                  0, 0, 0, 0, 0);
+    }
+    return ok;
+}
+
+unsigned long long plat_tex0(int tex)
+{
+    if (tex <= 0 || tex >= TX_COUNT) return 0;
+    return tex0v[tex];
+}
+
+void plat_set_fog(unsigned char r, unsigned char g, unsigned char b)
+{
+    fog_r = r; fog_g = g; fog_b = b;
+}
+
+/* registradores fixos do quadro para triangulos com textura: filtro bilinear, repeticao, cor da neblina */
+static void tex_frame_state(void)
+{
+    u64 *p = gsKit_heap_alloc(gs, 3, 3 * 16, GIF_AD);
+    u64 *p0 = p;
+    if (p0 == gs->CurQueue->last_tag) { *p++ = GIF_TAG_AD(3); *p++ = GIF_AD; }
+    *p++ = GS_SETREG_TEX1(0, 0, GS_FILTER_LINEAR, GS_FILTER_LINEAR, 0, 0, 0);
+    *p++ = GS_TEX1_1;
+    *p++ = GS_SETREG_CLAMP(GS_CMODE_REPEAT, GS_CMODE_REPEAT, 0, 0, 0, 0);
+    *p++ = GS_CLAMP_1;
+    *p++ = (u64)fog_r | ((u64)fog_g << 8) | ((u64)fog_b << 16);
+    *p++ = GS_FOGCOL;
+    cur_tex = -1;
+}
+
+static u64 fbits(float f)
+{
+    union { float f; u32 u; } c;
+    c.f = f;
+    return c.u;
+}
+
+void plat_tri_tex(const SV *a, const SV *b, const SV *c, int tex)
+{
+    const SV *v[3];
+    u64 *p, *p0;
+    int k, nq;
+    if (tex <= 0 || tex >= TX_COUNT || !tex0v[tex]) { plat_tri(a, b, c); return; }
+    v[0] = a; v[1] = b; v[2] = c;
+    nq = 1 + 9 + (tex != cur_tex);
+    p = p0 = gsKit_heap_alloc(gs, nq, nq * 16, GIF_AD);
+    if (p0 == gs->CurQueue->last_tag) { *p++ = GIF_TAG_AD(nq); *p++ = GIF_AD; }
+    if (tex != cur_tex) { *p++ = tex0v[tex]; *p++ = GS_TEX0_1; cur_tex = tex; }
+    *p++ = GS_SETREG_PRIM(GS_PRIM_PRIM_TRIANGLE, 1, 1, 1, 0, 0, 0, 0, 0);
+    *p++ = GS_PRIM;
+    for (k = 0; k < 3; k++) {
+        float q = v[k]->q > 1e-5f ? v[k]->q : 1e-5f;     /* q ~ 1/z: textura com perspectiva */
+        *p++ = GS_SETREG_RGBAQ(v[k]->r, v[k]->g, v[k]->b, 0x80, 0) | (fbits(q) << 32);
+        *p++ = GS_RGBAQ;
+        *p++ = fbits(v[k]->u * q) | (fbits(v[k]->v * q) << 32);
+        *p++ = GS_ST;
+        *p++ = GS_SETREG_XYZF2((int)(v[k]->x * 16.0f) + gs->OffsetX, (int)(v[k]->y * 16.0f) + gs->OffsetY,
+                               zq(v[k]->q), v[k]->f);
+        *p++ = GS_XYZF2;
+    }
     count_prim();
 }
 

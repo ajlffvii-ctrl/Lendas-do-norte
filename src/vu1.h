@@ -17,6 +17,8 @@ int  vu1_mesh_begin(int max_verts);
 void vu1_mesh_vertex(float x, float y, float z, float w0,
                      float nx, float ny, float nz, float amb,
                      float r, float g, float b, int bone0, int bone1);
+/* vertice de geometria estatica com textura (ja iluminado; tex = TX_*) */
+void vu1_mesh_vertex_tex(float x, float y, float z, float r, float g, float b, float u, float v, int tex);
 int  vu1_mesh_end(void);             /* devolve o indice da malha, ou -1 */
 /* troca a cor de um vertice ja gravado (aparencia do heroi) */
 void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b);

@@ -4,7 +4,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "../src/platform.h"
+#include "../src/tex.h"
 
 #define W 640
 #define H 448
@@ -181,4 +183,73 @@ void plat_end(void)
             }
         }
     host_frame++;
+}
+
+/* ---------- texturas (igual ao GS: modula a cor do vertice e neblina por vertice) ---------- */
+static unsigned char hfog[3] = { 160, 170, 180 };
+
+int plat_tex_init(void) { return 1; }
+unsigned long long plat_tex0(int tex) { return (tex > 0 && tex < TX_COUNT) ? 1ull : 0ull; }
+void plat_set_fog(unsigned char r, unsigned char g, unsigned char b) { hfog[0] = r; hfog[1] = g; hfog[2] = b; }
+
+static void tex_sample(const TexImage *t, float u, float v, float out[3])
+{
+    /* bilinear com repeticao, como o filtro do GS */
+    float fu = u * t->w - 0.5f, fv = v * t->h - 0.5f;
+    int x0 = (int)floorf(fu), y0 = (int)floorf(fv), k;
+    float ax = fu - x0, ay = fv - y0;
+    int xa = x0 & (t->w - 1), xb = (x0 + 1) & (t->w - 1), ya = y0 & (t->h - 1), yb = (y0 + 1) & (t->h - 1);
+    unsigned p00 = t->px[ya * t->w + xa], p10 = t->px[ya * t->w + xb];
+    unsigned p01 = t->px[yb * t->w + xa], p11 = t->px[yb * t->w + xb];
+    for (k = 0; k < 3; k++) {
+        float c00 = (float)((p00 >> (8 * k)) & 255), c10 = (float)((p10 >> (8 * k)) & 255);
+        float c01 = (float)((p01 >> (8 * k)) & 255), c11 = (float)((p11 >> (8 * k)) & 255);
+        out[k] = (c00 + (c10 - c00) * ax) + ((c01 + (c11 - c01) * ax) - (c00 + (c10 - c00) * ax)) * ay;
+    }
+}
+
+void plat_tri_tex(const SV *a, const SV *b, const SV *c, int tex)
+{
+    const TexImage *t;
+    float area;
+    int minx, maxx, miny, maxy, x, y;
+    if (tex <= 0 || tex >= TX_COUNT) { plat_tri(a, b, c); return; }
+    if (nodraw < 0) nodraw = getenv("NODRAW") != 0;
+    host_tris++;
+    if (nodraw) return;
+    t = &tex_images[tex];
+    area = edge(a->x, a->y, b->x, b->y, c->x, c->y);
+    if (area == 0.0f) return;
+    minx = (int)fminf(a->x, fminf(b->x, c->x)); maxx = (int)fmaxf(a->x, fmaxf(b->x, c->x)) + 1;
+    miny = (int)fminf(a->y, fminf(b->y, c->y)); maxy = (int)fmaxf(a->y, fmaxf(b->y, c->y)) + 1;
+    if (minx < 0) minx = 0;
+    if (miny < 0) miny = 0;
+    if (maxx > W) maxx = W;
+    if (maxy > H) maxy = H;
+    for (y = miny; y < maxy; y++)
+        for (x = minx; x < maxx; x++) {
+            float px = x + 0.5f, py = y + 0.5f;
+            float w0 = edge(b->x, b->y, c->x, c->y, px, py) / area;
+            float w1 = edge(c->x, c->y, a->x, a->y, px, py) / area;
+            float w2 = 1.0f - w0 - w1;
+            float q, iq, u, v, f, tc[3], col[3];
+            int k;
+            if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+            q = w0 * a->q + w1 * b->q + w2 * c->q;
+            if (q < zb[y][x]) continue;
+            zb[y][x] = q;
+            iq = 1.0f / (q > 1e-6f ? q : 1e-6f);
+            u = (w0 * a->u * a->q + w1 * b->u * b->q + w2 * c->u * c->q) * iq;
+            v = (w0 * a->v * a->q + w1 * b->v * b->q + w2 * c->v * c->q) * iq;
+            f = (w0 * a->f + w1 * b->f + w2 * c->f) / 255.0f;
+            tex_sample(t, u, v, tc);
+            col[0] = (w0 * a->r + w1 * b->r + w2 * c->r) * tc[0] / 128.0f;
+            col[1] = (w0 * a->g + w1 * b->g + w2 * c->g) * tc[1] / 128.0f;
+            col[2] = (w0 * a->b + w1 * b->b + w2 * c->b) * tc[2] / 128.0f;
+            for (k = 0; k < 3; k++) {
+                float o = col[k] > 255.0f ? 255.0f : col[k];
+                o = o * f + hfog[k] * (1.0f - f);
+                fb[y][x][k] = (unsigned char)(o > 255.0f ? 255.0f : o);
+            }
+        }
 }

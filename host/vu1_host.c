@@ -9,6 +9,8 @@ int vu1_mesh_begin(int max_verts) { (void)max_verts; return 0; }
 void vu1_mesh_vertex(float x, float y, float z, float w0, float nx, float ny, float nz, float amb,
                      float r, float g, float b, int bone0, int bone1)
 { (void)x; (void)y; (void)z; (void)w0; (void)nx; (void)ny; (void)nz; (void)amb; (void)r; (void)g; (void)b; (void)bone0; (void)bone1; }
+void vu1_mesh_vertex_tex(float x, float y, float z, float r, float g, float b, float u, float v, int tex)
+{ (void)x; (void)y; (void)z; (void)r; (void)g; (void)b; (void)u; (void)v; (void)tex; }
 int vu1_mesh_end(void) { return -1; }
 void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b) { (void)mesh; (void)vertex; (void)r; (void)g; (void)b; }
 void vu1_frame_begin(void) {}

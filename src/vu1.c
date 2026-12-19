@@ -7,6 +7,7 @@
 #include <packet2.h>
 #include <packet2_utils.h>
 #include "vu1.h"
+#include "platform.h"
 
 extern u32 VU1Lendas_CodeStart __attribute__((section(".vudata")));
 extern u32 VU1Lendas_CodeEnd __attribute__((section(".vudata")));
@@ -14,6 +15,7 @@ extern u32 VU1Lendas_CodeEnd __attribute__((section(".vudata")));
 #define VU_BUF_BASE   272
 #define VU_BUF_SIZE   376
 #define BATCH_VERTS   60          /* 3 + 6*60 = 363 <= 376 */
+#define BATCH_TEX     51          /* com textura: 4 + 4*51 entrada, 3 + 3*51 saida = 364 <= 376 */
 #define CONST_QW      9
 #define MAX_MESHES    700
 #define GUARD         1600.0f
@@ -23,6 +25,7 @@ typedef struct {
     packet2_t *chain;      /* cadeia DMA estatica: unpack + mscal por lote, termina em RET */
     float *data;           /* lotes: cabecalho + GIFtag + vertices */
     int nverts;
+    int textured;          /* tem lotes com textura (vertices reordenados por textura) */
 } VuMesh;
 
 static VuMesh meshes[MAX_MESHES];
@@ -31,6 +34,7 @@ static int ready, enabled;
 
 /* malha em construcao */
 static float *build_buf;
+static unsigned char *build_tex;
 static int build_n, build_max;
 
 /* quadro */
@@ -81,7 +85,12 @@ int vu1_mesh_begin(int max_verts)
     build_max = max_verts;
     build_n = 0;
     build_buf = (float *)malloc((size_t)max_verts * 16 * sizeof(float));
-    return build_buf != NULL;
+    build_tex = (unsigned char *)malloc((size_t)max_verts);
+    if (!build_buf || !build_tex) {
+        free(build_buf); free(build_tex); build_buf = 0; build_tex = 0;
+        return 0;
+    }
+    return 1;
 }
 
 void vu1_mesh_vertex(float x, float y, float z, float w0,
@@ -97,7 +106,18 @@ void vu1_mesh_vertex(float x, float y, float z, float w0,
     v[4] = nx; v[5] = ny; v[6] = nz; v[7] = amb;
     v[8] = r; v[9] = g; v[10] = b; v[11] = 0.0f;
     iv[12] = CONST_QW + 4 * bone0; iv[13] = CONST_QW + 4 * bone1; iv[14] = 0; iv[15] = 0;
+    build_tex[build_n] = 0;
     build_n++;
+}
+
+void vu1_mesh_vertex_tex(float x, float y, float z, float r, float g, float b, float u, float v, int tex)
+{
+    float *d;
+    if (!build_buf || build_n >= build_max) return;
+    vu1_mesh_vertex(x, y, z, 1.0f, 0, 0, 0, 1.0f, r, g, b, 0, 0);
+    d = build_buf + (build_n - 1) * 16;
+    d[14] = u; d[15] = v;                    /* (osso0, osso1, u, v) */
+    build_tex[build_n - 1] = (unsigned char)(plat_tex0(tex) ? tex : 0);
 }
 
 static void gif_tag(u64 *t, int nloop)
@@ -107,37 +127,88 @@ static void gif_tag(u64 *t, int nloop)
     t[1] = 0x51ull;
 }
 
+static void tex_tags(u64 *t, int nloop, int tex)
+{
+    /* A+D com o TEX0 da textura, depois triangulos com textura (STQ) e neblina: ST, RGBAQ, XYZF2 */
+    t[0] = 1ull | (1ull << 60);
+    t[1] = 0x0Eull;
+    t[2] = plat_tex0(tex);
+    t[3] = 0x06ull;                           /* TEX0_1 */
+    t[4] = (u64)nloop | (1ull << 15) | (1ull << 46) | (0x3Bull << 47) | (3ull << 60);
+    t[5] = 0x412ull;
+}
+
 int vu1_mesh_end(void)
 {
     VuMesh *m;
-    int nb, b, qw_total;
+    int nb = 0, b, qw_total = 0, ntri, t, k, i, off;
+    float *sorted;
+    int *order;
     if (!build_buf) return -1;
     build_n -= build_n % 3;
-    if (build_n == 0 || nmeshes >= MAX_MESHES) { free(build_buf); build_buf = 0; return -1; }
+    if (build_n == 0 || nmeshes >= MAX_MESHES) {
+        free(build_buf); free(build_tex); build_buf = 0; build_tex = 0;
+        return -1;
+    }
     m = &meshes[nmeshes];
-    nb = (build_n + BATCH_VERTS - 1) / BATCH_VERTS;
-    qw_total = nb * (2 + 4 * BATCH_VERTS);
+    ntri = build_n / 3;
+    /* triangulos agrupados por textura (estavel), cada grupo em lotes proprios */
+    order = (int *)malloc((size_t)ntri * sizeof(int));
+    sorted = (float *)malloc((size_t)build_n * 16 * sizeof(float));
+    if (!order || !sorted) { free(order); free(sorted); free(build_buf); free(build_tex); build_buf = 0; return -1; }
+    k = 0;
+    m->textured = 0;
+    for (t = 0; t < 256; t++) {
+        int cnt = 0;
+        for (i = 0; i < ntri; i++)
+            if (build_tex[i * 3] == t) { order[k++] = i; cnt++; }
+        if (cnt) {
+            int per = t ? BATCH_TEX : BATCH_VERTS;
+            int nv = cnt * 3, nbg = (nv + per - 1) / per;
+            nb += nbg;
+            qw_total += nbg * (t ? 4 : 2) + 4 * nv;
+            if (t) m->textured = 1;
+        }
+        if (k == ntri) break;
+    }
+    for (i = 0; i < ntri; i++)
+        memcpy(sorted + i * 48, build_buf + order[i] * 48, 48 * sizeof(float));
     m->data = (float *)memalign(128, (size_t)qw_total * 16);
     m->chain = packet2_create(nb * 2 + 4, P2_TYPE_NORMAL, P2_MODE_CHAIN, 1);
-    if (!m->data || !m->chain) { free(build_buf); build_buf = 0; return -1; }
+    if (!m->data || !m->chain) {
+        free(order); free(sorted); free(build_buf); free(build_tex); build_buf = 0; build_tex = 0;
+        return -1;
+    }
     m->nverts = build_n;
-    for (b = 0; b < nb; b++) {
-        int first = b * BATCH_VERTS, cnt = build_n - first;
-        float *blk = m->data + b * (2 + 4 * BATCH_VERTS) * 4;
+    off = 0;
+    b = 0;
+    i = 0;   /* vertice atual (na ordem agrupada) */
+    while (i < build_n) {
+        int tex = build_tex[order[i / 3] * 3];
+        int per = tex ? BATCH_TEX : BATCH_VERTS, cnt = 0, hq = tex ? 4 : 2;
+        float *blk = m->data + off * 4;
         int *hdr = (int *)blk;
-        if (cnt > BATCH_VERTS) cnt = BATCH_VERTS;
-        hdr[0] = cnt; hdr[1] = 0; hdr[2] = 0; hdr[3] = 0;
-        gif_tag((u64 *)(blk + 4), cnt);
-        memcpy(blk + 8, build_buf + first * 16, (size_t)cnt * 16 * sizeof(float));
-        packet2_utils_vu_add_unpack_data(m->chain, 0, blk, 2 + 4 * cnt, 1);
+        while (i + cnt < build_n && cnt < per && build_tex[order[(i + cnt) / 3] * 3] == tex) cnt += 3;
+        hdr[0] = cnt; hdr[1] = tex ? 1 : 0; hdr[2] = 0; hdr[3] = 0;
+        if (tex) tex_tags((u64 *)(blk + 4), cnt, tex);
+        else gif_tag((u64 *)(blk + 4), cnt);
+        memcpy(blk + hq * 4, sorted + i * 16, (size_t)cnt * 16 * sizeof(float));
+        packet2_utils_vu_add_unpack_data(m->chain, 0, blk, hq + 4 * cnt, 1);
         packet2_utils_vu_add_start_program(m->chain, 0);
+        off += hq + 4 * cnt;
+        i += cnt;
+        b++;
     }
     packet2_chain_ret(m->chain, 0, 0);
     packet2_vif_nop(m->chain, 0);
     packet2_vif_nop(m->chain, 0);
     packet2_chain_close_tag(m->chain);
+    free(order);
+    free(sorted);
     free(build_buf);
+    free(build_tex);
     build_buf = 0;
+    build_tex = 0;
     return nmeshes++;
 }
 
@@ -147,7 +218,7 @@ void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b)
     float *v;
     if (mesh < 0 || mesh >= nmeshes) return;
     m = &meshes[mesh];
-    if (vertex < 0 || vertex >= m->nverts) return;
+    if (m->textured || vertex < 0 || vertex >= m->nverts) return;
     v = m->data + ((vertex / BATCH_VERTS) * (2 + 4 * BATCH_VERTS) + 2 + (vertex % BATCH_VERTS) * 4) * 4;
     v[8] = r; v[9] = g; v[10] = b;
 }

@@ -18,6 +18,8 @@ enum {
 typedef struct {
     float x, y, q;
     unsigned char r, g, b;
+    unsigned char f;        /* neblina do GS (so triangulos com textura): 255 = sem neblina */
+    float u, v;             /* coordenadas de textura (repete a cada 1.0) */
 } SV;
 
 int  plat_init(void);
@@ -27,6 +29,14 @@ int  plat_running(void);
 void plat_input(Input *in);
 void plat_begin(unsigned char r, unsigned char g, unsigned char b);
 void plat_tri(const SV *a, const SV *b, const SV *c);
+/* triangulo com textura (modula a cor do vertice) e neblina por vertice (SV.f) */
+void plat_tri_tex(const SV *a, const SV *b, const SV *c, int tex);
+/* envia as texturas (tex.h) para a memoria de video; 1 = ok */
+int  plat_tex_init(void);
+/* registrador TEX0 da textura para os lotes da VU1 (0 = textura indisponivel) */
+unsigned long long plat_tex0(int tex);
+/* cor da neblina do GS (triangulos com textura) */
+void plat_set_fog(unsigned char r, unsigned char g, unsigned char b);
 /* retangulo 2D sempre por cima do 3D (HUD) */
 void plat_rect(float x, float y, float w, float h, unsigned char r, unsigned char g, unsigned char b);
 void plat_end(void);

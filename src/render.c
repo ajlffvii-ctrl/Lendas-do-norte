@@ -17,6 +17,11 @@ static int capturing;
 static float cap_pos[CAP_V][3];
 static int cap_tri[CAP_T][3];
 static unsigned char cap_col[CAP_T][9];
+static unsigned char cap_tex[CAP_T];
+static float cap_uv[CAP_T][6];
+static int cur_tex;
+static float cur_tscale = 1.0f, tf_yaw;
+static V3 tf_org;
 static int cap_nv, cap_nt, cap_v0, cap_t0;
 static VV cap_vv[4096];
 
@@ -45,6 +50,8 @@ void r_begin(const Camera *cam, Col sky_top, Col fog)
 
     fog_col = fog;
     sky_top_col = sky_top;
+    plat_set_fog((unsigned char)clampf(fog.r, 0, 255), (unsigned char)clampf(fog.g, 0, 255),
+                 (unsigned char)clampf(fog.b, 0, 255));
     sun_dir = v3norm(v3(0.45f, 0.8f, -0.35f));
     r_tri_count = 0;
 
@@ -157,9 +164,43 @@ static int cap_vertex(const VV *v)
     return cap_nv++;
 }
 
+void r_tex(int tex, float tiles_per_m) { cur_tex = tex; cur_tscale = tiles_per_m; }
+static int alt_tex;
+static float alt_tscale = 1.0f;
+void r_tex_alt(int tex, float tiles_per_m) { alt_tex = tex; alt_tscale = tiles_per_m; }
+void r_tex_frame(V3 origin, float yaw) { tf_org = origin; tf_yaw = yaw; }
+
+/* coordenadas de textura por projecao no plano dominante da face (no referencial do objeto) */
+static void tri_uv(const VV *a, const VV *b, const VV *c, float uv[6])
+{
+    const VV *v[3];
+    float cy = cosf(tf_yaw), sy = sinf(tf_yaw), lx[3], ly[3], lz[3];
+    V3 n = v3cross(v3(b->x - a->x, b->y - a->y, b->z - a->z), v3(c->x - a->x, c->y - a->y, c->z - a->z));
+    float nx = n.x * cy - n.z * sy, nz = n.x * sy + n.z * cy, ny = n.y;   /* inverso de r_local */
+    int k;
+    v[0] = a; v[1] = b; v[2] = c;
+    for (k = 0; k < 3; k++) {
+        float dx = v[k]->x - tf_org.x, dz = v[k]->z - tf_org.z;
+        lx[k] = dx * cy - dz * sy;
+        lz[k] = dx * sy + dz * cy;
+        ly[k] = v[k]->y - tf_org.y;
+    }
+    nx = fabsf(nx); ny = fabsf(ny); nz = fabsf(nz);
+    for (k = 0; k < 3; k++) {
+        float u, w;
+        if (ny >= nx && ny >= nz) { u = lx[k]; w = lz[k]; }
+        else if (nx >= nz) { u = lz[k]; w = -ly[k]; }
+        else { u = lx[k]; w = -ly[k]; }
+        uv[k * 2] = u * cur_tscale;
+        uv[k * 2 + 1] = w * cur_tscale;
+    }
+}
+
 static VV vv_lerp(const VV *a, const VV *b, float t)
 {
     VV o;
+    o.u = a->u + (b->u - a->u) * t;
+    o.v = a->v + (b->v - a->v) * t;
     o.x = a->x + (b->x - a->x) * t;
     o.y = a->y + (b->y - a->y) * t;
     o.z = a->z + (b->z - a->z) * t;
@@ -176,6 +217,11 @@ static unsigned char cb(float v)
     return (unsigned char)v;
 }
 
+static unsigned char fogf(float z)
+{
+    return (unsigned char)(255.0f * (1.0f - r_fog_factor(z)));
+}
+
 static void project(const VV *v, SV *s)
 {
     float iz = 1.0f / v->z;
@@ -185,6 +231,31 @@ static void project(const VV *v, SV *s)
     s->r = cb(v->r);
     s->g = cb(v->g);
     s->b = cb(v->b);
+    s->u = v->u;
+    s->v = v->v;
+    s->f = fogf(v->z);
+}
+
+static void quick_sv(const VV *v, SV *s)
+{
+    s->x = v->sx; s->y = v->sy; s->q = v->sq;
+    s->r = cb(v->r); s->g = cb(v->g); s->b = cb(v->b);
+    s->u = v->u; s->v = v->v; s->f = fogf(v->z);
+}
+
+static int draw_tex;   /* textura do triangulo sendo desenhado (0 = sem) */
+
+static void emit(const SV *a, const SV *b, const SV *c)
+{
+    if (draw_tex) plat_tri_tex(a, b, c, draw_tex);
+    else plat_tri(a, b, c);
+}
+
+void r_tri_view_tex(const VV *a, const VV *b, const VV *c, int tex)
+{
+    draw_tex = tex;
+    r_tri_view(a, b, c);
+    draw_tex = 0;
 }
 
 void r_tri_view(const VV *a, const VV *b, const VV *c)
@@ -202,6 +273,8 @@ void r_tri_view(const VV *a, const VV *b, const VV *c)
         cap_col[cap_nt][0] = cb(a->r); cap_col[cap_nt][1] = cb(a->g); cap_col[cap_nt][2] = cb(a->b);
         cap_col[cap_nt][3] = cb(b->r); cap_col[cap_nt][4] = cb(b->g); cap_col[cap_nt][5] = cb(b->b);
         cap_col[cap_nt][6] = cb(c->r); cap_col[cap_nt][7] = cb(c->g); cap_col[cap_nt][8] = cb(c->b);
+        cap_tex[cap_nt] = (unsigned char)cur_tex;
+        if (cur_tex) tri_uv(a, b, c, cap_uv[cap_nt]);
         cap_nt++;
         return;
     }
@@ -220,10 +293,10 @@ void r_tri_view(const VV *a, const VV *b, const VV *c)
 
     /* totalmente dentro: usa a projecao pronta */
     if (!(a->oc | b->oc | c->oc)) {
-        s0.x = a->sx; s0.y = a->sy; s0.q = a->sq; s0.r = cb(a->r); s0.g = cb(a->g); s0.b = cb(a->b);
-        s1.x = b->sx; s1.y = b->sy; s1.q = b->sq; s1.r = cb(b->r); s1.g = cb(b->g); s1.b = cb(b->b);
-        s2.x = c->sx; s2.y = c->sy; s2.q = c->sq; s2.r = cb(c->r); s2.g = cb(c->g); s2.b = cb(c->b);
-        plat_tri(&s0, &s1, &s2);
+        quick_sv(a, &s0);
+        quick_sv(b, &s1);
+        quick_sv(c, &s2);
+        emit(&s0, &s1, &s2);
         r_tri_count++;
         return;
     }
@@ -257,7 +330,7 @@ void r_tri_view(const VV *a, const VV *b, const VV *c)
     for (i = 1; i + 1 < n; i++) {
         project(&in[i], &s1);
         project(&in[i + 1], &s2);
-        plat_tri(&s0, &s1, &s2);
+        emit(&s0, &s1, &s2);
         r_tri_count++;
     }
 }
@@ -280,6 +353,21 @@ void r_tri(V3 a, V3 b, V3 c, Col color, int flags)
     V3 n = v3norm(v3cross(v3sub(b, a), v3sub(c, a)));
     Col lc = light(color, n, flags), f;
     V3 p;
+
+    if (!capturing && cur_tex && plat_tex0(cur_tex)) {
+        /* geometria dinamica com textura (agua): sem neblina na cor, o GS faz */
+        float uv[6];
+        va.x = a.x; va.y = a.y; va.z = a.z; vb.x = b.x; vb.y = b.y; vb.z = b.z; vc.x = c.x; vc.y = c.y; vc.z = c.z;
+        tri_uv(&va, &vb, &vc, uv);
+        p = r_to_view(a); va.x = p.x; va.y = p.y; va.z = p.z;
+        p = r_to_view(b); vb.x = p.x; vb.y = p.y; vb.z = p.z;
+        p = r_to_view(c); vc.x = p.x; vc.y = p.y; vc.z = p.z;
+        va.r = vb.r = vc.r = lc.r; va.g = vb.g = vc.g = lc.g; va.b = vb.b = vc.b = lc.b;
+        va.u = uv[0]; va.v = uv[1]; vb.u = uv[2]; vb.v = uv[3]; vc.u = uv[4]; vc.v = uv[5];
+        r_vv_prep(&va); r_vv_prep(&vb); r_vv_prep(&vc);
+        r_tri_view_tex(&va, &vb, &vc, cur_tex);
+        return;
+    }
 
     p = r_to_view(a); va.x = p.x; va.y = p.y; va.z = p.z;
     p = r_to_view(b); vb.x = p.x; vb.y = p.y; vb.z = p.z;
@@ -342,10 +430,14 @@ void r_roof(V3 base, float hx, float hz, float h, float yaw, Col color)
     V3 R2 = r_local(base, yaw, -hx, h, 0);
     Col gable = colscale(color, 1.25f);
 
+    int t0 = cur_tex;
+    float s0 = cur_tscale;
     r_quad(A, B, C, D, color, 0);
     r_quad(A2, B2, D, C, color, 0);
+    if (alt_tex) r_tex(alt_tex, alt_tscale);
     r_tri(Q, P, R, gable, 0);
     r_tri(P2, Q2, R2, gable, 0);
+    r_tex(t0, s0);
     /* lado de baixo do beiral (visto de baixo) */
     r_quad(D, C, B, A, colscale(color, 0.6f), RF_EMISSIVE);
     r_quad(C, D, B2, A2, colscale(color, 0.6f), RF_EMISSIVE);
@@ -555,7 +647,16 @@ void r_draw_captured(int vstart, int vcount, int tstart, int tcount)
         const unsigned char *c = cap_col[tstart + i];
         VV a = cap_vv[t[0] - vstart], b = cap_vv[t[1] - vstart], d = cap_vv[t[2] - vstart];
         float f;
+        int tx = cap_tex[tstart + i];
         if (a.oc & b.oc & d.oc) continue;
+        if (tx && plat_tex0(tx)) {   /* com textura: a neblina vem do GS */
+            const float *uv = cap_uv[tstart + i];
+            a.r = c[0]; a.g = c[1]; a.b = c[2]; a.u = uv[0]; a.v = uv[1];
+            b.r = c[3]; b.g = c[4]; b.b = c[5]; b.u = uv[2]; b.v = uv[3];
+            d.r = c[6]; d.g = c[7]; d.b = c[8]; d.u = uv[4]; d.v = uv[5];
+            r_tri_view_tex(&a, &b, &d, tx);
+            continue;
+        }
         f = fogk[t[0] - vstart];
         a.r = c[0] + (fog_col.r - c[0]) * f; a.g = c[1] + (fog_col.g - c[1]) * f; a.b = c[2] + (fog_col.b - c[2]) * f;
         f = fogk[t[1] - vstart];
@@ -576,7 +677,12 @@ int r_captured_to_vu(int vstart, int vcount, int tstart, int tcount)
         for (k = 0; k < 3; k++) {
             const float *p = cap_pos[cap_tri[tstart + i][k]];
             const unsigned char *c = cap_col[tstart + i] + k * 3;
-            vu1_mesh_vertex(p[0], p[1], p[2], 1.0f, 0, 0, 0, 1.0f, c[0], c[1], c[2], 0, 0);
+            int tx = cap_tex[tstart + i];
+            if (tx && plat_tex0(tx))
+                vu1_mesh_vertex_tex(p[0], p[1], p[2], c[0], c[1], c[2],
+                                    cap_uv[tstart + i][k * 2], cap_uv[tstart + i][k * 2 + 1], tx);
+            else
+                vu1_mesh_vertex(p[0], p[1], p[2], 1.0f, 0, 0, 0, 1.0f, c[0], c[1], c[2], 0, 0);
         }
     return vu1_mesh_end();
 }

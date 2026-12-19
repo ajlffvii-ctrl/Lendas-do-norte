@@ -13,6 +13,7 @@ typedef struct {
     float x, y, z, r, g, b;
     int oc;                 /* bits dos planos de recorte que o vertice viola */
     float sx, sy, sq;       /* projecao pronta (valida quando oc == 0) */
+    float u, v;             /* textura */
 } VV;
 
 /* calcula outcode e projecao de um vertice ja em espaco de camera */
@@ -48,6 +49,15 @@ Col  r_apply_fog(Col c, float z);
 
 /* triangulo em espaco de camera ja com cores (fog ja aplicado) */
 void r_tri_view(const VV *a, const VV *b, const VV *c);
+/* triangulo com textura: cores SEM neblina (o GS aplica a neblina pela distancia) */
+void r_tri_view_tex(const VV *a, const VV *b, const VV *c, int tex);
+
+/* textura da geometria capturada a seguir (0 = sem textura): repeticoes por metro e
+   referencial do mapeamento (origem + giro do objeto, para alinhar veios e fileiras) */
+void r_tex(int tex, float tiles_per_m);
+void r_tex_frame(V3 origin, float yaw);
+/* textura das faces secundarias (oitoes do telhado) */
+void r_tex_alt(int tex, float tiles_per_m);
 
 /* triangulo do mundo com iluminacao plana */
 void r_tri(V3 a, V3 b, V3 c, Col color, int flags);

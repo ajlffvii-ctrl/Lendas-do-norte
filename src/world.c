@@ -2,6 +2,10 @@
 #include "world.h"
 #include "render.h"
 #include "vu1.h"
+#include "tex.h"
+#include "platform.h"
+
+#define T_UV 0.42f     /* repeticoes da textura do solo por metro */
 
 #define NV (W_CELLS + 1)
 #define CHUNK 8
@@ -9,6 +13,8 @@
 
 static float hgt[NV][NV];
 static Col   vcol[NV][NV];
+static unsigned char vtex[NV][NV];          /* tipo de solo de cada vertice */
+static unsigned char ttex[W_CELLS][W_CELLS][2];   /* textura de cada triangulo do solo */
 static float ch_minh[NCH][NCH], ch_maxh[NCH][NCH];
 static int ch_vu[NCH][NCH];   /* malha da VU1 de cada pedaco de terreno */
 
@@ -149,16 +155,48 @@ void world_init(void)
             float nz = fbm(x * 0.15f + 100.0f, z * 0.15f), d;
             V3 sun = v3norm(v3(0.45f, 0.8f, -0.35f));
             Col c = colmix(col(72, 104, 48), col(112, 118, 60), nz);   /* grama de tundra */
+            int tx = TX_GRASS;
             n = world_normal(x, z);
-            if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 13.0f) c = colmix(c, col(118, 98, 68), 0.45f);
-            if (path_dist(x, z) < 2.2f) c = col(128, 104, 72);
-            if (n.y < 0.80f) c = colmix(c, col(112, 108, 104), smooth(0.80f, 0.70f, n.y));
-            if (h < W_WATER + 0.5f) c = col(168, 152, 108);
-            if (h > 14.5f + nz * 3.0f) c = colmix(col(118, 114, 110), col(236, 240, 246), smooth(0.6f, 0.85f, n.y));
-            if (dist2d(x, z, RUIN_X, RUIN_Z) < 11.0f) c = colmix(c, col(110, 106, 96), 0.55f);
+            if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 13.0f) {
+                c = colmix(c, col(118, 98, 68), 0.45f);
+                if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 9.0f) tx = TX_DIRT;
+            }
+            if (path_dist(x, z) < 2.2f) { c = col(128, 104, 72); tx = TX_DIRT; }
+            if (n.y < 0.80f) {
+                c = colmix(c, col(112, 108, 104), smooth(0.80f, 0.70f, n.y));
+                if (n.y < 0.76f) tx = TX_ROCK;
+            }
+            if (h < W_WATER + 0.5f) { c = col(168, 152, 108); tx = TX_SAND; }
+            if (h > 14.5f + nz * 3.0f) {
+                c = colmix(col(118, 114, 110), col(236, 240, 246), smooth(0.6f, 0.85f, n.y));
+                tx = n.y > 0.72f ? TX_SNOW : TX_ROCK;
+            }
+            if (dist2d(x, z, RUIN_X, RUIN_Z) < 11.0f) { c = colmix(c, col(110, 106, 96), 0.55f); tx = TX_DIRT; }
+            vtex[i][j] = (unsigned char)tx;
             d = v3dot(n, sun);
             if (d < 0) d = 0;
             vcol[i][j] = colscale(c, 0.5f + 0.6f * d);
+        }
+
+    /* textura de cada triangulo: a da maioria dos vertices (empate: a mais "forte") */
+    for (i = 0; i < W_CELLS; i++)
+        for (j = 0; j < W_CELLS; j++) {
+            static const int tri[2][3][2] = { { {0,0}, {1,1}, {1,0} }, { {0,0}, {0,1}, {1,1} } };
+            int t;
+            for (t = 0; t < 2; t++) {
+                int a0 = vtex[i + tri[t][0][0]][j + tri[t][0][1]], a1 = vtex[i + tri[t][1][0]][j + tri[t][1][1]];
+                int a2 = vtex[i + tri[t][2][0]][j + tri[t][2][1]], best;
+                if (a0 == a1 || a0 == a2) best = a0;
+                else if (a1 == a2) best = a1;
+                else {
+                    static const int pri[] = { TX_ROCK, TX_DIRT, TX_SAND, TX_SNOW, TX_GRASS };
+                    int q;
+                    best = a0;
+                    for (q = 0; q < 5; q++)
+                        if (a0 == pri[q] || a1 == pri[q] || a2 == pri[q]) { best = pri[q]; break; }
+                }
+                ttex[i][j][t] = (unsigned char)best;
+            }
         }
 
     for (i = 0; i < NCH; i++)
@@ -188,8 +226,9 @@ void world_init(void)
                     for (t = 0; t < 6; t++) {
                         int xi = x0 + tri[t][0], zi = z0 + tri[t][1];
                         Col c = vcol[xi][zi];
-                        vu1_mesh_vertex((float)xi * W_CELL, hgt[xi][zi], (float)zi * W_CELL, 1.0f,
-                                        0, 0, 0, 1.0f, c.r, c.g, c.b, 0, 0);
+                        float wx = (float)xi * W_CELL, wz = (float)zi * W_CELL;
+                        vu1_mesh_vertex_tex(wx, hgt[xi][zi], wz, c.r, c.g, c.b, wx * T_UV, wz * T_UV,
+                                            ttex[x0][z0][t / 3]);
                     }
                 }
             ch_vu[i][j] = vu1_mesh_end();
@@ -326,16 +365,18 @@ void world_draw_terrain(void)
                 for (b = 0; b <= CHUNK; b++) {
                     int i = ci * CHUNK + a, j = cj * CHUNK + b;
                     V3 p = r_to_view(v3((float)i * W_CELL, hgt[i][j], (float)j * W_CELL));
-                    Col f = r_apply_fog(vcol[i][j], p.z);
                     VV *v = &vv[a][b];
                     v->x = p.x; v->y = p.y; v->z = p.z;
-                    v->r = f.r; v->g = f.g; v->b = f.b;
+                    /* com textura a neblina e do GS: cor sem neblina */
+                    v->r = vcol[i][j].r; v->g = vcol[i][j].g; v->b = vcol[i][j].b;
+                    v->u = (float)i * W_CELL * T_UV; v->v = (float)j * W_CELL * T_UV;
                     r_vv_prep(v);
                 }
             for (a = 0; a < CHUNK; a++)
                 for (b = 0; b < CHUNK; b++) {
-                    r_tri_view(&vv[a][b], &vv[a + 1][b + 1], &vv[a + 1][b]);
-                    r_tri_view(&vv[a][b], &vv[a][b + 1], &vv[a + 1][b + 1]);
+                    int i = ci * CHUNK + a, j = cj * CHUNK + b;
+                    r_tri_view_tex(&vv[a][b], &vv[a + 1][b + 1], &vv[a + 1][b], ttex[i][j][0]);
+                    r_tri_view_tex(&vv[a][b], &vv[a][b + 1], &vv[a + 1][b + 1], ttex[i][j][1]);
                 }
 
         water:
@@ -351,111 +392,198 @@ void world_draw_terrain(void)
                         if (hgt[ci * CHUNK + a + 2][cj * CHUNK + b + 2] < m) m = hgt[ci * CHUNK + a + 2][cj * CHUNK + b + 2];
                         if (world_height(x0 + W_CELL, z0 + W_CELL) < m) m = world_height(x0 + W_CELL, z0 + W_CELL);
                         if (m >= W_WATER) continue;
+                        r_tex(TX_WATER, 0.18f);
+                        r_tex_frame(v3(0, 0, 0), 0.0f);
                         r_quad(v3(x0, W_WATER, z0), v3(x0, W_WATER, z1), v3(x1, W_WATER, z1),
                                v3(x1, W_WATER, z0), col(48, 92, 128), 0);
+                        r_tex(TX_NONE, 1.0f);
                     }
             }
         }
 }
 
+/* camada de galhos: cone em estrela (pontas dos galhos para fora e caidas, reentrancias no meio) */
+static void branch_layer(const M34 *m, float y0, float h, float r, int n, Col c, int idx)
+{
+    V3 ring[24], apex = m_pt(m, 0, y0 + h, 0);
+    int i;
+    if (n > 12) n = 12;
+    for (i = 0; i < 2 * n; i++) {
+        float a = (float)i * PI_F / (float)n + (hash2(idx + i, 71) - 0.5f) * 0.12f;
+        int tip = !(i & 1);
+        float rr = tip ? r * (0.92f + 0.16f * hash2(idx * 3 + i, 72)) : r * 0.62f;
+        float yy = tip ? y0 - h * 0.12f : y0 + h * 0.08f;
+        ring[i] = m_pt(m, rr * cosf(a), yy, rr * sinf(a));
+    }
+    for (i = 0; i < 2 * n; i++) {
+        int j = (i + 1) % (2 * n);
+        r_tri(ring[j], ring[i], apex, colscale(c, (i & 1) ? 0.9f : 1.0f), 0);
+    }
+    /* por baixo (visto de perto, debaixo da arvore) */
+    {
+        V3 cb_ = m_pt(m, 0, y0 + h * 0.15f, 0);
+        for (i = 0; i < 2 * n; i++) r_tri(ring[i], ring[(i + 1) % (2 * n)], cb_, colscale(c, 0.55f), 0);
+    }
+}
+
 static void draw_pine(const Obj *o, float dist, int idx)
 {
     V3 b = v3(o->x, o->y - 0.2f, o->z);
-    float s = o->s;
-    Col g = (idx & 1) ? col(38, 72, 46) : col(46, 80, 44);
-    int snow = o->y > 10.5f;
+    float s = o->s, h1 = hash2(idx, 5), h2 = hash2(idx, 9);
+    Col g = colmix(col(38, 72, 46), col(50, 84, 46), h1);
+    int snow = o->y > 10.5f, k;
     M34 m;
     if (dist > 18.0f) {
-        r_cone(v3(b.x, b.y + 0.8f * s, b.z), 1.5f * s, 4.6f * s, 5, g, 0);
+        r_tex(TX_NEEDLES, 0.7f);
+        r_cone(v3(b.x, b.y + 0.8f * s, b.z), 1.6f * s, 4.8f * s, 6, g, 0);
+        r_tex(TX_NONE, 1.0f);
         return;
     }
     m_from(&m, b, o->yaw);
     m_sc(&m, s);
-    r_mcyl(&m, 0.0f, 1.4f, 0.2f, 0.14f, 5, col(92, 66, 42), 0);
-    m_rz(&m, 0.04f);
-    r_mcone(&m, 0.9f, 1.9f, 1.75f, 7, colscale(g, 0.92f), 0);
-    m_ry(&m, 0.5f);
-    r_mcone(&m, 1.9f, 1.8f, 1.38f, 7, g, 0);
-    m_ry(&m, 0.5f);
-    m_rx(&m, 0.04f);
-    r_mcone(&m, 2.9f, 1.6f, 1.0f, 6, colscale(g, 1.1f), 0);
-    r_mcone(&m, 3.8f, 1.3f, 0.6f, 5, snow ? col(232, 236, 242) : colscale(g, 1.2f), 0);
+    /* tronco com casca */
+    r_tex(TX_BARK, 1.6f);
+    r_mcyl(&m, 0.0f, 1.6f, 0.22f, 0.15f, 7, col(96, 68, 44), 0);
+    r_mcyl(&m, 1.6f, 4.6f, 0.15f, 0.04f, 6, col(90, 64, 42), 0);
+    /* galhos em camadas, cada uma girada e um pouco caida, com o verde clareando para cima */
+    r_tex(TX_NEEDLES, 1.1f);
+    m_rz(&m, 0.03f + 0.03f * h2);
+    for (k = 0; k < 5; k++) {
+        static const float y0[5] = { 0.85f, 1.55f, 2.25f, 2.95f, 3.6f };
+        static const float hh[5] = { 1.35f, 1.3f, 1.2f, 1.05f, 1.15f };
+        static const float rr[5] = { 1.85f, 1.55f, 1.25f, 0.92f, 0.55f };
+        Col c = colscale(g, 0.86f + 0.07f * (float)k);
+        if (snow && k == 4) c = col(226, 230, 238);
+        m_ry(&m, 0.45f + 0.2f * h1);
+        branch_layer(&m, y0[k], hh[k], rr[k] * (0.92f + 0.16f * hash2(idx, k + 30)), k < 3 ? 8 : 6, c,
+                     idx * 11 + k);
+    }
+    r_tex(TX_NONE, 1.0f);
+}
+
+/* tora deitada ao longo do x local, de x0 a x1, centro em (y, z) */
+static void log_x(const M34 *m, float x0, float x1, float y, float z, float r, Col c)
+{
+    M34 t = *m;
+    m_tr(&t, x0, y, z);
+    m_rz(&t, -PI_F * 0.5f);          /* y local passa a apontar para +x */
+    r_mcyl(&t, 0.0f, x1 - x0, r, r, 6, c, 2);
+}
+
+/* tora deitada ao longo do z local */
+static void log_z(const M34 *m, float z0, float z1, float y, float x, float r, Col c)
+{
+    M34 t = *m;
+    m_tr(&t, x, y, z0);
+    m_rx(&t, PI_F * 0.5f);           /* y local passa a apontar para +z */
+    r_mcyl(&t, 0.0f, z1 - z0, r, r, 6, c, 2);
 }
 
 static void draw_house(const Obj *o)
 {
     V3 b = v3(o->x, o->y - 0.3f, o->z);
     float y = o->yaw;
-    Col stone = col(112, 110, 102);
-    Col logA = col(132, 97, 64), logB = col(114, 83, 55), beam = col(78, 54, 34);
+    Col stone = col(116, 112, 104);
+    Col logA = col(140, 104, 70), logB = col(124, 90, 60), beam = col(82, 58, 36);
     M34 m, c;
     int k;
     m_from(&m, b, y);
-    r_box(b, 3.2f, 2.45f, 0.7f, y, stone, 0);
-    /* paredes de toras em faixas alternadas */
-    for (k = 0; k < 4; k++)
-        r_mbox(&m, -3.0f, 0.7f + (float)k * 0.6f, -2.25f, 3.0f, 1.3f + (float)k * 0.6f, 2.25f,
-               (k & 1) ? logB : logA, 0);
-    /* colunas nos cantos */
-    for (k = 0; k < 4; k++) {
-        float sx = (k & 1) ? 3.0f : -3.0f, sz = (k & 2) ? 2.25f : -2.25f;
-        r_mbox(&m, sx - 0.18f, 0.6f, sz - 0.18f, sx + 0.18f, 3.15f, sz + 0.18f, beam, 0);
+    /* alicerce de pedra */
+    r_tex(TX_MASONRY, 0.62f);
+    r_box(b, 3.25f, 2.5f, 0.72f, y, stone, 0);
+    /* parede de toras: miolo + toras redondas que se cruzam nos cantos */
+    r_tex(TX_WOOD, 0.7f);
+    r_mbox(&m, -2.95f, 0.7f, -2.2f, 2.95f, 3.1f, 2.2f, logB, 0);
+    for (k = 0; k < 7; k++) {
+        float ly = 0.88f + (float)k * 0.34f, r = 0.18f;
+        Col lc = (k & 1) ? logA : logB;
+        log_x(&m, -3.35f, 3.35f, ly + ((k & 1) ? 0.0f : 0.0f), 2.2f, r, lc);
+        log_x(&m, -3.35f, 3.35f, ly, -2.2f, r, lc);
+        log_z(&m, -2.6f, 2.6f, ly + 0.17f, 3.0f, r * 0.97f, colscale(lc, 0.96f));
+        log_z(&m, -2.6f, 2.6f, ly + 0.17f, -3.0f, r * 0.97f, colscale(lc, 0.96f));
     }
-    r_roof(v3(b.x, b.y + 3.1f, b.z), 3.5f, 2.85f, 1.9f, y, col(88, 62, 42));
-    /* cumeeira e ornamentos cruzados nas pontas */
-    r_mbox(&m, -3.6f, 4.95f, -0.12f, 3.6f, 5.12f, 0.12f, beam, 2);
+    /* telhado de telhas de madeira, oitoes de tabuas */
+    r_tex(TX_SHINGLE, 0.8f);
+    r_tex_alt(TX_PLANK, 0.6f);
+    r_roof(v3(b.x, b.y + 3.06f, b.z), 3.6f, 2.95f, 1.95f, y, col(104, 74, 50));
+    r_tex_alt(TX_NONE, 1.0f);
+    /* cumeeira (tora) e ornamentos cruzados nas pontas */
+    r_tex(TX_WOOD, 0.9f);
+    log_x(&m, -3.75f, 3.75f, 5.0f, 0.0f, 0.14f, beam);
     for (k = -1; k <= 1; k += 2) {
         c = m;
-        m_tr(&c, (float)k * 3.55f, 4.85f, 0);
+        m_tr(&c, (float)k * 3.62f, 4.85f, 0);
         m_rx(&c, 0.75f);
         r_mtaper(&c, 0.0f, 1.0f, 0.07f, 0.09f, 0.05f, 0.06f, 0, beam, 0);
         c = m;
-        m_tr(&c, (float)k * 3.55f, 4.85f, 0);
+        m_tr(&c, (float)k * 3.62f, 4.85f, 0);
         m_rx(&c, -0.75f);
         r_mtaper(&c, 0.0f, 1.0f, 0.07f, 0.09f, 0.05f, 0.06f, 0, beam, 0);
     }
-    /* porta com moldura e degrau */
-    r_mbox(&m, -0.72f, 0.7f, 2.2f, 0.72f, 2.65f, 2.36f, beam, 0);
-    r_mbox(&m, -0.55f, 0.7f, 2.25f, 0.55f, 2.45f, 2.4f, col(62, 42, 26), 0);
-    r_mbox(&m, -0.9f, 0.3f, 2.3f, 0.9f, 0.7f, 2.95f, stone, 0);
+    /* porta de tabuas com moldura e degrau de pedra */
+    r_mbox(&m, -0.74f, 0.7f, 2.3f, 0.74f, 2.7f, 2.46f, beam, 0);
+    r_tex(TX_PLANK, 0.7f);
+    r_mbox(&m, -0.56f, 0.7f, 2.36f, 0.56f, 2.48f, 2.5f, col(92, 64, 40), 0);
+    r_tex(TX_MASONRY, 0.62f);
+    r_mbox(&m, -0.95f, 0.3f, 2.4f, 0.95f, 0.72f, 3.05f, stone, 0);
     /* janelas iluminadas com moldura */
+    r_tex(TX_WOOD, 0.9f);
     for (k = -1; k <= 1; k += 2) {
-        r_mbox(&m, (float)k * 1.9f - 0.45f, 1.45f, 2.22f, (float)k * 1.9f + 0.45f, 2.15f, 2.3f, beam, 0);
-        r_mbox(&m, (float)k * 1.9f - 0.33f, 1.55f, 2.24f, (float)k * 1.9f + 0.33f, 2.05f, 2.33f,
+        r_mbox(&m, (float)k * 1.9f - 0.46f, 1.42f, 2.3f, (float)k * 1.9f + 0.46f, 2.18f, 2.42f, beam, 0);
+        r_tex(TX_NONE, 1.0f);
+        r_mbox(&m, (float)k * 1.9f - 0.33f, 1.55f, 2.33f, (float)k * 1.9f + 0.33f, 2.05f, 2.45f,
                col(232, 176, 84), RF_EMISSIVE);
+        r_tex(TX_WOOD, 0.9f);
     }
-    /* chamine */
+    /* chamine de pedra */
+    r_tex(TX_MASONRY, 0.8f);
     c = m;
     m_tr(&c, 2.0f, 0, -1.0f);
-    r_mtaper(&c, 2.6f, 5.4f, 0.36f, 0.36f, 0.3f, 0.3f, 0, stone, 0);
+    r_mtaper(&c, 2.6f, 5.6f, 0.38f, 0.38f, 0.32f, 0.32f, 0, stone, 0);
+    r_tex(TX_NONE, 1.0f);
 }
 
 static void draw_rock(const Obj *o, int idx)
 {
-    static const float ry[4] = { -0.35f, 0.35f, 0.85f, 1.1f };
-    static const float rr[4] = { 1.05f, 0.95f, 0.6f, 0.2f };
-    V3 ring[4][7];
+    /* rocha irregular: aneis de pontos com ruido, base enterrada */
+    enum { RS = 9, RK = 5 };
+    static const float ry[RK] = { -0.4f, 0.15f, 0.6f, 0.95f, 1.12f };
+    static const float rr[RK] = { 1.05f, 1.0f, 0.82f, 0.5f, 0.18f };
+    V3 ring[RK][RS];
     M34 m;
     int k, i;
-    Col base = colmix(col(116, 114, 110), col(128, 122, 108), hash2(idx, 3));
-    float sq = 0.75f + 0.25f * hash2(idx, 11);   /* achatada num eixo */
+    Col base = colmix(col(118, 116, 112), col(132, 124, 110), hash2(idx, 3));
+    float sq = 0.72f + 0.25f * hash2(idx, 11), tilt = (hash2(idx, 17) - 0.5f) * 0.3f;
     m_from(&m, v3(o->x, o->y, o->z), o->yaw);
+    m_rz(&m, tilt);
     m_sc(&m, o->s);
-    for (k = 0; k < 4; k++)
-        for (i = 0; i < 7; i++) {
-            float a = (float)i * 2.0f * PI_F / 7.0f;
-            float r = rr[k] * (0.75f + 0.5f * hash2(idx * 7 + i, k));
-            ring[k][i] = m_pt(&m, r * cosf(a), ry[k] * (0.8f + 0.4f * hash2(idx, k + 20)), r * sinf(a) * sq);
+    r_tex(TX_ROCK, 0.9f);
+    for (k = 0; k < RK; k++)
+        for (i = 0; i < RS; i++) {
+            float a = (float)i * 2.0f * PI_F / (float)RS + (hash2(idx + i, k + 60) - 0.5f) * 0.4f;
+            float r = rr[k] * (0.78f + 0.44f * hash2(idx * 7 + i, k));
+            float yy = ry[k] * (0.8f + 0.4f * hash2(idx, k + 20)) + (hash2(idx + i * 3, k + 80) - 0.5f) * 0.12f;
+            ring[k][i] = m_pt(&m, r * cosf(a), yy, r * sinf(a) * sq);
         }
-    for (k = 0; k < 3; k++)
-        for (i = 0; i < 7; i++) {
-            int j = (i + 1) % 7;
-            Col c = colscale(base, 0.94f + 0.12f * hash2(idx + i, k + 40));
+    for (k = 0; k < RK - 1; k++)
+        for (i = 0; i < RS; i++) {
+            int j = (i + 1) % RS;
+            Col c = colscale(base, 0.93f + 0.14f * hash2(idx + i, k + 40));
             r_tri(ring[k][j], ring[k][i], ring[k + 1][i], c, 0);
             r_tri(ring[k][j], ring[k + 1][i], ring[k + 1][j], c, 0);
         }
-    for (i = 0; i < 7; i++)
-        r_tri(m_pt(&m, 0, ry[3] * 1.15f, 0), ring[3][(i + 1) % 7], ring[3][i], base, 0);
+    for (i = 0; i < RS; i++)
+        r_tri(m_pt(&m, 0, ry[RK - 1] * 1.08f, 0), ring[RK - 1][(i + 1) % RS], ring[RK - 1][i], base, 0);
+    r_tex(TX_NONE, 1.0f);
+}
+
+/* bloco de pedra das ruinas com chanfro no topo (menos quadrado) */
+static void ruin_block(V3 base, float hx, float hz, float h, float yaw, Col c)
+{
+    M34 m;
+    m_from(&m, base, yaw);
+    r_mtaper(&m, 0.0f, h - 0.08f, hx, hz, hx, hz, 0, c, 0);
+    r_mtaper(&m, h - 0.08f, h, hx, hz, hx - 0.07f, hz - 0.07f, 0, colscale(c, 1.05f), 0);
 }
 
 static void draw_obj(const Obj *o, float time, int idx)
@@ -469,30 +597,50 @@ static void draw_obj(const Obj *o, float time, int idx)
         else draw_rock(o, idx);
         break;
     case OB_HOUSE: draw_house(o); break;
-    case OB_WELL:
-        r_box(v3(b.x, b.y - 0.2f, b.z), 0.95f, 0.95f, 1.0f, y, stone, 0);
-        r_box(v3(b.x, b.y + 0.79f, b.z), 0.7f, 0.7f, 0.02f, y, col(30, 50, 70), RF_EMISSIVE);
-        r_box(r_local(b, y, -0.85f, 0.8f, 0), 0.08f, 0.08f, 1.6f, y, col(90, 66, 42), 0);
-        r_box(r_local(b, y, 0.85f, 0.8f, 0), 0.08f, 0.08f, 1.6f, y, col(90, 66, 42), 0);
-        r_roof(v3(b.x, b.y + 2.4f, b.z), 1.2f, 1.1f, 0.8f, y, col(88, 62, 42));
+    case OB_WELL: {
+        M34 m;
+        m_from(&m, v3(b.x, b.y - 0.2f, b.z), y);
+        r_tex(TX_MASONRY, 0.9f);
+        r_mcyl(&m, 0.0f, 1.0f, 0.98f, 0.95f, 10, stone, 0);
+        r_tex(TX_NONE, 1.0f);
+        r_mcyl(&m, 0.99f, 1.0f, 0.8f, 0.8f, 10, col(30, 50, 70), RF_EMISSIVE);
+        r_tex(TX_WOOD, 1.0f);
+        r_box(r_local(b, y, -0.88f, 0.8f, 0), 0.08f, 0.08f, 1.6f, y, col(98, 72, 46), 0);
+        r_box(r_local(b, y, 0.88f, 0.8f, 0), 0.08f, 0.08f, 1.6f, y, col(98, 72, 46), 0);
+        r_tex(TX_SHINGLE, 1.1f);
+        r_tex_alt(TX_PLANK, 1.0f);
+        r_roof(v3(b.x, b.y + 2.4f, b.z), 1.25f, 1.15f, 0.8f, y, col(100, 72, 48));
+        r_tex_alt(TX_NONE, 1.0f);
+        r_tex(TX_NONE, 1.0f);
         break;
+    }
     case OB_PILLAR:
-        r_box(v3(b.x, b.y - 0.3f, b.z), 0.5f, 0.5f, 4.3f, y, stone, 0);
-        r_box(v3(b.x, b.y + 1.4f, b.z), 0.54f, 0.54f, 0.25f, y, colscale(stone, 0.85f), 0);
-        r_box(v3(b.x, b.y + 4.0f, b.z), 0.65f, 0.65f, 0.35f, y, colscale(stone, 0.92f), 0);
+        r_tex(TX_RUIN, 0.45f);
+        ruin_block(v3(b.x, b.y - 0.3f, b.z), 0.5f, 0.5f, 4.3f, y, stone);
+        ruin_block(v3(b.x, b.y - 0.35f, b.z), 0.62f, 0.62f, 0.75f, y, colscale(stone, 0.9f));
+        ruin_block(v3(b.x, b.y + 1.4f, b.z), 0.54f, 0.54f, 0.25f, y, colscale(stone, 0.85f));
+        ruin_block(v3(b.x, b.y + 4.0f, b.z), 0.65f, 0.65f, 0.35f, y, colscale(stone, 0.92f));
+        r_tex(TX_NONE, 1.0f);
         break;
     case OB_PILLAR_BROKEN:
-        r_box(v3(b.x, b.y - 0.3f, b.z), 0.5f, 0.5f, 1.8f, y + 0.2f, stone, 0);
-        r_box(r_local(b, y, 1.3f, -0.1f, 0.6f), 0.45f, 0.9f, 0.5f, y + 0.9f, colscale(stone, 0.9f), 0);
+        r_tex(TX_RUIN, 0.45f);
+        ruin_block(v3(b.x, b.y - 0.3f, b.z), 0.5f, 0.5f, 1.8f, y + 0.2f, stone);
+        ruin_block(v3(b.x, b.y - 0.35f, b.z), 0.62f, 0.62f, 0.75f, y + 0.2f, colscale(stone, 0.9f));
+        ruin_block(r_local(b, y, 1.3f, -0.1f, 0.6f), 0.45f, 0.9f, 0.5f, y + 0.9f, colscale(stone, 0.9f));
+        r_tex(TX_NONE, 1.0f);
         break;
     case OB_ARCH:
-        r_box(r_local(b, y, -1.7f, -0.3f, 0), 0.5f, 0.5f, 4.4f, y, stone, 0);
-        r_box(r_local(b, y, 1.7f, -0.3f, 0), 0.5f, 0.5f, 4.4f, y, stone, 0);
+        r_tex(TX_RUIN, 0.45f);
+        ruin_block(r_local(b, y, -1.7f, -0.3f, 0), 0.5f, 0.5f, 4.4f, y, stone);
+        ruin_block(r_local(b, y, 1.7f, -0.3f, 0), 0.5f, 0.5f, 4.4f, y, stone);
         r_box(r_local(b, y, 0, 4.1f, 0), 2.4f, 0.55f, 0.6f, y, colscale(stone, 0.95f), 2);
+        r_tex(TX_NONE, 1.0f);
         break;
     case OB_ALTAR:
-        r_box(v3(b.x, b.y - 0.2f, b.z), 1.3f, 0.8f, 1.1f, y, col(96, 96, 94), 0);
-        r_box(v3(b.x, b.y + 0.9f, b.z), 1.55f, 1.0f, 0.22f, y, col(104, 104, 100), 0);
+        r_tex(TX_RUIN, 0.6f);
+        ruin_block(v3(b.x, b.y - 0.2f, b.z), 1.3f, 0.8f, 1.1f, y, col(100, 100, 96));
+        ruin_block(v3(b.x, b.y + 0.9f, b.z), 1.55f, 1.0f, 0.22f, y, col(108, 108, 104));
+        r_tex(TX_NONE, 1.0f);
         if (time >= 0.0f)
             r_box(r_local(b, y, 0, 1.12f, 0), 0.25f, 0.25f, 0.25f, y + time, col(110, 190, 255), RF_EMISSIVE);
         break;
@@ -504,15 +652,27 @@ static void draw_obj(const Obj *o, float time, int idx)
         r_cone(v3(b.x, b.y + 0.15f, b.z), 0.28f, 0.8f * f, 4, col(255, 225, 110), RF_EMISSIVE);
         break;
     }
-    case OB_FENCE:
-        r_box(r_local(b, y, -2.0f, -0.2f, 0), 0.08f, 0.08f, 1.3f, y, col(100, 74, 48), 0);
-        r_box(r_local(b, y, 2.0f, -0.2f, 0), 0.08f, 0.08f, 1.3f, y, col(100, 74, 48), 0);
-        r_box(r_local(b, y, 0, 0.45f, 0), 2.0f, 0.05f, 0.1f, y, col(116, 86, 56), 2);
-        r_box(r_local(b, y, 0, 0.85f, 0), 2.0f, 0.05f, 0.1f, y, col(116, 86, 56), 2);
+    case OB_FENCE: {
+        M34 m;
+        r_tex(TX_WOOD, 1.2f);
+        m_from(&m, r_local(b, y, -2.0f, -0.2f, 0), y);
+        r_mcyl(&m, 0.0f, 1.3f, 0.09f, 0.08f, 6, col(100, 74, 48), 0);
+        m_from(&m, r_local(b, y, 2.0f, -0.2f, 0), y);
+        r_mcyl(&m, 0.0f, 1.3f, 0.09f, 0.08f, 6, col(100, 74, 48), 0);
+        m_from(&m, b, y);
+        log_x(&m, -2.1f, 2.1f, 0.5f, 0.0f, 0.06f, col(116, 86, 56));
+        log_x(&m, -2.1f, 2.1f, 0.9f, 0.0f, 0.06f, col(116, 86, 56));
+        r_tex(TX_NONE, 1.0f);
         break;
-    case OB_STUMP:
-        r_box(v3(b.x, b.y - 0.2f, b.z), 0.35f, 0.35f, 0.6f, y, col(96, 70, 46), 0);
+    }
+    case OB_STUMP: {
+        M34 m;
+        m_from(&m, v3(b.x, b.y - 0.2f, b.z), y);
+        r_tex(TX_BARK, 1.6f);
+        r_mcyl(&m, 0.0f, 0.6f, 0.4f, 0.34f, 8, col(96, 70, 46), 0);
+        r_tex(TX_NONE, 1.0f);
         break;
+    }
     default: break;
     }
 }
@@ -525,6 +685,7 @@ static void bake_objects(void)
         o->bnt = o->lnt = 0;
         o->vu_near = o->vu_far = -1;
         if (o->type == OB_FIRE) continue;          /* fogo e animado */
+        r_tex_frame(v3(o->x, o->y, o->z), o->yaw);
         r_capture_begin();
         if (o->type == OB_PINE) draw_pine(o, 0.0f, i);
         else if (o->type == OB_ROCK) draw_rock(o, i);
@@ -535,7 +696,11 @@ static void bake_objects(void)
         if (o->type == OB_PINE || o->type == OB_ROCK) {
             r_capture_begin();
             if (o->type == OB_PINE) draw_pine(o, 100.0f, i);
-            else r_cone(v3(o->x, o->y - 0.3f, o->z), 1.05f * o->s, 1.3f * o->s, 5, col(118, 116, 110), 0);
+            else {
+                r_tex(TX_ROCK, 0.9f);
+                r_cone(v3(o->x, o->y - 0.3f, o->z), 1.05f * o->s, 1.3f * o->s, 6, col(118, 116, 110), 0);
+                r_tex(TX_NONE, 1.0f);
+            }
             r_capture_end(&o->lv, &o->lnv, &o->lt, &o->lnt);
             o->vu_far = r_captured_to_vu(o->lv, o->lnv, o->lt, o->lnt);
         }
