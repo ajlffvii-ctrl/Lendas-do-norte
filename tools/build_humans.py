@@ -149,6 +149,62 @@ def paint(ch, pos, tris, cols, wb, tags, scheme, top=False):
 REGIONS = ["boots", "cuff", "pants", "belt", "torso", "sleeve", "forearm"]
 
 
+def under_field(P, female, J0):
+    """Funcao com sinal (>0 dentro da roupa de baixo) nos pontos P (pose de bind).
+    O recorte da malha segue o zero dela, para as bordas ficarem lisas."""
+    x, y, z = P[:, 0], P[:, 1], P[:, 2]
+    if not female:
+        lo, hi = J0["hip"] - 0.16, J0["waist"] + 0.01
+        return np.minimum(y - lo, hi - y)
+    # calcinha: triangulo do quadril ate o entreperna, frente e costas
+    ytop, ybot, wtop, wbot = 1.0, 0.84, 0.19, 0.035
+    w = wbot + (wtop - wbot) * (y - ybot) / (ytop - ybot)
+    brief = np.minimum(ytop - y, (w - np.abs(x)) * 0.75)
+    # sutia: dois bojos na frente, faixa nas costas e ponte entre os bojos
+    by = J0["chest"] + 0.01
+    cups = []
+    for sx in (1, -1):
+        q = np.sqrt(((x - sx * 0.092) / 0.078) ** 2 + ((y - by) / 0.068) ** 2)
+        cups.append(np.minimum((1.0 - q) * 0.07, z - 0.0))
+    band = np.minimum(np.minimum(y - (by - 0.04), by - y), 0.07 - z)
+    bridge = np.minimum(np.minimum(0.03 - np.abs(x), y - (by - 0.05)), by - y)
+    return np.maximum.reduce([brief, cups[0], cups[1], band, bridge])
+
+
+def cut_mesh(p, t, c, b, w, field):
+    """Divide os triangulos que cruzam o zero de field: a borda vira uma linha lisa."""
+    p = [np.asarray(v, float) for v in p]
+    b = [np.asarray(v) for v in b]
+    w = [np.asarray(v, float) for v in w]
+    f = list(field(np.asarray(p)))
+    edge = {}
+
+    def mid(i, j):
+        key = (min(i, j), max(i, j))
+        if key in edge:
+            return edge[key]
+        a, bb = (i, j) if i < j else (j, i)
+        s_ = f[a] / (f[a] - f[bb])
+        p.append(p[a] + (p[bb] - p[a]) * s_)
+        k = a if s_ < 0.5 else bb
+        b.append(b[k]); w.append(w[k]); f.append(0.0)
+        edge[key] = len(p) - 1
+        return edge[key]
+
+    nt, nc = [], []
+    for tri, col in zip(t, c):
+        s0 = [f[v] > 0 for v in tri]
+        if all(s0) or not any(s0):
+            nt.append(list(tri)); nc.append(col); continue
+        # vertice isolado (o lado que tem so um)
+        odd = [k for k in range(3) if s0[k] != (sum(s0) >= 2)][0]
+        a_, b_, c_ = tri[odd], tri[(odd + 1) % 3], tri[(odd + 2) % 3]
+        m1, m2 = mid(a_, b_), mid(a_, c_)
+        for nt_ in ([a_, m1, m2], [m1, b_, c_], [m1, c_, m2]):
+            nt.append(nt_); nc.append(col)
+    return np.array(p), np.array(nt), np.array(nc), np.array(b), np.array(w)
+
+
 def bikini(c, name, chest_y):
     """Calcinha (triangulo do quadril ao entreperna, frente e costas) e sutia (bojos na frente,
     faixa nas costas). Medidas do corpo feminino em pose de bind."""
@@ -536,8 +592,13 @@ def build_model(m, lib, out, preview):
         body_t = tags == "body"
         skin_avg = orig[body_t & (sat > 52)].mean(0)
         grey = body_t & (sat < 42) & np.array([not nm.startswith(("Head", "neck")) for nm in names])
-        lum = np.clip(orig.mean(1) / skin_avg.mean() * 0.66, 0.7, 0.88)[:, None]
-        orig = np.where(grey[:, None], skin_avg * lum, orig)
+        # cada triangulo cinza copia a cor do triangulo de pele mais proximo (o tom combina com o redor)
+        from scipy.spatial import cKDTree
+        cen_all = pos[tris].mean(1)
+        good = np.where(body_t & (sat > 45))[0]
+        _, nn = cKDTree(cen_all[good]).query(cen_all[grey], k=4)
+        orig = orig.copy()
+        orig[grey] = orig[good[nn]].mean(1)
         cols = np.where(reg[:, None] > 0, orig, cols)
     cname = m["cname"]
     hair_flag = F_HAIR if m["skin_flag"] else 0
@@ -548,6 +609,16 @@ def build_model(m, lib, out, preview):
         sel = np.where(tags == "body")[0]
         p, t, c4, b, w = subset(pos, tris, np.c_[cols, skin * 255.0, reg * 12.0, modv * 20.0], wb, ww, sel)
         p, t, c4, b, w = reduce(p, t, c4, b, w, m["budget"][lod])
+        if has_reg:
+            fem = m["body"] is FEMALE
+            J0 = dict(hip=J(ch, "thigh_l")[1], waist=J(ch, "spine_01")[1], chest=J(ch, "spine_03")[1])
+            fld = lambda P: under_field(P, fem, J0)
+            p, t, c4, b, w = cut_mesh(p, t, c4, b, w, fld)
+            rb = np.round(c4[:, 4] / 12.0).astype(int) & 15
+            inside = fld(p[t].mean(1)) > 0
+            ok = np.isin(rb, [REGIONS.index(k) + 1 for k in ("pants", "belt", "torso")])
+            c4 = c4.copy()
+            c4[:, 4] = (rb | np.where(inside & ok & (rb > 0), UNDER, 0)) * 12.0
         fl = np.where(c4[:, 3] > 127, F_SKIN if m["skin_flag"] else 0, 0)
         body_reg = np.round(c4[:, 4] / 12.0).astype(int)
         body_mod = c4[:, 5] / 20.0
