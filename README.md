@@ -83,6 +83,22 @@ Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
 | Bjorn | ~2170 + 640 | ~800 + 180 |
 | Draugr / chefe | ~1890 + 480 | ~700 + 140 |
 
+## Vila de Pedrafria
+
+- **Moradores com rotina e falas**: Ulf (ferreiro, martela na bigorna), Ingrid (armazém, atrás da banca),
+  Helga (taverna, anda entre a porta, as mesas e os barris), Sven (pastor) e Astrid (moradora), que se
+  encontram no poço para conversar, e Torvald (guarda), que faz a ronda de armadura. As falas mudam com a
+  missão e a cada conversa; o morador para, vira para o jogador e a câmera faz o close no rosto.
+- **Lojas** (X para falar, depois CIMA/BAIXO e X para comprar, BOLA para sair):
+  - Armazém da Ingrid: poções de cura, magia e vigor, capa azul.
+  - Ferraria do Ulf: espada longa de aço, machado, maça, escudo de ferro, armaduras de ferro e de aço.
+  - Taverna do Javali Dourado: hidromel (vigor), ensopado (vida) e quarto para descansar (tudo cheio).
+- Construções novas: taverna (casa comprida com duas chaminés, mesas e barris), ferraria com forja ao ar
+  livre (lareira com brasas e fogo, coifa, bigorna e suporte de armas), banca do armazém com toldo e
+  frascos, placas penduradas com o símbolo de cada loja e poço novo de pedra com água.
+- Os moradores usam os corpos do herói com roupas e cabelos próprios; cada um tem malhas prontas na VU1
+  (`skin_variant` em `src/skin.c`).
+
 ## Estrutura
 
 - `src/render.c`: pipeline 3D no EE (transformação, recorte, luz, neblina)

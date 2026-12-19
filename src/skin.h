@@ -98,6 +98,10 @@ V3 skin_anchor(const SkinModel *m, const SkinAnim *a, int idx, V3 pos, float yaw
 /* prepara as malhas deste modelo para a VU1 (na carga do jogo) */
 void skin_vu_prepare(const SkinModel *m, const SkinLook *look);
 
+/* aparencia fixa de um morador (modelo + cores + partes), com malhas proprias na VU1; -1 se nao couber */
+int  skin_variant(const SkinModel *m, const SkinLook *look, unsigned parts);
+const SkinModel *skin_variant_model(int v);
+void skin_draw_variant(int v, const SkinAnim *a, V3 pos, float yaw, float scale);
 void skin_anchors(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale, V3 out[ANC_COUNT]);
 
 #endif

@@ -10,7 +10,7 @@
 #define MAX_VERTS 4096
 #define LOD_FAR   7.5f
 
-#define POSE_CACHE 12
+#define POSE_CACHE 16
 /* cache de poses: o mesmo personagem e usado pelo tecido e pelo desenho no mesmo quadro */
 typedef struct {
     const SkinModel *m; const SkinAnim *a;
@@ -444,8 +444,40 @@ static void vu_recolor(const SkinModel *m, const SkinLook *look)
         }
 }
 
-void skin_draw(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale,
-               Col tint, float amt, unsigned parts, const SkinLook *look)
+/* aparencias fixas (moradores): malhas proprias na VU1, cada uma ja com suas cores */
+#define MAX_VARIANTS 8
+typedef struct {
+    const SkinModel *m;
+    SkinLook look;
+    Col pal[7];
+    unsigned parts;
+    short vu[32][2];
+} Variant;
+static Variant variants[MAX_VARIANTS];
+static int nvariants;
+
+int skin_variant(const SkinModel *m, const SkinLook *look, unsigned parts)
+{
+    Variant *v;
+    int k, l;
+    if (nvariants >= MAX_VARIANTS || m->nparts > 32) return -1;
+    v = &variants[nvariants];
+    v->m = m;
+    v->look = *look;
+    if (look->armor) { memcpy(v->pal, look->armor, sizeof(v->pal)); v->look.armor = v->pal; }
+    v->parts = parts;
+    for (k = 0; k < m->nparts; k++)
+        for (l = 0; l < 2; l++) {
+            const SkinMesh *s = m->parts[k].lod[l];
+            v->vu[k][l] = (short)((parts & (1u << k)) && vu1_ready() && !s->nanc ? build_vu_mesh(s, &v->look) : -1);
+        }
+    return nvariants++;
+}
+
+const SkinModel *skin_variant_model(int v) { return variants[v].m; }
+
+static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale,
+                        Col tint, float amt, unsigned parts, const SkinLook *look, const Variant *var)
 {
     float cy = cosf(yaw), sy = sinf(yaw), V[12], W[12], C[12];
     int lod = r_view_dist(pos) > LOD_FAR * scale ? 1 : 0, k, b;
@@ -463,18 +495,30 @@ void skin_draw(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float s
     if (vu1_active() && r_view_dist(pos) > 1.2f * scale) {
         int ok = 1;
         for (k = 0; k < m->nparts; k++)
-            if ((parts & (1u << k)) && vu_of(m->parts[k].lod[lod]) < 0) ok = 0;
+            if ((parts & (1u << k)) && (var ? var->vu[k][lod] : vu_of(m->parts[k].lod[lod])) < 0) ok = 0;
         if (ok) {
-            if (look) vu_recolor(m, look);
+            if (look && !var) vu_recolor(m, look);
             vu1_begin_skinned((const float (*)[12])bv, m->nbones, 0.62f / scale, tint.r, tint.g, tint.b, amt);
             for (k = 0; k < m->nparts; k++)
-                if (parts & (1u << k)) vu1_draw_skinned(vu_of(m->parts[k].lod[lod]));
+                if (parts & (1u << k)) vu1_draw_skinned(var ? var->vu[k][lod] : vu_of(m->parts[k].lod[lod]));
             return;
         }
     }
     for (k = 0; k < m->nparts; k++)
         if (parts & (1u << k))
             draw_mesh(m->parts[k].lod[lod], scale, tint, amt, look);
+}
+
+void skin_draw(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale,
+               Col tint, float amt, unsigned parts, const SkinLook *look)
+{
+    draw_common(m, a, pos, yaw, scale, tint, amt, parts, look, 0);
+}
+
+void skin_draw_variant(int v, const SkinAnim *a, V3 pos, float yaw, float scale)
+{
+    const Variant *var = &variants[v];
+    draw_common(var->m, a, pos, yaw, scale, col(0, 0, 0), 0.0f, var->parts, &var->look, var);
 }
 
 V3 skin_anchor(const SkinModel *m, const SkinAnim *a, int idx, V3 pos, float yaw, float scale)

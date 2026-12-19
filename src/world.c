@@ -83,6 +83,7 @@ static float raw_height(float x, float z)
     h -= smooth(17.0f, 5.0f, dl) * 7.5f;
     dv = dist2d(x, z, VILLAGE_X, VILLAGE_Z);
     h = lerpf(h, 5.0f, smooth(21.0f, 12.0f, dv));
+    h = lerpf(h, 5.0f, smooth(13.0f, 7.5f, dist2d(x, z, TAVERN_X, TAVERN_Z)));     /* chao da taverna */
     dr = dist2d(x, z, RUIN_X, RUIN_Z);
     h = lerpf(h, 7.5f, smooth(17.0f, 11.0f, dr));
     return h;
@@ -124,6 +125,10 @@ static float obj_radius(int type, float s)
     case OB_ALTAR: return 1.5f;
     case OB_FIRE: return 0.7f;
     case OB_STUMP: return 0.45f;
+    case OB_STALL: return 1.0f;
+    case OB_FORGE: return 1.6f;
+    case OB_TABLE: return 1.0f;
+    case OB_BARREL: return 0.45f;
     default: return 0.0f;
     }
 }
@@ -137,6 +142,8 @@ static void add_obj(int type, float x, float z, float yaw, float s)
     o->y = world_height(x, z);
     o->radius = obj_radius(type, s);
     o->model = type == OB_HOUSE ? PM_HOUSE : type == OB_FENCE ? PM_FENCE : type == OB_CRATE ? PM_CRATE :
+               type == OB_WELL ? PM_WELL : type == OB_TAVERN ? PM_TAVERN : type == OB_STALL ? PM_STALL :
+               type == OB_FORGE ? PM_FORGE : type == OB_TABLE ? PM_TABLE : type == OB_BARREL ? PM_BARREL :
                type == OB_STUMP ? TM_STUMP1 : type == OB_ROCK ? TM_ROCK1 : type == OB_BUSH ? TM_BUSH1 : 0;
 }
 
@@ -275,7 +282,25 @@ void world_init(void)
     add_obj(OB_HOUSE, VILLAGE_X + 7.5f, VILLAGE_Z - 6.5f, -0.25f, 1.0f);
     add_obj(OB_HOUSE, VILLAGE_X - 7.5f, VILLAGE_Z + 7.0f, PI_F - 0.2f, 1.0f);
     add_obj(OB_HOUSE, VILLAGE_X + 7.0f, VILLAGE_Z + 7.5f, PI_F + 0.3f, 1.0f);
+    w_objs[1].model = PM_SMITH;     /* ferraria */
+    w_objs[2].model = PM_SHOP;      /* armazem */
     add_obj(OB_WELL, VILLAGE_X, VILLAGE_Z, 0.3f, 1.0f);
+    add_obj(OB_TAVERN, TAVERN_X, TAVERN_Z, PI_F, 1.0f);
+    {   /* forja ao lado da ferraria, banca na frente do armazem, mesas e barris da taverna */
+        V3 p = world_house_point(1, 5.3f, 0.6f);
+        add_obj(OB_FORGE, p.x, p.z, w_objs[1].yaw, 1.0f);
+        p = world_house_point(1, 5.3f, 0.75f);
+        add_obj(OB_FIRE, p.x, p.z, 0.0f, 0.45f);
+        w_objs[w_nobjs - 1].y += 0.78f;
+        w_objs[w_nobjs - 1].radius = 0.0f;
+        p = world_house_point(2, 1.9f, 4.4f);
+        add_obj(OB_STALL, p.x, p.z, w_objs[2].yaw, 1.0f);
+    }
+    add_obj(OB_TABLE, TAVERN_X - 3.4f, TAVERN_Z - 5.6f, 0.08f, 1.0f);
+    add_obj(OB_TABLE, TAVERN_X + 3.2f, TAVERN_Z - 5.9f, -0.12f, 1.0f);
+    add_obj(OB_BARREL, TAVERN_X - 5.5f, TAVERN_Z - 3.0f, 0.0f, 1.0f);
+    add_obj(OB_BARREL, TAVERN_X - 5.6f, TAVERN_Z - 2.1f, 1.0f, 1.0f);
+    add_obj(OB_BARREL, TAVERN_X + 5.5f, TAVERN_Z - 2.9f, 0.4f, 1.0f);
     add_obj(OB_FIRE, VILLAGE_X - 3.5f, VILLAGE_Z + 2.5f, 0.0f, 1.0f);
     add_obj(OB_FENCE, VILLAGE_X - 12.0f, VILLAGE_Z, PI_F * 0.5f, 1.0f);
     add_obj(OB_FENCE, VILLAGE_X - 12.0f, VILLAGE_Z + 4.0f, PI_F * 0.5f, 1.0f);
@@ -386,13 +411,24 @@ static int push_obb(float *x, float *z, float r, const Obj *o, float hx, float h
     return 1;
 }
 
+V3 world_house_point(int n, float lx, float lz)
+{
+    const Obj *o = &w_objs[n];
+    float c = cosf(o->yaw), s = sinf(o->yaw);
+    float x = o->x + lx * c + lz * s, z = o->z - lx * s + lz * c;
+    return v3(x, world_height(x, z), z);
+}
+
+float world_house_yaw(int n) { return w_objs[n].yaw; }
+
 int world_collide(float *x, float *z, float r)
 {
     int i, hit = 0;
     for (i = 0; i < w_nobjs; i++) {
         const Obj *o = &w_objs[i];
-        if (fabsf(*x - o->x) > 6.0f || fabsf(*z - o->z) > 6.0f) continue;
+        if (fabsf(*x - o->x) > 7.0f || fabsf(*z - o->z) > 7.0f) continue;
         if (o->type == OB_HOUSE) hit |= push_obb(x, z, r, o, 3.1f, 2.4f);
+        else if (o->type == OB_TAVERN) hit |= push_obb(x, z, r, o, 5.05f, 3.25f);
         else if (o->type == OB_ARCH) {
             V3 b = v3(o->x, 0, o->z);
             V3 p1 = r_local(b, o->yaw, -1.7f, 0, 0), p2 = r_local(b, o->yaw, 1.7f, 0, 0);
@@ -480,23 +516,6 @@ static void draw_obj(const Obj *o, float time, int idx)
     float y = o->yaw;
     Col stone = col(138, 136, 128);
     switch (o->type) {
-    case OB_WELL: {
-        M34 m;
-        m_from(&m, v3(b.x, b.y - 0.2f, b.z), y);
-        r_tex(TX_MASONRY, 0.9f);
-        r_mcyl(&m, 0.0f, 1.0f, 0.98f, 0.95f, 10, stone, 0);
-        r_tex(TX_NONE, 1.0f);
-        r_mcyl(&m, 0.99f, 1.0f, 0.8f, 0.8f, 10, col(30, 50, 70), RF_EMISSIVE);
-        r_tex(TX_WOOD, 1.0f);
-        r_box(r_local(b, y, -0.88f, 0.8f, 0), 0.08f, 0.08f, 1.6f, y, col(98, 72, 46), 0);
-        r_box(r_local(b, y, 0.88f, 0.8f, 0), 0.08f, 0.08f, 1.6f, y, col(98, 72, 46), 0);
-        r_tex(TX_SHINGLE, 1.1f);
-        r_tex_alt(TX_PLANK, 1.0f);
-        r_roof(v3(b.x, b.y + 2.4f, b.z), 1.25f, 1.15f, 0.8f, y, col(100, 72, 48));
-        r_tex_alt(TX_NONE, 1.0f);
-        r_tex(TX_NONE, 1.0f);
-        break;
-    }
     case OB_PILLAR:
         r_tex(TX_RUIN, 0.45f);
         ruin_block(v3(b.x, b.y - 0.3f, b.z), 0.5f, 0.5f, 4.3f, y, stone);
@@ -529,8 +548,14 @@ static void draw_obj(const Obj *o, float time, int idx)
         break;
     case OB_FIRE: {
         float f = 0.8f + 0.2f * sinf(time * 13.0f + (float)idx) + 0.1f * sinf(time * 29.0f);
-        r_box(b, 0.7f, 0.12f, 0.2f, 0.4f, col(80, 56, 36), 0);
-        r_box(b, 0.7f, 0.12f, 0.2f, 2.0f, col(80, 56, 36), 0);
+        if (o->s >= 0.99f) {
+            r_box(b, 0.7f, 0.12f, 0.2f, 0.4f, col(80, 56, 36), 0);
+            r_box(b, 0.7f, 0.12f, 0.2f, 2.0f, col(80, 56, 36), 0);
+        } else {    /* fogo da forja: so as chamas, baixas */
+            r_cone(v3(b.x, b.y, b.z), 0.32f, 0.45f * f, 5, col(255, 120, 30), RF_EMISSIVE);
+            r_cone(v3(b.x, b.y + 0.03f, b.z), 0.18f, 0.32f * f, 4, col(255, 220, 110), RF_EMISSIVE);
+            break;
+        }
         r_cone(v3(b.x, b.y + 0.1f, b.z), 0.5f, 1.1f * f, 5, col(255, 140, 40), RF_EMISSIVE);
         r_cone(v3(b.x, b.y + 0.15f, b.z), 0.28f, 0.8f * f, 4, col(255, 225, 110), RF_EMISSIVE);
         break;
@@ -542,8 +567,9 @@ static void draw_obj(const Obj *o, float time, int idx)
 /* objetos desenhados como instancias de um modelo importado (arvores, pedras, casas...) */
 static int inst_type(int type)
 {
-    return type == OB_PINE || type == OB_ROCK || type == OB_STUMP || type == OB_BUSH ||
-           type == OB_HOUSE || type == OB_FENCE || type == OB_CRATE;
+    return type == OB_PINE || type == OB_ROCK || type == OB_STUMP || type == OB_BUSH || type == OB_HOUSE ||
+           type == OB_FENCE || type == OB_CRATE || type == OB_WELL || type == OB_TAVERN || type == OB_STALL ||
+           type == OB_FORGE || type == OB_TABLE || type == OB_BARREL;
 }
 
 static void bake_objects(void)
@@ -565,15 +591,15 @@ static void bake_objects(void)
 /* modelo importado: VU1 com a matriz da instancia (longe da camera) ou EE com recorte (perto) */
 static void draw_inst(const Obj *o, float d)
 {
-    int prop = o->type == OB_HOUSE || o->type == OB_FENCE || o->type == OB_CRATE;
-    float lodd = prop ? (o->type == OB_HOUSE ? 24.0f : 16.0f) : (o->type == OB_PINE ? 20.0f : 15.0f);
+    int prop = !(o->type == OB_PINE || o->type == OB_ROCK || o->type == OB_STUMP || o->type == OB_BUSH);
+    float lodd = prop ? (o->type == OB_HOUSE || o->type == OB_TAVERN ? 24.0f : 16.0f) : (o->type == OB_PINE ? 20.0f : 15.0f);
     int idx = o->model * 2 + (d > lodd), k;
     const TreeLod *t = prop ? &prop_lods[idx] : &tree_lods[idx];
     int vu = prop ? prop_vu[idx] : tree_vu[idx];
     float c = cosf(o->yaw) * o->s, sn = sinf(o->yaw) * o->s, s = o->s;
     float bx = o->x, bz = o->z;
     float by = o->y + (o->type == OB_PINE ? -0.15f : o->type == OB_ROCK ? -0.25f * s :
-                       o->type == OB_HOUSE ? -0.08f : -0.05f);
+                       o->type == OB_HOUSE || o->type == OB_TAVERN ? -0.08f : -0.03f);
     if (vu1_active() && vu >= 0 && d > t->radius * s + 3.5f) {
         /* modelo -> mundo: giro em y (como r_local), escala, posicao; depois mundo -> camera */
         float V[12], M[12], MV[12];
@@ -612,6 +638,9 @@ static float obj_bound(int type)
     case OB_PINE: return 3.8f;
     case OB_ROCK: case OB_STUMP: case OB_BUSH: case OB_CRATE: return 1.2f;
     case OB_FENCE: return 2.4f;
+    case OB_TAVERN: return 7.0f;
+    case OB_WELL: case OB_STALL: case OB_FORGE: case OB_TABLE: return 2.6f;
+    case OB_BARREL: return 0.8f;
     case OB_PILLAR: case OB_ARCH: return 3.0f;
     default: return 2.0f;
     }

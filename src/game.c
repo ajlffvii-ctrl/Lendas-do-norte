@@ -23,7 +23,7 @@ double prof_acc[6]; static double prof_t;
 /* tipos                                                               */
 /* ------------------------------------------------------------------ */
 
-enum { ST_TITLE, ST_PLAY, ST_DIALOG, ST_PAUSE, ST_DEAD, ST_END, ST_CREATE, ST_EQUIP };
+enum { ST_TITLE, ST_PLAY, ST_DIALOG, ST_PAUSE, ST_DEAD, ST_END, ST_CREATE, ST_EQUIP, ST_SHOP };
 enum { EN_WOLF, EN_DRAUGR };
 
 #define ATK_POWER 3          /* indice do golpe forte */
@@ -269,6 +269,7 @@ static float npc_x, npc_z, npc_yaw;
 /* dialogo */
 static const char *dlg_lines[6];
 static int dlg_n, dlg_i, dlg_after;
+static void villagers_init(void);
 
 #define START_X (VILLAGE_X)
 #define START_Z (VILLAGE_Z - 11.0f)
@@ -416,6 +417,7 @@ void game_init(void)
     cloth_setup(&npc_cloth, 1.15f, 0.3f, 0, col(70, 84, 60));
     cloth_setup(&pl_cloth, 0.95f, 0.35f, 0, col(128, 108, 82));
     equip_defaults();
+    villagers_init();
 
     n_en = 0;
     add_enemy(EN_WOLF, 66.0f, 62.0f, 0);
@@ -443,18 +445,24 @@ void game_init(void)
 /* missao e dialogos                                                   */
 /* ------------------------------------------------------------------ */
 
+static int dlg_who;
+static float vil_px(int i);
+static float vil_pz(int i);
+
 static void dialog_start(int after)
 {
+    float tx = dlg_who >= 0 ? vil_px(dlg_who) : npc_x, tz = dlg_who >= 0 ? vil_pz(dlg_who) : npc_z;
     dlg_i = 0;
     dlg_after = after;
     state = ST_DIALOG;
-    pl.yaw = atan2f(npc_x - pl.x, npc_z - pl.z);
+    pl.yaw = atan2f(tx - pl.x, tz - pl.z);
     pl.move = 0.0f;
 }
 
 static void talk_npc(void)
 {
     static char line[96];
+    dlg_who = -1;
     switch (quest) {
     case 0:
         dlg_lines[0] = "Viajante! Que bom ver um rosto novo\nem Pedrafria.";
@@ -507,9 +515,13 @@ static void gain_xp(int amount)
     }
 }
 
+static void open_shop(int kind);
+
 static void dialog_finished(void)
 {
     state = ST_PLAY;
+    if (dlg_after > 20) { open_shop(dlg_after - 20); return; }
+    dlg_who = -1;
     switch (dlg_after) {
     case 1:
         quest = 1;
@@ -1113,6 +1125,436 @@ static void open_chest(int i)
     spawn_particles(v3(c->x, c->y + 0.8f, c->z), 10, col(255, 220, 90), 3.0f);
 }
 
+static void panel(float x, float y, float w, float h, unsigned char r, unsigned char g, unsigned char b);
+/* ------------------------------------------------------------------ */
+/* moradores da vila: rotinas, falas e lojas                           */
+/* ------------------------------------------------------------------ */
+
+enum { SHOP_NONE, SHOP_STORE, SHOP_SMITH, SHOP_TAVERN };
+#define FACE_KEEP 99.0f
+#define MAX_STOPS 8
+#define MAX_VIL 6
+
+typedef struct {
+    float x, z, wait;    /* wait = 0: so passa pelo ponto */
+    int clip;            /* animacao parado ali */
+    float face;          /* direcao ao chegar (FACE_KEEP = a do caminho) */
+    int meet;            /* espera o outro morador (indice) chegar no ponto de conversa dele */
+} Stop;
+
+typedef struct {
+    const char *name, *role;
+    int female, shop, hair, hcol, beard;
+    Col skin;
+    const Col *pal;
+    unsigned extra;
+    int nstops;
+    Stop stops[MAX_STOPS];
+    float x, z, yaw, wait_t, stuck_t, best_d, meet_t, busy_t;
+    int cur, arrived, variant, talks;
+    SkinAnim sa;
+} Villager;
+
+static Villager vil[MAX_VIL];
+static int n_vil;
+/* dlg_who: quem fala (-1 = Bjorn, senao o morador) */
+static float vil_px(int i) { return vil[i].x; }
+static float vil_pz(int i) { return vil[i].z; }
+
+static const Col pal_ingrid[7] = { {60, 44, 32}, {150, 140, 120}, {52, 70, 120}, {96, 64, 30}, {64, 88, 142}, {64, 88, 142}, {206, 196, 176} };
+static const Col pal_helga[7] = { {56, 40, 28}, {170, 160, 140}, {112, 40, 34}, {60, 40, 26}, {184, 168, 134}, {150, 42, 36}, {184, 168, 134} };
+static const Col pal_ulf[7] = { {48, 34, 24}, {92, 72, 52}, {70, 58, 46}, {38, 26, 18}, {92, 64, 42}, {126, 104, 84}, {164, 132, 108} };
+static const Col pal_sven[7] = { {70, 50, 36}, {140, 124, 92}, {100, 90, 66}, {60, 42, 28}, {96, 120, 70}, {96, 120, 70}, {140, 120, 90} };
+static const Col pal_astrid[7] = { {60, 44, 32}, {176, 166, 146}, {120, 84, 120}, {74, 52, 30}, {150, 110, 150}, {150, 110, 150}, {206, 196, 176} };
+
+static Stop mk_stop(V3 p, float wait, int clip, float face)
+{
+    Stop s;
+    s.x = p.x; s.z = p.z; s.wait = wait; s.clip = clip; s.face = face; s.meet = -1;
+    return s;
+}
+
+static V3 wp(float x, float z) { return v3(x, 0, z); }
+
+static Villager *add_vil(const char *name, const char *role, int female, int shop)
+{
+    Villager *v = &vil[n_vil++];
+    memset(v, 0, sizeof(*v));
+    v->name = name; v->role = role; v->female = female; v->shop = shop;
+    v->skin = skin_vals[0];
+    return v;
+}
+
+static void villagers_init(void)
+{
+    float ys = world_house_yaw(1), yh = world_house_yaw(2), y3 = world_house_yaw(3);
+    Villager *v;
+    int i;
+    n_vil = 0;
+
+    /* Ulf, o ferreiro: martela na bigorna, cuida da forja e arruma as armas */
+    v = add_vil("ULF", "FERREIRO", 0, SHOP_SMITH);
+    v->hair = 3; v->hcol = 3; v->beard = 1; v->skin = skin_vals[1]; v->pal = pal_ulf;
+    v->extra = 1u << HP_WPN_MACE;
+    v->stops[0] = mk_stop(world_house_point(1, 6.8f, 2.15f), 9.0f, CLIP_ATTACK, ys + PI_F);
+    v->stops[1] = mk_stop(world_house_point(1, 5.3f, 2.05f), 4.0f, CLIP_RIDLE, ys + PI_F);
+    v->stops[2] = mk_stop(world_house_point(1, 3.7f, 2.05f), 3.5f, CLIP_RIDLE, ys + PI_F);
+    v->stops[3] = mk_stop(world_house_point(1, 6.8f, 2.15f), 7.0f, CLIP_ATTACK, ys + PI_F);
+    v->stops[4] = mk_stop(world_house_point(1, 0.0f, 3.4f), 3.0f, CLIP_RIDLE, ys);
+    v->nstops = 5;
+
+    /* Ingrid, a comerciante: atras da banca, confere as caixas e passa em casa */
+    v = add_vil("INGRID", "ARMAZÉM", 1, SHOP_STORE);
+    v->hair = 1; v->hcol = 1; v->pal = pal_ingrid;
+    v->stops[0] = mk_stop(world_house_point(2, 1.9f, 3.6f), 10.0f, CLIP_RIDLE, yh);
+    v->stops[1] = mk_stop(world_house_point(2, -0.6f, 3.6f), 3.5f, CLIP_RIDLE, yh + 2.2f);
+    v->stops[2] = mk_stop(world_house_point(2, 1.9f, 3.6f), 8.0f, CLIP_RIDLE, yh);
+    v->stops[3] = mk_stop(world_house_point(2, 0.0f, 3.05f), 2.5f, CLIP_RIDLE, yh + PI_F);
+    v->nstops = 4;
+
+    /* Helga, a taverneira: porta, mesas e barris */
+    v = add_vil("HELGA", "TAVERNA", 1, SHOP_TAVERN);
+    v->hair = 3; v->hcol = 2; v->skin = skin_vals[1]; v->pal = pal_helga;
+    v->stops[0] = mk_stop(wp(TAVERN_X, TAVERN_Z - 4.2f), 7.0f, CLIP_RIDLE, PI_F);
+    v->stops[1] = mk_stop(wp(TAVERN_X - 3.4f, TAVERN_Z - 4.0f), 0.0f, CLIP_RIDLE, FACE_KEEP);
+    v->stops[2] = mk_stop(wp(TAVERN_X - 5.2f, TAVERN_Z - 5.6f), 4.0f, CLIP_TALK, PI_F * 0.5f);
+    v->stops[3] = mk_stop(wp(TAVERN_X - 4.4f, TAVERN_Z - 2.6f), 3.0f, CLIP_RIDLE, -PI_F * 0.5f);
+    v->stops[4] = mk_stop(wp(TAVERN_X, TAVERN_Z - 4.2f), 5.0f, CLIP_RIDLE, PI_F);
+    v->stops[5] = mk_stop(wp(TAVERN_X + 3.2f, TAVERN_Z - 4.2f), 0.0f, CLIP_RIDLE, FACE_KEEP);
+    v->stops[6] = mk_stop(wp(TAVERN_X + 5.1f, TAVERN_Z - 5.9f), 4.0f, CLIP_TALK, -PI_F * 0.5f);
+    v->nstops = 7;
+
+    /* Sven, o pastor: cerca, conversa com Astrid no poco, caixotes */
+    v = add_vil("SVEN", "PASTOR", 0, SHOP_NONE);
+    v->hair = 1; v->hcol = 0; v->beard = 1; v->pal = pal_sven;
+    v->stops[0] = mk_stop(wp(VILLAGE_X - 10.8f, VILLAGE_Z + 2.0f), 6.0f, CLIP_RIDLE, -PI_F * 0.5f);
+    v->stops[1] = mk_stop(wp(VILLAGE_X - 6.0f, VILLAGE_Z - 1.6f), 0.0f, CLIP_RIDLE, FACE_KEEP);
+    v->stops[2] = mk_stop(wp(VILLAGE_X + 1.9f, VILLAGE_Z - 3.4f), 8.0f, CLIP_TALK, -PI_F * 0.5f);
+    v->stops[2].meet = 4;
+    v->stops[3] = mk_stop(wp(VILLAGE_X - 2.4f, VILLAGE_Z - 9.0f), 4.0f, CLIP_RIDLE, 1.2f);
+    v->stops[4] = mk_stop(wp(VILLAGE_X - 6.0f, VILLAGE_Z - 1.6f), 0.0f, CLIP_RIDLE, FACE_KEEP);
+    v->nstops = 5;
+
+    /* Astrid: vai a banca da Ingrid, conversa com Sven e volta para casa */
+    v = add_vil("ASTRID", "MORADORA", 1, SHOP_NONE);
+    v->hair = 0; v->hcol = 5; v->skin = skin_vals[0]; v->pal = pal_astrid;
+    v->stops[0] = mk_stop(world_house_point(3, 0.0f, 3.2f), 5.0f, CLIP_RIDLE, y3);
+    v->stops[1] = mk_stop(wp(VILLAGE_X + 0.5f, VILLAGE_Z - 3.4f), 8.0f, CLIP_TALK, PI_F * 0.5f);
+    v->stops[1].meet = 3;
+    v->stops[2] = mk_stop(world_house_point(2, 1.9f, 5.55f), 6.0f, CLIP_TALK, yh + PI_F);
+    v->stops[3] = mk_stop(wp(VILLAGE_X + 4.0f, VILLAGE_Z + 3.4f), 0.0f, CLIP_RIDLE, FACE_KEEP);
+    v->nstops = 4;
+
+    /* Torvald, o guarda: ronda a vila de armadura, espada na bainha e escudo nas costas */
+    v = add_vil("TORVALD", "GUARDA", 0, SHOP_NONE);
+    v->hair = 2; v->hcol = 1; v->beard = 1; v->pal = pal_iron;
+    v->extra = (1u << HP_ARM_IRON) | (1u << HP_SHE_IRON) | (1u << HP_SCAB_IRON) | (1u << HP_SHB_WOOD);
+    v->stops[0] = mk_stop(wp(VILLAGE_X, VILLAGE_Z - 13.5f), 5.0f, CLIP_RIDLE, PI_F);
+    v->stops[1] = mk_stop(wp(VILLAGE_X + 12.5f, VILLAGE_Z - 9.0f), 0.0f, CLIP_RIDLE, FACE_KEEP);
+    v->stops[2] = mk_stop(wp(VILLAGE_X + 15.0f, VILLAGE_Z + 2.0f), 4.0f, CLIP_RIDLE, PI_F * 0.5f);
+    v->stops[3] = mk_stop(wp(VILLAGE_X + 10.0f, VILLAGE_Z + 12.0f), 4.0f, CLIP_RIDLE, 0.0f);
+    v->stops[4] = mk_stop(wp(VILLAGE_X + 15.0f, VILLAGE_Z + 2.0f), 0.0f, CLIP_RIDLE, FACE_KEEP);
+    v->stops[5] = mk_stop(wp(VILLAGE_X + 12.5f, VILLAGE_Z - 9.0f), 0.0f, CLIP_RIDLE, FACE_KEEP);
+    v->nstops = 6;
+
+    for (i = 0; i < n_vil; i++) {
+        SkinLook l;
+        unsigned parts = 1u | (1u << HP_COVER) | vil[i].extra;
+        v = &vil[i];
+        l.skin = v->skin;
+        l.hair = hcol_vals[v->hcol];
+        l.armor = v->pal;
+        l.under = col(196, 186, 162);
+        if (v->female) parts |= 1u << (1 + v->hair);
+        else {
+            if (v->hair < 3) parts |= 1u << (1 + v->hair);
+            if (v->beard) parts |= 1u << 4;
+        }
+        v->variant = skin_variant(v->female ? &skin_hero_f : &skin_hero_m, &l, parts);
+        v->x = v->stops[0].x; v->z = v->stops[0].z;
+        v->yaw = v->stops[0].face;
+        v->cur = 0; v->arrived = 1;
+        v->wait_t = v->stops[0].wait * (0.3f + 0.15f * (float)i);
+        skin_init(&v->sa, v->stops[0].clip);
+        v->sa.t = (float)i * 0.37f;
+    }
+}
+
+static const SkinModel *vil_model(const Villager *v) { return v->female ? &skin_hero_f : &skin_hero_m; }
+
+static int vil_at_meet(int who, int partner)
+{
+    const Villager *p = &vil[partner];
+    const Stop *s = &p->stops[p->cur];
+    (void)who;
+    return p->arrived && s->meet >= 0;
+}
+
+static void villagers_update(float dt)
+{
+    int i;
+    for (i = 0; i < n_vil; i++) {
+        Villager *v = &vil[i];
+        const SkinModel *m = vil_model(v);
+        const Stop *s = &v->stops[v->cur];
+        float dp = dist2d(pl.x, pl.z, v->x, v->z);
+        int talking = (state == ST_DIALOG || state == ST_SHOP) && dlg_who == i;
+        if (dp > 70.0f && !talking) continue;
+        if (v->busy_t > 0.0f) v->busy_t -= dt;
+        if (talking) {
+            v->yaw = turn_to(v->yaw, atan2f(pl.x - v->x, pl.z - v->z), 4.0f * dt);
+            skin_play(&v->sa, state == ST_SHOP ? CLIP_RIDLE : CLIP_TALK, 0, 1.0f);
+        } else if (!v->arrived) {
+            /* andando ate o proximo ponto */
+            float dx = s->x - v->x, dz = s->z - v->z, d = sqrtf(dx * dx + dz * dz);
+            int blocked = dp < 1.1f && ((pl.x - v->x) * dx + (pl.z - v->z) * dz) > 0.0f;
+            if (d < 0.25f) {
+                v->arrived = 1;
+                v->wait_t = s->wait;
+                v->meet_t = 0.0f;
+            } else if (blocked) {
+                skin_play(&v->sa, CLIP_RIDLE, 0, 1.0f);   /* o jogador esta no caminho: espera */
+            } else {
+                float sp = 1.25f, ox = v->x, oz = v->z;
+                v->yaw = turn_to(v->yaw, atan2f(dx, dz), 5.0f * dt);
+                move_body(&v->x, &v->z, sinf(v->yaw) * sp * dt, cosf(v->yaw) * sp * dt, 0.3f);
+                skin_play_sync(&v->sa, m, CLIP_WALK, 0.95f);
+                /* preso num canto: desiste deste ponto */
+                if (d < v->best_d - 0.05f) { v->best_d = d; v->stuck_t = 0.0f; }
+                else v->stuck_t += dt;
+                if (v->stuck_t > 3.0f || (fabsf(v->x - ox) + fabsf(v->z - oz)) < 1e-5f) v->stuck_t += dt;
+                if (v->stuck_t > 4.0f) { v->arrived = 1; v->wait_t = 0.5f; }
+            }
+        } else {
+            /* parado no ponto: animacao do lugar, de frente para onde deve */
+            int near_pl = dp < 4.0f && state == ST_PLAY;
+            float face = s->face == FACE_KEEP ? v->yaw : s->face;
+            int waiting_partner = s->meet >= 0 && !vil_at_meet(i, s->meet) && v->meet_t < 15.0f;
+            if (near_pl) face = atan2f(pl.x - v->x, pl.z - v->z);
+            v->yaw = turn_to(v->yaw, face, 3.0f * dt);
+            if (s->clip == CLIP_ATTACK && !near_pl) {
+                /* martelar: golpe, pausa curta e outro golpe */
+                if (v->sa.clip != CLIP_ATTACK || skin_finished(&v->sa, m)) {
+                    if (v->busy_t <= 0.0f) { skin_play(&v->sa, CLIP_ATTACK, 1, 0.75f); v->busy_t = 2.2f; }
+                    else skin_play(&v->sa, CLIP_RIDLE, 0, 1.0f);
+                }
+            } else if (s->clip == CLIP_TALK && (waiting_partner || near_pl)) skin_play(&v->sa, CLIP_RIDLE, 0, 1.0f);
+            else skin_play(&v->sa, s->clip == CLIP_ATTACK ? CLIP_RIDLE : s->clip, 0, 1.0f);
+            if (waiting_partner) v->meet_t += dt;
+            else if (!near_pl || s->wait == 0.0f) v->wait_t -= dt;
+            if (v->wait_t <= 0.0f) {
+                v->cur = (v->cur + 1) % v->nstops;
+                v->arrived = 0;
+                v->best_d = 1e9f;
+                v->stuck_t = 0.0f;
+            }
+        }
+        skin_update(&v->sa, m, dt);
+        /* o jogador nao atravessa os moradores */
+        {
+            float dx = pl.x - v->x, dz = pl.z - v->z, d = sqrtf(dx * dx + dz * dz);
+            if (d < 0.7f && d > 1e-3f && state == ST_PLAY) { pl.x = v->x + dx / d * 0.7f; pl.z = v->z + dz / d * 0.7f; }
+        }
+    }
+}
+
+static void draw_villagers(void)
+{
+    int i;
+    for (i = 0; i < n_vil; i++) {
+        const Villager *v = &vil[i];
+        V3 o = v3(v->x, world_height(v->x, v->z), v->z);
+        if (v->variant < 0 || dist2d(pl.x, pl.z, v->x, v->z) > 60.0f) continue;
+        if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), 1.2f)) continue;
+        skin_draw_variant(v->variant, &v->sa, o, v->yaw, 1.0f);
+    }
+}
+
+/* morador mais perto para conversar (Bjorn tem prioridade) */
+static int near_villager(void)
+{
+    int i, best = -1;
+    float bd = 2.6f;
+    for (i = 0; i < n_vil; i++) {
+        float d = dist2d(pl.x, pl.z, vil[i].x, vil[i].z);
+        if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+}
+
+/* ---------- lojas ---------- */
+enum { W_POT, W_MPOT, W_SPOT, W_ITEM, W_MEAD, W_STEW, W_ROOM };
+typedef struct { const char *name; int price, kind, arg; const char *desc; } Ware;
+
+static const Ware wares_store[] = {
+    { "POÇÃO DE CURA", 25, W_POT, 0, "RESTAURA 50 DE VIDA (DIRECIONAL CIMA)" },
+    { "POÇÃO DE MAGIA", 30, W_MPOT, 0, "RESTAURA 50 DE MAGIA (DIRECIONAL BAIXO)" },
+    { "POÇÃO DE VIGOR", 20, W_SPOT, 0, "RESTAURA 80 DE VIGOR (DIRECIONAL ESQUERDA)" },
+    { "CAPA AZUL", 90, W_ITEM, IT_CAPE_BLUE, "TINGIDA COM ANIL DO SUL. DEFESA +2" },
+};
+static const Ware wares_smith[] = {
+    { "ESPADA LONGA DE AÇO", 240, W_ITEM, IT_SWORD_STEEL, "LÂMINA LONGA E AFIADA. DANO x1,3" },
+    { "MACHADO DE GUERRA", 170, W_ITEM, IT_AXE, "MAIS DANO, UM POUCO MAIS LENTO. DANO x1,45" },
+    { "MAÇA DE FERRO", 160, W_ITEM, IT_MACE, "PESADA E LENTA. DANO x1,6" },
+    { "ESCUDO DE FERRO", 140, W_ITEM, IT_SHIELD_IRON, "COM O BRASÃO DE PEDRAFRIA. DEFESA +20" },
+    { "ARMADURA DE FERRO", 190, W_ITEM, IT_IRON, "OMBREIRAS DE FERRO E GOLA DE PELE. DEFESA +22" },
+    { "ARMADURA DE AÇO", 420, W_ITEM, IT_STEEL, "AÇO NÓRDICO COM DETALHES DE OURO. DEFESA +34" },
+};
+static const Ware wares_tavern[] = {
+    { "CANECA DE HIDROMEL", 6, W_MEAD, 0, "DOCE E FORTE. VIGOR CHEIO" },
+    { "ENSOPADO DE CERVO", 12, W_STEW, 0, "QUENTE E SABOROSO. +50 DE VIDA" },
+    { "QUARTO PARA DESCANSAR", 25, W_ROOM, 0, "UMA NOITE DE SONO: VIDA, MAGIA E VIGOR CHEIOS" },
+};
+
+static int shop_kind, shop_row;
+static char shop_msg[64];
+static float shop_msg_t;
+
+static const Ware *shop_wares(int *n)
+{
+    switch (shop_kind) {
+    case SHOP_STORE: *n = (int)(sizeof(wares_store) / sizeof(wares_store[0])); return wares_store;
+    case SHOP_SMITH: *n = (int)(sizeof(wares_smith) / sizeof(wares_smith[0])); return wares_smith;
+    default: *n = (int)(sizeof(wares_tavern) / sizeof(wares_tavern[0])); return wares_tavern;
+    }
+}
+
+static const char *shop_title(void)
+{
+    return shop_kind == SHOP_STORE ? "ARMAZÉM DA INGRID" : shop_kind == SHOP_SMITH ? "FERRARIA DO ULF" :
+           "TAVERNA DO JAVALI DOURADO";
+}
+
+static void shop_say(const char *s)
+{
+    strncpy(shop_msg, s, 63);
+    shop_msg[63] = 0;
+    shop_msg_t = 2.5f;
+}
+
+static void open_shop(int kind)
+{
+    shop_kind = kind;
+    shop_row = 0;
+    shop_msg_t = 0.0f;
+    state = ST_SHOP;
+}
+
+static void shop_buy(const Ware *w)
+{
+    if (w->kind == W_ITEM && owned[w->arg]) { shop_say("VOCÊ JÁ TEM ESTE ITEM"); return; }
+    if (pl.gold < w->price) { shop_say("OURO INSUFICIENTE"); return; }
+    pl.gold -= w->price;
+    switch (w->kind) {
+    case W_POT: pl.potions++; shop_say("+1 POÇÃO DE CURA"); break;
+    case W_MPOT: pl.mpots++; shop_say("+1 POÇÃO DE MAGIA"); break;
+    case W_SPOT: pl.spots++; shop_say("+1 POÇÃO DE VIGOR"); break;
+    case W_ITEM:
+        owned[w->arg] = 1;
+        shop_say("COMPRADO! EQUIPE NO INVENTÁRIO (BOLA)");
+        break;
+    case W_MEAD: pl.sp = pl.maxsp; shop_say("SAÚDE! VIGOR CHEIO"); break;
+    case W_STEW: pl.hp = pl.hp + 50.0f > pl.maxhp ? pl.maxhp : pl.hp + 50.0f; shop_say("+50 DE VIDA"); break;
+    default:
+        pl.hp = pl.maxhp; pl.mp = pl.maxmp; pl.sp = pl.maxsp;
+        shop_say("VOCÊ DESCANSA. VIDA, MAGIA E VIGOR CHEIOS");
+        break;
+    }
+}
+
+static void update_shop(const Input *in, unsigned pressed, float dt)
+{
+    int n, up = (pressed & BTN_UP) || (in->ly < -0.6f && prev_ly >= -0.6f);
+    int down = (pressed & BTN_DOWN) || (in->ly > 0.6f && prev_ly <= 0.6f);
+    const Ware *w = shop_wares(&n);
+    prev_ly = in->ly;
+    if (shop_msg_t > 0.0f) shop_msg_t -= dt;
+    if (down) shop_row = (shop_row + 1) % n;
+    if (up) shop_row = (shop_row + n - 1) % n;
+    if (pressed & BTN_CROSS) shop_buy(&w[shop_row]);
+    if (pressed & (BTN_CIRCLE | BTN_START | BTN_TRIANGLE)) { state = ST_PLAY; dlg_who = -1; }
+}
+
+static void draw_shop(void)
+{
+    float W = (float)plat_width(), H = (float)plat_height();
+    int n, i;
+    const Ware *w = shop_wares(&n);
+    float x = 24, y = 74;
+    char buf[80];
+    panel(x, y - 50, 400, 92 + 30 * n, 22, 20, 18);
+    font_draw(x + 14, y - 40, 2, shop_title(), 245, 214, 120);
+    sprintf(buf, "OURO: %d", pl.gold);
+    font_draw(x + 14, y - 14, 2, buf, 240, 226, 190);
+    y += 22;
+    for (i = 0; i < n; i++) {
+        int sel = i == shop_row, have = w[i].kind == W_ITEM && owned[w[i].arg];
+        float ry = y + (float)i * 30;
+        unsigned char g = (unsigned char)(have ? 120 : (sel ? 214 : 204));
+        if (sel) plat_rect(x + 6, ry - 6, 388, 28, 58, 48, 30);
+        font_draw(x + 16, ry, 2, w[i].name, have ? 120 : (sel ? 250 : 210), g, have ? 110 : (sel ? 120 : 194));
+        if (have) sprintf(buf, "JÁ TEM");
+        else sprintf(buf, "%d", w[i].price);
+        font_draw(x + 384 - (float)font_width(buf, 2), ry, 2, buf, pl.gold >= w[i].price || have ? 240 : 200,
+                  pl.gold >= w[i].price || have ? 210 : 90, pl.gold >= w[i].price || have ? 120 : 80);
+    }
+    y += 30 * (float)n + 4;
+    font_draw(x + 16, y, 1, w[shop_row].desc, 200, 196, 186);
+    if (shop_msg_t > 0.0f) font_draw_centered(W * 0.5f, H * 0.5f + 40, 2, shop_msg, 250, 230, 150, 1);
+    font_draw_centered(W * 0.5f, H - 30, 1, "CIMA/BAIXO: ESCOLHER   X: COMPRAR   BOLA: SAIR", 220, 216, 206, 1);
+}
+
+/* falas dos moradores (mudam com a missao e a cada conversa) */
+static void talk_villager(int i)
+{
+    Villager *v = &vil[i];
+    int k = v->talks++;
+    dlg_who = i;
+    switch (i) {
+    case 0:   /* Ulf */
+        if (quest >= 4) dlg_lines[0] = "Dizem que você derrubou o Senhor\nDraugr! Minha forja é sua.";
+        else if (quest == 3) dlg_lines[0] = "Vai às ruínas? Os draugr têm ossos\nduros. Uma maça quebra o que a espada\nnão corta.";
+        else dlg_lines[0] = k % 2 ? "Ferro de Pedrafria, temperado na neve.\nNão há lâmina melhor no norte."
+                                  : "O aço não mente, viajante.\nVeja o que tenho na forja.";
+        dlg_n = 1;
+        break;
+    case 1:   /* Ingrid */
+        dlg_lines[0] = k % 2 ? "Uma poção na hora certa salva vidas.\nLeve algumas antes de sair da vila."
+                             : "Bem-vindo ao armazém de Pedrafria!\nPoções, capas e o que mais precisar.";
+        dlg_n = 1;
+        break;
+    case 2:   /* Helga */
+        dlg_lines[0] = "Bem-vindo à Taverna do Javali Dourado!\nHidromel, ensopado e cama quente.";
+        if (k % 3 == 1 && !chests[1].opened)
+            dlg_lines[1] = "Ouvi de um caçador que há um baú\nescondido perto do lago, a sudeste.";
+        else if (k % 3 == 2) dlg_lines[1] = "Bjorn bebe aqui toda noite. Diz que\njá viu um draugr de perto... duvido!";
+        else dlg_lines[1] = quest >= 5 ? "Hoje a bebida é por conta da casa\npara quem salvou a vila! Quase..."
+                                       : "Dizem que os mortos andam em Valdrun.\nTome um hidromel antes de ir.";
+        dlg_n = 2;
+        break;
+    case 3:   /* Sven */
+        if (quest < 2) dlg_lines[0] = "Os lobos levaram duas ovelhas minhas.\nSe Bjorn pediu ajuda, é sério.";
+        else dlg_lines[0] = k % 2 ? "Esta terra é dura, mas é nossa.\nA cevada foi boa este ano."
+                                  : "Desde que você caçou aqueles lobos,\nminhas ovelhas dormem em paz.";
+        dlg_n = 1;
+        break;
+    case 4:   /* Astrid */
+        if (quest >= 3 && quest < 5)
+            dlg_lines[0] = "Minha avó dizia que o amuleto de\nValdrun mantinha os mortos dormindo.";
+        else dlg_lines[0] = k % 2 ? "Já provou o ensopado da Helga?\nÉ o melhor de todo o norte."
+                                  : "Bjorn é o mais velho da vila. Ele\nlembra até dos tempos de Valdrun.";
+        dlg_n = 1;
+        break;
+    default:  /* Torvald */
+        if (quest >= 5) dlg_lines[0] = "Os mortos voltaram a dormir.\nPedrafria lhe deve muito.";
+        else dlg_lines[0] = k % 2 ? "Se ouvir uivos à noite, tranque a\nporta. Os lobos estão mais ousados."
+                                  : "Fique atento, viajante. Eu vigio a\nestrada e a mata.";
+        dlg_n = 1;
+        break;
+    }
+    dialog_start(v->shop ? 20 + v->shop : 0);
+}
+
 static void update_cloth(float dt)
 {
     V3 anc[ANC_COUNT];
@@ -1301,13 +1743,17 @@ void game_update(const Input *in, float dt)
     prev_buttons = in->buttons;
     gtime += dt;
     if (dt > 0.0f) fps_avg = fps_avg * 0.93f + 0.07f * (1.0f / dt);
-    if (state == ST_DIALOG) dlg_blend = clampf(dlg_blend + dt / 0.8f, 0.0f, 1.0f);
+    if (state == ST_DIALOG || state == ST_SHOP) dlg_blend = clampf(dlg_blend + dt / 0.8f, 0.0f, 1.0f);
     else dlg_blend = clampf(dlg_blend - dt / 0.6f, 0.0f, 1.0f);
     if (dlg_blend > 0.0f) {
         /* ponto entre os olhos do NPC, suavizado para acompanhar a cabeca sem tremer */
-        V3 o = v3(npc_x, world_height(npc_x, npc_z), npc_z);
-        V3 a = skin_anchor(&skin_elder, &npc_sa, ANC_EYE_R, o, npc_yaw, 1.0f);
-        V3 b = skin_anchor(&skin_elder, &npc_sa, ANC_EYE_L, o, npc_yaw, 1.0f);
+        const SkinModel *sm = dlg_who >= 0 ? vil_model(&vil[dlg_who]) : &skin_elder;
+        const SkinAnim *sa = dlg_who >= 0 ? &vil[dlg_who].sa : &npc_sa;
+        float sx = dlg_who >= 0 ? vil[dlg_who].x : npc_x, sz = dlg_who >= 0 ? vil[dlg_who].z : npc_z;
+        float syaw = dlg_who >= 0 ? vil[dlg_who].yaw : npc_yaw;
+        V3 o = v3(sx, world_height(sx, sz), sz);
+        V3 a = skin_anchor(sm, sa, ANC_EYE_R, o, syaw, 1.0f);
+        V3 b = skin_anchor(sm, sa, ANC_EYE_L, o, syaw, 1.0f);
         V3 e = v3scale(v3add(a, b), 0.5f);
         if (!dlg_eye_ok) { dlg_eye = e; dlg_eye_ok = 1; }
         else dlg_eye = v3add(dlg_eye, v3scale(v3sub(e, dlg_eye), clampf(5.0f * dt, 0.0f, 1.0f)));
@@ -1344,8 +1790,13 @@ void game_update(const Input *in, float dt)
             dlg_i++;
             if (dlg_i >= dlg_n) dialog_finished();
         }
-        npc_yaw = turn_to(npc_yaw, atan2f(pl.x - npc_x, pl.z - npc_z), 4.0f * dt);
+        if (dlg_who < 0) npc_yaw = turn_to(npc_yaw, atan2f(pl.x - npc_x, pl.z - npc_z), 4.0f * dt);
+        villagers_update(dt);
         update_projectiles(dt);
+        return;
+    case ST_SHOP:
+        update_shop(in, pressed, dt);
+        villagers_update(dt);
         return;
     case ST_DEAD:
         update_projectiles(dt);
@@ -1371,9 +1822,11 @@ void game_update(const Input *in, float dt)
     update_player(in, pressed, dt);
     if (state != ST_PLAY) return;
 
+    villagers_update(dt);
     if (pressed & BTN_CROSS) {
-        int c = near_chest();
+        int c = near_chest(), v = near_villager();
         if (near_npc()) { talk_npc(); return; }
+        if (v >= 0) { talk_villager(v); return; }
         if (c >= 0) open_chest(c);
     }
     if (pressed & BTN_CIRCLE) { open_equip(); return; }     /* inventario */
@@ -1688,6 +2141,8 @@ static void draw_hud(void)
     }
     sprintf(buf, "NÍVEL %d", pl.level);
     font_draw_shadow(W - 190, H - 66, 2, buf, 230, 220, 190);
+    sprintf(buf, "OURO %d", pl.gold);
+    font_draw_shadow(W - 190, H - 84, 1, buf, 240, 210, 110);
 
     y = 82;
     for (i = 0; i < MAX_MSG; i++) {
@@ -1701,7 +2156,11 @@ static void draw_hud(void)
 
     c = near_chest();
     if (near_npc()) font_draw_centered(W * 0.5f, H * 0.62f, 2, "[X] FALAR COM BJORN", 255, 255, 255, 1);
-    else if (c >= 0) font_draw_centered(W * 0.5f, H * 0.62f, 2, "[X] ABRIR BAÚ", 255, 255, 255, 1);
+    else if (near_villager() >= 0) {
+        const Villager *v = &vil[near_villager()];
+        sprintf(buf, "[X] FALAR COM %s (%s)", v->name, v->role);
+        font_draw_centered(W * 0.5f, H * 0.62f, 2, buf, 255, 255, 255, 1);
+    } else if (c >= 0) font_draw_centered(W * 0.5f, H * 0.62f, 2, "[X] ABRIR BAÚ", 255, 255, 255, 1);
 
     if (pl.hurt > 0.15f) {
         plat_rect(0, 0, W, 6, 200, 20, 20);
@@ -1715,7 +2174,7 @@ static void draw_dialog(void)
 {
     float W = (float)plat_width(), H = (float)plat_height();
     panel(30, H - 150, W - 60, 122, 22, 20, 18);
-    font_draw(48, H - 140, 2, "BJORN", 240, 200, 90);
+    font_draw(48, H - 140, 2, dlg_who >= 0 ? vil[dlg_who].name : "BJORN", 240, 200, 90);
     font_draw(48, H - 110, 2, dlg_lines[dlg_i], 238, 236, 228);
     font_draw(W - 210, H - 52, 2, "[X] CONTINUAR", 150, 146, 136);
 }
@@ -1829,13 +2288,14 @@ void game_render(void)
         for (i = 0; i < w_nobjs; i++) {
             const Obj *o = &w_objs[i];
             float dx = -sinf(cam.yaw), dz = -cosf(cam.yaw), ox, oz, t, px, pz, r;
-            if (o->type != OB_PINE && o->type != OB_HOUSE && o->type != OB_PILLAR && o->type != OB_ARCH) continue;
+            if (o->type != OB_PINE && o->type != OB_HOUSE && o->type != OB_TAVERN && o->type != OB_PILLAR &&
+                o->type != OB_ARCH) continue;
             ox = o->x - target.x; oz = o->z - target.z;
             if (fabsf(ox) > 10.0f || fabsf(oz) > 10.0f) continue;
             t = ox * dx + oz * dz;                       /* distancia ao longo do braco da camera */
             if (t < 0.5f || t > dist * cosf(cam.pitch) + 1.5f) continue;
             px = ox - dx * t; pz = oz - dz * t;
-            r = o->type == OB_PINE ? 1.5f * o->s : (o->type == OB_HOUSE ? 3.2f : 0.9f);
+            r = o->type == OB_PINE ? 1.5f * o->s : (o->type == OB_HOUSE ? 3.2f : o->type == OB_TAVERN ? 5.0f : 0.9f);
             if (px * px + pz * pz < r * r) {
                 float nd = (t - r * 0.8f) / cosf(cam.pitch);
                 if (nd < 0.9f) nd = 0.9f;
@@ -1855,10 +2315,11 @@ void game_render(void)
         }
     }
 
-    if (dlg_blend > 0.0f && state != ST_TITLE && state != ST_CREATE && state != ST_EQUIP) {
+    if (dlg_blend > 0.0f && state != ST_TITLE && state != ST_CREATE && state != ST_EQUIP && state != ST_PAUSE) {
         /* close no rosto, levemente de lado, como em Oblivion/Fallout */
         float k = dlg_blend * dlg_blend * (3.0f - 2.0f * dlg_blend);
-        float fx = sinf(npc_yaw), fz = cosf(npc_yaw);
+        float syaw = dlg_who >= 0 ? vil[dlg_who].yaw : npc_yaw;
+        float fx = sinf(syaw), fz = cosf(syaw);
         V3 look = v3(dlg_eye.x, dlg_eye.y - 0.07f, dlg_eye.z);
         V3 cp = v3(dlg_eye.x + fx * 0.74f - fz * 0.14f, dlg_eye.y + 0.01f, dlg_eye.z + fz * 0.74f + fx * 0.14f);
         V3 d = v3sub(look, cp);
@@ -1887,6 +2348,7 @@ void game_render(void)
     draw_chests();
     PROF_MARK(2);
     draw_npc();
+    draw_villagers();
     draw_enemies();
     if (state != ST_TITLE && dlg_blend < 0.6f) draw_player();
     if (state == ST_CREATE) draw_create();
@@ -1912,6 +2374,7 @@ void game_render(void)
 #endif
         draw_hud(); draw_lock_hud(); break;
     case ST_DIALOG: draw_dialog(); break;
+    case ST_SHOP: draw_shop(); break;
     case ST_DEAD:
         plat_rect(0, H * 0.35f, W, 110, 20, 8, 8);
         font_draw_centered(W * 0.5f, H * 0.35f + 18, 4, "VOCÊ MORREU", 220, 50, 40, 0);
