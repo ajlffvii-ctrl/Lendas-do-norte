@@ -393,3 +393,128 @@ def posed(pos, wb, ww, S):
     a = np.einsum("nij,nj->ni", S[wb[:, 0]], P)[:, :3]
     b = np.einsum("nij,nj->ni", S[wb[:, 1]], P)[:, :3]
     return a * ww[:, :1] + b * ww[:, 1:2]
+
+
+# ---------- golpes por cinematica inversa (IK) do braco direito ----------
+
+def rot_between(a, b):
+    a = a / np.linalg.norm(a); b = b / np.linalg.norm(b)
+    v = np.cross(a, b); c = float(np.dot(a, b)); s = np.linalg.norm(v)
+    if s < 1e-8:
+        if c > 0:
+            return np.eye(3)
+        p = np.cross(a, [1, 0, 0] if abs(a[0]) < 0.9 else [0, 1, 0]); p /= np.linalg.norm(p)
+        return 2 * np.outer(p, p) - np.eye(3)
+    K = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+    return np.eye(3) + K + K @ K * ((1 - c) / (s * s))
+
+
+def apply_world_rot(ch, loc, name, R):
+    node = ch.joints[ch.jidx[name]]
+    G = ch.g.globals(loc)[node][:3, :3]
+    Rg = G / np.linalg.norm(G, axis=0)
+    t0, q0, s0 = loc[node]
+    loc[node] = (t0, mat_quat(gltf.quat_mat(q0) @ Rg.T @ R @ Rg), s0)
+
+
+def _jpos(ch, loc, name):
+    return ch.g.globals(loc)[ch.joints[ch.jidx[name]]][:3, 3]
+
+
+def blade_dir(ch, loc):
+    j = ch.jidx["hand_r"]
+    M = ch.g.globals(loc)[ch.joints[j]] @ ch.ibm[j]
+    d = M[:3, :3] @ np.array([0.0, 0.0, 1.0])
+    return d / np.linalg.norm(d)
+
+
+def dir_from(yaw, pitch):
+    y, p = np.radians(yaw), np.radians(pitch)
+    return np.array([-np.sin(y) * np.cos(p), np.sin(p), np.cos(y) * np.cos(p)])
+
+
+def hand_from(ang, r, h):
+    a = np.radians(ang)
+    return np.array([-r * np.sin(a), h, r * np.cos(a)])
+
+
+def ik_arm(ch, loc, target, pole, blade):
+    S, E, W = _jpos(ch, loc, "upperarm_r"), _jpos(ch, loc, "lowerarm_r"), _jpos(ch, loc, "hand_r")
+    L1, L2 = np.linalg.norm(E - S), np.linalg.norm(W - E)
+    d = target - S
+    dist = np.clip(np.linalg.norm(d), abs(L1 - L2) + 1e-3, (L1 + L2) * 0.985)
+    u = d / np.linalg.norm(d)
+    T = S + u * dist
+    a = (L1 * L1 - L2 * L2 + dist * dist) / (2 * dist)
+    h = np.sqrt(max(L1 * L1 - a * a, 0.0))
+    pv = np.asarray(pole, float) - u * np.dot(pole, u)
+    pv = pv / (np.linalg.norm(pv) + 1e-9)
+    E2 = S + u * a + pv * h
+    apply_world_rot(ch, loc, "upperarm_r", rot_between(E - S, E2 - S))
+    E3, W3 = _jpos(ch, loc, "lowerarm_r"), _jpos(ch, loc, "hand_r")
+    apply_world_rot(ch, loc, "lowerarm_r", rot_between(W3 - E3, T - E3))
+    apply_world_rot(ch, loc, "hand_r", rot_between(blade_dir(ch, loc), blade))
+    return loc
+
+
+class Swing:
+    """Golpe de espada por poses-chave com IK no braco direito.
+    Chave = dict(t, base=(clipe, t), spine={osso: (x,y,z)}, hand=(angulo, raio, altura) ou None,
+                 blade=(yaw, pitch), pole=(x,y,z), ease).
+    hand None = braco da propria animacao base (as pontas do golpe, na guarda)."""
+
+    def __init__(self, name, keys):
+        self.name, self.keys = name, keys
+        self._meas = {}
+
+    def __repr__(self):
+        return "Swing(%s)" % self.name
+
+    def duration(self, lib):
+        return self.keys[-1]["t"]
+
+    def _base(self, lib, ch, k):
+        loc = lib.pose_locals(ch, *k["base"])
+        return apply_world_deltas(ch, loc, k.get("spine", {}))
+
+    def _ikparams(self, lib, ch, i):
+        k = self.keys[i]
+        if k.get("hand") is not None:
+            return np.array(list(k["hand"]) + list(k["blade"]), float), np.array(k.get("pole", (-0.4, -1.0, -0.2)), float)
+        key = (id(ch), i)
+        if key not in self._meas:
+            loc = self._base(lib, ch, k)
+            W = _jpos(ch, loc, "hand_r"); bd = blade_dir(ch, loc)
+            ang = np.degrees(np.arctan2(-W[0], W[2])); r = np.hypot(W[0], W[2])
+            yaw = np.degrees(np.arctan2(-bd[0], bd[2])); pit = np.degrees(np.arcsin(np.clip(bd[1], -1, 1)))
+            self._meas[key] = np.array([ang, r, W[1], yaw, pit])
+        return self._meas[key], np.array(k.get("pole", (-0.4, -1.0, -0.2)), float)
+
+    def locals(self, lib, ch, t):
+        ks = self.keys
+        i = 0
+        while i < len(ks) - 2 and t > ks[i + 1]["t"]:
+            i += 1
+        a, b = ks[i], ks[i + 1]
+        u = _EASE[b.get("ease", "io")](min(1.0, max(0.0, (t - a["t"]) / max(b["t"] - a["t"], 1e-6))))
+        loc = Keys._sample(lib, ch, a["base"], b["base"], u)
+        names = set(a.get("spine", {})) | set(b.get("spine", {}))
+        d = {nm: tuple(np.array(a.get("spine", {}).get(nm, (0, 0, 0)), float) * (1 - u) +
+                       np.array(b.get("spine", {}).get(nm, (0, 0, 0)), float) * u) for nm in names}
+        loc = apply_world_deltas(ch, loc, d)
+        w = (1 - u) * (a.get("hand") is not None) + u * (b.get("hand") is not None)
+        if w <= 1e-4:
+            return loc
+        pa, pola = self._ikparams(lib, ch, i)
+        pb, polb = self._ikparams(lib, ch, i + 1)
+        p = pa + (pb - pa) * u
+        pole = pola + (polb - pola) * u
+        ik = dict(loc)
+        ik = ik_arm(ch, ik, hand_from(*p[:3]), pole, dir_from(p[3], p[4]))
+        if w >= 0.9999:
+            return ik
+        for n in _right_arm(ch):
+            ta, qa, sa = loc[n]
+            tb, qb, sb = ik[n]
+            loc[n] = (ta, gltf.slerp(np.asarray(qa, float), np.asarray(qb, float), w), sa)
+        return loc

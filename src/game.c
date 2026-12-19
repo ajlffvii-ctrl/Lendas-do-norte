@@ -499,14 +499,14 @@ static void sword_hit(void)
     }
 }
 
-/* sequencia de 3 golpes: corte diagonal, corte horizontal de volta e estocada */
+/* sequencia de 3 golpes: direita->esquerda, revés esquerda->direita e corte pesado na diagonal */
 static void start_attack(int k)
 {
     static const int clip[3] = { CLIP_ATTACK, CLIP_ATTACK2, CLIP_ATTACK3 };
-    static const float len[3] = { 0.90f, 0.75f, 1.00f };      /* duracao do golpe em segundos */
-    static const float src[3] = { 1.53f, 0.82f, 1.10f };      /* duracao do clipe */
-    static const float hit[3] = { 0.29f, 0.25f, 0.31f };      /* quando a lamina acerta */
-    static const float chain[3] = { 0.44f, 0.38f, 9.0f };     /* quando emenda o proximo (pose casada) */
+    static const float len[3] = { 0.70f, 0.68f, 0.95f };      /* duracao do golpe em segundos */
+    static const float src[3] = { 0.78f, 0.76f, 1.02f };      /* duracao do clipe */
+    static const float hit[3] = { 0.26f, 0.23f, 0.34f };      /* quando a lamina passa na frente */
+    static const float chain[3] = { 0.36f, 0.34f, 9.0f };     /* quando emenda o proximo (pose casada) */
     pl.combo_queued = 0;
     static const float cost[3] = { 6.0f, 6.0f, 9.0f };
     if (pl.sp < cost[k]) { msg_push("SEM VIGOR"); pl.atk_t = 0.0f; pl.combo = 0; return; }
@@ -925,7 +925,7 @@ static void animate(float dt)
                 if (e->sa.clip != CLIP_ATTACK && e->sa.clip != CLIP_ATTACK2)
                 {
                     int alt = (i & 1) ^ ((int)(e->x * 2.0f) & 1);
-                    skin_play(&e->sa, alt ? CLIP_ATTACK2 : CLIP_ATTACK, 1, (alt ? 0.72f : 1.53f) / 0.9f);
+                    skin_play(&e->sa, alt ? CLIP_ATTACK2 : CLIP_ATTACK, 1, (alt ? 0.78f : 1.53f) / 0.9f);
                 }
             } else if (e->sa.clip == CLIP_HIT && !skin_finished(&e->sa, &skin_draugr)) {
             } else if (e->move > 0.5f) skin_play(&e->sa, CLIP_WALK, 0, e->boss ? 0.95f : 1.05f);

@@ -208,34 +208,46 @@ def _merge(*ds):
         out.update(d)
     return out
 
-# Sequencia feita so com o Sword_Attack (corpo e bracos sempre naturais):
-# golpe 1 = corte diagonal para baixo (clipe original, ate o fim da investida, t=0.75)
-# golpe 2 = corte subindo de volta: o mesmo caminho da espada ao contrario, acelerando
-# golpe 3 = espada la em cima, pausa curta e um corte pesado para baixo com o tronco inclinado
-SA = "Sword_Attack"
-TOP = SP(-12, -8, -4)
-SLASH_H = human.Keys("rise", [
-    (0.00, (SA, 0.75), {}),
-    (0.10, (SA, 0.71), SP(4, 2, 0), "io"),
-    (0.30, (SA, 0.30), SP(-10, -6, -3), "in"),
-    (0.42, (SA, 0.24), TOP, "out"),
-    (0.82, ("Sword_Idle", 0.0), {}, "io"),
+# Sequencia de espada de uma mao no estilo dos RPGs de mundo aberto: corpo ereto na guarda,
+# cortes curtos e rapidos com giro do tronco; o braco direito e posto por IK.
+#   A = corte da direita para a esquerda, B = corte de volta (esquerda -> direita),
+#   C = corte pesado na diagonal, de cima a direita para baixo a esquerda.
+IDLE0 = ("Sword_Idle", 0.0)
+TW = lambda y, x=0.0: {"spine_01": (x * 0.5, y * 0.45, 0), "spine_02": (x * 0.3, y * 0.35, 0),
+                       "spine_03": (x * 0.2, y * 0.2, 0), "pelvis": (0, y * 0.25, 0)}
+DOWN_OUT = (-0.5, -1.0, -0.1)       # cotovelo para baixo e para fora
+DOWN_FWD = (0.0, -1.0, 0.6)         # cotovelo para baixo e a frente (golpe de revés)
+K = lambda t, **kw: dict(t=t, base=IDLE0, **kw)
+
+SW_A = human.Swing("sw_a", [
+    K(0.00),
+    K(0.17, spine=TW(-32), hand=(105, 0.40, 1.42), blade=(150, 35), pole=DOWN_OUT, ease="io"),
+    K(0.29, spine=TW(0), hand=(8, 0.50, 1.20), blade=(10, 0), pole=DOWN_OUT, ease="in"),
+    K(0.40, spine=TW(30, 6), hand=(-72, 0.42, 1.00), blade=(-120, -20), pole=(0.3, -1.0, 0.2), ease="out"),
+    K(0.78, ease="io"),
 ])
-HEAVY = _merge(SP(0, 0, 0, 12, 8), {"pelvis": (6, 0, 0)})
-THRUST = human.Keys("heavy", [
-    (0.00, (SA, 0.24), TOP),
-    (0.14, (SA, 0.20), _merge(SP(-14, -9, -5, -8, -5), {}), "io"),
-    (0.34, (SA, 0.62), HEAVY, "in"),
-    (0.52, (SA, 0.71), HEAVY, "out"),
-    (1.10, (SA, 1.53), {}, "io"),
+SW_B = human.Swing("sw_b", [
+    K(0.00, spine=TW(30, 6), hand=(-72, 0.42, 1.00), blade=(-120, -20), pole=(0.3, -1.0, 0.2)),
+    K(0.14, spine=TW(34), hand=(-95, 0.34, 1.36), blade=(-160, 25), pole=DOWN_FWD, ease="io"),
+    K(0.26, spine=TW(0), hand=(-5, 0.50, 1.20), blade=(-10, 0), pole=DOWN_FWD, ease="in"),
+    K(0.38, spine=TW(-28, 4), hand=(85, 0.45, 1.08), blade=(115, -10), pole=DOWN_OUT, ease="out"),
+    K(0.76, ease="io"),
+])
+SW_C = human.Swing("sw_c", [
+    K(0.00, spine=TW(-28, 4), hand=(85, 0.45, 1.08), blade=(115, -10), pole=DOWN_OUT),
+    K(0.22, spine=TW(-18, -6), hand=(55, 0.22, 1.72), blade=(165, 45), pole=(-1.0, -0.3, -0.2), ease="io"),
+    K(0.36, spine=TW(0, 8), hand=(0, 0.50, 1.28), blade=(0, -5), pole=DOWN_OUT, ease="in"),
+    K(0.48, spine=TW(24, 16), hand=(-48, 0.46, 0.86), blade=(-60, -45), pole=(0.2, -1.0, 0.3), ease="out"),
+    K(0.62, spine=TW(24, 16), hand=(-50, 0.46, 0.84), blade=(-62, -46), pole=(0.2, -1.0, 0.3), ease="io"),
+    K(1.02, ease="io"),
 ])
 JUMP_UP = human.Seg("Jump_Start", 0.19, 0.60, flat_root=True)
 JUMP_AIR = human.Seg("Jump_Loop", 0.0, 1.0, flat_root=True)
 JUMP_LAND = human.Seg("Jump_Land", 0.0, 0.80)
 
-HERO_CLIPS = dict(IDLE="Sword_Idle", WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK="Sword_Attack", DEATH="Death01",
+HERO_CLIPS = dict(IDLE="Sword_Idle", WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK=SW_A, DEATH="Death01",
                   HIT="Hit_Chest", CAST="Spell_Simple_Shoot", SPRINT="Sprint_Loop", TALK="Sword_Idle",
-                  ATTACK2=SLASH_H, ATTACK3=THRUST, JUMP=JUMP_UP, FALL=JUMP_AIR, LAND=JUMP_LAND)
+                  ATTACK2=SW_B, ATTACK3=SW_C, JUMP=JUMP_UP, FALL=JUMP_AIR, LAND=JUMP_LAND)
 
 MODELS = [
     dict(cname="hero_m", body=MALE, gear=gear_warrior, scheme=WARRIOR, budget=(2600, 800), skin_flag=True,
@@ -257,7 +269,7 @@ MODELS = [
          hair=[("Hair_Long.gltf", (186, 186, 180), 320, 90), ("Hair_Beard.gltf", (160, 160, 152), 160, 50)],
          clips=dict(IDLE="Sword_Idle", WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK="Sword_Attack", DEATH="Death01",
                     HIT="Hit_Head", CAST="Punch_Cross", SPRINT="Sprint_Loop", TALK="Sword_Idle",
-                    ATTACK2=SLASH_H, ATTACK3=THRUST, JUMP="Sword_Idle", FALL="Sword_Idle", LAND="Sword_Idle")),
+                    ATTACK2=SW_A, ATTACK3=SW_C, JUMP="Sword_Idle", FALL="Sword_Idle", LAND="Sword_Idle")),
 ]
 
 
