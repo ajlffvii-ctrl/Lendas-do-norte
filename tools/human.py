@@ -477,7 +477,7 @@ def _rot_of(q):
     return gltf.quat_mat(q / np.linalg.norm(q))
 
 
-def ik_arm(ch, loc, target, pole, blade=None, side="r", reach=0.93):
+def ik_arm(ch, loc, target, pole, blade=None, side="r", reach=0.93, clear=False):
     up, lo, ha = "upperarm_" + side, "lowerarm_" + side, "hand_" + side
     S, E, W = _jpos(ch, loc, up), _jpos(ch, loc, lo), _jpos(ch, loc, ha)
     L1, L2 = np.linalg.norm(E - S), np.linalg.norm(W - E)
@@ -490,9 +490,16 @@ def ik_arm(ch, loc, target, pole, blade=None, side="r", reach=0.93):
         hn = np.linalg.norm(hz)
         hz = hz / hn if hn > 1e-6 else hz
         cn = c / np.linalg.norm(c)
+        lat = np.array([cn[0], 0.0, cn[2]])
+        lat = lat / (np.linalg.norm(lat) + 1e-9)
+        inw = np.dot(hz, lat)
+        if inw < 0.0:                      # mao cruzando o corpo: o ombro vai a frente, nao para o pescoco
+            hz = hz - lat * inw * 1.3
         c2 = cn + np.array([0.0, 1.0, 0.0]) * 0.45 * max(0.0, e) + hz * 0.22
         apply_world_rot(ch, loc, "clavicle_" + side, rot_between(cn, c2))
         S, E, W = _jpos(ch, loc, up), _jpos(ch, loc, lo), _jpos(ch, loc, ha)
+    if clear:
+        target, pole = arm_clear(ch, loc, S, L1, L2, target, pole, reach)
     d = target - S
     dist = np.clip(np.linalg.norm(d), abs(L1 - L2) + 1e-3, (L1 + L2) * reach)   # nunca estica o braco todo
     u = d / np.linalg.norm(d)
@@ -636,6 +643,114 @@ def _grot(ch, loc, name):
     return G / np.linalg.norm(G, axis=0)
 
 
+def _elbow(S, L1, L2, T, pole):
+    d = T - S
+    dist = np.linalg.norm(d)
+    u = d / max(dist, 1e-9)
+    a = (L1 * L1 - L2 * L2 + dist * dist) / (2 * dist)
+    h = np.sqrt(max(L1 * L1 - a * a, 0.0))
+    pv = np.asarray(pole, float) - u * np.dot(pole, u)
+    pv = pv / (np.linalg.norm(pv) + 1e-9)
+    return S + u * a + pv * h
+
+
+def _axis_rot(axis, ang):
+    axis = axis / (np.linalg.norm(axis) + 1e-12)
+    K = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]])
+    return np.eye(3) + np.sin(ang) * K + (1 - np.cos(ang)) * K @ K
+
+
+_BODYCACHE = {}
+
+
+def _torso_cloud(ch, loc):
+    """Pontos e normais do tronco/cabeca na pose atual (para o braco nao atravessar o corpo)."""
+    key = id(ch)
+    if key not in _BODYCACHE:
+        pos = np.vstack(ch.pos) if not isinstance(ch.pos, np.ndarray) else ch.pos
+        tris = np.vstack(ch.tris) if not isinstance(ch.tris, np.ndarray) else ch.tris
+        wb = np.vstack(ch.wb) if not isinstance(ch.wb, np.ndarray) else ch.wb
+        ww = np.vstack(ch.ww) if not isinstance(ch.ww, np.ndarray) else ch.ww
+        n = np.cross(pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]])
+        vn = np.zeros_like(pos)
+        for k in range(3):
+            np.add.at(vn, tris[:, k], n)
+        vn /= np.linalg.norm(vn, axis=1, keepdims=True) + 1e-12
+        dom = wb[np.arange(len(wb)), np.argmax(ww, 1)]
+        keep = np.array([ch.jname[b].startswith(("spine", "pelvis", "neck", "Head", "clavicle")) for b in dom])
+        keep &= pos[:, 1] > 0.85
+        idx = np.where(keep)[0][::2]
+        # grossura do braco deste corpo (o masculino e bem mais grosso)
+        rest = {}
+        bind = lambda n: ch.bindG[ch.jidx[n]][:3, 3]
+        for seg, a_, b_ in (("up", "upperarm_r", "lowerarm_r"), ("fo", "lowerarm_r", "hand_r")):
+            A, B = bind(a_), bind(b_)
+            m = dom == ch.jidx[a_]
+            Q = pos[m]
+            tt = np.clip((Q - A) @ (B - A) / np.dot(B - A, B - A), 0, 1)
+            dd = np.linalg.norm(Q - (A + np.outer(tt, B - A)), axis=1)
+            rest[seg] = float(np.percentile(dd[(tt > 0.2) & (tt < 0.8)], 75)) if m.any() else 0.045
+        _BODYCACHE[key] = (pos[idx], vn[idx], wb[idx], ww[idx], dom[idx], rest)
+    P0, N0, wb, ww, dom, _ = _BODYCACHE[key]
+    G = ch.g.globals(loc)
+    S = np.array([G[node] @ ch.ibm[j] for j, node in enumerate(ch.joints)])
+    P = posed(P0, wb, ww, S)
+    N = np.einsum("nij,nj->ni", S[dom][:, :3, :3], N0)
+    N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-12
+    return P, N
+
+
+def _arm_pts(S, E, T, ru=0.05, rf=0.042):
+    ts = np.linspace(0.0, 1.0, 7)
+    up = S[None] + (E - S)[None] * ts[2:, None]           # junto do ombro o contato e natural
+    fo = E[None] + (T - E)[None] * ts[:, None]
+    rad = np.r_[np.full(len(up), ru), np.linspace(max(ru, rf), rf, len(fo))]
+    return np.vstack([up, fo]), rad
+
+
+def _clear(P, N, pts, rad):
+    """Penetracao total (soma do que entra no corpo), o pior ponto e a normal do corpo nele."""
+    d2 = ((pts[:, None, :] - P[None]) ** 2).sum(-1)
+    k = np.argsort(d2, axis=1)[:, :4]
+    sd = np.einsum("nkj,nkj->nk", pts[:, None, :] - P[k], N[k]).mean(1)
+    near = np.sqrt(d2[np.arange(len(pts)), k[:, 0]])
+    c = np.where(near < 0.14, sd, 0.14) - rad
+    i = int(np.argmin(c))
+    return np.maximum(-c, 0.0).sum(), c[i], i, N[k[i, 0]]
+
+
+def arm_clear(ch, loc, S, L1, L2, T, pole, reach):
+    """Escolhe o giro do cotovelo e afasta a mao do corpo para o braco nao entrar no tronco/cabeca."""
+    P, N = _torso_cloud(ch, loc)
+    th = _BODYCACHE[id(ch)][5]
+    ru, rf = th["up"] + 0.006, th["fo"] + 0.006
+    pole = np.asarray(pole, float)
+    T = np.array(T, float)
+    for it in range(6):
+        d = T - S
+        dist = np.clip(np.linalg.norm(d), abs(L1 - L2) + 1e-3, (L1 + L2) * reach)
+        Tc = S + d / (np.linalg.norm(d) + 1e-9) * dist
+        axis = Tc - S
+        best = None
+        for ang in (0, 20, -20, 40, -40, 60, -60, 85, -85, 115, -115, 150, -150):
+            pl = pole if ang == 0 else _axis_rot(axis, np.radians(ang)) @ pole
+            pts, rad = _arm_pts(S, _elbow(S, L1, L2, Tc, pl), Tc, ru, rf)
+            pen, c, i, n = _clear(P, N, pts, rad)
+            score = pen + 0.0003 * abs(ang)          # prefere o giro pedido
+            if best is None or score < best[0]:
+                best = (score, pen, c, pl, i, n)
+            if pen == 0.0:
+                break
+        _, pen, c, pl, i, n = best
+        pole = pl
+        if pen == 0.0:
+            break
+        nh = np.array([n[0], 0.0, n[2]])
+        nh = nh / (np.linalg.norm(nh) + 1e-9)
+        T = T + nh * min(-c + 0.008, 0.035)         # afasta a mao do corpo (aos poucos)
+    return T, pole
+
+
 class Strike:
     """Golpe de espada feito de poses-chave, mas com:
     - curvas suaves (PCHIP) em todos os canais, sem paradas entre as chaves;
@@ -697,9 +812,9 @@ class Strike:
             apply_world_rot(ch, loc, "foot_" + s, fr @ _grot(ch, loc, "foot_" + s).T)
         # braco esquerdo (atrasado)
         lh = self._v("lhand", tl); lp = self._v("lpole", tl)
-        loc = ik_arm(ch, loc, hand_from(*lh), lp, None, "l", 0.9)
+        loc = ik_arm(ch, loc, hand_from(*lh), lp, None, "l", 0.9, clear=True)
         # braco da espada; a lamina vem um pouco depois da mao (chicote)
         h = self._v("hand", ta); pole = self._v("pole", ta); reach = float(self._v("reach", ta)[0])
         bl = self._v("blade", tw)
-        loc = ik_arm(ch, loc, hand_from(*h), pole, dir_from(bl[0], bl[1]), "r", reach)
+        loc = ik_arm(ch, loc, hand_from(*h), pole, dir_from(bl[0], bl[1]), "r", reach, clear=True)
         return loc
