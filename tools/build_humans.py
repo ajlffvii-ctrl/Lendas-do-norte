@@ -11,8 +11,8 @@ import decimate
 FPS = 15.0
 SLOTS = ["IDLE", "WALK", "RUN", "ATTACK", "DEATH", "HIT", "CAST", "SPRINT", "TALK",
          "ATTACK2", "ATTACK3", "JUMP", "FALL", "LAND", "POWER",
-         "UIDLE", "UATK1", "UATK2", "UATK3", "UPOWER", "SBACK", "SLEFT", "SRIGHT"]
-LOOP = {"IDLE", "WALK", "RUN", "SPRINT", "TALK", "FALL", "UIDLE", "SBACK", "SLEFT", "SRIGHT"}
+         "UIDLE", "UATK1", "UATK2", "UATK3", "UPOWER", "SBACK", "SLEFT", "SRIGHT", "SFWD", "BLOCK"]
+LOOP = {"IDLE", "WALK", "RUN", "SPRINT", "TALK", "FALL", "UIDLE", "SBACK", "SLEFT", "SRIGHT", "SFWD", "BLOCK"}
 F_FLAT, F_TWO, F_EMIS, F_SKIN, F_HAIR = 1, 2, 4, 8, 16
 LUM_SKIN = 150.0
 NEUTRAL = (150, 150, 150)      # cabelo neutro: a cor e aplicada no jogo
@@ -799,10 +799,16 @@ HAYMAKER = human.Keys("haymaker", [
 ])
 
 # andar com o alvo fixado (camada das pernas): para tras = caminhada ao contrario; de lado = passo lateral
-WALK_BACK = human.Seg("Walk_Loop", 1.3333333730697632, 0.0, speed=-1.0)
-SIDE_L = human.SideStep("side_l", +1)
+WALK_BACK = human.StrideWalk("walk_back", k=1.25, rev=True)      # ~1,25 m/s
+WALK_FWD = human.StrideWalk("walk_fwd", k=1.4)                   # ~1,4 m/s
+SIDE_L = human.SideStep("side_l", +1)                            # ~2 m/s
 SIDE_R = human.SideStep("side_r", -1)
-STRAFE = dict(SBACK=WALK_BACK, SLEFT=SIDE_L, SRIGHT=SIDE_R)
+STRAFE = dict(SBACK=WALK_BACK, SLEFT=SIDE_L, SRIGHT=SIDE_R, SFWD=WALK_FWD)
+
+# defesa com escudo (L1): escudo erguido na frente do peito, espada recolhida ao lado pronta
+BLOCK = human.ShieldBlock("block", IDLE0, REST, dict(
+    twist=-18.0, lean=6.0, hip=(0.0, -0.04, 0.0), hand=(62, 0.30, 1.12), blade=(15, 40), pole=G_POLE,
+    lhand=(12, 0.40, 1.22), lpole=(1.0, -0.4, 0.1)))
 
 JUMP_UP = human.Seg("Jump_Start", 0.19, 0.60, flat_root=True)
 JUMP_AIR = human.Seg("Jump_Loop", 0.0, 1.0, flat_root=True)
@@ -812,7 +818,7 @@ HERO_CLIPS = dict(IDLE=GUARD, WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK=SW_A,
                   HIT="Hit_Chest", CAST="Spell_Simple_Shoot", SPRINT="Sprint_Loop", TALK="Sword_Idle",
                   ATTACK2=SW_B, ATTACK3=SW_C, JUMP=JUMP_UP, FALL=JUMP_AIR, LAND=JUMP_LAND,
                   POWER=SW_POWER, UIDLE=BOX_IDLE, UATK1="Punch_Jab", UATK2="Punch_Cross", UATK3=HOOK,
-                  UPOWER=HAYMAKER, **STRAFE)
+                  UPOWER=HAYMAKER, BLOCK=BLOCK, **STRAFE)
 
 MODELS = [
     dict(cname="hero_m", body=MALE, gear=gear_hero, equip=EQUIP_TAGS, scheme=WARRIOR, budget=(2600, 800), skin_flag=True,
@@ -830,7 +836,7 @@ MODELS = [
                     HIT="Hit_Chest", CAST="Spell_Simple_Shoot", SPRINT="Jog_Fwd_Loop", TALK="Idle_Talking_Loop",
                     ATTACK2="Punch_Cross", ATTACK3="Punch_Cross", JUMP="Idle_Loop", FALL="Idle_Loop", LAND="Idle_Loop", POWER="Punch_Cross",
                     UIDLE="Idle_Loop", UATK1="Punch_Cross", UATK2="Punch_Cross", UATK3="Punch_Cross", UPOWER="Punch_Cross",
-                    SBACK=WALK_BACK, SLEFT="Walk_Loop", SRIGHT="Walk_Loop")),
+                    SBACK=WALK_BACK, SLEFT="Walk_Loop", SRIGHT="Walk_Loop", SFWD="Walk_Loop", BLOCK="Idle_Loop")),
     dict(cname="draugr", body=MALE, gear=gear_draugr, scheme=DRAUGR, budget=(1700, 600), skin_flag=False,
          eyes=(140, 220, 255), eye_tag="glow", brows=(170, 170, 164),
          hair=[("Hair_Long.gltf", (186, 186, 180), 320, 90), ("Hair_Beard.gltf", (160, 160, 152), 160, 50)],
@@ -838,7 +844,7 @@ MODELS = [
                     HIT="Hit_Head", CAST="Punch_Cross", SPRINT="Sprint_Loop", TALK="Sword_Idle",
                     ATTACK2=SW_A, ATTACK3=SW_C, JUMP="Sword_Idle", FALL="Sword_Idle", LAND="Sword_Idle",
                     POWER="Sword_Attack", UIDLE="Sword_Idle", UATK1="Sword_Attack", UATK2="Sword_Attack",
-                    UATK3="Sword_Attack", UPOWER="Sword_Attack", **STRAFE)),
+                    UATK3="Sword_Attack", UPOWER="Sword_Attack", BLOCK="Sword_Idle", **STRAFE)),
 ]
 
 

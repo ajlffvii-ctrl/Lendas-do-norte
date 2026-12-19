@@ -19,16 +19,18 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 | Botão | Ação |
 |---|---|
 | Analógico esquerdo / direcional | Andar |
-| Analógico direito, L2, R2 | Câmera |
-| X | Pular / continuar diálogo |
-| Quadrado | Espada: toque para golpes leves em sequência (não gastam vigor); segure para o golpe forte (gasta vigor) |
-| Triângulo | Bola de fogo (20 de magia) |
-| Bola | Falar / abrir baú |
+| Analógico direito | Câmera |
+| R1 | Espada: toque para golpes leves em sequência (não gastam vigor); segure para o golpe forte (gasta vigor). Dá para golpear andando |
+| L1 | Defender com o escudo (se houver escudo equipado): segura golpes de frente gastando vigor; sem vigor, a defesa cede |
+| L2 | Bola de fogo (20 de magia) |
+| R2 | Beber poção |
+| X | Falar com NPCs / abrir baús / continuar diálogo |
+| Triângulo | Pular |
+| Quadrado (segurar) | Correr |
+| Bola | Inventário (equipamentos) |
 | L3 | Câmera colada no ombro / afastada |
-| R3 (ou Select) | Travar mira no inimigo (o herói anda em guarda, de frente para ele: de lado e para trás); analógico direito ou L2/R2 trocam de alvo |
-| R1 | Correr |
-| L1 | Beber poção |
-| Start | Pausa (status, objetivo, controles; X abre os equipamentos; Triângulo mostra FPS) |
+| R3 (ou Select) | Travar mira no inimigo (o herói anda em guarda, de frente para ele: de lado e para trás); analógico direito troca de alvo |
+| Start | Pausa com os objetivos da missão, status e controles (X abre os equipamentos) |
 
 ## Como compilar (sem PC)
 

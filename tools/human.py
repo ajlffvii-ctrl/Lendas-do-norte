@@ -537,7 +537,7 @@ class SideStep:
     plantados no chao e voltam pelo ar. Feito para a camada das pernas (o tronco vem de outro clipe).
     dirx = +1 anda para a esquerda do personagem, -1 para a direita; v = velocidade natural (m/s)."""
 
-    def __init__(self, name, dirx, v=1.5, T=0.56, duty=0.56, lift=0.09):
+    def __init__(self, name, dirx, v=2.0, T=0.5, duty=0.5, lift=0.1):
         self.name, self.dirx, self.v, self.T, self.duty, self.lift = name, dirx, v, T, duty, lift
 
     def __repr__(self):
@@ -572,6 +572,34 @@ class SideStep:
                 y = self.lift * np.sin(np.pi * w)
             fp, fr = feet[s]
             tgt = fp + np.array([x * self.dirx, y, 0.0])
+            loc = ik_leg(ch, loc, tgt, np.array([0.25 if s == "l" else -0.25, 0.0, 1.0]), s)
+            apply_world_rot(ch, loc, "foot_" + s, fr @ _grot(ch, loc, "foot_" + s).T)
+        return loc
+
+
+class StrideWalk:
+    """Caminhada do clipe com passada maior (pes com IK, longe do quadril na direcao do passo).
+    k = escala da passada; rev = de tras para frente (andar de costas)."""
+
+    def __init__(self, name, clip="Walk_Loop", k=1.4, rev=False):
+        self.name, self.clip, self.k, self.rev = name, clip, k, rev
+
+    def __repr__(self):
+        return "StrideWalk(%s,%s,%g,%d)" % (self.name, self.clip, self.k, self.rev)
+
+    def duration(self, lib):
+        return lib.duration(self.clip)
+
+    def locals(self, lib, ch, t):
+        d = lib.duration(self.clip)
+        tt = (d - t) % d if self.rev else t
+        loc = lib.pose_locals(ch, self.clip, tt)
+        P = _jpos(ch, loc, "pelvis")
+        for s in ("l", "r"):
+            f = _jpos(ch, loc, "foot_" + s)
+            fr = _grot(ch, loc, "foot_" + s)
+            tgt = f.copy()
+            tgt[2] = P[2] + (f[2] - P[2]) * self.k
             loc = ik_leg(ch, loc, tgt, np.array([0.25 if s == "l" else -0.25, 0.0, 1.0]), s)
             apply_world_rot(ch, loc, "foot_" + s, fr @ _grot(ch, loc, "foot_" + s).T)
         return loc
@@ -862,4 +890,29 @@ class Strike:
         h = self._v("hand", ta); pole = self._v("pole", ta); reach = float(self._v("reach", ta)[0])
         bl = self._v("blade", tw)
         loc = ik_arm(ch, loc, hand_from(*h), pole, dir_from(bl[0], bl[1]), "r", reach, clear=True)
+        return loc
+
+
+class ShieldBlock(Strike):
+    """Defesa com escudo: pose de golpe parada (loop) e o antebraco esquerdo girado para o escudo
+    (preso no antebraco, de frente para o 'up' do osso na pose de bind) ficar virado para a frente."""
+
+    def __init__(self, name, base, rest, key, dur=2.5, face=(0.25, 0.1, 1.0)):
+        Strike.__init__(self, name, base, rest, [dict(key, t=0.0), dict(key, t=dur)])
+        self.face = np.asarray(face, float) / np.linalg.norm(face)
+
+    def __repr__(self):
+        return "ShieldBlock(%s)" % self.name
+
+    def locals(self, lib, ch, t):
+        loc = Strike.locals(self, lib, ch, t)
+        j = ch.jidx["lowerarm_l"]
+        G = ch.g.globals(loc)[ch.joints[j]][:3, :3]
+        n = G @ np.linalg.inv(ch.bindG[j][:3, :3]) @ np.array([0.0, 1.0, 0.0])
+        a = _jpos(ch, loc, "hand_l") - _jpos(ch, loc, "lowerarm_l")
+        a = a / np.linalg.norm(a)
+        pn = n - a * np.dot(n, a)
+        pw = self.face - a * np.dot(self.face, a)
+        if np.linalg.norm(pn) > 1e-6 and np.linalg.norm(pw) > 1e-6:
+            apply_world_rot(ch, loc, "lowerarm_l", rot_between(pn / np.linalg.norm(pn), pw / np.linalg.norm(pw)))
         return loc
