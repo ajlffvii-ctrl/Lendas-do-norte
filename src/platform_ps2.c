@@ -1,6 +1,7 @@
 /* Lendas do Norte - camada PS2: video com gsKit, controle com libpad */
 #include <stddef.h>
 #include <math.h>
+#include <stdlib.h>
 #include <kernel.h>
 #include <sifrpc.h>
 #include <loadfile.h>
@@ -75,7 +76,7 @@ int plat_init(void)
     while (!SifIopSync()) {}
     SifInitRpc(0);
 
-    gs = gsKit_init_global_custom(2560 * 1024, GS_RENDER_QUEUE_PER_POOLSIZE);
+    gs = gsKit_init_global();
     gs->PSM = GS_PSM_CT24;
     gs->PSMZ = GS_PSMZ_24;
     gs->ZBuffering = GS_SETTING_ON;
@@ -358,3 +359,19 @@ void plat_end(void)
 }
 
 float plat_wait_ms(void) { return wait_ms; }
+
+/* maior bloco livre na memoria (MB), medido uma vez depois de carregar tudo */
+float plat_free_mb(void)
+{
+    static float mb = -1.0f;
+    if (mb < 0.0f) {
+        unsigned int lo = 0, hi = 32u << 20;
+        while (hi - lo > 65536) {
+            unsigned int mid = (lo + hi) / 2;
+            void *p = malloc(mid);
+            if (p) { free(p); lo = mid; } else hi = mid;
+        }
+        mb = (float)lo / 1048576.0f;
+    }
+    return mb;
+}

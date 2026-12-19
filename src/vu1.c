@@ -76,8 +76,8 @@ int vu1_init(void)
     dma_channel_wait(DMA_CHANNEL_VIF1, 0);
     packet2_free(p);
 
-    frame_pks[0] = packet2_create(24000, P2_TYPE_NORMAL, P2_MODE_CHAIN, 1);
-    frame_pks[1] = packet2_create(24000, P2_TYPE_NORMAL, P2_MODE_CHAIN, 1);
+    frame_pks[0] = packet2_create(16000, P2_TYPE_NORMAL, P2_MODE_CHAIN, 1);
+    frame_pks[1] = packet2_create(16000, P2_TYPE_NORMAL, P2_MODE_CHAIN, 1);
     frame_pk = frame_pks[0];
     ready = frame_pks[0] != NULL && frame_pks[1] != NULL;
     enabled = ready;           /* desenho pela VU1 ligado por padrao */
@@ -122,8 +122,10 @@ void vu1_mesh_vertex_tex(float x, float y, float z, float r, float g, float b, f
     if (!build_buf || build_n >= build_max) return;
     vu1_mesh_vertex(x, y, z, 1.0f, 0, 0, 0, 1.0f, r, g, b, 0, 0);
     d = build_buf + (build_n - 1) * 16;
-    d[12] = u; d[13] = v; d[14] = 1.0f; d[15] = 0.0f;   /* (u, v, 1): a VU faz (u, v, 1) * q = STQ */
     build_tex[build_n - 1] = (unsigned char)(plat_tex0(tex) ? tex : 0);
+    /* (u, v, 1): a VU faz (u, v, 1) * q = STQ; sem textura na VRAM o vertice fica no laco
+       comum, que le os ossos daqui, entao so troca quando tiver textura */
+    if (build_tex[build_n - 1]) { d[12] = u; d[13] = v; d[14] = 1.0f; d[15] = 0.0f; }
 }
 
 static void gif_tag(u64 *t, int nloop)

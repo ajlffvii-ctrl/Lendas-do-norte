@@ -406,6 +406,38 @@ static int build_vu_mesh(const SkinMesh *s, const SkinLook *look)
     return vu1_mesh_end();
 }
 
+/* malha da VU1 da parte; as marcadas como pendentes (-2) sao montadas no primeiro uso */
+static int vu_need(const SkinMesh *s, const SkinLook *look)
+{
+    int i;
+    for (i = 0; i < nvumap; i++)
+        if (vumap[i].s == s) {
+            if (vumap[i].vu == -2) vumap[i].vu = build_vu_mesh(s, look);
+            return vumap[i].vu;
+        }
+    return -1;
+}
+
+/* registra as partes sem montar: so ocupam memoria as que aparecerem (o genero escolhido,
+   o equipamento usado) */
+void skin_vu_prepare_lazy(const SkinModel *m, const SkinLook *look)
+{
+    int k, l, slot;
+    if (!vu1_ready()) return;
+    for (k = 0; k < m->nparts; k++)
+        for (l = 0; l < 2; l++) {
+            const SkinMesh *s = m->parts[k].lod[l];
+            if (vu_of(s) != -1 || nvumap >= 128) continue;
+            vumap[nvumap].s = s;
+            vumap[nvumap].vu = s->nanc ? -1 : -2;
+            nvumap++;
+        }
+    if (look) {
+        for (slot = 0; slot < 4 && look_model[slot] && look_model[slot] != m; slot++) {}
+        if (slot < 4) { look_model[slot] = m; look_last[slot] = *look; }
+    }
+}
+
 void skin_vu_prepare(const SkinModel *m, const SkinLook *look)
 {
     int k, l, slot;
@@ -495,7 +527,7 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
     if (vu1_active() && r_view_dist(pos) > 1.2f * scale) {
         int ok = 1;
         for (k = 0; k < m->nparts; k++)
-            if ((parts & (1u << k)) && (var ? var->vu[k][lod] : vu_of(m->parts[k].lod[lod])) < 0) ok = 0;
+            if ((parts & (1u << k)) && (var ? var->vu[k][lod] : vu_need(m->parts[k].lod[lod], look)) < 0) ok = 0;
         if (ok) {
             if (look && !var) vu_recolor(m, look);
             vu1_begin_skinned((const float (*)[12])bv, m->nbones, 0.62f / scale, tint.r, tint.g, tint.b, amt);

@@ -398,8 +398,8 @@ void game_init(void)
         SkinLook l0;
         l0.skin = skin_vals[0];
         l0.hair = hcol_vals[0];
-        skin_vu_prepare(&skin_hero_m, &l0);
-        skin_vu_prepare(&skin_hero_f, &l0);
+        skin_vu_prepare_lazy(&skin_hero_m, &l0);
+        skin_vu_prepare_lazy(&skin_hero_f, &l0);
         skin_vu_prepare(&skin_elder, 0);
         skin_vu_prepare(&skin_draugr, 0);
     }
@@ -2391,10 +2391,11 @@ void game_render(void)
     }
 
     if (show_perf) {
-        char pb[72];
+        char pb[96];
         /* EE = calculo do quadro; GS = espera pelo desenho do quadro anterior (VU1 + GS) */
-        sprintf(pb, "%d FPS  EE %d MS  GS %d MS  %d+%d TRI%s", (int)(fps_avg + 0.5f), (int)(plat_work_ms() + 0.5f),
-                (int)(plat_wait_ms() + 0.5f), r_tri_count, vu1_tri_count(), vu1_active() ? " VU1" : "");
+        sprintf(pb, "%d FPS  EE %d MS  GS %d MS  %d+%d TRI%s  %.1fMB", (int)(fps_avg + 0.5f),
+                (int)(plat_work_ms() + 0.5f), (int)(plat_wait_ms() + 0.5f), r_tri_count, vu1_tri_count(),
+                vu1_active() ? " VU1" : "", plat_free_mb());
         font_draw(W - (float)font_width(pb, 1) - 10, 46, 1, pb, 255, 255, 120);
     }
     plat_end();
