@@ -178,6 +178,32 @@ def panty_field(ch, pos, tris, orig, wb, ww, tags):
     return f
 
 
+def make_J0(ch, p, b, w, t=None):
+    """Medidas do corpo + campo do "peso do quadril" (1 no quadril, 0 na coxa) para o recorte."""
+    from scipy.spatial import cKDTree
+    pel = {ch.jidx[n] for n in ("pelvis", "root", "spine_01", "spine_02")}
+    b = np.asarray(b); w = np.asarray(w, float)
+    pwv = np.array([(b[i, 0] in pel) * w[i, 0] + (b[i, 1] in pel) * w[i, 1] for i in range(len(p))])
+    tree = cKDTree(np.asarray(p))
+
+    def pw(P):
+        d, nn = tree.query(P, k=6)
+        wt = 1.0 / np.maximum(d, 1e-4) ** 2
+        return (pwv[nn] * wt).sum(1) / wt.sum(1)
+    out = dict(hip=J(ch, "thigh_l")[1], waist=J(ch, "spine_01")[1], chest=J(ch, "spine_03")[1], pw=pw)
+    if t is not None:
+        nv = vertex_normals(np.asarray(p), np.asarray(t))
+
+        def nrm_at(P):
+            d, nn = tree.query(P, k=4)
+            wt = 1.0 / np.maximum(d, 1e-4) ** 2
+            n = (nv[nn] * wt[:, :, None]).sum(1) / wt.sum(1)[:, None]
+            return n / (np.linalg.norm(n, axis=1, keepdims=True) + 1e-9)
+        out["down"] = lambda P: (lambda n: -n[:, 1] - 0.9 * np.abs(n[:, 0]))(nrm_at(P))
+        out["side"] = lambda P: np.abs(nrm_at(P)[:, 0])
+    return out
+
+
 def _pw(xs, ys, x):
     return np.interp(x, xs, ys)
 
@@ -194,12 +220,17 @@ def bra_brief_field(P, J0, parts=False):
     x, y, z = P[:, 0], P[:, 1], P[:, 2]
     ax = np.abs(x)
     # ---- calcinha ----
-    leg_f = _pw([0.0, 0.018, 0.045, 0.11, 0.17, 0.3], [0.80, 0.81, 0.855, 0.905, 0.955, 0.955], ax)
-    leg_b = _pw([0.0, 0.018, 0.055, 0.12, 0.17, 0.3], [0.80, 0.81, 0.845, 0.895, 0.955, 0.955], ax)
+    leg_f = _pw([0.0, 0.025, 0.05, 0.08, 0.11, 0.17, 0.3], [0.876, 0.888, 0.897, 0.905, 0.914, 0.955, 0.955], ax)
+    leg_b = _pw([0.0, 0.03, 0.07, 0.12, 0.17, 0.3], [0.835, 0.845, 0.868, 0.897, 0.955, 0.955], ax)
     k = _sstep(-0.03, 0.03, z)
     leg = leg_b + (leg_f - leg_b) * k
     top = 0.995 + 0.0 * k
     brief = np.minimum(top - y, y - leg)
+    # fundilho: a pele entre as pernas que fica virada para baixo (a parte de dentro das coxas fica de
+    # fora, porque e virada para o lado); liga a frente as costas sem pontas descendo pelas coxas
+    if "down" in J0:
+        gus = np.minimum(np.minimum((J0["down"](P) - 0.25) * 0.04, 0.026 - ax), np.minimum(y - 0.795, 0.9 - y))
+        brief = np.maximum(brief, np.minimum(gus, top - y))
     # ---- sutia ----
     lo = J0["chest"] - 0.076                     # base da faixa (embaixo do busto)
     front_top = _pw([0.0, 0.02, 0.045, 0.065, 0.085, 0.12, 0.16, 0.3],
@@ -336,8 +367,8 @@ def under_garment(ch, body, female, target=None, levels=(0.024, 0.01), lib=None)
     do contorno, recorta exatamente no contorno e afasta da pele pela normal. Os vertices novos ganham
     os pesos de osso que melhor os mantem sobre a pele em varias poses, e o afastamento cobre o erro
     que sobra. body = (p, t, b, w) do corpo de perto. Volta (p, t, b, w)."""
-    J0 = dict(hip=J(ch, "thigh_l")[1], waist=J(ch, "spine_01")[1], chest=J(ch, "spine_03")[1])
     p, t, b, w = body
+    J0 = make_J0(ch, p, b, w, t)
     p0, b0, w0 = p, b, w
     rep = [{i: 1.0} for i in range(len(p))]
     c = np.zeros((len(t), 3))
@@ -895,7 +926,7 @@ def build_model(m, lib, out, preview):
         body_mod = c4[:, 5] / 20.0
         if has_reg:
             fem = m["body"] is FEMALE
-            J0 = dict(hip=J(ch, "thigh_l")[1], waist=J(ch, "spine_01")[1], chest=J(ch, "spine_03")[1])
+            J0 = make_J0(ch, p, b, w, t)
             body_full[lod] = (p, t, b, w)
             # triangulos bem por dentro da roupa de baixo viram uma parte propria: some quando ela aparece
             fv = under_field(p, fem, J0)
