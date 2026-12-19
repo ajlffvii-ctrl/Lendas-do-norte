@@ -626,10 +626,10 @@ static void start_attack(int k)
 {
     static const int clips[2][4] = { { CLIP_ATTACK, CLIP_ATTACK2, CLIP_ATTACK3, CLIP_POWER },
                                      { CLIP_UATK1, CLIP_UATK2, CLIP_UATK3, CLIP_UPOWER } };   /* espada / socos */
-    static const float lens[2][4] = { { 0.80f, 0.78f, 0.90f, 1.25f }, { 0.58f, 0.66f, 0.60f, 1.05f } };
-    static const float srcs[2][4] = { { 0.86f, 0.84f, 0.96f, 1.40f }, { 0.87f, 1.00f, 0.75f, 1.10f } };
-    static const float hits[2][4] = { { 0.25f, 0.23f, 0.27f, 0.47f }, { 0.17f, 0.22f, 0.22f, 0.44f } };
-    static const float chains[2][4] = { { 0.43f, 0.42f, 0.49f, 9.0f }, { 0.28f, 0.36f, 0.32f, 9.0f } };
+    static const float lens[2][4] = { { 0.80f, 0.78f, 0.95f, 1.25f }, { 0.58f, 0.66f, 0.60f, 1.05f } };
+    static const float srcs[2][4] = { { 0.86f, 0.84f, 1.02f, 1.40f }, { 0.87f, 1.00f, 0.75f, 1.10f } };
+    static const float hits[2][4] = { { 0.27f, 0.23f, 0.31f, 0.45f }, { 0.17f, 0.22f, 0.22f, 0.44f } };
+    static const float chains[2][4] = { { 0.43f, 0.41f, 0.52f, 9.0f }, { 0.28f, 0.36f, 0.32f, 9.0f } };
     const int u = unarmed();
     const int *clip = clips[u];
     const float *len = lens[u], *src = srcs[u], *hit = hits[u], *chain = chains[u];

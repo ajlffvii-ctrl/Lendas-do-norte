@@ -695,45 +695,84 @@ def GK(t, base=IDLE0, ease="io"):
 GUARD = human.Swing("guard", [GK(0.0, ("mix", ("Idle_Loop", 0.0), ("Sword_Idle", 0.0), 0.3)),
                               GK(2.5, ("mix", ("Idle_Loop", 2.5), ("Sword_Idle", 0.0), 0.3), "lin")])
 
-# golpe 1: ergue a espada junto ao ombro direito e varre para a esquerda com o braco estendido
-A_END = dict(spine=TW(78, 8), hand=(-98, 0.52, 1.06), blade=(-122, -28), pole=(0.3, -1.0, 0.2), lhand=(-130, 0.42, 1.00))
-SW_A = human.Swing("sw_a", [
-    GK(0.00),
-    K(0.15, spine=TW(-36), hand=(80, 0.32, 1.62), blade=(150, 62), pole=DOWN_OUT, lhand=(-25, 0.36, 1.00), ease="io"),
-    K(0.25, spine=TW(8), hand=(2, 0.60, 1.36), blade=(0, 2), pole=DOWN_OUT, reach=0.98, lhand=(-75, 0.34, 0.98), ease="in"),
-    K(0.36, spine=TW(70, 6), hand=(-86, 0.58, 1.16), blade=(-108, -12), pole=(0.3, -1.0, 0.2), reach=0.98, lhand=(-125, 0.42, 1.02), ease="out"),
-    K(0.46, ease="io", **A_END),
-    GK(0.86),
+# ---- golpes de espada (Strike): curvas suaves, tronco puxando, lamina em chicote, passo a frente ----
+REST = dict(twist=0.0, lean=0.0, hip=(0.0, 0.0, 0.0), lstep=(0.0, 0.0, 0.0), rstep=(0.0, 0.0, 0.0),
+            hand=G_HAND, blade=G_BLADE, pole=G_POLE, lhand=G_L, lpole=G_LPOLE, reach=0.93)
+DOWN_IN = (0.3, -1.0, 0.2)
+STEP = (0.0, 0.0, 0.2)                     # pe esquerdo a frente depois do 1o golpe
+A_END = dict(twist=72.0, lean=6.0, hip=(0.0, -0.035, 0.07), lstep=STEP, hand=(-98, 0.50, 1.06), blade=(-122, -28),
+             pole=DOWN_IN, lhand=(-130, 0.42, 1.00))
+B_END = dict(twist=-64.0, lean=3.0, hip=(0.0, -0.03, 0.05), lstep=STEP, hand=(102, 0.52, 1.20), blade=(122, -8),
+             pole=DOWN_OUT, lhand=(-20, 0.38, 1.02))
+C_END = dict(twist=66.0, lean=17.0, hip=(0.0, -0.08, 0.13), lstep=(0.0, 0.0, 0.32), hand=(-82, 0.53, 0.90),
+             blade=(-104, -42), pole=(0.2, -1.0, 0.3), lhand=(-127, 0.42, 0.98))
+
+# golpe 1: ergue junto ao ombro direito, da um passo com o pe esquerdo e varre para a esquerda
+SW_A = human.Strike("sw_a", IDLE0, REST, [
+    dict(t=0.00),
+    dict(t=0.16, twist=-40, lean=-3, hip=(0, -0.01, -0.02), lstep=(0, 0.035, 0.06), hand=(80, 0.30, 1.60),
+         blade=(155, 60), lhand=(-20, 0.36, 1.00)),
+    dict(t=0.24, twist=-6, lean=4, hip=(0, -0.03, 0.05), lstep=(0, 0.02, 0.16), hand=(36, 0.52, 1.42),
+         blade=(72, 25), reach=0.97, lhand=(-45, 0.36, 0.98)),
+    dict(t=0.29, twist=20, lean=7, hip=(0, -0.045, 0.08), lstep=STEP, hand=(0, 0.60, 1.34), blade=(5, 2),
+         reach=0.98, lhand=(-75, 0.34, 0.98)),
+    dict(t=0.36, twist=62, lean=8, hip=(0, -0.04, 0.08), lstep=STEP, hand=(-80, 0.56, 1.16), blade=(-105, -12),
+         pole=DOWN_IN, reach=0.97, lhand=(-120, 0.42, 1.00)),
+    dict(t=0.46, **A_END),
+    dict(t=0.66, twist=30, lean=3, hip=(0, -0.015, 0.03), lstep=(0, 0.04, 0.09), hand=(-10, 0.45, 1.10),
+         blade=(-40, 30), pole=G_POLE, lhand=(-60, 0.36, 1.0)),
+    dict(t=0.86),
 ])
-# golpe 2: revés, da esquerda para a direita
-B_END = dict(spine=TW(-64, 4), hand=(102, 0.52, 1.20), blade=(122, -8), pole=DOWN_OUT, lhand=(-20, 0.38, 1.02))
-SW_B = human.Swing("sw_b", [
-    K(0.00, **A_END),
-    K(0.13, spine=TW(72), hand=(-112, 0.40, 1.30), blade=(-162, 22), pole=DOWN_FWD, lhand=(-135, 0.40, 1.00), ease="io"),
-    K(0.24, spine=TW(0), hand=(0, 0.60, 1.32), blade=(0, 0), pole=DOWN_FWD, reach=0.98, lhand=(-75, 0.34, 0.98), ease="in"),
-    K(0.35, spine=TW(-56, 4), hand=(90, 0.58, 1.24), blade=(110, -4), pole=DOWN_OUT, reach=0.98, lhand=(-25, 0.38, 1.02), ease="out"),
-    K(0.45, ease="io", **B_END),
-    GK(0.84),
+# golpe 2: reves, da esquerda para a direita
+SW_B = human.Strike("sw_b", IDLE0, REST, [
+    dict(t=0.00, **A_END),
+    dict(t=0.13, twist=78, lean=2, hip=(0, -0.03, 0.06), lstep=STEP, hand=(-112, 0.40, 1.30), blade=(-162, 22),
+         pole=DOWN_FWD, lhand=(-135, 0.40, 1.00)),
+    dict(t=0.20, twist=36, lean=5, hip=(0, -0.035, 0.065), lstep=STEP, hand=(-52, 0.52, 1.30), blade=(-82, 10),
+         pole=DOWN_FWD, reach=0.97, lhand=(-100, 0.36, 0.98)),
+    dict(t=0.25, twist=0, lean=6, hip=(0, -0.04, 0.07), lstep=STEP, hand=(0, 0.60, 1.30), blade=(0, 0),
+         pole=DOWN_FWD, reach=0.98, lhand=(-75, 0.34, 0.98)),
+    dict(t=0.34, twist=-55, lean=5, hip=(0, -0.035, 0.06), lstep=STEP, hand=(88, 0.56, 1.22), blade=(108, -4),
+         pole=DOWN_OUT, reach=0.97, lhand=(-25, 0.38, 1.02)),
+    dict(t=0.44, **B_END),
+    dict(t=0.62, twist=-25, lean=2, hip=(0, -0.012, 0.02), lstep=(0, 0.04, 0.09), hand=(60, 0.42, 1.12),
+         blade=(60, 40), pole=G_POLE),
+    dict(t=0.84),
 ])
-# golpe 3: ergue alto a direita e desce na diagonal ate embaixo a esquerda
-SW_C = human.Swing("sw_c", [
-    K(0.00, **B_END),
-    K(0.16, spine=TW(-44, -4), hand=(70, 0.28, 1.76), blade=(160, 62), pole=(-1.0, -0.3, -0.2), lhand=(-25, 0.38, 1.08), ease="io"),
-    K(0.28, spine=TW(6, 8), hand=(0, 0.58, 1.30), blade=(0, -10), pole=DOWN_OUT, reach=0.98, lhand=(-75, 0.34, 0.98), ease="in"),
-    K(0.40, spine=TW(68, 14), hand=(-80, 0.55, 0.94), blade=(-100, -40), pole=(0.2, -1.0, 0.3), reach=0.98, lhand=(-125, 0.42, 0.98), ease="out"),
-    K(0.52, spine=TW(72, 14), hand=(-84, 0.53, 0.92), blade=(-104, -42), pole=(0.2, -1.0, 0.3), lhand=(-127, 0.42, 0.98), ease="io"),
-    GK(0.96),
+# golpe 3: ergue alto, passo largo e corte pesado na diagonal ate embaixo a esquerda
+SW_C = human.Strike("sw_c", IDLE0, REST, [
+    dict(t=0.00, **B_END),
+    dict(t=0.18, twist=-48, lean=-6, hip=(0, 0.0, 0.02), lstep=(0, 0.05, 0.14), hand=(70, 0.26, 1.76),
+         blade=(160, 62), pole=(-1.0, -0.3, -0.2), lhand=(-25, 0.38, 1.08)),
+    dict(t=0.28, twist=-12, lean=6, hip=(0, -0.04, 0.08), lstep=(0, 0.02, 0.30), hand=(36, 0.48, 1.55),
+         blade=(60, 30), reach=0.97, lhand=(-50, 0.36, 1.02)),
+    dict(t=0.33, twist=10, lean=14, hip=(0, -0.07, 0.12), lstep=(0, 0.0, 0.32), hand=(0, 0.58, 1.25),
+         blade=(0, -12), reach=0.98, lhand=(-75, 0.34, 0.98)),
+    dict(t=0.42, twist=62, lean=18, hip=(0, -0.08, 0.13), lstep=(0, 0.0, 0.32), hand=(-78, 0.55, 0.92),
+         blade=(-100, -40), pole=(0.2, -1.0, 0.3), reach=0.97, lhand=(-125, 0.42, 0.98)),
+    dict(t=0.56, **C_END),
+    dict(t=0.78, twist=28, lean=6, hip=(0, -0.03, 0.05), lstep=(0, 0.05, 0.16), hand=(-20, 0.45, 1.05),
+         blade=(-30, 35), pole=G_POLE, lhand=(-70, 0.36, 1.0)),
+    dict(t=1.02),
 ])
-# golpe forte (segurar o botao): espada alta atras da cabeca e um corte para baixo com investida
-SA = "Sword_Attack"
-SW_POWER = human.Swing("sw_power", [
-    GK(0.00),
-    K(0.30, base=(SA, 0.24), spine=TW(-28, -8), hand=(45, 0.14, 1.74), blade=(175, 48), pole=(-1.0, -0.2, -0.3), lhand=(-10, 0.42, 1.18), ease="io"),
-    K(0.46, base=(SA, 0.45), spine=TW(0, 10), hand=(0, 0.52, 1.28), blade=(0, 12), pole=DOWN_OUT, reach=0.97, lhand=(-45, 0.40, 1.0), ease="in"),
-    K(0.58, base=(SA, 0.62), spine=TW(34, 22), hand=(-30, 0.52, 0.62), blade=(-40, -58), pole=(0.2, -1.0, 0.3), reach=0.97, lhand=(-120, 0.30, 0.80), ease="out"),
-    K(0.86, base=(SA, 0.74), spine=TW(34, 22), hand=(-32, 0.50, 0.64), blade=(-42, -56), pole=(0.2, -1.0, 0.3), lhand=(-122, 0.30, 0.82), ease="io"),
-    GK(1.40),
+# golpe forte (segurar): espada atras da cabeca, investida longa e corte de cima para baixo
+SW_POWER = human.Strike("sw_power", IDLE0, REST, [
+    dict(t=0.00),
+    dict(t=0.32, twist=-30, lean=-8, hip=(0, -0.02, -0.04), lstep=(0, 0.05, 0.05), hand=(45, 0.14, 1.76),
+         blade=(175, 48), pole=(-1.0, -0.2, -0.3), lhand=(-10, 0.42, 1.18)),
+    dict(t=0.44, twist=-6, lean=8, hip=(0, -0.05, 0.10), lstep=(0, 0.03, 0.30), rstep=(0, 0, 0.03),
+         hand=(10, 0.45, 1.60), blade=(40, 40), reach=0.97, lhand=(-30, 0.42, 1.08)),
+    dict(t=0.50, twist=5, lean=18, hip=(0, -0.10, 0.18), lstep=(0, 0.0, 0.42), rstep=(0, 0, 0.06),
+         hand=(0, 0.55, 1.20), blade=(0, 0), reach=0.98, lhand=(-60, 0.40, 0.98)),
+    dict(t=0.60, twist=30, lean=28, hip=(0, -0.14, 0.20), lstep=(0, 0.0, 0.42), rstep=(0, 0, 0.06),
+         hand=(-30, 0.52, 0.66), blade=(-40, -58), pole=(0.2, -1.0, 0.3), reach=0.97, lhand=(-120, 0.30, 0.85)),
+    dict(t=0.90, twist=32, lean=27, hip=(0, -0.14, 0.20), lstep=(0, 0.0, 0.42), rstep=(0, 0, 0.06),
+         hand=(-32, 0.50, 0.68), blade=(-42, -56), pole=(0.2, -1.0, 0.3), lhand=(-122, 0.30, 0.86)),
+    dict(t=1.15, twist=10, lean=8, hip=(0, -0.05, 0.08), lstep=(0, 0.05, 0.20), rstep=(0, 0, 0.03),
+         hand=(10, 0.45, 1.10), blade=(10, 45), pole=G_POLE, lhand=(-50, 0.36, 1.0)),
+    dict(t=1.40),
 ])
+
 # ---- desarmado: guarda de boxe e socos ----
 PCG = ("Punch_Cross", 0.0)                       # guarda de boxe (punhos levantados)
 BOX_IDLE = human.Keys("box_idle", [

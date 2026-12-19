@@ -608,3 +608,98 @@ class Swing:
             tb, qb, sb = ik[n]
             loc[n] = (ta, gltf.slerp(np.asarray(qa, float), np.asarray(qb, float), w), sa)
         return loc
+
+
+# ---------- golpe com curvas suaves, acao sobreposta e passo (IK nas pernas) ----------
+
+def ik_leg(ch, loc, target, pole, side):
+    th, ca, fo = "thigh_" + side, "calf_" + side, "foot_" + side
+    S, E, W = _jpos(ch, loc, th), _jpos(ch, loc, ca), _jpos(ch, loc, fo)
+    L1, L2 = np.linalg.norm(E - S), np.linalg.norm(W - E)
+    d = target - S
+    dist = np.clip(np.linalg.norm(d), abs(L1 - L2) + 1e-3, (L1 + L2) * 0.995)
+    u = d / np.linalg.norm(d)
+    T = S + u * dist
+    a = (L1 * L1 - L2 * L2 + dist * dist) / (2 * dist)
+    h = np.sqrt(max(L1 * L1 - a * a, 0.0))
+    pv = np.asarray(pole, float) - u * np.dot(pole, u)
+    pv = pv / (np.linalg.norm(pv) + 1e-9)
+    E2 = S + u * a + pv * h
+    apply_world_rot(ch, loc, th, rot_between(E - S, E2 - S))
+    E3, W3 = _jpos(ch, loc, ca), _jpos(ch, loc, fo)
+    apply_world_rot(ch, loc, ca, rot_between(W3 - E3, T - E3))
+    return loc
+
+
+def _grot(ch, loc, name):
+    G = ch.g.globals(loc)[ch.joints[ch.jidx[name]]][:3, :3]
+    return G / np.linalg.norm(G, axis=0)
+
+
+class Strike:
+    """Golpe de espada feito de poses-chave, mas com:
+    - curvas suaves (PCHIP) em todos os canais, sem paradas entre as chaves;
+    - acao sobreposta: o tronco puxa na frente, o braco vem depois e a lamina chega por ultimo (chicote);
+    - cabeca estavel (gira ao contrario do tronco para continuar olhando o alvo);
+    - quadril que avanca e abaixa no impacto e pes com IK (passo a frente, pe de tras plantado).
+    Chave: dict(t, twist, lean, hip=(x,y,z), lstep=(x,y,z), rstep, hand=(ang,r,h), blade=(yaw,pitch),
+                pole, lhand, lpole, reach). O que faltar vem de 'rest'."""
+
+    CH = ("twist", "lean", "hip", "lstep", "rstep", "hand", "blade", "pole", "lhand", "lpole", "reach")
+
+    def __init__(self, name, base, rest, keys, lead=0.03, lag=0.022, llag=0.06):
+        from scipy.interpolate import PchipInterpolator
+        self.name, self.base, self.rest = name, base, rest
+        self.keys = [dict(rest, **k) for k in keys]
+        self.lead, self.lag, self.llag = lead, lag, llag
+        ts = np.array([k["t"] for k in self.keys], float)
+        self.sp = {}
+        for c in self.CH:
+            v = np.array([np.atleast_1d(np.asarray(k[c], float)) for k in self.keys])
+            self.sp[c] = PchipInterpolator(ts, v, axis=0)
+        self.dur = ts[-1]
+
+    def __repr__(self):
+        return "Strike(%s)" % self.name
+
+    def duration(self, lib):
+        return self.dur
+
+    def _v(self, c, t):
+        return self.sp[c](np.clip(t, 0.0, self.dur))
+
+    def locals(self, lib, ch, t):
+        base = self.base
+        if base[0] == "mix":
+            loc = pose_base(lib, ch, ("mix", (base[1][0], base[1][1] + t), base[2], base[3]))
+        else:
+            loc = lib.pose_locals(ch, base[0], base[1])
+        # pes plantados (da pose base, antes de girar o quadril)
+        feet = {s: (_jpos(ch, loc, "foot_" + s), _grot(ch, loc, "foot_" + s)) for s in ("l", "r")}
+        tb, ta, tw, tl = t + self.lead, t, t - self.lag, t - self.llag
+        twist = float(self._v("twist", tb)[0]); lean = float(self._v("lean", tb)[0])
+        d = {"pelvis": (0, twist * 0.28, 0), "spine_01": (lean * 0.45, twist * 0.30, 0),
+             "spine_02": (lean * 0.33, twist * 0.27, 0), "spine_03": (lean * 0.22, twist * 0.15, 0),
+             "neck_01": (-lean * 0.35, -twist * 0.35, 0), "Head": (-lean * 0.3, -twist * 0.3, 0)}
+        loc = apply_world_deltas(ch, loc, d)
+        # quadril: avanca/abaixa (espaco do mundo -> espaco do pai)
+        hip = self._v("hip", tb)
+        pn = ch.joints[ch.jidx["pelvis"]]
+        par = ch.g.parent.get(pn)
+        Rp = ch.g.globals(loc)[par][:3, :3] if par is not None else np.eye(3)
+        t0, q0, s0 = loc[pn]
+        loc[pn] = (np.asarray(t0, float) + np.linalg.solve(Rp, hip), q0, s0)
+        # pernas: IK ate os pes (com o passo), joelho para a frente; o pe mantem a rotacao plantada
+        for s, st in (("l", "lstep"), ("r", "rstep")):
+            fp, fr = feet[s]
+            tgt = fp + self._v(st, tb)
+            loc = ik_leg(ch, loc, tgt, np.array([0.25 if s == "l" else -0.25, 0.0, 1.0]), s)
+            apply_world_rot(ch, loc, "foot_" + s, fr @ _grot(ch, loc, "foot_" + s).T)
+        # braco esquerdo (atrasado)
+        lh = self._v("lhand", tl); lp = self._v("lpole", tl)
+        loc = ik_arm(ch, loc, hand_from(*lh), lp, None, "l", 0.9)
+        # braco da espada; a lamina vem um pouco depois da mao (chicote)
+        h = self._v("hand", ta); pole = self._v("pole", ta); reach = float(self._v("reach", ta)[0])
+        bl = self._v("blade", tw)
+        loc = ik_arm(ch, loc, hand_from(*h), pole, dir_from(bl[0], bl[1]), "r", reach)
+        return loc
