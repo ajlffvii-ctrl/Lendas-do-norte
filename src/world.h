@@ -28,6 +28,7 @@ typedef struct {
     int bv, bnv, bt, bnt;   /* geometria pre-iluminada (perto) */
     int lv, lnv, lt, lnt;   /* versao simplificada (longe), so pinheiros */
     int vu_near, vu_far;    /* malhas da VU1 (-1 = nenhuma) */
+    int model;              /* arvores: modelo (TM_*, trees.h) */
 } Obj;
 
 #define MAX_OBJS 320

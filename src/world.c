@@ -4,6 +4,7 @@
 #include "vu1.h"
 #include "tex.h"
 #include "platform.h"
+#include "trees.h"
 
 #define T_UV 0.42f     /* repeticoes da textura do solo por metro */
 
@@ -16,6 +17,7 @@ static Col   vcol[NV][NV];
 static unsigned char vtex[NV][NV];          /* tipo de solo de cada vertice */
 static unsigned char ttex[W_CELLS][W_CELLS][2];   /* textura de cada triangulo do solo */
 static float ch_minh[NCH][NCH], ch_maxh[NCH][NCH];
+static int tree_vu[TREE_NMODELS * 2];   /* malha da VU1 de cada modelo de arvore (perto, longe) */
 static int ch_vu[NCH][NCH];   /* malha da VU1 de cada pedaco de terreno */
 
 Obj w_objs[MAX_OBJS];
@@ -234,6 +236,18 @@ void world_init(void)
             ch_vu[i][j] = vu1_mesh_end();
         }
 
+    /* arvores: uma malha por modelo, desenhada em cada lugar com a matriz da instancia */
+    for (i = 0; i < TREE_NMODELS * 2; i++) {
+        const TreeLod *t = &tree_lods[i];
+        tree_vu[i] = -1;
+        if (!vu1_ready() || !vu1_mesh_begin(t->nverts)) continue;
+        for (k = 0; k < t->nverts; k++) {
+            const float *v = t->v + k * 8;
+            vu1_mesh_vertex_tex(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], t->tex[k / 3]);
+        }
+        tree_vu[i] = vu1_mesh_end();
+    }
+
     w_nobjs = 0;
 
     /* vila */
@@ -285,6 +299,15 @@ void world_init(void)
         if (world_normal(x, z).y < 0.75f) continue;
         if (!spot_free(x, z, 1.2f)) continue;
         add_obj(OB_PINE, x, z, frand() * 6.28f, s);
+        {   /* modelo: pinheiros (com neve no alto); arvores de copa nas partes baixas e perto do lago */
+            Obj *o = &w_objs[w_nobjs - 1];
+            float r = frand();
+            if (h > 10.5f) o->model = r < 0.5f ? TM_PINE1S : TM_PINE2S;
+            else if (h < 7.5f && (r < 0.3f || (dist2d(x, z, LAKE_X, LAKE_Z) < 22.0f && r < 0.6f)))
+                o->model = TM_OAK1 + (int)(frand() * 2.99f);
+            else o->model = TM_PINE1 + (int)(frand() * 2.99f);
+            if (o->model >= TM_OAK1) o->radius = 0.4f * s;
+        }
     }
     bake_objects();
 }
@@ -684,7 +707,7 @@ static void bake_objects(void)
         Obj *o = &w_objs[i];
         o->bnt = o->lnt = 0;
         o->vu_near = o->vu_far = -1;
-        if (o->type == OB_FIRE) continue;          /* fogo e animado */
+        if (o->type == OB_FIRE || o->type == OB_PINE) continue;   /* fogo e animado; arvores sao instancias */
         r_tex_frame(v3(o->x, o->y, o->z), o->yaw);
         r_capture_begin();
         if (o->type == OB_PINE) draw_pine(o, 0.0f, i);
@@ -707,11 +730,49 @@ static void bake_objects(void)
     }
 }
 
+/* arvore importada: VU1 com a matriz da instancia (longe da camera) ou EE com recorte (perto) */
+static void draw_tree(const Obj *o, float d)
+{
+    int lod = d > 20.0f, k;
+    const TreeLod *t = &tree_lods[o->model * 2 + lod];
+    float c = cosf(o->yaw) * o->s, sn = sinf(o->yaw) * o->s, s = o->s;
+    float bx = o->x, by = o->y - 0.15f, bz = o->z;
+    if (vu1_active() && tree_vu[o->model * 2 + lod] >= 0 && d > t->radius * s + 3.5f) {
+        /* modelo -> mundo: giro em y (como r_local), escala, posicao; depois mundo -> camera */
+        float V[12], M[12], MV[12];
+        int i, j;
+        M[0] = c;   M[1] = 0; M[2] = sn;  M[3] = bx;
+        M[4] = 0;   M[5] = s; M[6] = 0;   M[7] = by;
+        M[8] = -sn; M[9] = 0; M[10] = c;  M[11] = bz;
+        r_view_matrix(V);
+        for (i = 0; i < 3; i++)
+            for (j = 0; j < 4; j++)
+                MV[i * 4 + j] = V[i * 4] * M[j] + V[i * 4 + 1] * M[4 + j] + V[i * 4 + 2] * M[8 + j] +
+                                (j == 3 ? V[i * 4 + 3] : 0.0f);
+        vu1_begin_skinned((const float (*)[12])MV, 1, 0.0f, 0, 0, 0, 0);
+        vu1_draw_skinned(tree_vu[o->model * 2 + lod]);
+        return;
+    }
+    for (k = 0; k + 2 < t->nverts; k += 3) {
+        VV vv[3];
+        int q;
+        for (q = 0; q < 3; q++) {
+            const float *v = t->v + (k + q) * 8;
+            V3 p = r_to_view(v3(bx + v[0] * c + v[2] * sn, by + v[1] * s, bz - v[0] * sn + v[2] * c));
+            vv[q].x = p.x; vv[q].y = p.y; vv[q].z = p.z;
+            vv[q].r = v[3]; vv[q].g = v[4]; vv[q].b = v[5];
+            vv[q].u = v[6]; vv[q].v = v[7];
+            r_vv_prep(&vv[q]);
+        }
+        r_tri_view_tex(&vv[0], &vv[1], &vv[2], t->tex[k / 3]);
+    }
+}
+
 static float obj_bound(int type)
 {
     switch (type) {
     case OB_HOUSE: return 5.5f;
-    case OB_PINE: return 3.0f;
+    case OB_PINE: return 3.8f;
     case OB_PILLAR: case OB_ARCH: return 3.0f;
     default: return 2.0f;
     }
@@ -725,6 +786,7 @@ void world_draw_objects(float time)
         float bound = obj_bound(o->type) * (o->s > 1.0f ? o->s : 1.0f);
         V3 c = v3(o->x, o->y + bound * 0.6f, o->z);
         if (!r_sphere_visible(c, bound)) continue;
+        if (o->type == OB_PINE) { draw_tree(o, r_view_dist(c)); continue; }
         if (o->bnt == 0) { draw_obj(o, time, i); continue; }
         {
             float d = r_view_dist(c);

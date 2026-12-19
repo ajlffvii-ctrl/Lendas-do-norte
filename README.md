@@ -52,6 +52,15 @@ ambos de [Quaternius](https://quaternius.com), licença CC0 (domínio público).
 escudo, machado e manto são pintados/montados por código sobre o corpo. Os lobos e o cenário também são
 gerados por código.
 
+## Cenário
+
+As árvores (pinheiros, pinheiros com neve e árvores de copa) vêm do **low poly nature pack** de
+[flo-bit](https://github.com/flo-bit/low-poly-asset-packs), licença CC0 — obrigado! Cada modelo tem uma versão
+perto (~260–420 triângulos) e uma longe (~130–200), feitas por `tools/build_trees.py` (redução QEM, cor já
+iluminada por face e coordenadas de textura): `python3 tools/build_trees.py PASTA/nature-pack/obj src`.
+As texturas do cenário (grama, terra, rocha, neve, areia, casca, folhas, madeira, tábuas, telhas, alvenaria,
+pedra das ruínas e água) são geradas por `tools/make_textures.py`.
+
 Para refazer os dados: ajuste os caminhos no topo de `tools/human.py` e rode
 `python3 tools/build_humans.py src`, que regenera `src/skin_data.c`.
 
