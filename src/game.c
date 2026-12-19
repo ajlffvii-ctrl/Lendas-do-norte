@@ -36,7 +36,7 @@ typedef struct {
     float hp, maxhp, mp, maxmp, sp, maxsp;
     int level, xp, gold, potions, mpots, spots;   /* pocoes de cura, magia e vigor */
     float atk_t, cast_t, hurt, anim, move;
-    int hit_done, sprinting;
+    int hit_done, sprinting, winded;   /* winded: vigor acabou correndo (so volta a disparar soltando R2 ou com vigor) */
     int combo, combo_queued;      /* golpe atual (0..2 leves, 3 forte) e proximo pedido (0 nada, 1 leve, 2 forte) */
     int atk_pending;              /* Quadrado apertado: ainda decidindo se e toque (leve) ou segurar (forte) */
     float hold_t;
@@ -853,7 +853,8 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     }
     pl.blocking = (in->buttons & BTN_L1) && equipped[EQ_SHIELD] >= 0 && pl.atk_t <= 0.0f && pl.cast_t <= 0.0f &&
                   pl.onground && state == ST_PLAY && pl.drawn && pl.draw_t <= 0.0f;
-    pl.sprinting = (in->buttons & BTN_R2) && len > 0.2f && pl.sp > 1.0f && !pl.blocking;
+    if (!(in->buttons & BTN_R2) || pl.sp >= 40.0f) pl.winded = 0;
+    pl.sprinting = (in->buttons & BTN_R2) && len > 0.2f && pl.sp > 0.0f && !pl.winded && !pl.blocking;
     {   /* direcao do passo em relacao ao corpo (para a velocidade e para escolher as pernas) */
         float s_ = sinf(pl.yaw), c_ = cosf(pl.yaw);
         if (len > 0.05f) { pl.mfwd = (wx * s_ + wz * c_) / len; pl.mright = -(wx * c_ - wz * s_) / len; }
@@ -883,6 +884,8 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     }
     pl.vy -= 20.0f * dt;
     pl.y += pl.vy * dt;
+    /* descendo ladeira correndo: continua colado no chao (sem virar "queda" a cada degrau do terreno) */
+    if (pl.onground && !pl.jumped && pl.y > gh && pl.y - gh < 0.45f) pl.y = gh;
     if (pl.y <= gh) {
         if (!pl.onground && (pl.jumped || pl.air_t > 0.35f)) pl.land_t = 0.32f;   /* aterrissou */
         pl.y = gh; pl.vy = 0.0f; pl.onground = 1; pl.jumped = 0; pl.air_t = 0.0f;
@@ -891,7 +894,10 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     if (pl.land_t > 0.0f) pl.land_t -= dt;
 
     /* vigor */
-    if (pl.sprinting) pl.sp -= 24.0f * dt;
+    if (pl.sprinting) {
+        pl.sp -= 24.0f * dt;
+        if (pl.sp <= 0.0f) { pl.sp = 0.0f; pl.winded = 1; }   /* cansou: volta a correr normal, sem ficar alternando */
+    }
     else pl.sp += (pl.atk_t <= 0.0f && !pl.blocking ? 18.0f : 7.0f) * dt;
     pl.mp += 4.0f * dt;
     pl.hp += 0.8f * dt;
@@ -1147,9 +1153,9 @@ static void animate(float dt)
     } else if (pl.land_t > 0.0f && pl.move < 0.3f) {
         if (pl_sa.clip != CLIP_LAND) skin_play(&pl_sa, CLIP_LAND, 1, 2.2f);
     } else if (pl.move > 0.15f && state == ST_PLAY && !(lock_t >= 0 && en[lock_t].alive && !pl.sprinting)) {
-        if (pl.sprinting) skin_play(&pl_sa, CLIP_SPRINT, 0, 1.0f);
-        else if (pl.move > 0.6f) skin_play(&pl_sa, CLIP_RUN, 0, 1.0f);
-        else skin_play(&pl_sa, CLIP_WALK, 0, 0.7f + pl.move);
+        if (pl.sprinting) skin_play_sync(&pl_sa, hero_model(), CLIP_SPRINT, 1.0f);
+        else if (pl.move > 0.6f) skin_play_sync(&pl_sa, hero_model(), CLIP_RUN, 1.0f);
+        else skin_play_sync(&pl_sa, hero_model(), CLIP_WALK, 0.7f + pl.move);
     } else skin_play(&pl_sa, !pl.drawn ? CLIP_RIDLE : unarmed() ? CLIP_UIDLE : CLIP_IDLE, 0, 1.0f);
     /* com o alvo fixado o heroi fica de frente para o inimigo: tronco em guarda e pernas no sentido do passo */
     {
@@ -1164,7 +1170,7 @@ static void animate(float dt)
             float f = pl.mfwd, rr = pl.mright;
             if (f < -0.5f) { lc = CLIP_SBACK; nat = 1.25f; }
             else if (f < 0.6f) { lc = rr > 0.0f ? CLIP_SRIGHT : CLIP_SLEFT; nat = 2.0f; }
-            skin_play(&pl_legs, lc, 0, pl.spd / nat);
+            skin_play_sync(&pl_legs, hero_model(), lc, pl.spd / nat);
             want = 1.0f;
         }
         pl_sa.legs_w += (want - pl_sa.legs_w) * clampf(9.0f * dt, 0.0f, 1.0f);

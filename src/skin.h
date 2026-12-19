@@ -85,6 +85,7 @@ extern const SkinModel skin_hero_m, skin_hero_f, skin_elder, skin_draugr;
 void skin_init(SkinAnim *a, int clip);
 /* troca de clipe (restart = recomeca mesmo se ja for o atual) */
 void skin_play(SkinAnim *a, int clip, int restart, float speed);
+void skin_play_sync(SkinAnim *a, const SkinModel *m, int clip, float speed);
 void skin_update(SkinAnim *a, const SkinModel *m, float dt);
 int  skin_finished(const SkinAnim *a, const SkinModel *m);
 

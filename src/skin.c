@@ -51,6 +51,18 @@ static float clip_len(const SkinClip *c)
     return c->loop ? (float)c->nframes / c->fps : (float)(c->nframes - 1) / c->fps;
 }
 
+/* como skin_play, mas ao trocar entre dois ciclos (andar/correr/disparar) continua na mesma fase do passo,
+   para os pes nao "travarem" voltando ao comeco do ciclo */
+void skin_play_sync(SkinAnim *a, const SkinModel *m, int clip, float speed)
+{
+    const SkinClip *o = &m->clips[a->clip], *n = &m->clips[clip];
+    float ph;
+    if (clip == a->clip || !o->loop || !n->loop) { skin_play(a, clip, 0, speed); return; }
+    ph = a->t / clip_len(o);
+    skin_play(a, clip, 0, speed);
+    a->t = ph * clip_len(n);
+}
+
 void skin_update(SkinAnim *a, const SkinModel *m, float dt)
 {
     const SkinClip *c = &m->clips[a->clip];
