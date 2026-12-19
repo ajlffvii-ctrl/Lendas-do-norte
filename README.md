@@ -28,7 +28,7 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 | R3 (ou Select) | Travar mira no inimigo; analógico direito ou L2/R2 trocam de alvo |
 | R1 | Correr |
 | L1 | Beber poção |
-| Start | Pausa (status, objetivo, controles; Triângulo mostra FPS) |
+| Start | Pausa (status, objetivo, controles; X abre os equipamentos; Triângulo mostra FPS) |
 
 ## Como compilar (sem PC)
 
@@ -71,3 +71,12 @@ Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
 - `src/skin_data.c`: modelos e animações convertidos (gerado)
 - `src/platform_ps2.c`: vídeo (gsKit) e controle (libpad)
 - `host/`: versão de teste para PC, que gera capturas de tela
+
+## Equipamentos
+
+Na pausa, aperte **X** para abrir a tela de equipamentos. L1/R1 (ou o direcional para os lados) trocam a categoria (armaduras, capas, armas e escudos), o direcional para cima e para baixo escolhe o item e **X** equipa ou tira. O analógico direito gira o personagem.
+
+- Armaduras, capas e escudos somam **defesa**, que reduz o dano recebido.
+- Cada arma tem **dano** e **velocidade** próprios (o machado e a maça batem mais forte, mas são mais lentos).
+- Começa com roupas de viajante, armadura de couro, capa marrom, espada de ferro e escudo de madeira. Os outros itens vêm das recompensas de Bjorn, dos baús e do Senhor Draugr.
+

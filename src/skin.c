@@ -136,6 +136,23 @@ static void mul34(float *o, const float *A, const float *B)
     }
 }
 
+/* cor do triangulo com a aparencia do jogador: cabelo, pele e roupa da armadura */
+static Col mesh_color(const SkinMesh *s, int i, const SkinLook *look)
+{
+    Col c = col(s->cols[i * 3], s->cols[i * 3 + 1], s->cols[i * 3 + 2]);
+    int fl = s->flags[i];
+    if (!look) return c;
+    if (look->armor && s->reg && s->reg[i]) {
+        Col a = look->armor[s->reg[i] - 1];
+        float m = (float)s->mod[i] * 0.01f;
+        return col(clampf(a.r * m, 0, 255), clampf(a.g * m, 0, 255), clampf(a.b * m, 0, 255));
+    }
+    if (fl & 16) c = col(look->hair.r * c.r * (1.0f / 150.0f), look->hair.g * c.g * (1.0f / 150.0f),
+                         look->hair.b * c.b * (1.0f / 150.0f));
+    else if (fl & 8) c = col(c.r * look->skin.r, c.g * look->skin.g, c.b * look->skin.b);
+    return c;
+}
+
 static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, const SkinLook *look)
 {
     int i;
@@ -200,12 +217,7 @@ static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, cons
                 k0 = vlight[i0]; k1 = vlight[i1]; k2 = vlight[i2];
             }
         }
-        c = col(s->cols[i * 3], s->cols[i * 3 + 1], s->cols[i * 3 + 2]);
-        if (look) {
-            if (fl & 16) c = col(look->hair.r * c.r * (1.0f / 150.0f), look->hair.g * c.g * (1.0f / 150.0f),
-                                 look->hair.b * c.b * (1.0f / 150.0f));
-            else if (fl & 8) c = col(c.r * look->skin.r, c.g * look->skin.g, c.b * look->skin.b);
-        }
+        c = mesh_color(s, i, look);
         if (amt > 0.0f) c = colmix(c, tint, amt);
         f = vfog[i0];
         a0.r = c.r * k0 + (fog.r - c.r * k0) * f; a0.g = c.g * k0 + (fog.g - c.g * k0) * f; a0.b = c.b * k0 + (fog.b - c.b * k0) * f;
@@ -220,7 +232,7 @@ static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, cons
 /* ---------- VU1 ---------- */
 
 typedef struct { const SkinMesh *s; int vu; } VuMap;
-static VuMap vumap[48];
+static VuMap vumap[128];
 static int nvumap;
 static const SkinModel *look_model[4];
 static SkinLook look_last[4];
@@ -234,13 +246,7 @@ static int vu_of(const SkinMesh *s)
 
 static Col tri_color(const SkinMesh *s, int i, const SkinLook *look)
 {
-    Col c = col(s->cols[i * 3], s->cols[i * 3 + 1], s->cols[i * 3 + 2]);
-    int fl = s->flags[i];
-    if (look) {
-        if (fl & 16) c = col(look->hair.r * c.r * (1.0f / 150.0f), look->hair.g * c.g * (1.0f / 150.0f),
-                             look->hair.b * c.b * (1.0f / 150.0f));
-        else if (fl & 8) c = col(c.r * look->skin.r, c.g * look->skin.g, c.b * look->skin.b);
-    }
+    Col c = mesh_color(s, i, look);
     return col(clampf(c.r, 0, 255), clampf(c.g, 0, 255), clampf(c.b, 0, 255));
 }
 
@@ -280,7 +286,7 @@ void skin_vu_prepare(const SkinModel *m, const SkinLook *look)
     for (k = 0; k < m->nparts; k++)
         for (l = 0; l < 2; l++) {
             const SkinMesh *s = m->parts[k].lod[l];
-            if (vu_of(s) >= 0 || nvumap >= 48) continue;
+            if (vu_of(s) >= 0 || nvumap >= 128) continue;
             vumap[nvumap].s = s;
             vumap[nvumap].vu = build_vu_mesh(s, look);
             nvumap++;

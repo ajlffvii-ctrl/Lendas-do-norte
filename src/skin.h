@@ -13,6 +13,8 @@ typedef struct {
     const unsigned short *tris;  /* ntris*3 */
     const unsigned char *cols;   /* ntris*3 */
     const unsigned char *flags;  /* ntris: 1 plano, 2 dois lados, 4 emissivo */
+    const unsigned char *reg;    /* ntris: regiao de roupa 1..7 (0 = fixa) ou NULL */
+    const unsigned char *mod;    /* ntris: sombreado da textura x100 para a regiao */
 } SkinMesh;
 
 typedef struct {
@@ -51,7 +53,12 @@ typedef struct {
 } SkinAnim;
 
 /* aparencia escolhida pelo jogador: tom de pele (multiplicador 0..1) e cor do cabelo */
-typedef struct { Col skin; Col hair; } SkinLook;
+/* armor: 7 cores (botas, barra da calca, calca, cinto, tronco, manga, antebraco) ou NULL */
+typedef struct { Col skin; Col hair; const Col *armor; } SkinLook;
+
+/* partes dos modelos do heroi: 0 corpo, 1..4 cabelos/barba, depois os equipamentos */
+enum { HP_ARM_LEATHER = 5, HP_ARM_IRON, HP_ARM_STEEL, HP_WPN_IRON, HP_WPN_STEEL, HP_WPN_AXE, HP_WPN_MACE,
+       HP_SHD_WOOD, HP_SHD_IRON };
 
 extern const SkinModel skin_hero_m, skin_hero_f, skin_elder, skin_draugr;
 #define SKIN_ALL_PARTS 0xFFFFu

@@ -1,5 +1,6 @@
 /* Lendas do Norte - jogabilidade: jogador, inimigos, missao, HUD e menus */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "game.h"
 #include "mathx.h"
@@ -22,7 +23,7 @@ double prof_acc[6]; static double prof_t;
 /* tipos                                                               */
 /* ------------------------------------------------------------------ */
 
-enum { ST_TITLE, ST_PLAY, ST_DIALOG, ST_PAUSE, ST_DEAD, ST_END, ST_CREATE };
+enum { ST_TITLE, ST_PLAY, ST_DIALOG, ST_PAUSE, ST_DEAD, ST_END, ST_CREATE, ST_EQUIP };
 enum { EN_WOLF, EN_DRAUGR };
 
 #define ATK_POWER 3          /* indice do golpe forte */
@@ -103,11 +104,104 @@ static const Col skin_vals[4] = {
     { 1.0f, 1.0f, 1.0f }, { 0.9f, 0.8f, 0.7f }, { 0.74f, 0.6f, 0.48f }, { 0.52f, 0.4f, 0.32f }
 };
 
+/* ---------- equipamentos ---------- */
+enum { EQ_ARMOR, EQ_CAPE, EQ_WEAPON, EQ_SHIELD, EQ_NCAT };
+static const char *eq_cat_names[EQ_NCAT] = { "ARMADURAS", "CAPAS", "ARMAS", "ESCUDOS" };
+
+/* paletas da roupa: botas, barra da calca, calca, cinto, tronco, manga, antebraco */
+static const Col pal_under[7] = { {66, 48, 34}, {150, 136, 112}, {104, 94, 78}, {70, 52, 36}, {168, 156, 130}, {168, 156, 130}, {168, 156, 130} };
+static const Col pal_travel[7] = { {70, 50, 36}, {150, 130, 100}, {90, 80, 64}, {60, 42, 28}, {136, 112, 80}, {136, 112, 80}, {120, 98, 70} };
+static const Col pal_leather[7] = { {60, 42, 30}, {122, 92, 62}, {82, 62, 44}, {50, 34, 22}, {112, 76, 46}, {100, 70, 44}, {84, 58, 38} };
+static const Col pal_iron[7] = { {70, 50, 36}, {164, 142, 108}, {76, 66, 56}, {54, 38, 26}, {112, 80, 52}, {120, 122, 128}, {90, 64, 42} };
+static const Col pal_steel[7] = { {62, 62, 68}, {110, 110, 118}, {70, 66, 62}, {50, 40, 30}, {150, 152, 160}, {152, 154, 162}, {132, 134, 142} };
+
+typedef struct {
+    const char *name;
+    int cat;
+    int part;            /* parte do modelo do heroi (0 = nenhuma) */
+    const Col *pal;      /* armaduras: cores da roupa */
+    Col cape;            /* capas: cor do tecido */
+    float dmg, speed;    /* armas */
+    int def;             /* armaduras, capas e escudos */
+    const char *desc;
+} Item;
+
+enum { IT_TRAVEL, IT_LEATHER, IT_IRON, IT_STEEL,
+       IT_CAPE_BROWN, IT_CAPE_RED, IT_CAPE_BLUE, IT_CAPE_FUR,
+       IT_SWORD_IRON, IT_SWORD_STEEL, IT_AXE, IT_MACE,
+       IT_SHIELD_WOOD, IT_SHIELD_IRON, N_ITEMS };
+
+static const Item items[N_ITEMS] = {
+    { "ROUPAS DE VIAJANTE", EQ_ARMOR, 0, pal_travel, {0, 0, 0}, 0, 0, 4, "TÚNICA E CALÇA DE LÃ" },
+    { "ARMADURA DE COURO", EQ_ARMOR, HP_ARM_LEATHER, pal_leather, {0, 0, 0}, 0, 0, 12, "LEVE E CONFORTÁVEL" },
+    { "ARMADURA DE FERRO", EQ_ARMOR, HP_ARM_IRON, pal_iron, {0, 0, 0}, 0, 0, 22, "OMBREIRAS DE FERRO E GOLA DE PELE" },
+    { "ARMADURA DE AÇO", EQ_ARMOR, HP_ARM_STEEL, pal_steel, {0, 0, 0}, 0, 0, 34, "AÇO NÓRDICO COM DETALHES DE OURO" },
+    { "CAPA DE LÃ MARROM", EQ_CAPE, 0, 0, {128, 108, 82}, 0, 0, 1, "SIMPLES E QUENTE" },
+    { "CAPA VERMELHA", EQ_CAPE, 0, 0, {136, 30, 28}, 0, 0, 2, "TOMADA DO SENHOR DRAUGR" },
+    { "CAPA AZUL", EQ_CAPE, 0, 0, {42, 62, 124}, 0, 0, 2, "TINGIDA COM ANIL DO SUL" },
+    { "MANTO DE PELE", EQ_CAPE, 0, 0, {184, 178, 166}, 0, 0, 5, "PELE DE LOBO BRANCO" },
+    { "ESPADA DE FERRO", EQ_WEAPON, HP_WPN_IRON, 0, {0, 0, 0}, 1.0f, 1.0f, 0, "EQUILIBRADA" },
+    { "ESPADA LONGA DE AÇO", EQ_WEAPON, HP_WPN_STEEL, 0, {0, 0, 0}, 1.3f, 1.0f, 0, "LÂMINA LONGA E AFIADA" },
+    { "MACHADO DE GUERRA", EQ_WEAPON, HP_WPN_AXE, 0, {0, 0, 0}, 1.45f, 0.9f, 0, "MAIS DANO, UM POUCO MAIS LENTO" },
+    { "MAÇA DE FERRO", EQ_WEAPON, HP_WPN_MACE, 0, {0, 0, 0}, 1.6f, 0.85f, 0, "PESADA E LENTA" },
+    { "ESCUDO DE MADEIRA", EQ_SHIELD, HP_SHD_WOOD, 0, {0, 0, 0}, 0, 0, 10, "TÁBUAS DE CARVALHO COM ARO" },
+    { "ESCUDO DE FERRO", EQ_SHIELD, HP_SHD_IRON, 0, {0, 0, 0}, 0, 0, 20, "COM O BRASÃO DE PEDRAFRIA" },
+};
+
+static unsigned char owned[N_ITEMS];
+static int equipped[EQ_NCAT];            /* item equipado em cada categoria, ou -1 */
+static int eq_cat, eq_row;
+static void msg_push(const char *s);
+
+static int armor_def(void)
+{
+    int c, d = 0;
+    for (c = 0; c < EQ_NCAT; c++) if (equipped[c] >= 0) d += items[equipped[c]].def;
+    return d;
+}
+
+static float weapon_dmg(void) { return equipped[EQ_WEAPON] >= 0 ? items[equipped[EQ_WEAPON]].dmg : 0.35f; }
+static float weapon_speed(void) { return equipped[EQ_WEAPON] >= 0 ? items[equipped[EQ_WEAPON]].speed : 1.1f; }
+
+static void equip_item(int it)
+{
+    const Item *t = &items[it];
+    equipped[t->cat] = it;
+    if (t->cat == EQ_CAPE) { pl_cloth.color = t->cape; cloth_reset(&pl_cloth); }
+}
+
+static void give_item(int it)
+{
+    char buf[64];
+    if (owned[it]) return;
+    owned[it] = 1;
+    sprintf(buf, "NOVO EQUIPAMENTO: %s", items[it].name);
+    msg_push(buf);
+}
+
+static void equip_defaults(void)
+{
+    int i;
+    for (i = 0; i < N_ITEMS; i++) owned[i] = 0;
+    for (i = 0; i < EQ_NCAT; i++) equipped[i] = -1;
+    owned[IT_TRAVEL] = owned[IT_LEATHER] = owned[IT_CAPE_BROWN] = owned[IT_SWORD_IRON] = owned[IT_SHIELD_WOOD] = 1;
+    equip_item(IT_LEATHER);
+    equip_item(IT_CAPE_BROWN);
+    equip_item(IT_SWORD_IRON);
+    equip_item(IT_SHIELD_WOOD);
+#ifdef HOST_BUILD
+    if (getenv("ALLITEMS")) for (i = 0; i < N_ITEMS; i++) owned[i] = 1;   /* teste no simulador */
+#endif
+}
+
 static const SkinModel *hero_model(void) { return hero_sex ? &skin_hero_f : &skin_hero_m; }
 
 static unsigned hero_parts(void)
 {
     unsigned m = 1u;
+    int c;
+    for (c = 0; c < EQ_NCAT; c++)
+        if (equipped[c] >= 0 && items[equipped[c]].part) m |= 1u << items[equipped[c]].part;
     if (hero_sex) m |= 1u << (1 + hero_hair);
     else {
         if (hero_hair < 3) m |= 1u << (1 + hero_hair);
@@ -121,6 +215,7 @@ static SkinLook hero_look(void)
     SkinLook l;
     l.skin = skin_vals[hero_skin];
     l.hair = hcol_vals[hero_hcol];
+    l.armor = equipped[EQ_ARMOR] >= 0 ? items[equipped[EQ_ARMOR]].pal : pal_under;
     return l;
 }
 
@@ -284,6 +379,7 @@ void game_init(void)
     skin_init(&npc_sa, CLIP_IDLE);
     cloth_setup(&npc_cloth, 1.15f, 0.3f, 0, col(70, 84, 60));
     cloth_setup(&pl_cloth, 0.95f, 0.35f, 0, col(128, 108, 82));
+    equip_defaults();
 
     n_en = 0;
     add_enemy(EN_WOLF, 66.0f, 62.0f, 0);
@@ -387,12 +483,16 @@ static void dialog_finished(void)
     case 3:
         pl.gold += 50; pl.potions += 2;
         msg_push("+50 OURO, +2 POÇÕES");
+        give_item(IT_IRON);
         quest = 3;
         notice_show("NOVA MISSÃO: O AMULETO DE VALDRUN");
         break;
     case 5:
         pl.gold += 150;
         msg_push("+150 OURO");
+        give_item(IT_STEEL);
+        give_item(IT_MACE);
+        give_item(IT_CAPE_FUR);
         gain_xp(100);
         quest = 5;
         state = ST_END;
@@ -468,6 +568,7 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
     } else if (e->boss) {
         boss_dead = 1;
         notice_show("SENHOR DRAUGR DERROTADO!");
+        give_item(IT_CAPE_RED);
         gain_xp(90);
     } else {
         msg_push("DRAUGR DESTRUÍDO");
@@ -478,6 +579,7 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
 static void player_damage(float dmg)
 {
     if (pl.hurt > 0.0f || state != ST_PLAY) return;
+    dmg *= 100.0f / (100.0f + 2.0f * (float)armor_def());     /* armadura, capa e escudo reduzem o dano */
     pl.hp -= dmg;
     pl.hurt = 0.35f;
     if (pl.move < 0.2f && pl.atk_t <= 0.0f && pl.cast_t <= 0.0f) skin_play(&pl_sa, CLIP_HIT, 1, 1.2f);
@@ -494,7 +596,7 @@ static void sword_hit(void)
     int i;
     float fx = sinf(pl.yaw), fz = cosf(pl.yaw);
     static const float mult[4] = { 1.0f, 1.1f, 1.25f, 2.4f };
-    float dmg = (14.0f + (float)pl.level * 3.0f) * mult[pl.combo & 3];
+    float dmg = (14.0f + (float)pl.level * 3.0f) * mult[pl.combo & 3] * weapon_dmg();
     float push = pl.combo == ATK_POWER ? 1.6f : pl.combo == 2 ? 0.9f : 0.6f;
     for (i = 0; i < n_en; i++) {
         Enemy *e = &en[i];
@@ -522,12 +624,15 @@ static void start_attack(int k)
         if (pl.sp < POWER_COST) { msg_push("SEM VIGOR PARA GOLPE FORTE"); k = 0; }
         else pl.sp -= POWER_COST;
     }
-    pl.combo = k;
-    pl.atk_len = pl.atk_t = len[k];
-    pl.atk_hit = hit[k];
-    pl.atk_chain = chain[k];
-    pl.hit_done = 0;
-    skin_play(&pl_sa, clip[k], 1, src[k] / len[k]);
+    {
+        float sp = weapon_speed();
+        pl.combo = k;
+        pl.atk_len = pl.atk_t = len[k] / sp;
+        pl.atk_hit = hit[k] / sp;
+        pl.atk_chain = chain[k] / sp;
+        pl.hit_done = 0;
+        skin_play(&pl_sa, clip[k], 1, src[k] / len[k] * sp);
+    }
     if (lock_t >= 0 && en[lock_t].alive)
         pl.yaw = atan2f(en[lock_t].x - pl.x, en[lock_t].z - pl.z);
 }
@@ -883,12 +988,16 @@ static void open_chest(int i)
         has_amulet = 1;
         pl.gold += 100; pl.potions += 2;
         msg_push("+100 OURO, +2 POÇÕES");
+        give_item(IT_SWORD_STEEL);
+        give_item(IT_SHIELD_IRON);
         notice_show("AMULETO DE VALDRUN OBTIDO");
         if (quest == 3) quest = 4;
     } else {
         c->opened = 1;
         pl.gold += 60; pl.potions += 3;
         msg_push("BAÚ ESCONDIDO: +60 OURO, +3 POÇÕES");
+        give_item(IT_AXE);
+        give_item(IT_CAPE_BLUE);
     }
     spawn_particles(v3(c->x, c->y + 0.8f, c->z), 10, col(255, 220, 90), 3.0f);
 }
@@ -899,7 +1008,7 @@ static void update_cloth(float dt)
     int i;
     if (state != ST_TITLE) {
         skin_anchors(hero_model(), &pl_sa, v3(pl.x, pl.y, pl.z), pl.yaw, 1.0f, anc);
-        cloth_update(&pl_cloth, anc, pl.yaw, 1.0f, dt, gtime);
+        if (equipped[EQ_CAPE] >= 0) cloth_update(&pl_cloth, anc, pl.yaw, 1.0f, dt, gtime);
     }
     if (dist2d(pl.x, pl.z, npc_x, npc_z) < 40.0f || state == ST_TITLE) {
         skin_anchors(&skin_elder, &npc_sa, v3(npc_x, world_height(npc_x, npc_z), npc_z), npc_yaw, 1.0f, anc);
@@ -998,6 +1107,57 @@ static void update_create(const Input *in, unsigned pressed, float dt)
     }
 }
 
+static float eq_saved_yaw;
+
+static int eq_list(int cat, int *out)
+{
+    int i, n = 0;
+    for (i = 0; i < N_ITEMS; i++) if (owned[i] && items[i].cat == cat) out[n++] = i;
+    return n;
+}
+
+static void open_equip(void)
+{
+    state = ST_EQUIP;
+    eq_row = 0;
+    eq_saved_yaw = pl.yaw;
+    preview_yaw = cam_yaw + PI_F;          /* heroi de frente para a camera */
+}
+
+static void update_equip(const Input *in, unsigned pressed, float dt)
+{
+    int list[N_ITEMS], n;
+    int up = (pressed & BTN_UP) || (in->ly < -0.6f && prev_ly >= -0.6f);
+    int down = (pressed & BTN_DOWN) || (in->ly > 0.6f && prev_ly <= 0.6f);
+    int left = (pressed & (BTN_LEFT | BTN_L1)) || (in->lx < -0.6f && prev_lx >= -0.6f);
+    int right = (pressed & (BTN_RIGHT | BTN_R1)) || (in->lx > 0.6f && prev_lx <= 0.6f);
+    prev_lx = in->lx; prev_ly = in->ly;
+
+    if (left) { eq_cat = (eq_cat + EQ_NCAT - 1) % EQ_NCAT; eq_row = 0; }
+    if (right) { eq_cat = (eq_cat + 1) % EQ_NCAT; eq_row = 0; }
+    n = eq_list(eq_cat, list);
+    if (n) {
+        if (down) eq_row = (eq_row + 1) % n;
+        if (up) eq_row = (eq_row + n - 1) % n;
+        if (eq_row >= n) eq_row = 0;
+        if (pressed & BTN_CROSS) {
+            int it = list[eq_row];
+            if (equipped[eq_cat] == it) equipped[eq_cat] = -1;     /* tirar */
+            else equip_item(it);                                    /* equipar */
+        }
+    }
+    if (fabsf(in->rx) > 0.1f || (in->buttons & (BTN_L2 | BTN_R2))) {
+        preview_yaw += in->rx * 2.5f * dt;
+        if (in->buttons & BTN_L2) preview_yaw -= 2.0f * dt;
+        if (in->buttons & BTN_R2) preview_yaw += 2.0f * dt;
+    }
+    pl.yaw = preview_yaw;
+    if (pressed & (BTN_CIRCLE | BTN_START | BTN_TRIANGLE)) {
+        pl.yaw = eq_saved_yaw;
+        state = (pressed & BTN_START) ? ST_PLAY : ST_PAUSE;
+    }
+}
+
 void game_update(const Input *in, float dt)
 {
     unsigned pressed = in->buttons & ~prev_buttons;
@@ -1034,8 +1194,12 @@ void game_update(const Input *in, float dt)
     case ST_CREATE:
         update_create(in, pressed, dt);
         return;
+    case ST_EQUIP:
+        update_equip(in, pressed, dt);
+        return;
     case ST_PAUSE:
         if (pressed & (BTN_START | BTN_CIRCLE)) state = ST_PLAY;
+        if (pressed & BTN_CROSS) { open_equip(); return; }
         if (pressed & BTN_TRIANGLE) show_perf ^= 1;
         if ((pressed & BTN_SQUARE) && vu1_ready()) vu1_set_enabled(!vu1_enabled());
         return;
@@ -1095,7 +1259,7 @@ static void draw_player(void)
     SkinLook look = hero_look();
     skin_draw(hero_model(), &pl_sa, o, pl.yaw, 1.0f, col(255, 60, 50), pl.hurt > 0.0f ? 0.5f : 0.0f,
               hero_parts(), &look);
-    cloth_draw(&pl_cloth, col(255, 60, 50), pl.hurt > 0.0f ? 0.5f : 0.0f);
+    if (equipped[EQ_CAPE] >= 0) cloth_draw(&pl_cloth, col(255, 60, 50), pl.hurt > 0.0f ? 0.5f : 0.0f);
     if (pl.cast_t > 0.0f) {
         V3 h = skin_anchor(hero_model(), &pl_sa, 2, o, pl.yaw, 1.0f);
         r_box(v3(h.x, h.y - 0.13f, h.z), 0.13f, 0.13f, 0.26f, gtime * 9.0f, col(255, 150, 40), RF_EMISSIVE);
@@ -1278,6 +1442,51 @@ static void draw_create(void)
     font_draw_centered(W * 0.5f, H - 24, 1, "ANALÓGICO DIREITO OU L2/R2: GIRAR", 200, 196, 186, 1);
 }
 
+static void draw_equip(void)
+{
+    float W = (float)plat_width(), H = (float)plat_height();
+    int list[N_ITEMS], n, i, c;
+    float x = 24, y = 100, tx;
+    char buf[80];
+    font_draw_centered(W * 0.5f, 14, 3, "EQUIPAMENTOS", 245, 214, 120, 1);
+    /* abas */
+    tx = 24;
+    for (c = 0; c < EQ_NCAT; c++) {
+        float w = (float)font_width(eq_cat_names[c], 2) + 20;
+        if (c == eq_cat) plat_rect(tx, 52, w, 28, 92, 70, 34);
+        else plat_rect(tx, 52, w, 28, 30, 27, 24);
+        font_draw(tx + 10, 58, 2, eq_cat_names[c], c == eq_cat ? 252 : 180, c == eq_cat ? 220 : 174, c == eq_cat ? 130 : 160);
+        tx += w + 6;
+    }
+    n = eq_list(eq_cat, list);
+    panel(x, y - 8, 380, 34 + 30 * (n > 0 ? n : 1), 22, 20, 18);
+    if (!n) font_draw(x + 14, y + 4, 2, "NADA AINDA", 150, 146, 138);
+    for (i = 0; i < n; i++) {
+        const Item *t = &items[list[i]];
+        int sel = i == eq_row, on = equipped[eq_cat] == list[i];
+        float ry = y + 4 + (float)i * 30;
+        if (sel) plat_rect(x + 6, ry - 6, 368, 28, 58, 48, 30);
+        if (on) plat_rect(x + 12, ry + 2, 8, 8, 120, 210, 110);
+        font_draw(x + 28, ry, 2, t->name, sel ? 250 : 210, sel ? 214 : 204, sel ? 120 : 194);
+    }
+    /* detalhes do item escolhido */
+    y = y + 40 + 30 * (float)(n > 0 ? n : 1);
+    if (n) {
+        const Item *t = &items[list[eq_row]];
+        panel(x, y, 380, 82, 22, 20, 18);
+        font_draw(x + 14, y + 10, 1, t->desc, 200, 196, 186);
+        if (t->cat == EQ_WEAPON) sprintf(buf, "DANO %d   VELOCIDADE %d%%", (int)((14.0f + (float)pl.level * 3.0f) * t->dmg + 0.5f),
+                                         (int)(t->speed * 100.0f + 0.5f));
+        else sprintf(buf, "DEFESA +%d", t->def);
+        font_draw(x + 14, y + 30, 2, buf, 240, 226, 190);
+        font_draw(x + 14, y + 58, 1, equipped[eq_cat] == list[eq_row] ? "X: TIRAR" : "X: EQUIPAR", 120, 210, 110);
+    }
+    sprintf(buf, "DEFESA TOTAL %d   DANO %d", armor_def(), (int)((14.0f + (float)pl.level * 3.0f) * weapon_dmg() + 0.5f));
+    font_draw(x + 4, (n ? y + 96 : y + 4), 2, buf, 240, 226, 190);
+    font_draw_centered(W * 0.5f, H - 46, 1, "L1/R1 OU DIRECIONAL: CATEGORIA E ITEM   X: EQUIPAR / TIRAR   BOLA: VOLTAR", 220, 216, 206, 1);
+    font_draw_centered(W * 0.5f, H - 28, 1, "ANALÓGICO DIREITO OU L2/R2: GIRAR", 200, 196, 186, 1);
+}
+
 static void draw_lock_hud(void)
 {
     float W = (float)plat_width(), H = (float)plat_height(), sx, sy;
@@ -1387,7 +1596,7 @@ static void draw_pause(void)
     font_draw(x, y + 186, 2,
               "ANALÓGICO ESQ.: ANDAR\n"
               "ANALÓGICO DIR., L2, R2: CÂMERA\n"
-              "X: PULAR      QUADRADO: ESPADA\n"
+              "X: PULAR   QUADRADO: ATACAR (SEGURE: FORTE)\n"
               "TRIÂNGULO: BOLA DE FOGO\n"
               "BOLA: FALAR / ABRIR   R1: CORRER\n"
               "L1: BEBER POÇÃO   R3: TRAVAR MIRA\n"
@@ -1396,6 +1605,8 @@ static void draw_pause(void)
     {
         const char *t = show_perf ? "TRIÂNGULO: ESCONDER FPS" : "TRIÂNGULO: MOSTRAR FPS";
         font_draw(W - (float)font_width(t, 1) - 12, 22, 1, t, 240, 200, 90);
+        t = "X: EQUIPAMENTOS";
+        font_draw(W - (float)font_width(t, 2) - 12, 56, 2, t, 250, 220, 120);
         if (vu1_ready()) {
             t = vu1_enabled() ? "QUADRADO: DESENHO PELA VU1 (LIGADO)" : "QUADRADO: DESENHO PELA VU1 (DESLIGADO)";
             font_draw(W - (float)font_width(t, 1) - 12, 36, 1, t, 240, 200, 90);
@@ -1424,11 +1635,13 @@ void game_render(void)
         cam.yaw = cam_yaw;
         cam.pos = v3(target.x - sinf(cam.yaw) * cosf(cam.pitch) * 22.0f, target.y + sinf(cam.pitch) * 22.0f,
                      target.z - cosf(cam.yaw) * cosf(cam.pitch) * 22.0f);
-    } else if (state == ST_CREATE) {
-        /* previa: heroi a direita da tela, vila ao fundo */
-        cam.yaw = 0.0f;
+    } else if (state == ST_CREATE || state == ST_EQUIP) {
+        /* previa: heroi a direita da tela; no equipamento a camera segue a direcao em que se jogava */
+        float y = state == ST_EQUIP ? cam_yaw : 0.0f;
+        float fx = sinf(y), fz = cosf(y), rx = cosf(y), rz = -sinf(y);
+        cam.yaw = y;
         cam.pitch = 0.06f;
-        cam.pos = v3(pl.x + 1.0f, pl.y + 1.2f, pl.z - 2.9f);
+        cam.pos = v3(pl.x + rx * 1.0f - fx * 2.9f, pl.y + 1.2f, pl.z + rz * 1.0f - fz * 2.9f);
     } else {
         float gh, hd, dist = cam_dist;
         int i;
@@ -1470,7 +1683,7 @@ void game_render(void)
         }
     }
 
-    if (dlg_blend > 0.0f && state != ST_TITLE && state != ST_CREATE) {
+    if (dlg_blend > 0.0f && state != ST_TITLE && state != ST_CREATE && state != ST_EQUIP) {
         /* close no rosto, levemente de lado, como em Oblivion/Fallout */
         float k = dlg_blend * dlg_blend * (3.0f - 2.0f * dlg_blend);
         float fx = sinf(npc_yaw), fz = cosf(npc_yaw);
@@ -1495,6 +1708,7 @@ void game_render(void)
     draw_enemies();
     if (state != ST_TITLE && dlg_blend < 0.6f) draw_player();
     if (state == ST_CREATE) draw_create();
+    if (state == ST_EQUIP) draw_equip();
     PROF_MARK(3);
     draw_effects();
 

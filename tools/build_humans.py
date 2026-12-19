@@ -98,6 +98,7 @@ def paint(ch, pos, tris, cols, wb, tags, scheme):
     cen = pos[tris].mean(1)
     out = cols.copy()
     skin = np.zeros(len(tris), bool)
+    reg = np.zeros(len(tris), int)
     mod = np.clip(cols.mean(1) / LUM_SKIN, 0.65, 1.25)[:, None]
     knee_y = J(ch, "calf_l")[1]
     waist_y = J(ch, "spine_01")[1]
@@ -130,7 +131,13 @@ def paint(ch, pos, tris, cols, wb, tags, scheme):
             skin[i] = True
             continue
         out[i] = c(cols[i]) if callable(c) else np.array(c, float) * mod[i]
-    return np.clip(out, 0, 255), skin
+        if region in REGIONS:
+            reg[i] = REGIONS.index(region) + 1
+    return np.clip(out, 0, 255), skin, reg, mod[:, 0]
+
+
+# regioes de roupa que a armadura escolhida no jogo recolore (1..7)
+REGIONS = ["boots", "cuff", "pants", "belt", "torso", "sleeve", "forearm"]
 
 
 def cadaver(c):
@@ -139,28 +146,103 @@ def cadaver(c):
 
 # ---------------- equipamentos (relativos aos ossos) ----------------
 
-def gear_warrior(ch):
-    metal, fur, wood = (146, 148, 156), (156, 134, 100), (118, 82, 48)
+def prism(poly, y0, y1):
+    """Prisma: poligono convexo no plano XZ, de y0 a y1."""
+    n = len(poly)
+    v = [[x, y0, z] for x, z in poly] + [[x, y1, z] for x, z in poly]
+    t = []
+    for k in range(1, n - 1):
+        t.append([0, k + 1, k]); t.append([n, n + k, n + k + 1])
+    for k in range(n):
+        j = (k + 1) % n
+        t += [[k, j, n + j], [k, n + j, n + k]]
+    return np.array(v, float), t
+
+
+# pecas equipaveis do heroi, na ordem das partes do modelo (depois dos cabelos)
+EQUIP_TAGS = ["arm_leather", "arm_iron", "arm_steel",
+              "wpn_iron", "wpn_steel", "wpn_axe", "wpn_mace",
+              "shd_wood", "shd_iron"]
+
+
+def gear_hero(ch):
+    metal, steel, fur, wood = (146, 148, 156), (178, 180, 190), (156, 134, 100), (118, 82, 48)
+    gold, leather, dleather = (206, 172, 80), (104, 70, 42), (72, 50, 32)
     pts = body_pts(ch)
-    H = J(ch, "hand_r")
-    world_part(ch, "hand_r", box(H[0] - 0.084, H[1] - 0.03, H[2] - 0.135, H[0] - 0.044, H[1] + 0.02, H[2] + 0.065), (72, 50, 32))
-    world_part(ch, "hand_r", box(H[0] - 0.084, H[1] - 0.085, H[2] + 0.065, H[0] - 0.044, H[1] + 0.075, H[2] + 0.1), (200, 166, 72))
-    world_part(ch, "hand_r", box(H[0] - 0.07, H[1] - 0.035, H[2] + 0.1, H[0] - 0.058, H[1] + 0.025, H[2] + 0.98), (208, 212, 222))
-    world_part(ch, "hand_r", box(H[0] - 0.079, H[1] - 0.02, H[2] - 0.175, H[0] - 0.049, H[1] + 0.01, H[2] - 0.135), (200, 166, 72))
-    L = J(ch, "lowerarm_l")
     sc = J(ch, "upperarm_l")[0] / 0.212
-    c = L + np.array([0.097, 0.045, 0.003])
-    world_part(ch, "lowerarm_l", xform(cyl(0.3, 0.3, 0.04, 12), t=c), wood)
-    world_part(ch, "lowerarm_l", xform(cyl(0.31, 0.305, 0.03, 12, caps=False), t=c), metal)
-    world_part(ch, "lowerarm_l", xform(cyl(0.075, 0.035, 0.05, 8), t=c + [0, 0.04, 0]), metal)
-    for side, b in ((1, "upperarm_l"), (-1, "upperarm_r")):
-        U = J(ch, b)
-        world_part(ch, b, xform(cyl(0.125 * sc, 0.07 * sc, 0.1 * sc, 9), t=U + [side * 0.068 * sc, 0.015, 0.005]), metal)
     S3 = J(ch, "spine_03")
-    world_part(ch, "spine_03", xform(cyl(0.21 * sc, 0.13 * sc, 0.12, 12), t=S3 + [0, 0.119, -0.037]), fur)
     by = J(ch, "spine_01")[1] - 0.04
     zf = surface_z(pts, by, front=True)
-    world_part(ch, "pelvis", boxc((0, by, zf + 0.01), (0.045, 0.032, 0.018)), (206, 172, 80))
+
+    # ---- armaduras (pecas; as cores da roupa vem da paleta) ----
+    for side, b in ((1, "upperarm_l"), (-1, "upperarm_r")):
+        U = J(ch, b)
+        world_part(ch, b, xform(cyl(0.105 * sc, 0.075 * sc, 0.075 * sc, 9), t=U + [side * 0.06 * sc, 0.012, 0.005]), (62, 42, 26), "arm_leather")
+        world_part(ch, b, xform(cyl(0.125 * sc, 0.07 * sc, 0.1 * sc, 9), t=U + [side * 0.068 * sc, 0.015, 0.005]), metal, "arm_iron")
+        world_part(ch, b, xform(cyl(0.14 * sc, 0.08 * sc, 0.11 * sc, 10), t=U + [side * 0.07 * sc, 0.02, 0.005]), steel, "arm_steel")
+        world_part(ch, b, xform(cyl(0.146 * sc, 0.143 * sc, 0.018, 10, caps=False), t=U + [side * 0.07 * sc, 0.016, 0.005]), gold, "arm_steel")
+    world_part(ch, "spine_03", xform(cyl(0.2 * sc, 0.13 * sc, 0.1, 12), t=S3 + [0, 0.122, -0.037]), dleather, "arm_leather")
+    world_part(ch, "spine_03", xform(cyl(0.21 * sc, 0.13 * sc, 0.12, 12), t=S3 + [0, 0.119, -0.037]), fur, "arm_iron")
+    world_part(ch, "spine_03", xform(cyl(0.22 * sc, 0.135 * sc, 0.13, 12), t=S3 + [0, 0.116, -0.037]), (70, 66, 62), "arm_steel")
+    world_part(ch, "pelvis", boxc((0, by, zf + 0.01), (0.04, 0.028, 0.016)), (150, 116, 60), "arm_leather")
+    world_part(ch, "pelvis", boxc((0, by, zf + 0.01), (0.045, 0.032, 0.018)), gold, "arm_iron")
+    world_part(ch, "pelvis", boxc((0, by, zf + 0.012), (0.05, 0.036, 0.02)), gold, "arm_steel")
+    for b in ("lowerarm_l", "lowerarm_r"):
+        Lw = J(ch, b)
+        hb = J(ch, "hand_l" if b.endswith("l") else "hand_r")
+        mid = (Lw * 0.35 + hb * 0.65)
+        world_part(ch, b, xform(cyl(0.05 * sc, 0.046 * sc, 0.11, 8, axis=0, caps=False), t=mid + [-0.055 if b.endswith("l") else -0.055, 0, 0]),
+                   steel, "arm_steel")
+
+    # ---- armas (mao direita; lamina ao longo de +Z) ----
+    H = J(ch, "hand_r")
+    x0, x1 = H[0] - 0.084, H[0] - 0.044
+    xc = H[0] - 0.064
+    grip = lambda tag, col=(72, 50, 32), z0=-0.135, z1=0.065: world_part(ch, "hand_r", box(x0, H[1] - 0.03, H[2] + z0, x1, H[1] + 0.02, H[2] + z1), col, tag)
+    # espada de ferro
+    grip("wpn_iron")
+    world_part(ch, "hand_r", box(x0, H[1] - 0.085, H[2] + 0.065, x1, H[1] + 0.075, H[2] + 0.1), gold, "wpn_iron")
+    world_part(ch, "hand_r", box(xc - 0.006, H[1] - 0.035, H[2] + 0.1, xc + 0.006, H[1] + 0.025, H[2] + 0.98), (208, 212, 222), "wpn_iron")
+    world_part(ch, "hand_r", box(H[0] - 0.079, H[1] - 0.02, H[2] - 0.175, H[0] - 0.049, H[1] + 0.01, H[2] - 0.135), gold, "wpn_iron")
+    # espada longa de aco: guarda larga, lamina maior e mais clara, com ponta
+    grip("wpn_steel", (40, 34, 30), -0.16)
+    world_part(ch, "hand_r", box(x0 - 0.004, H[1] - 0.12, H[2] + 0.065, x1 + 0.004, H[1] + 0.11, H[2] + 0.095), (170, 172, 184), "wpn_steel")
+    world_part(ch, "hand_r", box(xc - 0.007, H[1] - 0.04, H[2] + 0.095, xc + 0.007, H[1] + 0.03, H[2] + 1.06), (226, 230, 240), "wpn_steel")
+    world_part(ch, "hand_r", two_sided(quad((xc, H[1] - 0.04, H[2] + 1.06), (xc, H[1] + 0.03, H[2] + 1.06),
+                                            (xc, H[1] - 0.005, H[2] + 1.16), (xc, H[1] - 0.005, H[2] + 1.16))), (226, 230, 240), "wpn_steel")
+    world_part(ch, "hand_r", box(H[0] - 0.08, H[1] - 0.025, H[2] - 0.205, H[0] - 0.048, H[1] + 0.015, H[2] - 0.16), (170, 172, 184), "wpn_steel")
+    # machado de guerra: cabo de madeira e lamina larga
+    world_part(ch, "hand_r", box(x0 + 0.004, H[1] - 0.026, H[2] - 0.2, x1 - 0.004, H[1] + 0.016, H[2] + 0.66), wood, "wpn_axe")
+    world_part(ch, "hand_r", box(x0, H[1] - 0.03, H[2] + 0.5, x1, H[1] + 0.03, H[2] + 0.62), (110, 110, 118), "wpn_axe")
+    world_part(ch, "hand_r", two_sided(quad((xc, H[1] + 0.03, H[2] + 0.5), (xc, H[1] + 0.03, H[2] + 0.62),
+                                            (xc, H[1] + 0.24, H[2] + 0.69), (xc, H[1] + 0.22, H[2] + 0.42))), (176, 178, 186), "wpn_axe")
+    world_part(ch, "hand_r", two_sided(quad((xc, H[1] - 0.03, H[2] + 0.53), (xc, H[1] - 0.03, H[2] + 0.59),
+                                            (xc, H[1] - 0.11, H[2] + 0.57), (xc, H[1] - 0.11, H[2] + 0.555))), (150, 150, 158), "wpn_axe")
+    # maca: cabo reforcado e cabeca com flanges
+    world_part(ch, "hand_r", box(x0 + 0.004, H[1] - 0.026, H[2] - 0.17, x1 - 0.004, H[1] + 0.016, H[2] + 0.56), (90, 86, 84), "wpn_mace")
+    head = H + [-0.064, -0.005, 0.64]
+    world_part(ch, "hand_r", xform(cyl(0.055, 0.05, 0.16, 8, axis=2), t=head + [0, 0, -0.08]), (128, 128, 136), "wpn_mace")
+    for k in range(6):
+        a = k * np.pi / 3
+        d = np.array([np.cos(a), np.sin(a), 0.0])
+        world_part(ch, "hand_r", boxc(head + d * 0.07, np.abs(d) * 0.03 + [0.012, 0.012, 0.065]), (160, 160, 170), "wpn_mace")
+    world_part(ch, "hand_r", boxc(head + [0, 0, 0.1], (0.02, 0.02, 0.025)), (160, 160, 170), "wpn_mace")
+
+    # ---- escudos (antebraco esquerdo) ----
+    L = J(ch, "lowerarm_l")
+    c = L + np.array([0.097, 0.045, 0.003])
+    world_part(ch, "lowerarm_l", xform(cyl(0.3, 0.3, 0.04, 12), t=c), wood, "shd_wood")
+    world_part(ch, "lowerarm_l", xform(cyl(0.31, 0.305, 0.03, 12, caps=False), t=c), metal, "shd_wood")
+    world_part(ch, "lowerarm_l", xform(cyl(0.075, 0.035, 0.05, 8), t=c + [0, 0.04, 0]), metal, "shd_wood")
+    kite = [(-0.24, 0.22), (0.12, 0.25), (0.36, 0.0), (0.12, -0.25), (-0.24, -0.22)]
+    v, t = prism(kite, 0.0, 0.035)
+    world_part(ch, "lowerarm_l", (v + c, t), (120, 124, 134), "shd_iron")
+    stripe = [(-0.235, 0.05), (0.3, 0.05), (0.3, -0.05), (-0.235, -0.05)]
+    v, t = prism(stripe, 0.035, 0.042)
+    world_part(ch, "lowerarm_l", (v + c, t), (150, 34, 30), "shd_iron")
+    v, t = prism([(-0.25, 0.235), (-0.21, 0.235), (-0.21, -0.235), (-0.25, -0.235)], 0.035, 0.045)
+    world_part(ch, "lowerarm_l", (v + c, t), gold, "shd_iron")
+    world_part(ch, "lowerarm_l", xform(cyl(0.05, 0.03, 0.04, 8), t=c + [0.03, 0.042, 0]), gold, "shd_iron")
 
 
 WARRIOR = dict(boots=(70, 50, 36), cuff=(164, 142, 108), pants=(76, 66, 56), belt=(54, 38, 26),
@@ -281,11 +363,11 @@ HERO_CLIPS = dict(IDLE=GUARD, WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK=SW_A,
                   POWER=SW_POWER)
 
 MODELS = [
-    dict(cname="hero_m", body=MALE, gear=gear_warrior, scheme=WARRIOR, budget=(2600, 800), skin_flag=True,
+    dict(cname="hero_m", body=MALE, gear=gear_hero, equip=EQUIP_TAGS, scheme=WARRIOR, budget=(2600, 800), skin_flag=True,
          eyes=(34, 26, 22), brows=NEUTRAL, clips=HERO_CLIPS,
          hair=[("Hair_Long.gltf", NEUTRAL, 450, 130), ("Hair_SimpleParted.gltf", NEUTRAL, 300, 90),
                ("Hair_Buzzed.gltf", NEUTRAL, 160, 60), ("Hair_Beard.gltf", NEUTRAL, 200, 60)]),
-    dict(cname="hero_f", body=FEMALE, gear=gear_warrior, scheme=WARRIOR, budget=(2600, 800), skin_flag=True,
+    dict(cname="hero_f", body=FEMALE, gear=gear_hero, equip=EQUIP_TAGS, scheme=WARRIOR, budget=(2600, 800), skin_flag=True,
          eyes=(34, 26, 22), brows=NEUTRAL, clips=HERO_CLIPS,
          hair=[("Hair_Long.gltf", NEUTRAL, 450, 130), ("Hair_Buns.gltf", NEUTRAL, 350, 100),
                ("Hair_BuzzedFemale.gltf", NEUTRAL, 160, 60), ("Hair_SimpleParted.gltf", NEUTRAL, 300, 90)]),
@@ -360,9 +442,14 @@ def carr(name, ctype, vals, per_line=12):
     return "\n".join(s)
 
 
-def mesh_c(pre, p, t, c, b, w, f):
+def mesh_c(pre, p, t, c, b, w, f, reg=None, mod=None):
     nrm = vertex_normals(p, t)
-    return "\n".join([
+    extra = []
+    if reg is not None:
+        extra = [carr(pre + "_reg", "unsigned char", [int(x) for x in reg], 32),
+                 carr(pre + "_mod", "unsigned char", [int(np.clip(round(x * 100), 0, 255)) for x in mod], 32)]
+    regs = (pre + "_reg", pre + "_mod") if reg is not None else ("0", "0")
+    return "\n".join(extra + [
         carr(pre + "_pos", "float", [ff(x) for x in p.ravel()]),
         carr(pre + "_nrm", "signed char", [int(round(x * 127)) for x in nrm.ravel()], 24),
         carr(pre + "_wb", "unsigned char", list(b.ravel()), 24),
@@ -370,8 +457,8 @@ def mesh_c(pre, p, t, c, b, w, f):
         carr(pre + "_tri", "unsigned short", list(t.ravel()), 24),
         carr(pre + "_col", "unsigned char", [int(x) for x in c.ravel()], 24),
         carr(pre + "_flg", "unsigned char", [int(x) for x in f], 32),
-        "static const SkinMesh %s = { %d, %d, %s_pos, %s_nrm, %s_wb, %s_ww, %s_tri, %s_col, %s_flg };" %
-        ((pre, len(p), len(t)) + (pre,) * 7)])
+        "static const SkinMesh %s = { %d, %d, %s_pos, %s_nrm, %s_wb, %s_ww, %s_tri, %s_col, %s_flg, %s, %s };" %
+        ((pre, len(p), len(t)) + (pre,) * 7 + regs)])
 
 
 ANIM_CACHE = {}
@@ -383,7 +470,8 @@ def build_model(m, lib, out, preview):
     eyes(ch, m["eyes"], m.get("eye_tag", "eye"), 1.3 if m.get("eye_tag") == "glow" else 1.0)
     add_brows(ch, m["brows"])
     pos, tris, cols, wb, ww, tags = ch.arrays()
-    cols, skin = paint(ch, pos, tris, cols, wb, tags, m["scheme"])
+    cols, skin, reg, modv = paint(ch, pos, tris, cols, wb, tags, m["scheme"])
+    has_reg = bool(m.get("equip"))
     cname = m["cname"]
     hair_flag = F_HAIR if m["skin_flag"] else 0
     show = []
@@ -391,9 +479,11 @@ def build_model(m, lib, out, preview):
     for lod in (0, 1):
         groups = []
         sel = np.where(tags == "body")[0]
-        p, t, c4, b, w = subset(pos, tris, np.c_[cols, skin * 255.0], wb, ww, sel)
+        p, t, c4, b, w = subset(pos, tris, np.c_[cols, skin * 255.0, reg * 40.0, modv * 20.0], wb, ww, sel)
         p, t, c4, b, w = reduce(p, t, c4, b, w, m["budget"][lod])
         fl = np.where(c4[:, 3] > 127, F_SKIN if m["skin_flag"] else 0, 0)
+        body_reg = np.round(c4[:, 4] / 40.0).astype(int)
+        body_mod = c4[:, 5] / 20.0
         groups.append((p, t, c4[:, :3], b, w, fl))
         sel = np.where(tags == "brow")[0]
         if len(sel):
@@ -407,7 +497,12 @@ def build_model(m, lib, out, preview):
             p, t, c, b, w = subset(pos, tris, cols, wb, ww, sel)
             groups.append((p, t, c, b, w, np.full(len(t), fl)))
         res = concat(groups)
-        out.append(mesh_c("%s_p0_l%d" % (cname, lod), *res))
+        if has_reg:
+            nrest = len(res[1]) - len(body_reg)
+            out.append(mesh_c("%s_p0_l%d" % (cname, lod), *res,
+                              reg=np.r_[body_reg, np.zeros(nrest, int)], mod=np.r_[body_mod, np.ones(nrest)]))
+        else:
+            out.append(mesh_c("%s_p0_l%d" % (cname, lod), *res))
         if lod == 0:
             show.append(res)
 
@@ -425,9 +520,15 @@ def build_model(m, lib, out, preview):
                 hair_stats.append(len(t))
                 if k == 0:
                     show.append((p, t, c, b, w, None))
-    out.append("static const SkinPart %s_parts[%d] = { %s };" % (
-        cname, len(m["hair"]) + 1, ", ".join("{ { &%s_p%d_l0, &%s_p%d_l1 } }" % (cname, k, cname, k)
-                                              for k in range(len(m["hair"]) + 1))))
+    equip = m.get("equip", [])
+    for k, tg in enumerate(equip):
+        sel = np.where(tags == tg)[0]
+        p, t, c, b, w = subset(pos, tris, cols, wb, ww, sel)
+        out.append(mesh_c("%s_e%d" % (cname, k), p, t, c, b, w, np.full(len(t), F_FLAT)))
+    nh = len(m["hair"]) + 1
+    plist = ["{ { &%s_p%d_l0, &%s_p%d_l1 } }" % (cname, k, cname, k) for k in range(nh)]
+    plist += ["{ { &%s_e%d, &%s_e%d } }" % (cname, k, cname, k) for k in range(len(equip))]
+    out.append("static const SkinPart %s_parts[%d] = { %s };" % (cname, len(plist), ", ".join(plist)))
 
     if preview:
         import extract
@@ -477,7 +578,7 @@ def build_model(m, lib, out, preview):
                anchor("calf_l", mid("calf_l", "foot_l")), anchor("calf_r", mid("calf_r", "foot_r"))]
     out.append("static const SkinAnchor %s_anchors[%d] = { %s };" % (cname, len(anchors), ", ".join(anchors)))
     out.append("const SkinModel skin_%s = { %d, %d, %s_parts, %s_clips, %s_anchors };" % (
-        cname, len(ch.joints), len(m["hair"]) + 1, cname, cname, cname))
+        cname, len(ch.joints), len(m["hair"]) + 1 + len(m.get("equip", [])), cname, cname, cname))
     print(cname, "corpo", len(show[0][1]), "cabelos", hair_stats, file=sys.stderr)
 
 
