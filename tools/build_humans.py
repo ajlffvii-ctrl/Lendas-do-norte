@@ -149,17 +149,43 @@ def paint(ch, pos, tris, cols, wb, tags, scheme, top=False):
 REGIONS = ["boots", "cuff", "pants", "belt", "torso", "sleeve", "forearm"]
 
 
-def under_field(P, female, J0):
+def panty_field(ch, pos, tris, orig, wb, ww, tags):
+    """Calcinha: a frente segue a calcinha pintada na textura original do corpo (desenho do artista);
+    atras cobre o bumbum inteiro, ate a dobra da perna (onde o peso do osso passa do quadril para a coxa)."""
+    from scipy.spatial import cKDTree
+    body_t = tags == "body"
+    sat = orig[:, 0] - orig[:, 2]
+    gt = ((sat < 42) & body_t).astype(float)
+    gv = np.zeros(len(pos)); cnt = np.zeros(len(pos))
+    for k in range(3):
+        np.add.at(gv, tris[:, k], gt); np.add.at(cnt, tris[:, k], 1)
+    gv /= np.maximum(cnt, 1)
+    pel = {ch.jidx[n] for n in ("pelvis", "root", "spine_01")}
+    pw = np.array([(wb[i, 0] in pel) * ww[i, 0] + (wb[i, 1] in pel) * ww[i, 1] for i in range(len(pos))])
+    used = np.unique(tris[body_t])
+    tree = cKDTree(pos[used])
+    gvu, pwu = gv[used], pw[used]
+
+    def f(P):
+        d, nn = tree.query(P, k=8)
+        wgt = 1.0 / np.maximum(d, 1e-4)
+        g = (gvu[nn] * wgt).sum(1) / wgt.sum(1)
+        q = (pwu[nn] * wgt).sum(1) / wgt.sum(1)
+        x, y, z = P[:, 0], P[:, 1], P[:, 2]
+        front = g - 0.5
+        back = np.minimum(q - 0.5, (0.03 - z) * 8.0)
+        return np.minimum(np.minimum(np.maximum(front, back), (1.025 - y) * 8.0), (y - 0.7) * 8.0)
+    return f
+
+
+def under_field(P, female, J0, panty=None):
     """Funcao com sinal (>0 dentro da roupa de baixo) nos pontos P (pose de bind).
     O recorte da malha segue o zero dela, para as bordas ficarem lisas."""
     x, y, z = P[:, 0], P[:, 1], P[:, 2]
     if not female:
         lo, hi = J0["hip"] - 0.16, J0["waist"] + 0.01
         return np.minimum(y - lo, hi - y)
-    # calcinha: triangulo do quadril ate o entreperna, frente e costas
-    ytop, ybot, wtop, wbot = 1.0, 0.84, 0.19, 0.035
-    w = wbot + (wtop - wbot) * (y - ybot) / (ytop - ybot)
-    brief = np.minimum(ytop - y, (w - np.abs(x)) * 0.75)
+    brief = panty(P) * 0.05
     # sutia: dois bojos na frente, faixa nas costas e ponte entre os bojos
     by = J0["chest"] + 0.01
     cups = []
@@ -583,6 +609,7 @@ def build_model(m, lib, out, preview):
     add_brows(ch, m["brows"])
     pos, tris, cols, wb, ww, tags = ch.arrays()
     orig = cols.copy()
+    panty = panty_field(ch, pos, tris, orig, wb, ww, tags) if m["body"] is FEMALE else None
     cols, skin, reg, modv = paint(ch, pos, tris, cols, wb, tags, m["scheme"], top=m["body"] is FEMALE)
     has_reg = bool(m.get("equip"))
     if has_reg:   # roupa recolorida no jogo: guarda a cor da pele original (aparece sem armadura)
@@ -612,7 +639,7 @@ def build_model(m, lib, out, preview):
         if has_reg:
             fem = m["body"] is FEMALE
             J0 = dict(hip=J(ch, "thigh_l")[1], waist=J(ch, "spine_01")[1], chest=J(ch, "spine_03")[1])
-            fld = lambda P: under_field(P, fem, J0)
+            fld = lambda P: under_field(P, fem, J0, panty)
             p, t, c4, b, w = cut_mesh(p, t, c4, b, w, fld)
             rb = np.round(c4[:, 4] / 12.0).astype(int) & 15
             inside = fld(p[t].mean(1)) > 0
