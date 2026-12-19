@@ -5,6 +5,8 @@
 20 none 0 0 0 0
 @tp 39 71.3 0
 10 none 0 0 0 0
+2 SQUARE 0 0 0 0
+20 none 0 0 0 0
 2 CROSS 0 0 0 0
 40 none 0 0 0 0
 2 CROSS 0 0 0 0

@@ -45,6 +45,9 @@ typedef struct {
     float air_t, land_t;
     float spd, mfwd, mright;      /* velocidade no chao (m/s) e direcao do movimento relativa ao corpo */
     int blocking;                 /* L1 com escudo */
+    int drawn;                    /* arma na mao (1) ou na bainha (0) */
+    float draw_t, draw_len, draw_swap;   /* animacao de sacar/guardar: tempo restante, duracao, troca */
+    int draw_to, draw_q;          /* draw_q: Quadrado apertado durante o movimento (fica guardado) */
 } Player;
 
 typedef struct {
@@ -200,12 +203,28 @@ static void equip_defaults(void)
 
 static const SkinModel *hero_model(void) { return hero_sex ? &skin_hero_f : &skin_hero_m; }
 
+/* arma e escudo na mao? (durante sacar/guardar troca no meio do movimento) */
+static int in_hand(void)
+{
+    if (state == ST_EQUIP) return 1;
+    if (pl.draw_t > 0.0f) return (pl.draw_len - pl.draw_t >= pl.draw_swap) ? pl.draw_to : !pl.draw_to;
+    return pl.drawn;
+}
+
 static unsigned hero_parts(void)
 {
     unsigned m = 1u;
-    int c;
-    for (c = 0; c < EQ_NCAT; c++)
-        if (equipped[c] >= 0 && items[equipped[c]].part) m |= 1u << items[equipped[c]].part;
+    int c, hand = in_hand();
+    for (c = 0; c < EQ_NCAT; c++) {
+        int p;
+        if (equipped[c] < 0 || !(p = items[equipped[c]].part)) continue;
+        if (c == EQ_WEAPON) {
+            m |= 1u << (hand ? p : HP_SHE_IRON + (p - HP_WPN_IRON));
+            if (p == HP_WPN_IRON) m |= 1u << HP_SCAB_IRON;
+            if (p == HP_WPN_STEEL) m |= 1u << HP_SCAB_STEEL;
+        } else if (c == EQ_SHIELD) m |= 1u << (hand ? p : HP_SHB_WOOD + (p - HP_SHD_WOOD));
+        else m |= 1u << p;
+    }
     if (equipped[EQ_ARMOR] < 0) m |= 1u << HP_UNDER;      /* sem armadura: roupa de baixo */
     else m |= 1u << HP_COVER;                             /* com armadura: o corpo inteiro com a roupa */
 #ifdef HOST_BUILD
@@ -352,6 +371,7 @@ static void add_enemy(int type, float x, float z, int boss)
 
 static void reset_player(void)
 {
+    pl.drawn = 0; pl.draw_t = 0.0f; pl.draw_q = 0;
     pl.x = START_X; pl.z = START_Z;
     pl.y = world_height(pl.x, pl.z);
     pl.yaw = 0.0f; pl.vy = 0.0f;
@@ -670,6 +690,17 @@ static void start_attack(int k)
         pl.yaw = atan2f(en[lock_t].x - pl.x, en[lock_t].z - pl.z);
 }
 
+/* Quadrado: saca ou guarda a arma (com animacao quando ha arma; os punhos so sobem/descem) */
+static void start_draw(int to)
+{
+    if (pl.draw_t > 0.0f || pl.drawn == to) return;
+    if (unarmed()) { pl.drawn = to; return; }
+    pl.draw_to = to;
+    pl.draw_len = pl.draw_t = to ? 0.8f : 0.85f;
+    pl.draw_swap = to ? 0.30f : 0.50f;
+    skin_play(&pl_sa, to ? CLIP_DRAW : CLIP_SHEATHE, 1, 1.0f);
+}
+
 /* toque = golpe leve, segurar = golpe forte; durante um golpe o pedido fica guardado para emendar */
 static void attack_request(int power)
 {
@@ -796,8 +827,22 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     if (len > 1.0f) { wx /= len; wz /= len; len = 1.0f; }
 
     /* L1 com escudo: defende */
+    if (pl.draw_t > 0.0f) {
+        pl.draw_t -= dt;
+        if (pl.draw_t <= 0.0f) {
+            pl.draw_t = 0.0f; pl.drawn = pl.draw_to;
+            if (pl.draw_q) { pl.draw_q = 0; start_draw(!pl.drawn); }
+        }
+    }
+    if ((pressed & BTN_SQUARE) && pl.draw_t > 0.0f) pl.draw_q = 1;
+    {
+        int free_ = pl.atk_t <= 0.0f && pl.cast_t <= 0.0f && pl.draw_t <= 0.0f && pl.onground && state == ST_PLAY;
+        if ((pressed & BTN_SQUARE) && free_) start_draw(!pl.drawn);
+        /* atacar ou defender com a arma guardada: saca primeiro */
+        else if ((pressed & (BTN_R1 | BTN_L1)) && free_ && !pl.drawn) start_draw(1);
+    }
     pl.blocking = (in->buttons & BTN_L1) && equipped[EQ_SHIELD] >= 0 && pl.atk_t <= 0.0f && pl.cast_t <= 0.0f &&
-                  pl.onground && state == ST_PLAY;
+                  pl.onground && state == ST_PLAY && pl.drawn && pl.draw_t <= 0.0f;
     pl.sprinting = (in->buttons & BTN_R2) && len > 0.2f && pl.sp > 1.0f && !pl.blocking;
     {   /* direcao do passo em relacao ao corpo (para a velocidade e para escolher as pernas) */
         float s_ = sinf(pl.yaw), c_ = cosf(pl.yaw);
@@ -806,7 +851,7 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     speed = pl.sprinting ? 9.0f : 5.2f;
     if (lock_t >= 0 && !pl.sprinting)                                 /* alvo fixado: anda em guarda */
         speed = pl.mfwd < -0.5f ? 2.0f : (pl.mfwd < 0.6f ? 2.4f : 2.6f);
-    if (pl.atk_t > 0.0f || pl.cast_t > 0.0f) speed = 2.3f;            /* golpeando andando */
+    if (pl.atk_t > 0.0f || pl.cast_t > 0.0f || pl.draw_t > 0.0f) speed = 2.3f;   /* golpeando andando */
     if (pl.blocking) speed = 1.6f;
     if (pl.y < W_WATER - 0.2f) speed *= 0.6f;
 
@@ -845,7 +890,7 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     pl.hp = clampf(pl.hp, 0.0f, pl.maxhp);
 
     /* espada */
-    if (pressed & BTN_R1) { pl.atk_pending = 1; pl.hold_t = 0.0f; }
+    if ((pressed & BTN_R1) && pl.drawn && pl.draw_t <= 0.0f) { pl.atk_pending = 1; pl.hold_t = 0.0f; }
     if (pl.atk_pending) {
         if (in->buttons & BTN_R1) {
             pl.hold_t += dt;
@@ -1080,8 +1125,8 @@ static void animate(float dt)
     /* heroi */
     if (state == ST_DEAD) {
         if (pl_sa.clip != CLIP_DEATH) skin_play(&pl_sa, CLIP_DEATH, 1, 1.0f);
-    } else if (pl.atk_t > 0.0f || pl.cast_t > 0.0f) {
-        /* clipe ja iniciado no golpe */
+    } else if (pl.atk_t > 0.0f || pl.cast_t > 0.0f || pl.draw_t > 0.0f) {
+        /* clipe ja iniciado no golpe / ao sacar ou guardar */
     } else if (pl.blocking) {
         skin_play(&pl_sa, CLIP_BLOCK, 0, 1.0f);
     } else if (pl_sa.clip == CLIP_HIT && !skin_finished(&pl_sa, hero_model()) && pl.move < 0.2f) {
@@ -1095,12 +1140,12 @@ static void animate(float dt)
         if (pl.sprinting) skin_play(&pl_sa, CLIP_SPRINT, 0, 1.0f);
         else if (pl.move > 0.6f) skin_play(&pl_sa, CLIP_RUN, 0, 1.0f);
         else skin_play(&pl_sa, CLIP_WALK, 0, 0.7f + pl.move);
-    } else skin_play(&pl_sa, unarmed() ? CLIP_UIDLE : CLIP_IDLE, 0, 1.0f);
+    } else skin_play(&pl_sa, !pl.drawn ? CLIP_RIDLE : unarmed() ? CLIP_UIDLE : CLIP_IDLE, 0, 1.0f);
     /* com o alvo fixado o heroi fica de frente para o inimigo: tronco em guarda e pernas no sentido do passo */
     {
         int walking = state == ST_PLAY && pl.onground && pl.move > 0.15f && pl.spd > 0.05f && !pl.sprinting &&
                       pl.land_t <= 0.0f;
-        int busy = pl.atk_t > 0.0f || pl.cast_t > 0.0f || pl.blocking;
+        int busy = pl.atk_t > 0.0f || pl.cast_t > 0.0f || pl.blocking || pl.draw_t > 0.0f;
         int locked = lock_t >= 0 && en[lock_t].alive;
         float want = 0.0f;
         if (walking && state != ST_DEAD && (busy || locked)) {
@@ -1694,7 +1739,7 @@ static void draw_pause(void)
         if (cur >= 6) font_draw(x + 12, yy, 2, "MISSÃO CONCLUÍDA", 160, 220, 140);
     }
     {
-        static const char *c1[7] = { "ANALÓGICO ESQ.: ANDAR", "ANALÓGICO DIR.: CÂMERA", "R1: ATACAR (SEGURE: FORTE)",
+        static const char *c1[7] = { "QUADRADO: SACAR / GUARDAR ARMA", "ANALÓGICO DIR.: CÂMERA", "R1: ATACAR (SEGURE: FORTE)",
                                      "L1: DEFENDER COM ESCUDO", "L2: BOLA DE FOGO", "R2 (SEGURE): CORRER",
                                      "X: FALAR / ABRIR" };
         static const char *c2[7] = { "TRIÂNGULO: PULAR", "BOLA: INVENTÁRIO", "CIMA: POÇÃO DE CURA",

@@ -11,8 +11,8 @@ import decimate
 FPS = 15.0
 SLOTS = ["IDLE", "WALK", "RUN", "ATTACK", "DEATH", "HIT", "CAST", "SPRINT", "TALK",
          "ATTACK2", "ATTACK3", "JUMP", "FALL", "LAND", "POWER",
-         "UIDLE", "UATK1", "UATK2", "UATK3", "UPOWER", "SBACK", "SLEFT", "SRIGHT", "SFWD", "BLOCK"]
-LOOP = {"IDLE", "WALK", "RUN", "SPRINT", "TALK", "FALL", "UIDLE", "SBACK", "SLEFT", "SRIGHT", "SFWD", "BLOCK"}
+         "UIDLE", "UATK1", "UATK2", "UATK3", "UPOWER", "SBACK", "SLEFT", "SRIGHT", "SFWD", "BLOCK", "RIDLE", "DRAW", "SHEATHE"]
+LOOP = {"IDLE", "WALK", "RUN", "SPRINT", "TALK", "FALL", "UIDLE", "SBACK", "SLEFT", "SRIGHT", "SFWD", "BLOCK", "RIDLE"}
 F_FLAT, F_TWO, F_EMIS, F_SKIN, F_HAIR = 1, 2, 4, 8, 16
 LUM_SKIN = 150.0
 NEUTRAL = (150, 150, 150)      # cabelo neutro: a cor e aplicada no jogo
@@ -543,7 +543,8 @@ def prism(poly, y0, y1):
 # pecas equipaveis do heroi, na ordem das partes do modelo (depois dos cabelos)
 EQUIP_TAGS = ["arm_leather", "arm_iron", "arm_steel",
               "wpn_iron", "wpn_steel", "wpn_axe", "wpn_mace",
-              "shd_wood", "shd_iron", "under", "cover"]
+              "shd_wood", "shd_iron", "under", "cover",
+              "she_iron", "she_steel", "she_axe", "she_mace", "scab_iron", "scab_steel", "shb_wood", "shb_iron"]
 
 
 def gear_hero(ch):
@@ -575,55 +576,93 @@ def gear_hero(ch):
         world_part(ch, b, xform(cyl(0.05 * sc, 0.046 * sc, 0.11, 8, axis=0, caps=False), t=mid + [-0.055 if b.endswith("l") else -0.055, 0, 0]),
                    steel, "arm_steel")
 
+    # ---- arma embainhada (quadril esquerdo, lamina para baixo e para tras) e escudo nas costas ----
+    Hh = J(ch, "hand_r")
+    TL, PV = J(ch, "thigh_l"), J(ch, "pelvis")
+    hip = np.array([TL[0] + 0.105 * sc, PV[1] + 0.05, PV[2] + 0.07])
+    dz = np.array([0.12, -0.8, -0.55]); dz /= np.linalg.norm(dz)
+    dx = np.array([1.0, 0.0, 0.0]); dx -= dz * np.dot(dx, dz); dx /= np.linalg.norm(dx)
+    Rw = np.c_[dx, np.cross(dz, dx), dz]
+    P0 = hip - dz * 0.1                          # a guarda fica na cintura
+
+    def she_xf(v):
+        return (np.asarray(v, float) - Hh) @ Rw.T + P0
+
+    def wpart(ch_, bone, vt, color, tag):
+        world_part(ch_, bone, vt, color, tag)
+        v, t = vt
+        world_part(ch_, "pelvis", (she_xf(v), t), color, tag.replace("wpn_", "she_"))
+
+    # escudo: centro do escudo (c) vai para as costas, por fora da capa; face para tras, ponta para baixo
+    zb = surface_z(pts, S3[1] + 0.05, front=False, xmax=0.15)
+    back = np.array([0.0, S3[1] - 0.07, zb - 0.12])
+    Rs = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])   # x->-y, y->-z, z->x
+    cS = J(ch, "lowerarm_l") + np.array([0.097, 0.045, 0.003])
+
+    def spart(ch_, bone, vt, color, tag):
+        world_part(ch_, bone, vt, color, tag)
+        v, t = vt
+        world_part(ch_, "spine_03", ((np.asarray(v, float) - cS) @ Rs.T + back, t), color, tag.replace("shd_", "shb_"))
+
+    # bainhas das espadas (ficam na cintura sempre que a espada estiver equipada)
+    for tag, zl, cc in (("scab_iron", 0.98, (58, 40, 26)), ("scab_steel", 1.18, (44, 36, 32))):
+        xc_ = Hh[0] - 0.064
+        v, t = box(xc_ - 0.021, Hh[1] - 0.052, Hh[2] + 0.1, xc_ + 0.021, Hh[1] + 0.042, Hh[2] + zl)
+        world_part(ch, "pelvis", (she_xf(v), t), cc, tag)
+        v, t = box(xc_ - 0.024, Hh[1] - 0.056, Hh[2] + 0.1, xc_ + 0.024, Hh[1] + 0.046, Hh[2] + 0.15)
+        world_part(ch, "pelvis", (she_xf(v), t), gold, tag)
+        v, t = box(xc_ - 0.024, Hh[1] - 0.056, Hh[2] + zl - 0.07, xc_ + 0.024, Hh[1] + 0.046, Hh[2] + zl + 0.01)
+        world_part(ch, "pelvis", (she_xf(v), t), metal, tag)
+
     # ---- armas (mao direita; lamina ao longo de +Z) ----
     H = J(ch, "hand_r")
     x0, x1 = H[0] - 0.084, H[0] - 0.044
     xc = H[0] - 0.064
-    grip = lambda tag, col=(72, 50, 32), z0=-0.135, z1=0.065: world_part(ch, "hand_r", box(x0, H[1] - 0.03, H[2] + z0, x1, H[1] + 0.02, H[2] + z1), col, tag)
+    grip = lambda tag, col=(72, 50, 32), z0=-0.135, z1=0.065: wpart(ch, "hand_r", box(x0, H[1] - 0.03, H[2] + z0, x1, H[1] + 0.02, H[2] + z1), col, tag)
     # espada de ferro
     grip("wpn_iron")
-    world_part(ch, "hand_r", box(x0, H[1] - 0.085, H[2] + 0.065, x1, H[1] + 0.075, H[2] + 0.1), gold, "wpn_iron")
-    world_part(ch, "hand_r", box(xc - 0.006, H[1] - 0.035, H[2] + 0.1, xc + 0.006, H[1] + 0.025, H[2] + 0.98), (208, 212, 222), "wpn_iron")
-    world_part(ch, "hand_r", box(H[0] - 0.079, H[1] - 0.02, H[2] - 0.175, H[0] - 0.049, H[1] + 0.01, H[2] - 0.135), gold, "wpn_iron")
+    wpart(ch, "hand_r", box(x0, H[1] - 0.085, H[2] + 0.065, x1, H[1] + 0.075, H[2] + 0.1), gold, "wpn_iron")
+    wpart(ch, "hand_r", box(xc - 0.006, H[1] - 0.035, H[2] + 0.1, xc + 0.006, H[1] + 0.025, H[2] + 0.98), (208, 212, 222), "wpn_iron")
+    wpart(ch, "hand_r", box(H[0] - 0.079, H[1] - 0.02, H[2] - 0.175, H[0] - 0.049, H[1] + 0.01, H[2] - 0.135), gold, "wpn_iron")
     # espada longa de aco: guarda larga, lamina maior e mais clara, com ponta
     grip("wpn_steel", (40, 34, 30), -0.16)
-    world_part(ch, "hand_r", box(x0 - 0.004, H[1] - 0.12, H[2] + 0.065, x1 + 0.004, H[1] + 0.11, H[2] + 0.095), (170, 172, 184), "wpn_steel")
-    world_part(ch, "hand_r", box(xc - 0.007, H[1] - 0.04, H[2] + 0.095, xc + 0.007, H[1] + 0.03, H[2] + 1.06), (226, 230, 240), "wpn_steel")
-    world_part(ch, "hand_r", two_sided(quad((xc, H[1] - 0.04, H[2] + 1.06), (xc, H[1] + 0.03, H[2] + 1.06),
+    wpart(ch, "hand_r", box(x0 - 0.004, H[1] - 0.12, H[2] + 0.065, x1 + 0.004, H[1] + 0.11, H[2] + 0.095), (170, 172, 184), "wpn_steel")
+    wpart(ch, "hand_r", box(xc - 0.007, H[1] - 0.04, H[2] + 0.095, xc + 0.007, H[1] + 0.03, H[2] + 1.06), (226, 230, 240), "wpn_steel")
+    wpart(ch, "hand_r", two_sided(quad((xc, H[1] - 0.04, H[2] + 1.06), (xc, H[1] + 0.03, H[2] + 1.06),
                                             (xc, H[1] - 0.005, H[2] + 1.16), (xc, H[1] - 0.005, H[2] + 1.16))), (226, 230, 240), "wpn_steel")
-    world_part(ch, "hand_r", box(H[0] - 0.08, H[1] - 0.025, H[2] - 0.205, H[0] - 0.048, H[1] + 0.015, H[2] - 0.16), (170, 172, 184), "wpn_steel")
+    wpart(ch, "hand_r", box(H[0] - 0.08, H[1] - 0.025, H[2] - 0.205, H[0] - 0.048, H[1] + 0.015, H[2] - 0.16), (170, 172, 184), "wpn_steel")
     # machado de guerra: cabo de madeira e lamina larga
-    world_part(ch, "hand_r", box(x0 + 0.004, H[1] - 0.026, H[2] - 0.2, x1 - 0.004, H[1] + 0.016, H[2] + 0.66), wood, "wpn_axe")
-    world_part(ch, "hand_r", box(x0, H[1] - 0.03, H[2] + 0.5, x1, H[1] + 0.03, H[2] + 0.62), (110, 110, 118), "wpn_axe")
-    world_part(ch, "hand_r", two_sided(quad((xc, H[1] + 0.03, H[2] + 0.5), (xc, H[1] + 0.03, H[2] + 0.62),
+    wpart(ch, "hand_r", box(x0 + 0.004, H[1] - 0.026, H[2] - 0.2, x1 - 0.004, H[1] + 0.016, H[2] + 0.66), wood, "wpn_axe")
+    wpart(ch, "hand_r", box(x0, H[1] - 0.03, H[2] + 0.5, x1, H[1] + 0.03, H[2] + 0.62), (110, 110, 118), "wpn_axe")
+    wpart(ch, "hand_r", two_sided(quad((xc, H[1] + 0.03, H[2] + 0.5), (xc, H[1] + 0.03, H[2] + 0.62),
                                             (xc, H[1] + 0.24, H[2] + 0.69), (xc, H[1] + 0.22, H[2] + 0.42))), (176, 178, 186), "wpn_axe")
-    world_part(ch, "hand_r", two_sided(quad((xc, H[1] - 0.03, H[2] + 0.53), (xc, H[1] - 0.03, H[2] + 0.59),
+    wpart(ch, "hand_r", two_sided(quad((xc, H[1] - 0.03, H[2] + 0.53), (xc, H[1] - 0.03, H[2] + 0.59),
                                             (xc, H[1] - 0.11, H[2] + 0.57), (xc, H[1] - 0.11, H[2] + 0.555))), (150, 150, 158), "wpn_axe")
     # maca: cabo reforcado e cabeca com flanges
-    world_part(ch, "hand_r", box(x0 + 0.004, H[1] - 0.026, H[2] - 0.17, x1 - 0.004, H[1] + 0.016, H[2] + 0.56), (90, 86, 84), "wpn_mace")
+    wpart(ch, "hand_r", box(x0 + 0.004, H[1] - 0.026, H[2] - 0.17, x1 - 0.004, H[1] + 0.016, H[2] + 0.56), (90, 86, 84), "wpn_mace")
     head = H + [-0.064, -0.005, 0.64]
-    world_part(ch, "hand_r", xform(cyl(0.055, 0.05, 0.16, 8, axis=2), t=head + [0, 0, -0.08]), (128, 128, 136), "wpn_mace")
+    wpart(ch, "hand_r", xform(cyl(0.055, 0.05, 0.16, 8, axis=2), t=head + [0, 0, -0.08]), (128, 128, 136), "wpn_mace")
     for k in range(6):
         a = k * np.pi / 3
         d = np.array([np.cos(a), np.sin(a), 0.0])
-        world_part(ch, "hand_r", boxc(head + d * 0.07, np.abs(d) * 0.03 + [0.012, 0.012, 0.065]), (160, 160, 170), "wpn_mace")
-    world_part(ch, "hand_r", boxc(head + [0, 0, 0.1], (0.02, 0.02, 0.025)), (160, 160, 170), "wpn_mace")
+        wpart(ch, "hand_r", boxc(head + d * 0.07, np.abs(d) * 0.03 + [0.012, 0.012, 0.065]), (160, 160, 170), "wpn_mace")
+    wpart(ch, "hand_r", boxc(head + [0, 0, 0.1], (0.02, 0.02, 0.025)), (160, 160, 170), "wpn_mace")
 
     # ---- escudos (antebraco esquerdo) ----
     L = J(ch, "lowerarm_l")
     c = L + np.array([0.097, 0.045, 0.003])
-    world_part(ch, "lowerarm_l", xform(cyl(0.3, 0.3, 0.04, 12), t=c), wood, "shd_wood")
-    world_part(ch, "lowerarm_l", xform(cyl(0.31, 0.305, 0.03, 12, caps=False), t=c), metal, "shd_wood")
-    world_part(ch, "lowerarm_l", xform(cyl(0.075, 0.035, 0.05, 8), t=c + [0, 0.04, 0]), metal, "shd_wood")
+    spart(ch, "lowerarm_l", xform(cyl(0.3, 0.3, 0.04, 12), t=c), wood, "shd_wood")
+    spart(ch, "lowerarm_l", xform(cyl(0.31, 0.305, 0.03, 12, caps=False), t=c), metal, "shd_wood")
+    spart(ch, "lowerarm_l", xform(cyl(0.075, 0.035, 0.05, 8), t=c + [0, 0.04, 0]), metal, "shd_wood")
     kite = [(-0.24, 0.22), (0.12, 0.25), (0.36, 0.0), (0.12, -0.25), (-0.24, -0.22)]
     v, t = prism(kite, 0.0, 0.035)
-    world_part(ch, "lowerarm_l", (v + c, t), (120, 124, 134), "shd_iron")
+    spart(ch, "lowerarm_l", (v + c, t), (120, 124, 134), "shd_iron")
     stripe = [(-0.235, 0.05), (0.3, 0.05), (0.3, -0.05), (-0.235, -0.05)]
     v, t = prism(stripe, 0.035, 0.042)
-    world_part(ch, "lowerarm_l", (v + c, t), (150, 34, 30), "shd_iron")
+    spart(ch, "lowerarm_l", (v + c, t), (150, 34, 30), "shd_iron")
     v, t = prism([(-0.25, 0.235), (-0.21, 0.235), (-0.21, -0.235), (-0.25, -0.235)], 0.035, 0.045)
-    world_part(ch, "lowerarm_l", (v + c, t), gold, "shd_iron")
-    world_part(ch, "lowerarm_l", xform(cyl(0.05, 0.03, 0.04, 8), t=c + [0.03, 0.042, 0]), gold, "shd_iron")
+    spart(ch, "lowerarm_l", (v + c, t), gold, "shd_iron")
+    spart(ch, "lowerarm_l", xform(cyl(0.05, 0.03, 0.04, 8), t=c + [0.03, 0.042, 0]), gold, "shd_iron")
 
 
 WARRIOR = dict(boots=(70, 50, 36), cuff=(164, 142, 108), pants=(76, 66, 56), belt=(54, 38, 26),
@@ -774,6 +813,27 @@ SW_POWER = human.Strike("sw_power", IDLE0, REST, [
     dict(t=1.40),
 ])
 
+# ---- sacar e guardar a espada (bainha no quadril esquerdo) ----
+RELAX = dict(hand=(118, 0.30, 0.95), blade=(0, -80), pole=(-0.5, -1.0, -0.3), lhand=(-87, 0.30, 0.94))
+GRIP = (-66, 0.21, 1.07)          # mao no punho da espada embainhada
+SHEATH_DIR = (-167.7, -54.9)      # direcao da lamina na bainha
+DRAW = human.Strike("draw", IDLE0, REST, [
+    dict(t=0.00, **RELAX),
+    dict(t=0.22, twist=14, lean=3, hand=GRIP, blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0), lhand=(-87, 0.30, 0.94)),
+    dict(t=0.30, twist=14, lean=3, hand=GRIP, blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0), lhand=(-87, 0.30, 0.94)),
+    dict(t=0.45, twist=4, lean=2, hand=(15, 0.44, 1.32), blade=(-40, 35), pole=(-1.0, -0.6, 0.0), lhand=(-84, 0.30, 0.95)),
+    dict(t=0.64),
+    dict(t=0.80),
+])
+SHEATHE = human.Strike("sheathe", IDLE0, REST, [
+    dict(t=0.00),
+    dict(t=0.20, twist=6, lean=2, hand=(0, 0.42, 1.30), blade=(-120, 10), pole=(-1.0, -0.6, 0.0)),
+    dict(t=0.36, twist=14, lean=3, hand=(-58, 0.33, 1.30), blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0)),
+    dict(t=0.50, twist=14, lean=3, hand=GRIP, blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0)),
+    dict(t=0.62, twist=10, lean=2, hand=GRIP, blade=SHEATH_DIR, pole=(-0.3, -0.6, 1.0)),
+    dict(t=0.85, **RELAX),
+])
+
 # ---- desarmado: guarda de boxe e socos ----
 PCG = ("Punch_Cross", 0.0)                       # guarda de boxe (punhos levantados)
 BOX_IDLE = human.Keys("box_idle", [
@@ -818,7 +878,8 @@ HERO_CLIPS = dict(IDLE=GUARD, WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK=SW_A,
                   HIT="Hit_Chest", CAST="Spell_Simple_Shoot", SPRINT="Sprint_Loop", TALK="Sword_Idle",
                   ATTACK2=SW_B, ATTACK3=SW_C, JUMP=JUMP_UP, FALL=JUMP_AIR, LAND=JUMP_LAND,
                   POWER=SW_POWER, UIDLE=BOX_IDLE, UATK1="Punch_Jab", UATK2="Punch_Cross", UATK3=HOOK,
-                  UPOWER=HAYMAKER, BLOCK=BLOCK, **STRAFE)
+                  UPOWER=HAYMAKER, BLOCK=BLOCK, RIDLE="Idle_Loop", DRAW=DRAW,
+                  SHEATHE=SHEATHE, **STRAFE)
 
 MODELS = [
     dict(cname="hero_m", body=MALE, gear=gear_hero, equip=EQUIP_TAGS, scheme=WARRIOR, budget=(2600, 800), skin_flag=True,
@@ -836,7 +897,8 @@ MODELS = [
                     HIT="Hit_Chest", CAST="Spell_Simple_Shoot", SPRINT="Jog_Fwd_Loop", TALK="Idle_Talking_Loop",
                     ATTACK2="Punch_Cross", ATTACK3="Punch_Cross", JUMP="Idle_Loop", FALL="Idle_Loop", LAND="Idle_Loop", POWER="Punch_Cross",
                     UIDLE="Idle_Loop", UATK1="Punch_Cross", UATK2="Punch_Cross", UATK3="Punch_Cross", UPOWER="Punch_Cross",
-                    SBACK=WALK_BACK, SLEFT="Walk_Loop", SRIGHT="Walk_Loop", SFWD="Walk_Loop", BLOCK="Idle_Loop")),
+                    SBACK=WALK_BACK, SLEFT="Walk_Loop", SRIGHT="Walk_Loop", SFWD="Walk_Loop", BLOCK="Idle_Loop",
+                    RIDLE="Idle_Loop", DRAW="Idle_Loop", SHEATHE="Idle_Loop")),
     dict(cname="draugr", body=MALE, gear=gear_draugr, scheme=DRAUGR, budget=(1700, 600), skin_flag=False,
          eyes=(140, 220, 255), eye_tag="glow", brows=(170, 170, 164),
          hair=[("Hair_Long.gltf", (186, 186, 180), 320, 90), ("Hair_Beard.gltf", (160, 160, 152), 160, 50)],
@@ -844,7 +906,8 @@ MODELS = [
                     HIT="Hit_Head", CAST="Punch_Cross", SPRINT="Sprint_Loop", TALK="Sword_Idle",
                     ATTACK2=SW_A, ATTACK3=SW_C, JUMP="Sword_Idle", FALL="Sword_Idle", LAND="Sword_Idle",
                     POWER="Sword_Attack", UIDLE="Sword_Idle", UATK1="Sword_Attack", UATK2="Sword_Attack",
-                    UATK3="Sword_Attack", UPOWER="Sword_Attack", BLOCK="Sword_Idle", **STRAFE)),
+                    UATK3="Sword_Attack", UPOWER="Sword_Attack", BLOCK="Sword_Idle", RIDLE="Idle_Loop",
+                    DRAW="Sword_Idle", SHEATHE="Sword_Idle", **STRAFE)),
 ]
 
 
