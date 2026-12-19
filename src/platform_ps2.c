@@ -6,6 +6,7 @@
 #include <iopcontrol.h>
 #include <libpad.h>
 #include <gsKit.h>
+#include <gsInline.h>
 #include <dmaKit.h>
 #include "platform.h"
 #include "vu1.h"
