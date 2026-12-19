@@ -727,10 +727,10 @@ SW_A = human.Strike("sw_a", IDLE0, REST, [
 # golpe 2: reves, da esquerda para a direita
 SW_B = human.Strike("sw_b", IDLE0, REST, [
     dict(t=0.00, **A_END),
-    dict(t=0.13, twist=70, lean=2, hip=(0, -0.03, 0.06), lstep=STEP, hand=(-82, 0.50, 1.02), blade=(-162, 22),
-         pole=DOWN_FWD, lhand=(-140, 0.40, 1.00)),
+    dict(t=0.13, twist=78, lean=2, hip=(0, -0.03, 0.06), lstep=STEP, hand=(-82, 0.50, 1.02), blade=(-162, 22),
+         pole=DOWN_FWD, lhand=(-135, 0.40, 1.00)),
     dict(t=0.20, twist=36, lean=5, hip=(0, -0.035, 0.065), lstep=STEP, hand=(-40, 0.60, 1.16), blade=(-82, 10),
-         pole=DOWN_FWD, reach=0.97, lhand=(-105, 0.38, 0.98)),
+         pole=DOWN_FWD, reach=0.97, lhand=(-100, 0.36, 0.98)),
     dict(t=0.25, twist=0, lean=6, hip=(0, -0.04, 0.07), lstep=STEP, hand=(0, 0.60, 1.30), blade=(0, 0),
          pole=DOWN_FWD, reach=0.98, lhand=(-75, 0.34, 0.98)),
     dict(t=0.34, twist=-55, lean=5, hip=(0, -0.035, 0.06), lstep=STEP, hand=(88, 0.56, 1.22), blade=(108, -4),

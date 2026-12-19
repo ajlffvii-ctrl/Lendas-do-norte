@@ -493,7 +493,7 @@ def ik_arm(ch, loc, target, pole, blade=None, side="r", reach=0.93, clear=False)
         lat = np.array([cn[0], 0.0, cn[2]])
         lat = lat / (np.linalg.norm(lat) + 1e-9)
         inw = np.dot(hz, lat)
-        if inw < 0.0:                      # mao cruzando o corpo: o ombro vai a frente, nao para o pescoco
+        if inw < 0.0 and side == "r":      # mao cruzando o corpo: o ombro vai a frente, nao para o pescoco
             hz = hz - lat * inw * 1.3
         c2 = cn + np.array([0.0, 1.0, 0.0]) * 0.45 * max(0.0, e) + hz * 0.22
         apply_world_rot(ch, loc, "clavicle_" + side, rot_between(cn, c2))
@@ -812,7 +812,7 @@ class Strike:
             apply_world_rot(ch, loc, "foot_" + s, fr @ _grot(ch, loc, "foot_" + s).T)
         # braco esquerdo (atrasado)
         lh = self._v("lhand", tl); lp = self._v("lpole", tl)
-        loc = ik_arm(ch, loc, hand_from(*lh), lp, None, "l", 0.9, clear=True)
+        loc = ik_arm(ch, loc, hand_from(*lh), lp, None, "l", 0.9)   # braco esquerdo: animacao antiga
         # braco da espada; a lamina vem um pouco depois da mao (chicote)
         h = self._v("hand", ta); pole = self._v("pole", ta); reach = float(self._v("reach", ta)[0])
         bl = self._v("blade", tw)
