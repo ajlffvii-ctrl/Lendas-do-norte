@@ -547,6 +547,24 @@ EQUIP_TAGS = ["arm_leather", "arm_iron", "arm_steel",
               "she_iron", "she_steel", "she_axe", "she_mace", "scab_iron", "scab_steel", "shb_wood", "shb_iron"]
 
 
+def shield_back(ch, dx=0.0, dy=-0.08, roll=0.0, pitch=16.0, gap=0.075):
+    """Matriz (pose de bind) que leva o escudo do antebraco esquerdo para as costas (osso spine_03).
+    dx/dy = deslocamento no meio das costas; roll = giro (graus) em torno do eixo para tras."""
+    S3 = J(ch, "spine_03")
+    zb = surface_z(body_pts(ch), S3[1] + 0.05, front=False, xmax=0.15)
+    back = np.array([dx, S3[1] + dy, zb - gap])
+    Rs = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])   # x->-y, y->-z, z->x
+    a_ = np.radians(roll)
+    Rs = np.array([[np.cos(a_), -np.sin(a_), 0.0], [np.sin(a_), np.cos(a_), 0.0], [0.0, 0.0, 1.0]]) @ Rs
+    p_ = np.radians(pitch)                         # topo encostado nas costas (acompanha a curva do tronco)
+    Rs = np.array([[1.0, 0.0, 0.0], [0.0, np.cos(p_), np.sin(p_)], [0.0, -np.sin(p_), np.cos(p_)]]) @ Rs
+    cS = J(ch, "lowerarm_l") + np.array([0.097, 0.045, 0.003])
+    M = np.eye(4)
+    M[:3, :3] = Rs
+    M[:3, 3] = back - Rs @ cS
+    return M
+
+
 def sheath_grip(ch):
     """Mao no punho da espada embainhada (pose de bind) e direcao da lamina. Posicao escolhida por busca:
     a bainha nao encosta nas pernas em nenhum clipe (andar, correr, golpes...) e o punho fica onde a mao
@@ -605,11 +623,8 @@ def gear_hero(ch):
         v, t = vt
         world_part(ch_, "pelvis", (she_xf(v), t), color, tag.replace("wpn_", "she_"))
 
-    # escudo nas costas: exatamente onde o antebraco o deixa no quadro em que a mao o pega/solta
-    lib_ = human.AnimLib()
-    Ssw = lib_.skin_mats(ch, SHIELD_SWAP[0], SHIELD_SWAP[1])
-    human._BODYCACHE.pop(id(ch), None)
-    Mb = np.linalg.inv(Ssw[ch.jidx["spine_03"]]) @ Ssw[ch.jidx["lowerarm_l"]]
+    # escudo nas costas: de pe, no meio das costas, por fora da capa (face para tras, ponta para baixo)
+    Mb = shield_back(ch)
 
     def spart(ch_, bone, vt, color, tag):
         world_part(ch_, bone, vt, color, tag)
@@ -854,10 +869,10 @@ SHEATHE = human.Strike("sheathe", IDLE0, REST, [
 ])
 
 # com escudo: a mao esquerda busca o escudo nas costas e traz para o braco (alvos no espaco do tronco)
-BACK_L = (-170, 0.20, 1.25)       # mao esquerda atras das costas, no escudo
-BACK_LP = (0.8, -0.2, -1.0)        # cotovelo para fora e para tras
+BACK_L = (-155, 0.28, 1.10)       # mao esquerda atras das costas, no escudo (busca: escudo quase nao pula)
+BACK_LP = (-0.3, 1.0, 0.0)         # cotovelo para cima
 UP_L = (-70, 0.34, 1.32)
-FACE_BACK = dict(lface=(0.0, 0.0, -1.0), lfw=1.0)     # escudo deitado nas costas (face para tras)
+FACE_BACK = dict(lface=(0.3, 0.3, -1.0), lfw=1.0)     # escudo deitado nas costas (face para tras)
 LBACK = dict(lhand=BACK_L, lpole=BACK_LP, lhsp=1.0, **FACE_BACK)
 DRAW_S = human.Strike("draw_s", IDLE0, REST, [
     dict(t=0.00, **RELAX),
