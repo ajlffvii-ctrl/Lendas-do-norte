@@ -34,7 +34,7 @@ typedef struct {
     float x, y, z, yaw, vy;
     int onground;
     float hp, maxhp, mp, maxmp, sp, maxsp;
-    int level, xp, gold, potions;
+    int level, xp, gold, potions, mpots, spots;   /* pocoes de cura, magia e vigor */
     float atk_t, cast_t, hurt, anim, move;
     int hit_done, sprinting;
     int combo, combo_queued;      /* golpe atual (0..2 leves, 3 forte) e proximo pedido (0 nada, 1 leve, 2 forte) */
@@ -384,7 +384,7 @@ void game_init(void)
 
     memset(&pl, 0, sizeof(pl));
     pl.maxhp = 100; pl.maxmp = 60; pl.maxsp = 100;
-    pl.level = 1; pl.potions = 3;
+    pl.level = 1; pl.potions = 3; pl.mpots = 1; pl.spots = 1;
     reset_player();
     cam_dist = 3.4f;
 
@@ -496,8 +496,8 @@ static void dialog_finished(void)
         if (wolves_killed >= 3) quest = 2;
         break;
     case 3:
-        pl.gold += 50; pl.potions += 2;
-        msg_push("+50 OURO, +2 POÇÕES");
+        pl.gold += 50; pl.potions += 2; pl.mpots += 1;
+        msg_push("+50 OURO, +2 POÇÕES DE CURA, +1 DE MAGIA");
         give_item(IT_IRON);
         quest = 3;
         notice_show("NOVA MISSÃO: O AMULETO DE VALDRUN");
@@ -779,10 +779,6 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     float rx = -cosf(cam_yaw), rz = sinf(cam_yaw);
     float wx, wz, gh;
 
-    if (in->buttons & BTN_UP) mz = 1.0f;
-    if (in->buttons & BTN_DOWN) mz = -1.0f;
-    if (in->buttons & BTN_LEFT) mx = -1.0f;
-    if (in->buttons & BTN_RIGHT) mx = 1.0f;
 
     /* camera */
     if (pressed & BTN_L3) cam_mode ^= 1;
@@ -802,7 +798,7 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     /* L1 com escudo: defende */
     pl.blocking = (in->buttons & BTN_L1) && equipped[EQ_SHIELD] >= 0 && pl.atk_t <= 0.0f && pl.cast_t <= 0.0f &&
                   pl.onground && state == ST_PLAY;
-    pl.sprinting = (in->buttons & BTN_SQUARE) && len > 0.2f && pl.sp > 1.0f && !pl.blocking;
+    pl.sprinting = (in->buttons & BTN_R2) && len > 0.2f && pl.sp > 1.0f && !pl.blocking;
     {   /* direcao do passo em relacao ao corpo (para a velocidade e para escolher as pernas) */
         float s_ = sinf(pl.yaw), c_ = cosf(pl.yaw);
         if (len > 0.05f) { pl.mfwd = (wx * s_ + wz * c_) / len; pl.mright = -(wx * c_ - wz * s_) / len; }
@@ -877,14 +873,30 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     }
     if (pl.cast_t > 0.0f) pl.cast_t -= dt;
 
-    /* pocao */
-    if (pressed & BTN_R2) {
+    /* pocoes no direcional: cima cura, baixo magia, esquerda vigor */
+    if (pressed & BTN_UP) {
         if (pl.potions > 0 && pl.hp < pl.maxhp) {
             pl.potions--;
             pl.hp = clampf(pl.hp + 50.0f, 0.0f, pl.maxhp);
             msg_push("POÇÃO DE CURA: +50 VIDA");
             spawn_particles(v3(pl.x, pl.y + 1.2f, pl.z), 8, col(240, 80, 90), 2.5f);
-        } else if (pl.potions == 0) msg_push("SEM POÇÕES");
+        } else if (pl.potions == 0) msg_push("SEM POÇÕES DE CURA");
+    }
+    if (pressed & BTN_DOWN) {
+        if (pl.mpots > 0 && pl.mp < pl.maxmp) {
+            pl.mpots--;
+            pl.mp = clampf(pl.mp + 50.0f, 0.0f, pl.maxmp);
+            msg_push("POÇÃO DE MAGIA: +50 MAGIA");
+            spawn_particles(v3(pl.x, pl.y + 1.2f, pl.z), 8, col(90, 130, 250), 2.5f);
+        } else if (pl.mpots == 0) msg_push("SEM POÇÕES DE MAGIA");
+    }
+    if (pressed & BTN_LEFT) {
+        if (pl.spots > 0 && pl.sp < pl.maxsp) {
+            pl.spots--;
+            pl.sp = clampf(pl.sp + 80.0f, 0.0f, pl.maxsp);
+            msg_push("POÇÃO DE VIGOR: +80 VIGOR");
+            spawn_particles(v3(pl.x, pl.y + 1.2f, pl.z), 8, col(90, 210, 100), 2.5f);
+        } else if (pl.spots == 0) msg_push("SEM POÇÕES DE VIGOR");
     }
 
     if (pl.hurt > 0.0f) pl.hurt -= dt;
@@ -1024,16 +1036,16 @@ static void open_chest(int i)
         if (!boss_dead) { msg_push("UM PODER SOMBRIO SELA ESTE BAÚ"); return; }
         c->opened = 1;
         has_amulet = 1;
-        pl.gold += 100; pl.potions += 2;
-        msg_push("+100 OURO, +2 POÇÕES");
+        pl.gold += 100; pl.potions += 2; pl.mpots += 2; pl.spots += 1;
+        msg_push("+100 OURO E POÇÕES (2 CURA, 2 MAGIA, 1 VIGOR)");
         give_item(IT_SWORD_STEEL);
         give_item(IT_SHIELD_IRON);
         notice_show("AMULETO DE VALDRUN OBTIDO");
         if (quest == 3) quest = 4;
     } else {
         c->opened = 1;
-        pl.gold += 60; pl.potions += 3;
-        msg_push("BAÚ ESCONDIDO: +60 OURO, +3 POÇÕES");
+        pl.gold += 60; pl.potions += 3; pl.spots += 2;
+        msg_push("BAÚ ESCONDIDO: +60 OURO, +3 POÇÕES DE CURA, +2 DE VIGOR");
         give_item(IT_AXE);
         give_item(IT_CAPE_BLUE);
     }
@@ -1604,8 +1616,15 @@ static void draw_hud(void)
     bar(W * 0.5f - 85, H - 36, 170, pl.hp, pl.maxhp, 205, 40, 40);
     bar(W - 190, H - 36, 150, pl.sp, pl.maxsp, 70, 185, 80);
 
-    sprintf(buf, "POÇÕES %d", pl.potions);
-    font_draw_shadow(40, H - 66, 2, buf, 240, 140, 140);
+    {   /* pocoes: cura (cima), magia (baixo), vigor (esquerda) */
+        float px = 40;
+        sprintf(buf, "CURA %d ", pl.potions);
+        font_draw_shadow(px, H - 66, 1, buf, 240, 140, 140); px += (float)font_width(buf, 1) + 6;
+        sprintf(buf, "MAGIA %d ", pl.mpots);
+        font_draw_shadow(px, H - 66, 1, buf, 140, 170, 250); px += (float)font_width(buf, 1) + 6;
+        sprintf(buf, "VIGOR %d", pl.spots);
+        font_draw_shadow(px, H - 66, 1, buf, 140, 220, 140);
+    }
     sprintf(buf, "NÍVEL %d", pl.level);
     font_draw_shadow(W - 190, H - 66, 2, buf, 230, 220, 190);
 
@@ -1652,7 +1671,8 @@ static void draw_pause(void)
     sprintf(buf, "VIDA %d/%d  MAGIA %d/%d  VIGOR %d/%d",
             (int)pl.hp, (int)pl.maxhp, (int)pl.mp, (int)pl.maxmp, (int)pl.sp, (int)pl.maxsp);
     font_draw(x, y + 56, 2, buf, 230, 226, 214);
-    sprintf(buf, "POÇÕES: %d%s", pl.potions, has_amulet ? "   AMULETO DE VALDRUN" : "");
+    sprintf(buf, "POÇÕES: CURA %d  MAGIA %d  VIGOR %d%s", pl.potions, pl.mpots, pl.spots,
+            has_amulet ? "   AMULETO" : "");
     font_draw(x, y + 82, 2, buf, 230, 226, 214);
     {   /* diario da missao: passos feitos (apagados) e o atual */
         static const char *steps[6] = { "FALE COM BJORN NA VILA", "CACE OS LOBOS", "VOLTE E FALE COM BJORN",
@@ -1674,15 +1694,17 @@ static void draw_pause(void)
         if (cur >= 6) font_draw(x + 12, yy, 2, "MISSÃO CONCLUÍDA", 160, 220, 140);
     }
     {
-        static const char *c1[6] = { "ANALÓGICO ESQ.: ANDAR", "ANALÓGICO DIR.: CÂMERA", "R1: ATACAR (SEGURE: FORTE)",
-                                     "L1: DEFENDER COM ESCUDO", "L2: BOLA DE FOGO", "R2: BEBER POÇÃO" };
-        static const char *c2[6] = { "X: FALAR / ABRIR", "TRIÂNGULO: PULAR", "QUADRADO (SEGURE): CORRER",
-                                     "BOLA: INVENTÁRIO", "R3: TRAVAR MIRA   L3: CÂMERA", "START: VOLTAR AO JOGO" };
+        static const char *c1[7] = { "ANALÓGICO ESQ.: ANDAR", "ANALÓGICO DIR.: CÂMERA", "R1: ATACAR (SEGURE: FORTE)",
+                                     "L1: DEFENDER COM ESCUDO", "L2: BOLA DE FOGO", "R2 (SEGURE): CORRER",
+                                     "X: FALAR / ABRIR" };
+        static const char *c2[7] = { "TRIÂNGULO: PULAR", "BOLA: INVENTÁRIO", "CIMA: POÇÃO DE CURA",
+                                     "BAIXO: POÇÃO DE MAGIA", "ESQUERDA: POÇÃO DE VIGOR",
+                                     "R3: TRAVAR MIRA   L3: CÂMERA", "START: VOLTAR AO JOGO" };
         int k;
-        font_draw(x, H - 132, 2, "CONTROLES", 240, 200, 90);
-        for (k = 0; k < 6; k++) {
-            font_draw(x, H - 106 + k * 14, 1, c1[k], 200, 196, 186);
-            font_draw(W * 0.5f + 10, H - 106 + k * 14, 1, c2[k], 200, 196, 186);
+        font_draw(x, H - 140, 2, "CONTROLES", 240, 200, 90);
+        for (k = 0; k < 7; k++) {
+            font_draw(x, H - 114 + k * 14, 1, c1[k], 200, 196, 186);
+            font_draw(W * 0.5f + 10, H - 114 + k * 14, 1, c2[k], 200, 196, 186);
         }
     }
     {
