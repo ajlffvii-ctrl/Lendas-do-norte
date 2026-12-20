@@ -258,11 +258,11 @@ int vu1_mesh_end(void)
         while (i + cnt < build_n && cnt < per && build_tex[order[(i + cnt) / 3] * 3] == tex) cnt += 3;
         hdr[0] = cnt; hdr[1] = tex ? (tex & 0x80 ? 2 : 1) : 0; hdr[2] = 0; hdr[3] = 0;
         if (tex) tex_tags((u64 *)(blk + 4), cnt, tex & 0x7f);
+        else gif_tag((u64 *)(blk + 4), cnt);
         if (tex & 0x80) {   /* lote de skinning com reflexo: constante (0.5, -0.5, 0.5) do s,t */
             float *k = blk + TEX_HQ * 4;
             k[0] = 0.5f; k[1] = -0.5f; k[2] = 0.5f; k[3] = 0.0f;
         }
-        else gif_tag((u64 *)(blk + 4), cnt);
         memcpy(blk + hq * 4, sorted + i * 16, (size_t)cnt * 16 * sizeof(float));
         packet2_utils_vu_add_unpack_data(m->chain, 0, blk, hq + 4 * cnt, 1);
         packet2_utils_vu_add_start_program(m->chain, 0);
