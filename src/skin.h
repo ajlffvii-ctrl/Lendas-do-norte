@@ -56,7 +56,8 @@ typedef enum { CLIP_IDLE, CLIP_WALK, CLIP_RUN, CLIP_ATTACK, CLIP_DEATH, CLIP_HIT
                CLIP_SPRINT, CLIP_TALK, CLIP_ATTACK2, CLIP_ATTACK3, CLIP_JUMP, CLIP_FALL,
                CLIP_LAND, CLIP_POWER, CLIP_UIDLE, CLIP_UATK1, CLIP_UATK2, CLIP_UATK3, CLIP_UPOWER,
                CLIP_SBACK, CLIP_SLEFT, CLIP_SRIGHT, CLIP_SFWD, CLIP_BLOCK, CLIP_RIDLE, CLIP_DRAW,
-               CLIP_SHEATHE, CLIP_DRAW_S, CLIP_SHEATHE_S } SkinClipId;
+               CLIP_SHEATHE, CLIP_DRAW_S, CLIP_SHEATHE_S,
+               CLIP_GREET, CLIP_CHAT } SkinClipId;   /* aceno; conversa com gestos */
 
 /* estado de animacao de uma instancia, com transicao suave entre clipes */
 typedef struct SkinAnim_ {
@@ -77,7 +78,8 @@ typedef struct { Col skin; Col hair; const Col *armor; Col under; } SkinLook;
 enum { HP_ARM_LEATHER = 5, HP_ARM_IRON, HP_ARM_STEEL, HP_WPN_IRON, HP_WPN_STEEL, HP_WPN_AXE, HP_WPN_MACE,
        HP_SHD_WOOD, HP_SHD_IRON, HP_UNDER, HP_COVER,
        HP_SHE_IRON, HP_SHE_STEEL, HP_SHE_AXE, HP_SHE_MACE,     /* armas embainhadas no quadril */
-       HP_SCAB_IRON, HP_SCAB_STEEL, HP_SHB_WOOD, HP_SHB_IRON };  /* bainhas e escudos nas costas */   /* COVER = pele/roupa sob a roupa de baixo */
+       HP_SCAB_IRON, HP_SCAB_STEEL, HP_SHB_WOOD, HP_SHB_IRON,
+       HP_HEAD, HP_OF_P1, HP_OF_P2, HP_OF_R };   /* moradores: cabeca + roupa inteira (camponesa 1/2, patrulheiro) */  /* bainhas e escudos nas costas */   /* COVER = pele/roupa sob a roupa de baixo */
 
 extern const SkinModel skin_hero_m, skin_hero_f, skin_elder, skin_draugr;
 #define SKIN_ALL_PARTS 0xFFFFFFFFu

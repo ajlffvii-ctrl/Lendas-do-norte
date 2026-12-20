@@ -172,9 +172,74 @@ void plat_rect(float fx, float fy, float w, float h, unsigned char r, unsigned c
         }
 }
 
+/* particulas: guardadas e desenhadas no fim do quadro (como no PS2) */
+#define MAX_SPR 480
+typedef struct { float x, y, q, h; unsigned char cell, r, g, b, a, add; } Spr;
+static Spr spr[MAX_SPR];
+static int nspr;
+
+void plat_sprite(float sx, float sy, float q, float half, int cell,
+                 unsigned char r, unsigned char g, unsigned char b, unsigned char a, int additive)
+{
+    Spr *s;
+    if (nspr >= MAX_SPR || half < 0.4f || a == 0) return;
+    s = &spr[nspr++];
+    s->x = sx; s->y = sy; s->q = q; s->h = half > 400.0f ? 400.0f : half;
+    s->cell = (unsigned char)(cell & 3); s->r = r; s->g = g; s->b = b; s->a = a; s->add = (unsigned char)(additive != 0);
+}
+
+static int spr_cmp(const void *pa, const void *pb)
+{
+    const Spr *a = (const Spr *)pa, *b = (const Spr *)pb;
+    if (a->add != b->add) return a->add - b->add;
+    return a->q < b->q ? -1 : a->q > b->q ? 1 : 0;
+}
+
+static void fx_flush(void)
+{
+    const TexImage *t = &tex_images[TX_FX];
+    int i, x, y;
+    if (nodraw > 0) { nspr = 0; return; }
+    qsort(spr, (size_t)nspr, sizeof(Spr), spr_cmp);
+    for (i = 0; i < nspr; i++) {
+        const Spr *s = &spr[i];
+        int x0 = (int)(s->x - s->h), x1 = (int)(s->x + s->h) + 1, y0 = (int)(s->y - s->h), y1 = (int)(s->y + s->h) + 1;
+        float u0 = (float)((s->cell & 1) * 64 + 1), v0 = (float)((s->cell >> 1) * 64 + 1);
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 > W) x1 = W;
+        if (y1 > H) y1 = H;
+        for (y = y0; y < y1; y++)
+            for (x = x0; x < x1; x++) {
+                float fu = u0 + ((x + 0.5f) - (s->x - s->h)) / (2.0f * s->h) * 62.0f - 0.5f;
+                float fv = v0 + ((y + 0.5f) - (s->y - s->h)) / (2.0f * s->h) * 62.0f - 0.5f;
+                int xa = (int)floorf(fu), ya = (int)floorf(fv), k;
+                float ax = fu - xa, ay = fv - ya, ta, al;
+                if (s->q < zb[y][x]) continue;
+                if (xa < 0) xa = 0;
+                if (ya < 0) ya = 0;
+                if (xa > 126) xa = 126;
+                if (ya > 126) ya = 126;
+                {
+                    float a00 = (float)(t->pal[t->idx[ya * 128 + xa]] >> 24), a10 = (float)(t->pal[t->idx[ya * 128 + xa + 1]] >> 24);
+                    float a01 = (float)(t->pal[t->idx[(ya + 1) * 128 + xa]] >> 24), a11 = (float)(t->pal[t->idx[(ya + 1) * 128 + xa + 1]] >> 24);
+                    ta = (a00 + (a10 - a00) * ax) * (1 - ay) + (a01 + (a11 - a01) * ax) * ay;
+                }
+                al = ta * (float)s->a / (128.0f * 128.0f);
+                for (k = 0; k < 3; k++) {
+                    float c = (float)(k == 0 ? s->r : k == 1 ? s->g : s->b), d = (float)fb[y][x][k], o;
+                    o = s->add ? d + c * al : d + (c - d) * al;
+                    fb[y][x][k] = (unsigned char)(o > 255.0f ? 255.0f : o);
+                }
+            }
+    }
+    nspr = 0;
+}
+
 void plat_end(void)
 {
     int i;
+    fx_flush();
     for (i = 0; i < nsnaps; i++)
         if (snaps[i] == host_frame) {
             char path[256];

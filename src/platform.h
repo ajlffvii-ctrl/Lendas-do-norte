@@ -41,6 +41,15 @@ int plat_tex_regs(int tex, unsigned long long r[3]);
 void plat_set_fog(unsigned char r, unsigned char g, unsigned char b);
 /* retangulo 2D sempre por cima do 3D (HUD) */
 void plat_rect(float x, float y, float w, float h, unsigned char r, unsigned char g, unsigned char b);
+/* particula: quadrado na tela com uma celula (0..3) do atlas de efeitos TX_FX; vai para o fim do
+   quadro (depois de toda a cena 3D), com teste de profundidade e sem gravar nela.
+   a = opacidade 0..128; additive = soma a luz (fogo, brilho) em vez de misturar (fumaca, sangue) */
+#define FX_FIRE 0
+#define FX_SMOKE 1
+#define FX_GLOW 2
+#define FX_BLOOD 3
+void plat_sprite(float sx, float sy, float q, float half, int cell,
+                 unsigned char r, unsigned char g, unsigned char b, unsigned char a, int additive);
 void plat_end(void);
 /* tempo do ultimo quadro em segundos */
 float plat_dt(void);

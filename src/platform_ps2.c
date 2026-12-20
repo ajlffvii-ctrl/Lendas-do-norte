@@ -365,6 +365,88 @@ void plat_tri_tex(const SV *a, const SV *b, const SV *c, int tex)
     count_prim();
 }
 
+/* ---------- particulas (desenhadas no fim do quadro, por cima da cena da VU1) ---------- */
+#define MAX_SPR 480
+typedef struct { float x, y, q, h; unsigned char cell, r, g, b, a, add; } Spr;
+static Spr spr[MAX_SPR];
+static int nspr;
+
+void plat_sprite(float sx, float sy, float q, float half, int cell,
+                 unsigned char r, unsigned char g, unsigned char b, unsigned char a, int additive)
+{
+    Spr *s;
+    if (nspr >= MAX_SPR || half < 0.4f || a == 0) return;
+    s = &spr[nspr++];
+    s->x = sx; s->y = sy; s->q = q; s->h = half > 400.0f ? 400.0f : half;
+    s->cell = (unsigned char)(cell & 3); s->r = r; s->g = g; s->b = b; s->a = a; s->add = (unsigned char)(additive != 0);
+}
+
+static int spr_cmp(const void *pa, const void *pb)
+{
+    const Spr *a = (const Spr *)pa, *b = (const Spr *)pb;
+    if (a->add != b->add) return a->add - b->add;          /* misturadas primeiro, aditivas depois */
+    return a->q < b->q ? -1 : a->q > b->q ? 1 : 0;         /* de tras para a frente */
+}
+
+static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+static void fx_flush(void)
+{
+    u64 *p, *p0;
+    int i, nq, pass = -1;
+    if (nspr == 0) return;
+    if (!tex0v[TX_FX] || !queue_room()) { nspr = 0; return; }
+    qsort(spr, (size_t)nspr, sizeof(Spr), spr_cmp);
+    nq = 5 + 6 * nspr;            /* 5 de preparo; cada particula: ALPHA ou PRIM + cor + 2 x (UV, XYZ2) */
+    p = p0 = gsKit_heap_alloc(gs, nq, nq * 16, GIF_AD);
+    if (p0 == gs->CurQueue->last_tag) { *p++ = GIF_TAG_AD(nq); *p++ = GIF_AD; }
+    *p++ = GS_SETREG_ZBUF(gs->ZBuffer / 8192, gs->PSMZ, 1);       /* testa a profundidade, nao grava */
+    *p++ = GS_ZBUF_1;
+    *p++ = tex0v[TX_FX] | ((u64)1 << 34);                          /* TCC = 1: usa o alfa da textura */
+    *p++ = GS_TEX0_1;
+    *p++ = GS_SETREG_TEX1(0, 0, 1, 1, 0, 0, 0);                    /* bilinear, sem mipmap */
+    *p++ = GS_TEX1_1;
+    *p++ = GS_SETREG_CLAMP(GS_CMODE_CLAMP, GS_CMODE_CLAMP, 0, 0, 0, 0);
+    *p++ = GS_CLAMP_1;
+    *p++ = GS_SETREG_PRIM(GS_PRIM_PRIM_SPRITE, 0, 1, 0, 1, 0, 1, 0, 0);
+    *p++ = GS_PRIM;
+    for (i = 0; i < nspr; i++) {
+        const Spr *s = &spr[i];
+        int u0 = (s->cell & 1) * 64, v0 = (s->cell >> 1) * 64, z = zq(s->q);
+        int x0 = clampi((int)((s->x - s->h) * 16.0f), -8000, 18000), x1 = clampi((int)((s->x + s->h) * 16.0f), -8000, 18000);
+        int y0 = clampi((int)((s->y - s->h) * 16.0f), -8000, 15000), y1 = clampi((int)((s->y + s->h) * 16.0f), -8000, 15000);
+        if (s->add != pass) {
+            /* aditiva: Cs * As + Cd; normal: (Cs - Cd) * As + Cd */
+            *p++ = s->add ? GS_SETREG_ALPHA(0, 2, 0, 1, 0) : GS_SETREG_ALPHA(0, 1, 0, 1, 0);
+            *p++ = GS_ALPHA_1;
+            pass = s->add;
+        } else {
+            *p++ = GS_SETREG_PRIM(GS_PRIM_PRIM_SPRITE, 0, 1, 0, 1, 0, 1, 0, 0);
+            *p++ = GS_PRIM;
+        }
+        *p++ = GS_SETREG_RGBAQ(s->r, s->g, s->b, s->a, fbits(1.0f));
+        *p++ = GS_RGBAQ;
+        *p++ = GS_SETREG_UV((u0 + 1) * 16, (v0 + 1) * 16);
+        *p++ = GS_UV;
+        *p++ = GS_SETREG_XYZ2(x0 + gs->OffsetX, y0 + gs->OffsetY, z);
+        *p++ = GS_XYZ2;
+        *p++ = GS_SETREG_UV((u0 + 63) * 16, (v0 + 63) * 16);
+        *p++ = GS_UV;
+        *p++ = GS_SETREG_XYZ2(x1 + gs->OffsetX, y1 + gs->OffsetY, z);
+        *p++ = GS_XYZ2;
+    }
+    nspr = 0;
+    cur_tex = -1;
+}
+
+static void fx_end(void)
+{
+    u64 *p = gsKit_heap_alloc(gs, 1, 16, GIF_AD), *p0 = p;
+    if (p0 == gs->CurQueue->last_tag) { *p++ = GIF_TAG_AD(1); *p++ = GIF_AD; }
+    *p++ = GS_SETREG_ZBUF(gs->ZBuffer / 8192, gs->PSMZ, 0);
+    *p++ = GS_ZBUF_1;
+}
+
 void plat_rect(float x, float y, float w, float h, unsigned char r, unsigned char g, unsigned char b)
 {
     if (!queue_room()) return;
@@ -387,6 +469,13 @@ void plat_end(void)
     vu1_frame_wait();
     now = read_count();
     wait_ms = wait_ms * 0.9f + 0.1f * ((float)(now - t0) / 294912.0f);
+    if (nspr) {
+        /* particulas por cima da cena (a VU1 ja desenhou) */
+        fx_flush();
+        fx_end();
+        gsKit_queue_exec(gs);
+        dmaKit_wait_fast();
+    }
     gsKit_sync_flip(gs);
 #else
 
@@ -403,6 +492,7 @@ void plat_end(void)
         gsKit_sync_flip(gs);
     }
     flipped_early = 0;
+    if (nspr) { fx_flush(); fx_end(); }
     gsKit_queue_exec(gs);          /* fundo, triangulos do EE e HUD deste quadro */
     prims = 0;
     dmaKit_wait_fast();

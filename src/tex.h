@@ -7,6 +7,7 @@ enum {
     TX_NONE, TX_GRASS, TX_DIRT, TX_ROCK, TX_SNOW, TX_SAND, TX_BARK, TX_NEEDLES, TX_WOOD,
     TX_PLANK, TX_SHINGLE, TX_MASONRY, TX_RUIN, TX_WATER,
     TX_KWOOD, TX_KWEAR, TX_KROCK, TX_KPLASTER,   /* texturas com cor propria (modelos do kit de Quaternius) */
+    TX_FX,       /* atlas de particulas 2x2 (fogo, fumaca, brilho, sangue), com alfa */
     TX_COUNT
 };
 

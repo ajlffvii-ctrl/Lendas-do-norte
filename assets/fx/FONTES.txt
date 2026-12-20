@@ -1,0 +1,2 @@
+Particulas (fogo, fumaca, brilho, sangue): Kenney "Particle Pack" (kenney.nl), licenca CC0 1.0.
+fire_01.png, smoke_04.png, circle_05.png, dirt_01.png -> atlas 128x128 (tools/build_textures.py, TX_FX)

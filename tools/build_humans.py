@@ -7,12 +7,13 @@ import numpy as np
 import human
 from human import box, cyl, xform
 import decimate
+import outfits
 
 FPS = 15.0
 SLOTS = ["IDLE", "WALK", "RUN", "ATTACK", "DEATH", "HIT", "CAST", "SPRINT", "TALK",
          "ATTACK2", "ATTACK3", "JUMP", "FALL", "LAND", "POWER",
-         "UIDLE", "UATK1", "UATK2", "UATK3", "UPOWER", "SBACK", "SLEFT", "SRIGHT", "SFWD", "BLOCK", "RIDLE", "DRAW", "SHEATHE", "DRAW_S", "SHEATHE_S"]
-LOOP = {"IDLE", "WALK", "RUN", "SPRINT", "TALK", "FALL", "UIDLE", "SBACK", "SLEFT", "SRIGHT", "SFWD", "BLOCK", "RIDLE"}
+         "UIDLE", "UATK1", "UATK2", "UATK3", "UPOWER", "SBACK", "SLEFT", "SRIGHT", "SFWD", "BLOCK", "RIDLE", "DRAW", "SHEATHE", "DRAW_S", "SHEATHE_S", "GREET", "CHAT"]
+LOOP = {"IDLE", "WALK", "RUN", "SPRINT", "TALK", "FALL", "UIDLE", "SBACK", "SLEFT", "SRIGHT", "SFWD", "BLOCK", "RIDLE", "CHAT"}
 F_FLAT, F_TWO, F_EMIS, F_SKIN, F_HAIR = 1, 2, 4, 8, 16
 LUM_SKIN = 150.0
 NEUTRAL = (150, 150, 150)      # cabelo neutro: a cor e aplicada no jogo
@@ -544,7 +545,10 @@ def prism(poly, y0, y1):
 EQUIP_TAGS = ["arm_leather", "arm_iron", "arm_steel",
               "wpn_iron", "wpn_steel", "wpn_axe", "wpn_mace",
               "shd_wood", "shd_iron", "under", "cover",
-              "she_iron", "she_steel", "she_axe", "she_mace", "scab_iron", "scab_steel", "shb_wood", "shb_iron"]
+              "she_iron", "she_steel", "she_axe", "she_mace", "scab_iron", "scab_steel", "shb_wood", "shb_iron",
+              "head", "of_p1", "of_p2", "of_r"]
+# moradores: so a cabeca do corpo ("head") e uma roupa inteira do pacote de roupas (Quaternius, CC0)
+LOD_TAGS = ("under", "cover", "head", "of_p1", "of_p2", "of_r")
 
 
 def shield_back(ch, dx=0.0, dy=-0.08, roll=0.0, pitch=16.0, gap=0.075):
@@ -934,19 +938,35 @@ JUMP_UP = human.Seg("Jump_Start", 0.19, 0.60, flat_root=True)
 JUMP_AIR = human.Seg("Jump_Loop", 0.0, 1.0, flat_root=True)
 JUMP_LAND = human.Seg("Jump_Land", 0.0, 0.80)
 
+# cumprimento: acena com a mao direita (braco aberto, antebraco em pe balancando)
+def _wave(a):
+    return {"upperarm_r": (0, 22, -92), "lowerarm_r": (0, 0, -78 + a), "hand_r": (0, 0, a * 0.4),
+            "spine_03": (0, 0, -3), "Head": (0, -6, 3)}
+_WB = ("Idle_Loop", 0.3)
+WAVE = human.Keys("wave", [(0.0, _WB, {}), (0.45, _WB, _wave(0), "io"), (0.75, _WB, _wave(-28), "io"),
+                           (1.05, _WB, _wave(22), "io"), (1.35, _WB, _wave(-28), "io"), (1.65, _WB, _wave(18), "io"),
+                           (2.3, _WB, {}, "io")])
+TALK_CLIPS = dict(GREET=WAVE, CHAT="Idle_Talking_Loop")
+
 HERO_CLIPS = dict(IDLE=GUARD, WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK=SW_A, DEATH="Death01",
                   HIT="Hit_Chest", CAST="Spell_Simple_Shoot", SPRINT="Sprint_Loop", TALK="Sword_Idle",
                   ATTACK2=SW_B, ATTACK3=SW_C, JUMP=JUMP_UP, FALL=JUMP_AIR, LAND=JUMP_LAND,
                   POWER=SW_POWER, UIDLE=BOX_IDLE, UATK1="Punch_Jab", UATK2="Punch_Cross", UATK3=HOOK,
                   UPOWER=HAYMAKER, BLOCK=BLOCK, RIDLE="Idle_Loop", DRAW=DRAW,
-                  SHEATHE=SHEATHE, DRAW_S=DRAW_S, SHEATHE_S=SHEATHE_S, **STRAFE)
+                  SHEATHE=SHEATHE, DRAW_S=DRAW_S, SHEATHE_S=SHEATHE_S, **STRAFE, **TALK_CLIPS)
 
 MODELS = [
-    dict(cname="hero_m", body=MALE, gear=gear_hero, equip=EQUIP_TAGS, scheme=WARRIOR, budget=(2600, 800), skin_flag=True,
+    dict(cname="hero_m", body=MALE, gear=gear_hero, equip=EQUIP_TAGS,
+         outfits=dict(of_p1=("Male_Peasant.gltf", "Peasant/T_Peasant_BaseColor.png"),
+                      of_p2=("Male_Peasant.gltf", "Peasant/T_Peasant_2_BaseColor.png"),
+                      of_r=("Male_Ranger.gltf", "Ranger/T_Ranger_BaseColor.png")), scheme=WARRIOR, budget=(2600, 800), skin_flag=True,
          eyes=(34, 26, 22), brows=NEUTRAL, clips=HERO_CLIPS,
          hair=[("Hair_Long.gltf", NEUTRAL, 450, 130), ("Hair_SimpleParted.gltf", NEUTRAL, 300, 90),
                ("Hair_Buzzed.gltf", NEUTRAL, 160, 60), ("Hair_Beard.gltf", NEUTRAL, 200, 60)]),
-    dict(cname="hero_f", body=FEMALE, gear=gear_hero, equip=EQUIP_TAGS, scheme=WARRIOR, budget=(2600, 800), skin_flag=True,
+    dict(cname="hero_f", body=FEMALE, gear=gear_hero, equip=EQUIP_TAGS,
+         outfits=dict(of_p1=("Female_Peasant.gltf", "Peasant/T_Peasant_BaseColor.png"),
+                      of_p2=("Female_Peasant.gltf", "Peasant/T_Peasant_2_BaseColor.png"),
+                      of_r=("Female_Ranger.gltf", "Ranger/T_Ranger_3_BaseColor.png")), scheme=WARRIOR, budget=(2600, 800), skin_flag=True,
          eyes=(34, 26, 22), brows=NEUTRAL, clips=HERO_CLIPS,
          hair=[("Hair_Long.gltf", NEUTRAL, 450, 130), ("Hair_Buns.gltf", NEUTRAL, 350, 100),
                ("Hair_BuzzedFemale.gltf", NEUTRAL, 160, 60), ("Hair_SimpleParted.gltf", NEUTRAL, 300, 90)]),
@@ -959,7 +979,7 @@ MODELS = [
                     UIDLE="Idle_Loop", UATK1="Punch_Cross", UATK2="Punch_Cross", UATK3="Punch_Cross", UPOWER="Punch_Cross",
                     SBACK=WALK_BACK, SLEFT="Walk_Loop", SRIGHT="Walk_Loop", SFWD="Walk_Loop", BLOCK="Idle_Loop",
                     RIDLE="Idle_Loop", DRAW="Idle_Loop", SHEATHE="Idle_Loop",
-                    DRAW_S="Idle_Loop", SHEATHE_S="Idle_Loop")),
+                    DRAW_S="Idle_Loop", SHEATHE_S="Idle_Loop", **TALK_CLIPS)),
     dict(cname="draugr", body=MALE, gear=gear_draugr, scheme=DRAUGR, budget=(1700, 600), skin_flag=False,
          eyes=(140, 220, 255), eye_tag="glow", brows=(170, 170, 164),
          hair=[("Hair_Long.gltf", (186, 186, 180), 320, 90), ("Hair_Beard.gltf", (160, 160, 152), 160, 50)],
@@ -969,11 +989,17 @@ MODELS = [
                     POWER="Sword_Attack", UIDLE="Sword_Idle", UATK1="Sword_Attack", UATK2="Sword_Attack",
                     UATK3="Sword_Attack", UPOWER="Sword_Attack", BLOCK="Sword_Idle", RIDLE="Idle_Loop",
                     DRAW="Sword_Idle", SHEATHE="Sword_Idle",
-                    DRAW_S="Sword_Idle", SHEATHE_S="Sword_Idle", **STRAFE)),
+                    DRAW_S="Sword_Idle", SHEATHE_S="Sword_Idle", GREET="Sword_Idle", CHAT="Sword_Idle", **STRAFE)),
 ]
 
 
 # ---------------- reducao ----------------
+OUTFIT_BUDGET = (2200, 700)
+
+
+def empty_part():
+    return (np.zeros((3, 3)), np.array([[0, 1, 2]]), np.zeros((1, 3)), np.zeros((3, 2), int),
+            np.tile([1.0, 0.0], (3, 1)), np.zeros(1))
 
 def subset(pos, tris, cols, wb, ww, sel):
     t = tris[sel]
@@ -1108,6 +1134,7 @@ def build_model(m, lib, out, preview):
     hair_flag = F_HAIR if m["skin_flag"] else 0
     show = []
     body_full, cover = {}, {}
+    head_src = {}
 
     for lod in (0, 1):
         groups = []
@@ -1120,6 +1147,7 @@ def build_model(m, lib, out, preview):
         fl = np.where(c4[:, 3] > 127, F_SKIN if m["skin_flag"] else 0, 0)
         body_reg = np.round(c4[:, 4] / 12.0).astype(int)
         body_mod = c4[:, 5] / 20.0
+        head_src[lod] = [(p, t, c4[:, :3].copy(), b, w, fl.copy())]
         if has_reg:
             fem = m["body"] is FEMALE
             J0 = make_J0(ch, p, b, w, t)
@@ -1143,12 +1171,15 @@ def build_model(m, lib, out, preview):
             p, t, c, b, w = subset(pos, tris, cols, wb, ww, sel)
             p, t, c, b, w = reduce(p, t, c, b, w, 60 if lod == 0 else 16)
             groups.append((p, t, c, b, w, np.full(len(t), F_TWO | hair_flag)))
+            head_src[lod].append(groups[-1])
         for tg, fl in (("gear", F_FLAT), ("eye", F_FLAT), ("glow", F_FLAT | F_EMIS)):
             sel = np.where(tags == tg)[0]
             if len(sel) == 0 or (lod == 1 and tg == "eye"):
                 continue
             p, t, c, b, w = subset(pos, tris, cols, wb, ww, sel)
             groups.append((p, t, c, b, w, np.full(len(t), fl)))
+            if tg in ("eye", "glow"):
+                head_src[lod].append(groups[-1])
         res = concat(groups)
         if has_reg:
             nrest = len(res[1]) - len(body_reg)
@@ -1190,12 +1221,55 @@ def build_model(m, lib, out, preview):
                 cp, ct, cc, cb, cw, cf, cr, cm = cover[lod]
                 out.append(mesh_c("%s_e%d_l%d" % (cname, k, lod), cp, ct, cc, cb, cw, cf, reg=cr, mod=cm))
             continue
+        if tg == "head":
+            for lod in (0, 1):
+                src = head_src.get(lod)
+                if not src:   # modelo sem cabeca separada: parte vazia
+                    out.append(mesh_c("%s_e%d_l%d" % (cname, k, lod), *empty_part()))
+                    continue
+                p, t, c, b, w, f = src[0]
+                names = np.array(ch.jname)
+                dom = np.where(w[:, 0] >= w[:, 1], b[:, 0], b[:, 1])
+                ny = J(ch, "neck_01")[1]
+                keep = np.isin(names[dom], ["Head", "neck_01"])[t].all(1) & (p[t][:, :, 1].min(1) > ny - 0.07)
+                p2, t2, c2, b2, w2 = subset(p, t, c, b, w, np.where(keep)[0])
+                res = concat([(p2, t2, c2, b2, w2, f[keep])] + src[1:])
+                out.append(mesh_c("%s_e%d_l%d" % (cname, k, lod), *res))
+                if lod == 0:
+                    print(cname, "cabeca", len(res[1]), file=sys.stderr)
+            continue
+        if tg.startswith("of_"):
+            spec = m.get("outfits", {}).get(tg)
+            if spec is None:
+                for lod in (0, 1):
+                    out.append(mesh_c("%s_e%d_l%d" % (cname, k, lod), *empty_part()))
+                continue
+            op = human.Character.__new__(human.Character)
+            op.__dict__.update(ch.__dict__)
+            op.pos, op.tris, op.cols, op.wb, op.ww, op.tag, op.nv = [], [], [], [], [], [], 0
+            outfits.add_outfit(op, spec[0], spec[1], tag="cloth")
+            P, T, C, B, W, TG = op.arrays()
+            sk = TG == "cloth_skin"
+            if sk.any():   # maos e braco a mostra: cor da pele do jogador (tom vem do jogo)
+                lum = C[sk].mean(1, keepdims=True)
+                C = C.copy()
+                hp_, ht_, hc_, hb_, hw_, hf_ = head_src[0][0]
+                base = hc_[(hf_ & F_SKIN) > 0].mean(0) if ((hf_ & F_SKIN) > 0).any() else hc_.mean(0)
+                C[sk] = np.clip(base[None] * lum / max(lum.mean(), 1.0), 0, 255)
+            C4 = np.c_[C, sk * 255.0]
+            for lod, tgt in ((0, OUTFIT_BUDGET[0]), (1, OUTFIT_BUDGET[1])):
+                p, t, c4, b, w = reduce(P, T, C4, B, W, tgt)
+                f = np.where(c4[:, 3] > 127, F_SKIN if m["skin_flag"] else 0, 0)
+                out.append(mesh_c("%s_e%d_l%d" % (cname, k, lod), p, t, c4[:, :3], b, w, f))
+                if lod == 0:
+                    print(cname, tg, spec[0], len(t), "triangulos", file=sys.stderr)
+            continue
         sel = np.where(tags == tg)[0]
         p, t, c, b, w = subset(pos, tris, cols, wb, ww, sel)
         out.append(mesh_c("%s_e%d" % (cname, k), p, t, c, b, w, np.full(len(t), F_FLAT)))
     nh = len(m["hair"]) + 1
     plist = ["{ { &%s_p%d_l0, &%s_p%d_l1 } }" % (cname, k, cname, k) for k in range(nh)]
-    plist += ["{ { &%s_e%d_l0, &%s_e%d_l1 } }" % (cname, k, cname, k) if equip[k] in ("under", "cover") else
+    plist += ["{ { &%s_e%d_l0, &%s_e%d_l1 } }" % (cname, k, cname, k) if equip[k] in LOD_TAGS else
               "{ { &%s_e%d, &%s_e%d } }" % (cname, k, cname, k) for k in range(len(equip))]
     out.append("static const SkinPart %s_parts[%d] = { %s };" % (cname, len(plist), ", ".join(plist)))
 

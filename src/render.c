@@ -88,6 +88,21 @@ int r_project(V3 p, float *sx, float *sy)
     return 1;
 }
 
+/* particula: centro na tela, q da profundidade, meio lado em pixels e neblina (0 perto .. 1 longe) */
+int r_sprite(V3 p, float size, float *sx, float *sy, float *q, float *half, float *fog)
+{
+    V3 v = r_to_view(p);
+    float iz;
+    if (v.z < R_NEAR + size * 0.5f) return 0;
+    iz = 1.0f / v.z;
+    *sx = CX + FX * v.x * iz;
+    *sy = CY - FY * v.y * iz;
+    *q = R_NEAR * iz;
+    *half = FX * size * iz;
+    *fog = r_fog_factor(v.z);
+    return *sx + *half > -64.0f && *sx - *half < CX * 2.0f + 64.0f && *sy + *half > -64.0f && *sy - *half < CY * 2.0f + 64.0f;
+}
+
 int r_sphere_visible(V3 c, float radius)
 {
     V3 v = r_to_view(c);

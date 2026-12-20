@@ -9,5 +9,6 @@ enum { PM_HOUSE, PM_FENCE, PM_CRATE, PM_WELL, PM_TAVERN, PM_SHOP, PM_SMITH, PM_S
 
 /* [modelo * 2 + 0] = perto, [modelo * 2 + 1] = longe */
 extern const TreeLod prop_lods[PM_COUNT * 2];
+extern const float prop_chimney[PM_COUNT][3];   /* topo da chamine (y < 0 = sem) */
 
 #endif

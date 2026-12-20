@@ -22253,3 +22253,17 @@ const TreeLod prop_lods[PM_COUNT * 2] = {
     { 330, pr_barrel_near_v, pr_barrel_near_t, 0.900f, 0.427f },
     { 105, pr_barrel_far_v, pr_barrel_far_t, 0.900f, 0.400f },
 };
+/* topo da chamine de cada modelo (x, y, z; y < 0 = sem chamine): sai fumaca dali */
+const float prop_chimney[PM_COUNT][3] = {
+    { 2.000f, 5.022f, -1.000f },
+    { 0.000f, -1.000f, 0.000f },
+    { 0.000f, -1.000f, 0.000f },
+    { 0.000f, -1.000f, 0.000f },
+    { 3.200f, 5.386f, -1.400f },
+    { 2.000f, 5.022f, -1.000f },
+    { 2.000f, 5.022f, -1.000f },
+    { 0.000f, -1.000f, 0.000f },
+    { 0.000f, -1.000f, 0.000f },
+    { 0.000f, -1.000f, 0.000f },
+    { 0.000f, -1.000f, 0.000f },
+};

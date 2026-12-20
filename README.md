@@ -52,6 +52,16 @@ ambos de [Quaternius](https://quaternius.com), licença CC0 (domínio público).
 escudo, machado e manto são pintados/montados por código sobre o corpo. Os lobos e o cenário também são
 gerados por código.
 
+As roupas dos moradores (camponês/camponesa em duas cores e patrulheiro) vêm do **Modular Character Outfits -
+Fantasy** de [Quaternius](https://quaternius.com/packs/modularcharacteroutfitsfantasy.html) (CC0), vestidas no
+mesmo esqueleto por `tools/outfits.py`. O aceno de cumprimento é montado por código em cima do `Idle_Loop` e a
+conversa usa o `Idle_Talking_Loop` da Universal Animation Library.
+
+**Efeitos** (fogo, fumaça, faíscas, brilho e sangue): texturas do **Particle Pack** de
+[Kenney](https://kenney.nl) (CC0), juntas num atlas de 128x128 com transparência (`assets/fx/`). As partículas
+são desenhadas pelo GS como sprites no fim do quadro, por cima da cena da VU1 (mistura normal para fumaça e
+sangue, aditiva para fogo e faíscas).
+
 ## Cenário
 
 **Árvores, pedras, toco e arbustos** vêm do **low poly nature pack** de
@@ -87,8 +97,10 @@ Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
 
 - **Moradores com rotina e falas**: Ulf (ferreiro, martela na bigorna), Ingrid (armazém, atrás da banca),
   Helga (taverna, anda entre a porta, as mesas e os barris), Sven (pastor) e Astrid (moradora), que se
-  encontram no poço para conversar, e Torvald (guarda), que faz a ronda de armadura. As falas mudam com a
-  missão e a cada conversa; o morador para, vira para o jogador e a câmera faz o close no rosto.
+  encontram no poço, acenam um para o outro e conversam com gestos, e Torvald (guarda), que faz a ronda e
+  **defende a vila**: quando um lobo chega perto, ele saca espada e escudo, corre até o lobo e ataca, e
+  depois guarda as armas e volta à ronda. As falas mudam com a missão e a cada conversa; o morador acena
+  quando o jogador chega, vira para ele, conversa com gestos e a câmera faz o close no rosto.
 - **Lojas** (X para falar, depois CIMA/BAIXO e X para comprar, BOLA para sair):
   - Armazém da Ingrid: poções de cura, magia e vigor, capa azul.
   - Ferraria do Ulf: espada longa de aço, machado, maça, escudo de ferro, armaduras de ferro e de aço.
@@ -96,8 +108,10 @@ Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
 - Construções novas: taverna (casa comprida com duas chaminés, mesas e barris), ferraria com forja ao ar
   livre (lareira com brasas e fogo, coifa, bigorna e suporte de armas), banca do armazém com toldo e
   frascos, placas penduradas com o símbolo de cada loja e poço novo de pedra com água.
-- Os moradores usam os corpos do herói com roupas e cabelos próprios; cada um tem malhas prontas na VU1
-  (`skin_variant` em `src/skin.c`).
+- Os moradores usam a cabeça do herói com roupas inteiras do pacote de roupas e cabelos próprios; cada um tem
+  malhas prontas na VU1 (`skin_variant` em `src/skin.c`).
+- Fogueira e forja com chamas, brasas e fumaça; chaminés soltando fumaça; faíscas na bigorna do Ulf, no escudo
+  e nos golpes nos draugr; sangue nos lobos e no jogador; bola de fogo com rastro e explosão.
 
 ## Estrutura
 

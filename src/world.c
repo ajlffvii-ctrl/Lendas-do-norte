@@ -546,20 +546,14 @@ static void draw_obj(const Obj *o, float time, int idx)
         if (time >= 0.0f)
             r_box(r_local(b, y, 0, 1.12f, 0), 0.25f, 0.25f, 0.25f, y + time, col(110, 190, 255), RF_EMISSIVE);
         break;
-    case OB_FIRE: {
-        float f = 0.8f + 0.2f * sinf(time * 13.0f + (float)idx) + 0.1f * sinf(time * 29.0f);
+    case OB_FIRE:
+        /* as chamas e a fumaca sao particulas (game.c, world_fires); aqui so a lenha e as brasas */
         if (o->s >= 0.99f) {
             r_box(b, 0.7f, 0.12f, 0.2f, 0.4f, col(80, 56, 36), 0);
             r_box(b, 0.7f, 0.12f, 0.2f, 2.0f, col(80, 56, 36), 0);
-        } else {    /* fogo da forja: so as chamas, baixas */
-            r_cone(v3(b.x, b.y, b.z), 0.32f, 0.45f * f, 5, col(255, 120, 30), RF_EMISSIVE);
-            r_cone(v3(b.x, b.y + 0.03f, b.z), 0.18f, 0.32f * f, 4, col(255, 220, 110), RF_EMISSIVE);
-            break;
-        }
-        r_cone(v3(b.x, b.y + 0.1f, b.z), 0.5f, 1.1f * f, 5, col(255, 140, 40), RF_EMISSIVE);
-        r_cone(v3(b.x, b.y + 0.15f, b.z), 0.28f, 0.8f * f, 4, col(255, 225, 110), RF_EMISSIVE);
+            r_cone(v3(b.x, b.y + 0.04f, b.z), 0.42f, 0.16f, 6, col(230, 80, 24), RF_EMISSIVE);
+        } else r_cone(v3(b.x, b.y, b.z), 0.3f, 0.1f, 6, col(230, 80, 24), RF_EMISSIVE);
         break;
-    }
     default: break;
     }
 }
@@ -673,6 +667,36 @@ static float obj_bound(int type)
     case OB_PILLAR: case OB_ARCH: return 3.0f;
     default: return 2.0f;
     }
+}
+
+/* fogueiras (posicao da base e tamanho) e chamines das casas perto de (px, pz) */
+int world_fires(float px, float pz, float range, V3 *pos, float *size, int max)
+{
+    int i, n = 0;
+    for (i = 0; i < w_nobjs && n < max; i++) {
+        const Obj *o = &w_objs[i];
+        if (o->type != OB_FIRE || dist2d(o->x, o->z, px, pz) > range) continue;
+        pos[n] = v3(o->x, o->y, o->z);
+        size[n++] = o->s;
+    }
+    return n;
+}
+
+int world_chimneys(float px, float pz, float range, V3 *pos, int max)
+{
+    int i, n = 0;
+    for (i = 0; i < w_nobjs && n < max; i++) {
+        const Obj *o = &w_objs[i];
+        const float *ch;
+        float c, sn, by;
+        if ((o->type != OB_HOUSE && o->type != OB_TAVERN) || dist2d(o->x, o->z, px, pz) > range) continue;
+        ch = prop_chimney[o->model];
+        if (ch[1] < 0.0f) continue;
+        c = cosf(o->yaw) * o->s; sn = sinf(o->yaw) * o->s;
+        by = o->y - 0.08f;
+        pos[n++] = v3(o->x + ch[0] * c + ch[2] * sn, by + ch[1] * o->s, o->z - ch[0] * sn + ch[2] * c);
+    }
+    return n;
 }
 
 void world_draw_objects(float time)

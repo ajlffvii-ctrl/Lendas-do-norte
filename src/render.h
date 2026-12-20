@@ -42,6 +42,7 @@ void r_begin(const Camera *cam, Col sky_top, Col fog);
 Col  r_fog_color(void);
 V3   r_to_view(V3 p);
 int  r_sphere_visible(V3 c, float radius);
+int  r_sprite(V3 p, float size, float *sx, float *sy, float *q, float *half, float *fog);
 float r_view_dist(V3 p);
 /* projeta um ponto do mundo na tela; retorna 0 se estiver atras da camera */
 int  r_project(V3 p, float *sx, float *sy);

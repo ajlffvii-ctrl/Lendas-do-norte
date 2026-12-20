@@ -61,15 +61,22 @@ typedef struct {
     SkinAnim sa;
     Cloth cloth;
     float homex, homez, wander_t, wx, wz;
+    int foe;                      /* 1 = esta brigando com o guarda */
 } Enemy;
 
 typedef struct { float x, y, z, yaw; int opened, quest; } Chest;
 typedef struct { V3 p, v; float life; int active; } Fireball;
-typedef struct { V3 p, v; float life; Col c; } Particle;
+/* particula com textura (atlas de efeitos): fogo, fumaca, brilho, sangue */
+typedef struct {
+    V3 p, v;
+    float life, max, size, grow, grav, drag;
+    Col c, c2;                    /* cor no comeco e no fim da vida */
+    unsigned char cell, add, a, kind;
+} Particle;
 
 #define MAX_EN 10
 #define MAX_FB 6
-#define MAX_PT 48
+#define MAX_PT 320
 #define MAX_MSG 4
 
 static Player pl;
@@ -83,6 +90,10 @@ static float dlg_blend;   /* 0 = camera de jogo, 1 = close no rosto do NPC */
 static V3 dlg_eye;
 static int dlg_eye_ok;
 static Enemy en[MAX_EN];
+/* guarda da vila (Torvald): luta com os lobos que chegam perto */
+static int guard_on;              /* lutando */
+static float guard_x, guard_z, guard_bite;
+static int dmg_by_guard;          /* o golpe que esta sendo aplicado veio do guarda */
 static int n_en;
 static Chest chests[2];
 static Fireball fb[MAX_FB];
@@ -307,17 +318,114 @@ static float rnd(void)
     return (float)((rs >> 8) & 0xFFFF) / 65535.0f;
 }
 
+/* ------------------------------------------------------------------ */
+/* efeitos (particulas com as texturas do Kenney Particle Pack, CC0)    */
+/* ------------------------------------------------------------------ */
+/* sorteio proprio dos efeitos: nao mexe na sequencia do jogo (inimigos, ouro) */
+static unsigned fx_seed = 7u;
+static float fxr(void)
+{
+    fx_seed = fx_seed * 1664525u + 1013904223u;
+    return (float)((fx_seed >> 8) & 0xFFFF) / 65535.0f;
+}
+
+static int pt_next;
+
+static Particle *pt_new(void)
+{
+    int k;
+    for (k = 0; k < MAX_PT; k++) {
+        Particle *p = &pt[(pt_next + k) % MAX_PT];
+        if (p->life <= 0.0f) { pt_next = (pt_next + k + 1) % MAX_PT; return p; }
+    }
+    pt_next = (pt_next + 1) % MAX_PT;    /* cheio: troca a mais antiga */
+    return &pt[pt_next];
+}
+
+static Particle *fx(V3 p, V3 v, float life, float size, float grow, float grav, Col c, Col c2, int cell, int add, int a)
+{
+    Particle *q = pt_new();
+    q->p = p; q->v = v;
+    q->life = q->max = life;
+    q->size = size; q->grow = grow; q->grav = grav; q->drag = 0.0f;
+    q->c = c; q->c2 = c2;
+    q->cell = (unsigned char)cell; q->add = (unsigned char)add; q->a = (unsigned char)a; q->kind = 0;
+    return q;
+}
+
+static float rsym(float a) { return (fxr() - 0.5f) * 2.0f * a; }
+
+/* sangue: respingos que saem na direcao do golpe e caem */
+static void fx_blood(V3 p, float dx, float dz, int n, Col c)
+{
+    int k;
+    for (k = 0; k < n; k++) {
+        V3 v = v3(dx * (1.0f + fxr() * 2.0f) + rsym(1.4f), 0.8f + fxr() * 2.2f, dz * (1.0f + fxr() * 2.0f) + rsym(1.4f));
+        Particle *q = fx(p, v, 0.5f + fxr() * 0.35f, 0.1f + fxr() * 0.14f, 0.3f, 11.0f, c,
+                         col(c.r * 0.6f, c.g * 0.5f, c.b * 0.5f), FX_BLOOD, 0, 120);
+        q->drag = 1.5f;
+    }
+    for (k = 0; k < n / 2; k++)   /* gotas pequenas e rapidas */
+        fx(p, v3(dx * 2.5f + rsym(2.0f), 1.0f + fxr() * 2.5f, dz * 2.5f + rsym(2.0f)), 0.35f + fxr() * 0.2f,
+           0.035f, 0.0f, 13.0f, c, c, FX_BLOOD, 0, 128);
+}
+
+/* faiscas: pontos quentes que espirram e somem */
+static void fx_sparks(V3 p, int n, Col c)
+{
+    int k;
+    for (k = 0; k < n; k++) {
+        V3 v = v3(rsym(4.5f), 1.0f + fxr() * 3.5f, rsym(4.5f));
+        Particle *q = fx(p, v, 0.25f + fxr() * 0.3f, 0.05f + fxr() * 0.03f, -0.08f, 9.0f, c, col(255, 90, 20), FX_GLOW, 1, 128);
+        q->drag = 2.0f;
+    }
+}
+
+/* brilho que sobe (pocoes, bau) */
+static void fx_sparkle(V3 p, int n, Col c)
+{
+    int k;
+    for (k = 0; k < n; k++)
+        fx(v3(p.x + rsym(0.35f), p.y + rsym(0.5f), p.z + rsym(0.35f)), v3(rsym(0.3f), 0.6f + fxr() * 0.8f, rsym(0.3f)),
+           0.6f + fxr() * 0.6f, 0.08f + fxr() * 0.06f, -0.05f, -0.4f, c, c, FX_GLOW, 1, 110);
+}
+
+/* chamas: sobem, encolhem e passam de amarelo para vermelho */
+static void fx_flame(V3 p, float s)
+{
+    Particle *q = fx(v3(p.x + rsym(0.12f * s), p.y + fxr() * 0.08f * s, p.z + rsym(0.12f * s)),
+                     v3(rsym(0.15f), (0.7f + fxr() * 0.6f) * s, rsym(0.15f)), 0.45f + fxr() * 0.35f,
+                     (0.32f + fxr() * 0.18f) * s, -0.35f * s, -0.6f, col(255, 214, 120), col(210, 50, 16), FX_FIRE, 1, 110);
+    q->kind = 1;   /* acende e apaga devagar */
+}
+
+static void fx_smoke(V3 p, float s, int a)
+{
+    Particle *q = fx(v3(p.x + rsym(0.1f), p.y, p.z + rsym(0.1f)), v3(rsym(0.15f) + 0.25f, (0.5f + fxr() * 0.3f) * s, rsym(0.15f)),
+                     2.4f + fxr() * 1.4f, 0.3f * s, 0.45f * s, -0.05f, col(70, 68, 66), col(128, 128, 130), FX_SMOKE, 0, a);
+    q->kind = 1;
+}
+
+/* explosao de fogo (bola de fogo acertando) */
+static void fx_burst(V3 p)
+{
+    int k;
+    for (k = 0; k < 12; k++) {
+        Particle *q = fx(p, v3(rsym(3.0f), rsym(2.0f) + 1.0f, rsym(3.0f)), 0.35f + fxr() * 0.3f, 0.35f + fxr() * 0.25f, 0.6f,
+                         -1.0f, col(255, 220, 130), col(200, 50, 15), FX_FIRE, 1, 128);
+        q->drag = 3.0f;
+    }
+    fx_sparks(p, 10, col(255, 210, 120));
+    for (k = 0; k < 3; k++) fx_smoke(p, 1.4f, 70);
+}
+
+static void sprite_at(V3 p, float size, int cell, Col c, int a, int add);
+
+/* compatibilidade: chamadas antigas viram brilho */
 static void spawn_particles(V3 p, int n, Col c, float speed)
 {
-    int i, k;
-    for (k = 0; k < n; k++) {
-        for (i = 0; i < MAX_PT; i++) if (pt[i].life <= 0.0f) break;
-        if (i == MAX_PT) return;
-        pt[i].p = p;
-        pt[i].v = v3((rnd() - 0.5f) * speed, rnd() * speed, (rnd() - 0.5f) * speed);
-        pt[i].life = 0.4f + rnd() * 0.4f;
-        pt[i].c = c;
-    }
+    (void)speed;
+    fx_sparkle(p, n, c);
 }
 
 static int terrain_ok(float ox, float oz, float nx, float nz)
@@ -598,8 +706,16 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
     e->hurt = 0.25f;
     if (e->type == EN_DRAUGR && e->hp - 0.0f > 0.0f && e->atk_anim <= 0.0f) skin_play(&e->sa, CLIP_HIT, 1, 1.3f);
     e->aggro = 1;
+    e->foe = dmg_by_guard;
     move_body(&e->x, &e->z, kx, kz, 0.5f);
-    spawn_particles(v3(e->x, e->y + 0.9f, e->z), 6, col(170, 30, 30), 4.0f);
+    {
+        float kl = sqrtf(kx * kx + kz * kz) + 1e-4f;
+        if (e->type == EN_WOLF) fx_blood(v3(e->x, e->y + 0.55f, e->z), kx / kl, kz / kl, 9, col(140, 14, 16));
+        else {   /* draugr: po de osso e um sangue escuro e velho */
+            fx_blood(v3(e->x, e->y + 1.2f, e->z), kx / kl, kz / kl, 5, col(58, 40, 30));
+            fx_smoke(v3(e->x, e->y + 1.1f, e->z), 0.6f, 60);
+        }
+    }
     if (e->hp > 0.0f) return;
 
     e->alive = 0;
@@ -607,9 +723,12 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
     e->dead_t = 0.0f;
     if (e->type == EN_WOLF) {
         int g = 5 + (int)(rnd() * 8.0f);
-        pl.gold += g;
-        sprintf(buf, "LOBO ABATIDO  +%d OURO", g);
-        msg_push(buf);
+        if (dmg_by_guard) { msg_push("TORVALD ABATEU UM LOBO"); g = 0; }
+        else {
+            pl.gold += g;
+            sprintf(buf, "LOBO ABATIDO  +%d OURO", g);
+            msg_push(buf);
+        }
         if (quest == 1) {
             wolves_killed++;
             if (wolves_killed >= 3) { quest = 2; notice_show("LOBOS ABATIDOS! VOLTE A BJORN"); }
@@ -617,7 +736,7 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
             wolves_killed++;
             if (wolves_killed > 3) wolves_killed = 3;
         }
-        gain_xp(20);
+        if (!dmg_by_guard) gain_xp(20);
     } else if (e->boss) {
         boss_dead = 1;
         notice_show("SENHOR DRAUGR DERROTADO!");
@@ -638,7 +757,7 @@ static void player_damage(float dmg, float sx, float sz)
         float a = wrap_angle(atan2f(sx - pl.x, sz - pl.z) - pl.yaw), cost = dmg * 2.0f;
         if (fabsf(a) < 1.3f) {
             V3 sh = v3(pl.x + sinf(pl.yaw) * 0.5f, pl.y + 1.2f, pl.z + cosf(pl.yaw) * 0.5f);
-            spawn_particles(sh, 6, col(255, 220, 120), 3.0f);
+            fx_sparks(sh, 12, col(255, 226, 150));
             pl.hurt = 0.25f;
             if (pl.sp >= cost) { pl.sp -= cost; return; }          /* segurou tudo */
             dmg *= 1.0f - pl.sp / cost;                            /* vigor acabou: a defesa cede */
@@ -650,7 +769,10 @@ static void player_damage(float dmg, float sx, float sz)
     pl.hp -= dmg;
     pl.hurt = 0.35f;
     if (pl.move < 0.2f && pl.atk_t <= 0.0f && pl.cast_t <= 0.0f) skin_play(&pl_sa, CLIP_HIT, 1, 1.2f);
-    spawn_particles(v3(pl.x, pl.y + 1.0f, pl.z), 5, col(170, 30, 30), 3.5f);
+    {
+        float ddx = pl.x - sx, ddz = pl.z - sz, dl = sqrtf(ddx * ddx + ddz * ddz) + 1e-4f;
+        fx_blood(v3(pl.x, pl.y + 1.1f, pl.z), ddx / dl, ddz / dl, 7, col(140, 14, 16));
+    }
     if (pl.hp <= 0.0f) {
         pl.hp = 0.0f;
         state = ST_DEAD;
@@ -672,7 +794,7 @@ static void sword_hit(void)
         if (!e->alive || d > reach) continue;
         if (d > 0.3f && (dx * fx + dz * fz) / d < 0.35f) continue;
         enemy_damage(e, dmg, fx * push, fz * push);
-        spawn_particles(v3(e->x, e->y + 1.0f, e->z), 4, col(255, 230, 160), 5.0f);
+        if (e->type != EN_WOLF && !unarmed()) fx_sparks(v3(e->x, e->y + 1.2f, e->z), 8, col(255, 230, 170));
     }
 }
 
@@ -986,6 +1108,18 @@ static void update_player(const Input *in, unsigned pressed, float dt)
 static void update_enemies(float dt)
 {
     int i, j;
+#ifdef HOST_BUILD
+    {
+        extern int host_frame;
+        if (getenv("WOLFAT") && host_frame == atoi(getenv("WOLFAT"))) {
+            en[0].x = en[0].homex = 50.0f; en[0].z = en[0].homez = 60.0f;
+            en[1].x = en[1].homex = 53.0f; en[1].z = en[1].homez = 63.0f;
+        }
+        if (getenv("WOLFAT") && host_frame % 30 == 0 && host_frame > atoi(getenv("WOLFAT")))
+            printf("WOLF f%d 0:%d hp%.0f (%.1f,%.1f) foe%d  1:%d hp%.0f  guard_on %d g(%.1f,%.1f)\n", host_frame,
+                   en[0].alive, en[0].hp, en[0].x, en[0].z, en[0].foe, en[1].alive, en[1].hp, guard_on, guard_x, guard_z);
+    }
+#endif
     for (i = 0; i < n_en; i++) {
         Enemy *e = &en[i];
         float dx, dz, d, spd, range, aggro_r, dmg, cd;
@@ -996,7 +1130,11 @@ static void update_enemies(float dt)
         if (e->atk_cd > 0.0f) e->atk_cd -= dt;
         if (e->atk_anim > 0.0f) e->atk_anim -= dt;
 
-        dx = pl.x - e->x; dz = pl.z - e->z;
+        if (e->foe && !(wolf && guard_on)) e->foe = 0;
+        if (wolf && guard_on && !e->foe && dist2d(guard_x, guard_z, e->x, e->z) < 6.0f &&
+            dist2d(guard_x, guard_z, e->x, e->z) < dist2d(pl.x, pl.z, e->x, e->z)) e->foe = 1;
+        if (e->foe) { dx = guard_x - e->x; dz = guard_z - e->z; }   /* briga com o guarda */
+        else { dx = pl.x - e->x; dz = pl.z - e->z; }
         d = sqrtf(dx * dx + dz * dz);
         spd = wolf ? 6.4f : (e->boss ? 3.1f : 3.4f);
         range = wolf ? 1.7f : (e->boss ? 2.4f : 2.0f);
@@ -1005,9 +1143,11 @@ static void update_enemies(float dt)
         cd = wolf ? 1.1f : (e->boss ? 1.7f : 1.4f);
 
         if (state == ST_PLAY && d < aggro_r) e->aggro = 1;
+        if (e->foe) e->aggro = 1;
         if (state != ST_PLAY && state != ST_DIALOG) e->aggro = 0;
         if (dist2d(e->x, e->z, e->homex, e->homez) > 34.0f) e->aggro = 0;
         if (d > aggro_r * 2.2f) e->aggro = 0;
+        if (!e->aggro) e->foe = 0;
 
         e->move = 0.0f;
         if (e->aggro && state == ST_PLAY) {
@@ -1043,7 +1183,8 @@ static void update_enemies(float dt)
         /* o golpe acerta no meio da animacao, se o jogador ainda estiver perto */
         if (e->pending && e->atk_anim < (wolf ? 0.18f : 0.45f)) {
             e->pending = 0;
-            if (dist2d(pl.x, pl.z, e->x, e->z) < range * 1.35f && state == ST_PLAY) player_damage(dmg, e->x, e->z);
+            if (e->foe) { if (dist2d(guard_x, guard_z, e->x, e->z) < range * 1.35f) guard_bite = 0.4f; }
+            else if (dist2d(pl.x, pl.z, e->x, e->z) < range * 1.35f && state == ST_PLAY) player_damage(dmg, e->x, e->z);
         }
 
         /* separacao entre inimigos e do jogador */
@@ -1071,7 +1212,8 @@ static void update_projectiles(float dt)
         if (!f->active) continue;
         f->p = v3add(f->p, v3scale(f->v, dt));
         f->life -= dt;
-        if (rnd() < 0.5f) spawn_particles(f->p, 1, col(255, 150, 40), 1.0f);
+        fx_flame(f->p, 0.7f);
+        if (fxr() < 0.3f) fx_sparks(f->p, 1, col(255, 200, 110));
         for (k = 0; k < n_en; k++) {
             Enemy *e = &en[k];
             float r = e->boss ? 1.4f : 1.0f;
@@ -1085,15 +1227,48 @@ static void update_projectiles(float dt)
         if (f->p.y < world_height(f->p.x, f->p.z)) f->life = 0.0f;
         if (f->life <= 0.0f) {
             f->active = 0;
-            spawn_particles(f->p, 10, col(255, 170, 50), 6.0f);
+            fx_burst(f->p);
+        }
+    }
+    {
+        /* fogueiras e chamines perto do jogador soltam chamas, faiscas e fumaca */
+        static float acc_f[8], acc_s[8], acc_c[16];
+        V3 fp[8], cp[16];
+        float fs[8];
+        int nf = world_fires(pl.x, pl.z, 55.0f, fp, fs, 8), nc = world_chimneys(pl.x, pl.z, 70.0f, cp, 16);
+        for (k = 0; k < nf; k++) {
+            float s = fs[k] >= 0.99f ? 1.0f : 0.55f;
+            acc_f[k] += dt * 30.0f * s;
+            acc_s[k] += dt * (s > 0.9f ? 2.2f : 1.2f);
+            while (acc_f[k] >= 1.0f) {
+                acc_f[k] -= 1.0f;
+                fx_flame(v3(fp[k].x, fp[k].y + (s > 0.9f ? 0.12f : 0.02f), fp[k].z), s);
+                if (fxr() < 0.08f)
+                    fx(v3(fp[k].x + rsym(0.2f), fp[k].y + 0.2f, fp[k].z + rsym(0.2f)), v3(rsym(0.4f), 1.5f + fxr(), rsym(0.4f)),
+                       0.8f + fxr() * 0.6f, 0.03f, 0.0f, -0.2f, col(255, 200, 100), col(255, 80, 20), FX_GLOW, 1, 128);
+            }
+            while (acc_s[k] >= 1.0f) { acc_s[k] -= 1.0f; fx_smoke(v3(fp[k].x, fp[k].y + 0.9f * s, fp[k].z), s, 64); }
+        }
+        for (k = 0; k < nc; k++) {
+            acc_c[k] += dt * 1.1f;
+            while (acc_c[k] >= 1.0f) { acc_c[k] -= 1.0f; fx_smoke(cp[k], 1.3f, 58); }
         }
     }
     for (i = 0; i < MAX_PT; i++) {
         Particle *p = &pt[i];
         if (p->life <= 0.0f) continue;
         p->life -= dt;
-        p->v.y -= 9.0f * dt;
+        p->v.y -= p->grav * dt;
+        if (p->drag > 0.0f) p->v = v3scale(p->v, 1.0f / (1.0f + p->drag * dt));
         p->p = v3add(p->p, v3scale(p->v, dt));
+        p->size += p->grow * dt;
+        if (p->size < 0.01f) p->life = 0.0f;
+        if (p->cell == FX_BLOOD && p->p.y < world_height(p->p.x, p->p.z) + 0.02f) {
+            /* sangue que chega ao chao para e some aos poucos */
+            p->p.y = world_height(p->p.x, p->p.z) + 0.02f;
+            p->v = v3(0, 0, 0); p->grav = 0.0f; p->grow = 0.0f;
+            if (p->life > 0.6f) p->life = 0.6f;
+        }
     }
 }
 
@@ -1153,10 +1328,14 @@ typedef struct {
     Col skin;
     const Col *pal;
     unsigned extra;
+    int outfit;
     int nstops;
     Stop stops[MAX_STOPS];
     float x, z, yaw, wait_t, stuck_t, best_d, meet_t, busy_t;
-    int cur, arrived, variant, talks;
+    float greet_t, greet_cd;     /* aceno em andamento; espera ate acenar de novo */
+    int cur, arrived, variant, talks, was_near, met;
+    int guard, armed, variant_armed, target, atk_i, hit_pending;   /* guarda: lutando com um lobo */
+    float fight_t, atk_t, swap_t, calm_t, spark_t;
     SkinAnim sa;
 } Villager;
 
@@ -1200,7 +1379,7 @@ static void villagers_init(void)
     /* Ulf, o ferreiro: martela na bigorna, cuida da forja e arruma as armas */
     v = add_vil("ULF", "FERREIRO", 0, SHOP_SMITH);
     v->hair = 3; v->hcol = 3; v->beard = 1; v->skin = skin_vals[1]; v->pal = pal_ulf;
-    v->extra = 1u << HP_WPN_MACE;
+    v->extra = 1u << HP_WPN_MACE; v->outfit = HP_OF_P1;
     v->stops[0] = mk_stop(world_house_point(1, 6.8f, 2.15f), 9.0f, CLIP_ATTACK, ys + PI_F);
     v->stops[1] = mk_stop(world_house_point(1, 5.3f, 2.05f), 4.0f, CLIP_RIDLE, ys + PI_F);
     v->stops[2] = mk_stop(world_house_point(1, 3.7f, 2.05f), 3.5f, CLIP_RIDLE, ys + PI_F);
@@ -1210,7 +1389,7 @@ static void villagers_init(void)
 
     /* Ingrid, a comerciante: atras da banca, confere as caixas e passa em casa */
     v = add_vil("INGRID", "ARMAZÉM", 1, SHOP_STORE);
-    v->hair = 1; v->hcol = 1; v->pal = pal_ingrid;
+    v->hair = 1; v->hcol = 1; v->pal = pal_ingrid; v->outfit = HP_OF_P1;
     v->stops[0] = mk_stop(world_house_point(2, 1.9f, 3.6f), 10.0f, CLIP_RIDLE, yh);
     v->stops[1] = mk_stop(world_house_point(2, -0.6f, 3.6f), 3.5f, CLIP_RIDLE, yh + 2.2f);
     v->stops[2] = mk_stop(world_house_point(2, 1.9f, 3.6f), 8.0f, CLIP_RIDLE, yh);
@@ -1219,7 +1398,7 @@ static void villagers_init(void)
 
     /* Helga, a taverneira: porta, mesas e barris */
     v = add_vil("HELGA", "TAVERNA", 1, SHOP_TAVERN);
-    v->hair = 3; v->hcol = 2; v->skin = skin_vals[1]; v->pal = pal_helga;
+    v->hair = 3; v->hcol = 2; v->skin = skin_vals[1]; v->pal = pal_helga; v->outfit = HP_OF_P2;
     v->stops[0] = mk_stop(wp(TAVERN_X, TAVERN_Z - 4.2f), 7.0f, CLIP_RIDLE, PI_F);
     v->stops[1] = mk_stop(wp(TAVERN_X - 3.4f, TAVERN_Z - 4.0f), 0.0f, CLIP_RIDLE, FACE_KEEP);
     v->stops[2] = mk_stop(wp(TAVERN_X - 5.2f, TAVERN_Z - 5.6f), 4.0f, CLIP_TALK, PI_F * 0.5f);
@@ -1231,7 +1410,7 @@ static void villagers_init(void)
 
     /* Sven, o pastor: cerca, conversa com Astrid no poco, caixotes */
     v = add_vil("SVEN", "PASTOR", 0, SHOP_NONE);
-    v->hair = 1; v->hcol = 0; v->beard = 1; v->pal = pal_sven;
+    v->hair = 1; v->hcol = 0; v->beard = 1; v->pal = pal_sven; v->outfit = HP_OF_P2;
     v->stops[0] = mk_stop(wp(VILLAGE_X - 10.8f, VILLAGE_Z + 2.0f), 6.0f, CLIP_RIDLE, -PI_F * 0.5f);
     v->stops[1] = mk_stop(wp(VILLAGE_X - 6.0f, VILLAGE_Z - 1.6f), 0.0f, CLIP_RIDLE, FACE_KEEP);
     v->stops[2] = mk_stop(wp(VILLAGE_X + 1.9f, VILLAGE_Z - 3.4f), 8.0f, CLIP_TALK, -PI_F * 0.5f);
@@ -1242,7 +1421,7 @@ static void villagers_init(void)
 
     /* Astrid: vai a banca da Ingrid, conversa com Sven e volta para casa */
     v = add_vil("ASTRID", "MORADORA", 1, SHOP_NONE);
-    v->hair = 0; v->hcol = 5; v->skin = skin_vals[0]; v->pal = pal_astrid;
+    v->hair = 0; v->hcol = 5; v->skin = skin_vals[0]; v->pal = pal_astrid; v->outfit = HP_OF_R;
     v->stops[0] = mk_stop(world_house_point(3, 0.0f, 3.2f), 5.0f, CLIP_RIDLE, y3);
     v->stops[1] = mk_stop(wp(VILLAGE_X + 0.5f, VILLAGE_Z - 3.4f), 8.0f, CLIP_TALK, PI_F * 0.5f);
     v->stops[1].meet = 3;
@@ -1253,7 +1432,9 @@ static void villagers_init(void)
     /* Torvald, o guarda: ronda a vila de armadura, espada na bainha e escudo nas costas */
     v = add_vil("TORVALD", "GUARDA", 0, SHOP_NONE);
     v->hair = 2; v->hcol = 1; v->beard = 1; v->pal = pal_iron;
-    v->extra = (1u << HP_ARM_IRON) | (1u << HP_SHE_IRON) | (1u << HP_SCAB_IRON) | (1u << HP_SHB_WOOD);
+    v->extra = (1u << HP_SHE_IRON) | (1u << HP_SCAB_IRON) | (1u << HP_SHB_WOOD);
+    v->outfit = HP_OF_R;
+    v->guard = 1;
     v->stops[0] = mk_stop(wp(VILLAGE_X, VILLAGE_Z - 13.5f), 5.0f, CLIP_RIDLE, PI_F);
     v->stops[1] = mk_stop(wp(VILLAGE_X + 12.5f, VILLAGE_Z - 9.0f), 0.0f, CLIP_RIDLE, FACE_KEEP);
     v->stops[2] = mk_stop(wp(VILLAGE_X + 15.0f, VILLAGE_Z + 2.0f), 4.0f, CLIP_RIDLE, PI_F * 0.5f);
@@ -1264,7 +1445,7 @@ static void villagers_init(void)
 
     for (i = 0; i < n_vil; i++) {
         SkinLook l;
-        unsigned parts = 1u | (1u << HP_COVER) | vil[i].extra;
+        unsigned parts = (1u << HP_HEAD) | (1u << vil[i].outfit) | vil[i].extra;
         v = &vil[i];
         l.skin = v->skin;
         l.hair = hcol_vals[v->hcol];
@@ -1276,6 +1457,12 @@ static void villagers_init(void)
             if (v->beard) parts |= 1u << 4;
         }
         v->variant = skin_variant(v->female ? &skin_hero_f : &skin_hero_m, &l, parts);
+        if (v->guard) {
+            /* espada na mao e escudo no braco (luta) */
+            unsigned ap = (parts & ~((1u << HP_SHE_IRON) | (1u << HP_SHB_WOOD))) | (1u << HP_WPN_IRON) | (1u << HP_SHD_WOOD);
+            v->variant_armed = skin_variant(&skin_hero_m, &l, ap);
+        }
+        v->target = -1;
         v->x = v->stops[0].x; v->z = v->stops[0].z;
         v->yaw = v->stops[0].face;
         v->cur = 0; v->arrived = 1;
@@ -1295,6 +1482,95 @@ static int vil_at_meet(int who, int partner)
     return p->arrived && s->meet >= 0;
 }
 
+#define GUARD_R 32.0f     /* o guarda defende ate esta distancia do centro da vila */
+
+/* Torvald: ve um lobo perto da vila, saca a espada, corre ate ele e ataca; depois guarda e volta */
+static int guard_update(Villager *v, const SkinModel *m, float dt)
+{
+    int i, best = -1;
+    float bd = 1e9f;
+    for (i = 0; i < n_en; i++) {
+        const Enemy *e = &en[i];
+        float dv = dist2d(e->x, e->z, VILLAGE_X, VILLAGE_Z), dg = dist2d(e->x, e->z, v->x, v->z);
+        if (!e->alive || e->type != EN_WOLF || dv > GUARD_R) continue;
+        if (dg > 24.0f && !(v->target == i)) continue;
+        if (dg < bd) { bd = dg; best = i; }
+    }
+    if (v->target >= 0 && (!en[v->target].alive ||
+                           dist2d(en[v->target].x, en[v->target].z, VILLAGE_X, VILLAGE_Z) > GUARD_R + 4.0f))
+        v->target = -1;
+    if (best >= 0 && (v->target < 0 || !v->hit_pending)) v->target = best;
+    guard_x = v->x; guard_z = v->z;
+
+    if (v->target < 0 && !v->armed && v->swap_t <= 0.0f) { guard_on = 0; return 0; }
+    guard_on = 1;
+    if (guard_bite > 0.0f) {
+        guard_bite -= dt;
+        if (guard_bite <= 0.0f && v->atk_t <= 0.0f) skin_play(&v->sa, CLIP_HIT, 1, 1.2f);
+    }
+    if (v->swap_t > 0.0f) {
+        /* sacando ou guardando a espada: troca o modelo no meio do movimento */
+        v->swap_t -= dt;
+        if (v->swap_t <= 0.25f && v->armed != (v->target >= 0)) v->armed = v->target >= 0;
+        return 1;
+    }
+    if (v->target >= 0 && !v->armed) {
+        skin_play(&v->sa, CLIP_DRAW_S, 1, 1.4f);
+        v->swap_t = 0.55f;
+        v->greet_t = 0.0f;
+        if (v->calm_t <= 0.0f) msg_push("TORVALD: LOBOS NA VILA!");
+        v->calm_t = 3.0f;
+        return 1;
+    }
+    if (v->target < 0) {
+        /* sem lobos: espera um pouco em guarda e embainha */
+        v->calm_t -= dt;
+        skin_play(&v->sa, CLIP_IDLE, 0, 1.0f);
+        if (v->calm_t <= 0.0f) {
+            skin_play(&v->sa, CLIP_SHEATHE_S, 1, 1.4f);
+            v->swap_t = 0.55f;
+            v->arrived = 0;      /* volta para a ronda */
+            v->best_d = 1e9f;
+            v->stuck_t = 0.0f;
+        }
+        return 1;
+    }
+    {
+        Enemy *e = &en[v->target];
+        float dx = e->x - v->x, dz = e->z - v->z, d = sqrtf(dx * dx + dz * dz) + 1e-4f;
+        v->calm_t = 2.0f;
+        v->yaw = turn_to(v->yaw, atan2f(dx, dz), 8.0f * dt);
+        if (v->atk_t > 0.0f) {
+            v->atk_t -= dt;
+            if (v->hit_pending && v->atk_t < 0.45f) {
+                v->hit_pending = 0;
+                if (d < 2.4f) {
+                    dmg_by_guard = 1;
+                    enemy_damage(e, 13.0f, dx / d * 0.7f, dz / d * 0.7f);
+                    dmg_by_guard = 0;
+                }
+            }
+        } else if (d > 1.6f) {
+            move_body(&v->x, &v->z, dx / d * 4.6f * dt, dz / d * 4.6f * dt, 0.3f);
+            skin_play_sync(&v->sa, m, CLIP_RUN, 1.0f);
+        } else {
+            static const int seq[3] = { CLIP_ATTACK, CLIP_ATTACK2, CLIP_ATTACK3 };
+            skin_play(&v->sa, seq[v->atk_i++ % 3], 1, 1.0f);
+            v->atk_t = 0.85f;
+            v->hit_pending = 1;
+        }
+    }
+    return 1;
+}
+
+#define GREET_TIME 2.3f
+static void vil_greet(Villager *v)
+{
+    v->greet_t = GREET_TIME;
+    v->greet_cd = 40.0f;
+    skin_play(&v->sa, CLIP_GREET, 1, 1.0f);
+}
+
 static void villagers_update(float dt)
 {
     int i;
@@ -1306,9 +1582,26 @@ static void villagers_update(float dt)
         int talking = (state == ST_DIALOG || state == ST_SHOP) && dlg_who == i;
         if (dp > 70.0f && !talking) continue;
         if (v->busy_t > 0.0f) v->busy_t -= dt;
-        if (talking) {
+        if (v->greet_cd > 0.0f) v->greet_cd -= dt;
+        if (v->guard && guard_update(v, m, dt)) {
+            /* lutando: nada de ronda nem acenos */
+        } else {
+        {
+            /* o jogador chegou perto (parado no lugar): acena */
+            int near_now = dp < 4.5f && state == ST_PLAY;
+            if (near_now && !v->was_near && v->arrived && v->greet_cd <= 0.0f && v->greet_t <= 0.0f) vil_greet(v);
+            v->was_near = near_now;
+        }
+        if (v->greet_t > 0.0f) {
+            /* acenando: vira para quem cumprimenta (jogador ou o vizinho do encontro) */
+            const Stop *gs = &v->stops[v->cur];
+            float tx = pl.x, tz = pl.z;
+            if (!talking && gs->meet >= 0 && dp > 4.5f) { tx = vil[gs->meet].x; tz = vil[gs->meet].z; }
+            v->greet_t -= dt;
+            v->yaw = turn_to(v->yaw, atan2f(tx - v->x, tz - v->z), 4.0f * dt);
+        } else if (talking) {
             v->yaw = turn_to(v->yaw, atan2f(pl.x - v->x, pl.z - v->z), 4.0f * dt);
-            skin_play(&v->sa, state == ST_SHOP ? CLIP_RIDLE : CLIP_TALK, 0, 1.0f);
+            skin_play(&v->sa, state == ST_SHOP ? CLIP_RIDLE : CLIP_CHAT, 0, 1.0f);
         } else if (!v->arrived) {
             /* andando ate o proximo ponto */
             float dx = s->x - v->x, dz = s->z - v->z, d = sqrtf(dx * dx + dz * dz);
@@ -1340,21 +1633,41 @@ static void villagers_update(float dt)
             if (s->clip == CLIP_ATTACK && !near_pl) {
                 /* martelar: golpe, pausa curta e outro golpe */
                 if (v->sa.clip != CLIP_ATTACK || skin_finished(&v->sa, m)) {
-                    if (v->busy_t <= 0.0f) { skin_play(&v->sa, CLIP_ATTACK, 1, 0.75f); v->busy_t = 2.2f; }
+                    if (v->busy_t <= 0.0f) { skin_play(&v->sa, CLIP_ATTACK, 1, 0.75f); v->busy_t = 2.2f; v->spark_t = 0.62f; }
                     else skin_play(&v->sa, CLIP_RIDLE, 0, 1.0f);
                 }
             } else if (s->clip == CLIP_TALK && (waiting_partner || near_pl)) skin_play(&v->sa, CLIP_RIDLE, 0, 1.0f);
-            else skin_play(&v->sa, s->clip == CLIP_ATTACK ? CLIP_RIDLE : s->clip, 0, 1.0f);
+            else if (s->clip == CLIP_TALK) {
+                /* encontro: os dois se cumprimentam e depois conversam com gestos */
+                if (s->meet >= 0 && !v->met) { v->met = 1; vil_greet(v); v->greet_cd = 0.0f; }
+                else skin_play(&v->sa, CLIP_CHAT, 0, 1.0f);
+            } else skin_play(&v->sa, s->clip == CLIP_ATTACK ? CLIP_RIDLE : s->clip, 0, 1.0f);
             if (waiting_partner) v->meet_t += dt;
             else if (!near_pl || s->wait == 0.0f) v->wait_t -= dt;
             if (v->wait_t <= 0.0f) {
                 v->cur = (v->cur + 1) % v->nstops;
                 v->arrived = 0;
+                v->met = 0;
                 v->best_d = 1e9f;
                 v->stuck_t = 0.0f;
             }
         }
+        }
+        if (v->spark_t > 0.0f) {
+            /* martelada na bigorna: faiscas */
+            v->spark_t -= dt;
+            if (v->spark_t <= 0.0f && v->sa.clip == CLIP_ATTACK)
+                fx_sparks(v3(v->x + sinf(v->yaw) * 0.85f, world_height(v->x, v->z) + 0.92f, v->z + cosf(v->yaw) * 0.85f), 14,
+                          col(255, 210, 120));
+        }
         skin_update(&v->sa, m, dt);
+#ifdef HOST_BUILD
+        extern int host_frame;
+        if (getenv("GREETAT") && host_frame == atoi(getenv("GREETAT"))) vil_greet(v);
+        if (getenv("CHATAT") && host_frame >= atoi(getenv("CHATAT"))) { v->greet_t = 0.0f; skin_play(&v->sa, CLIP_CHAT, 0, 1.0f); }
+        if (getenv("VILPOS") && host_frame == atoi(getenv("VILPOS")))
+            printf("VIL %s %.2f %.2f %.2f yaw %.2f clip %d\n", v->name, v->x, world_height(v->x, v->z), v->z, v->yaw, v->sa.clip);
+#endif
         /* o jogador nao atravessa os moradores */
         {
             float dx = pl.x - v->x, dz = pl.z - v->z, d = sqrtf(dx * dx + dz * dz);
@@ -1371,7 +1684,7 @@ static void draw_villagers(void)
         V3 o = v3(v->x, world_height(v->x, v->z), v->z);
         if (v->variant < 0 || dist2d(pl.x, pl.z, v->x, v->z) > 60.0f) continue;
         if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), 1.2f)) continue;
-        skin_draw_variant(v->variant, &v->sa, o, v->yaw, 1.0f);
+        skin_draw_variant(v->armed && v->variant_armed >= 0 ? v->variant_armed : v->variant, &v->sa, o, v->yaw, 1.0f);
     }
 }
 
@@ -1515,6 +1828,7 @@ static void talk_villager(int i)
     Villager *v = &vil[i];
     int k = v->talks++;
     dlg_who = i;
+    if (v->greet_t <= 0.0f && (k == 0 || v->greet_cd <= 0.0f)) vil_greet(v);
     switch (i) {
     case 0:   /* Ulf */
         if (quest >= 4) dlg_lines[0] = "Dizem que você derrubou o Senhor\nDraugr! Minha forja é sua.";
@@ -1626,7 +1940,20 @@ static void animate(float dt)
     }
     skin_update(&pl_sa, hero_model(), dt);
 
-    skin_play(&npc_sa, state == ST_DIALOG ? CLIP_TALK : CLIP_IDLE, 0, 1.0f);
+    {
+        /* Bjorn: acena quando o jogador chega e conversa com gestos */
+        static float npc_greet_t, npc_greet_cd;
+        static int npc_near;
+        int near_now = dist2d(pl.x, pl.z, npc_x, npc_z) < 5.0f && state == ST_PLAY;
+        if (npc_greet_cd > 0.0f) npc_greet_cd -= dt;
+        if (near_now && !npc_near && npc_greet_cd <= 0.0f) {
+            npc_greet_t = GREET_TIME; npc_greet_cd = 40.0f;
+            skin_play(&npc_sa, CLIP_GREET, 1, 1.0f);
+        }
+        npc_near = near_now;
+        if (npc_greet_t > 0.0f) npc_greet_t -= dt;
+        else skin_play(&npc_sa, state == ST_DIALOG && dlg_who < 0 ? CLIP_CHAT : CLIP_IDLE, 0, 1.0f);
+    }
     skin_update(&npc_sa, &skin_elder, dt);
 
     for (i = 0; i < n_en; i++) {
@@ -1803,6 +2130,7 @@ void game_update(const Input *in, float dt)
     case ST_SHOP:
         update_shop(in, pressed, dt);
         villagers_update(dt);
+        update_projectiles(dt);
         return;
     case ST_DEAD:
         update_projectiles(dt);
@@ -1858,8 +2186,10 @@ static void draw_player(void)
     if (equipped[EQ_CAPE] >= 0) cloth_draw(&pl_cloth, col(255, 60, 50), pl.hurt > 0.0f ? 0.5f : 0.0f);
     if (pl.cast_t > 0.0f) {
         V3 h = skin_anchor(hero_model(), &pl_sa, 2, o, pl.yaw, 1.0f);
-        r_box(v3(h.x, h.y - 0.13f, h.z), 0.13f, 0.13f, 0.26f, gtime * 9.0f, col(255, 150, 40), RF_EMISSIVE);
-        r_box(v3(h.x, h.y - 0.08f, h.z), 0.08f, 0.08f, 0.16f, -gtime * 11.0f, col(255, 235, 140), RF_EMISSIVE);
+        /* bola de fogo se formando na mao */
+        sprite_at(h, 0.55f, FX_GLOW, col(255, 140, 50), 80, 1);
+        sprite_at(h, 0.24f, FX_GLOW, col(255, 235, 170), 128, 1);
+        if (fxr() < 0.6f) fx_flame(v3(h.x, h.y - 0.05f, h.z), 0.35f);
     }
 }
 
@@ -1919,21 +2249,45 @@ static void draw_chests(void)
     }
 }
 
+static void sprite_at(V3 p, float size, int cell, Col c, int a, int add)
+{
+    float sx, sy, q, h, f;
+    if (!r_sprite(p, size, &sx, &sy, &q, &h, &f)) return;
+    a = (int)((float)a * (1.0f - f));
+    if (a <= 0) return;
+    plat_sprite(sx, sy, q, h, cell, (unsigned char)clampf(c.r, 0, 255), (unsigned char)clampf(c.g, 0, 255),
+                (unsigned char)clampf(c.b, 0, 255), (unsigned char)(a > 128 ? 128 : a), add);
+}
+
 static void draw_effects(void)
 {
     int i;
+    {
+        /* brilho quente em volta das fogueiras (tremendo) */
+        V3 fp[8];
+        float fs[8];
+        int n = world_fires(pl.x, pl.z, 55.0f, fp, fs, 8);
+        for (i = 0; i < n; i++) {
+            float s = fs[i] >= 0.99f ? 1.0f : 0.55f, fl = 0.85f + 0.15f * sinf(gtime * 11.0f + (float)i) * sinf(gtime * 7.3f);
+            sprite_at(v3(fp[i].x, fp[i].y + 0.35f * s, fp[i].z), 1.6f * s * fl, FX_GLOW, col(255, 120, 40), 46, 1);
+        }
+    }
     for (i = 0; i < MAX_FB; i++) {
         if (!fb[i].active) continue;
-        r_box(v3(fb[i].p.x, fb[i].p.y - 0.2f, fb[i].p.z), 0.2f, 0.2f, 0.4f, gtime * 12.0f,
-              col(255, 130, 30), RF_EMISSIVE);
-        r_box(v3(fb[i].p.x, fb[i].p.y - 0.13f, fb[i].p.z), 0.12f, 0.12f, 0.26f, -gtime * 15.0f,
-              col(255, 235, 140), RF_EMISSIVE);
+        sprite_at(fb[i].p, 0.9f, FX_GLOW, col(255, 150, 60), 90, 1);
+        sprite_at(fb[i].p, 0.42f, FX_GLOW, col(255, 240, 190), 128, 1);
     }
     for (i = 0; i < MAX_PT; i++) {
-        float s;
-        if (pt[i].life <= 0.0f) continue;
-        s = 0.05f + pt[i].life * 0.08f;
-        r_box(v3(pt[i].p.x, pt[i].p.y - s, pt[i].p.z), s, s, s * 2.0f, 0.7f, pt[i].c, RF_EMISSIVE);
+        const Particle *p = &pt[i];
+        float t, a;
+        Col c;
+        if (p->life <= 0.0f) continue;
+        t = 1.0f - p->life / p->max;                  /* 0 = nasceu, 1 = vai sumir */
+        c = col(p->c.r + (p->c2.r - p->c.r) * t, p->c.g + (p->c2.g - p->c.g) * t, p->c.b + (p->c2.b - p->c.b) * t);
+        a = (float)p->a;
+        if (p->kind == 1) a *= clampf(t * 5.0f, 0.0f, 1.0f) * clampf((1.0f - t) * 2.0f, 0.0f, 1.0f);   /* acende e apaga */
+        else a *= clampf((1.0f - t) * 3.0f, 0.0f, 1.0f);
+        sprite_at(p->p, p->size, p->cell, c, (int)a, p->add);
     }
 }
 

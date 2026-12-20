@@ -95,6 +95,29 @@ def mips(rgb, qimg):
     return out
 
 
+FX_CELLS = ["fire_01.png", "smoke_04.png", "circle_05.png", "dirt_01.png"]   # Kenney Particle Pack (CC0)
+
+
+def fx_atlas(n=128):
+    """atlas de particulas 2x2: o indice e a opacidade (alfa * brilho); a paleta e branca com alfa do GS"""
+    c = n // 2
+    a = np.zeros((n, n), float)
+    for k, f in enumerate(FX_CELLS):
+        im = Image.open(os.path.join(ASSETS, "..", "fx", f)).convert("RGBA").resize((c - 4, c - 4), Image.LANCZOS)
+        arr = np.asarray(im, float)
+        v = arr[..., 3] * (arr[..., :3].mean(2) / 255.0)
+        y0, x0 = (k // 2) * c + 2, (k % 2) * c + 2
+        a[y0:y0 + c - 4, x0:x0 + c - 4] = v
+    idx = np.clip(np.round(a), 0, 255).astype(np.uint8)
+    pal = np.array([0xffffff | (int(round(i * 128 / 255.0)) << 24) for i in range(256)], np.uint64)
+    mipl, cur = [], a
+    for _ in range(NMIP):
+        h, w = cur.shape
+        cur = cur.reshape(h // 2, 2, w // 2, 2).mean(axis=(1, 3))
+        mipl.append(np.clip(np.round(cur), 0, 255).astype(np.uint8))
+    return idx, pal, mipl
+
+
 def carr(lines, name, data):
     flat = data.reshape(-1)
     lines.append("static const unsigned char %s[%d] __attribute__((aligned(16))) = {" % (name, len(flat)))
@@ -123,12 +146,21 @@ def main():
             carr(lines, "ti_%s_m%d" % (name, lv + 1), m)
         prev.append((name, pal[idx].astype(np.uint8)))
         total += (n * n * 4) // 3 + 1024
+    fidx, fpal, fmips = fx_atlas()
+    lines.append("static const unsigned int tp_fx[256] __attribute__((aligned(16))) = {")
+    for i in range(0, 256, 8):
+        lines.append("    " + ", ".join("0x%08x" % int(v) for v in fpal[i:i + 8]) + ",")
+    lines.append("};")
+    carr(lines, "ti_fx", fidx)
+    for lv, m in enumerate(fmips):
+        carr(lines, "ti_fx_m%d" % (lv + 1), m)
     lines.append("")
     lines.append("const TexImage tex_images[TX_COUNT] = {")
     lines.append("    { 0, 0, 0, 0, { 0, 0, 0 }, 0 },")
     for name, n, _, _, dens in TEXTURES:
         lines.append("    { %d, %d, ti_%s, tp_%s, { ti_%s_m1, ti_%s_m2, ti_%s_m3 }, %.1ff }," %
                      (n, n, name, name, name, name, name, dens))
+    lines.append("    { 128, 128, ti_fx, tp_fx, { ti_fx_m1, ti_fx_m2, ti_fx_m3 }, 0.0f },   /* particulas */")
     lines.append("};")
     open(os.path.join(out, "tex_data.c"), "w").write("\n".join(lines) + "\n")
     json.dump(gains, open(os.path.join(ASSETS, "gain.json"), "w"), indent=1)

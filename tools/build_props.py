@@ -336,6 +336,7 @@ def building(kit, cfg, near=True):
         for cx, cz in cfg["chim"]:
             box(m, cx - 0.38, cx + 0.38, 3.0, roof_bottom(cz) + 1.2, cz - 0.4, cz + 0.4, "masonry",
                 faces=("+x", "-x", "+z", "-z", "+y"))
+    m.chim = [(cx, roof_bottom(cz) + 1.2, cz) for cx, cz in cfg["chim"]]
     # placa pendurada ao lado da porta, de lado para a rua
     if cfg["sign"]:
         emblem, sx = cfg["sign"]
@@ -636,10 +637,14 @@ def main():
     outdir = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "src")
     lines = ["/* gerado por tools/build_props.py: casas e objetos com o 'Medieval Village MegaKit' de Quaternius (CC0) */",
              '#include "props.h"', ""]
-    table = []
+    table, chims = [], []
     for name, fn in MODELS:
         for lod, near in (("near", True), ("far", False)):
-            vs, tex = bake(fn(kit, near))
+            mm = fn(kit, near)
+            if near:
+                c = getattr(mm, "chim", [])
+                chims.append(c[0] if c else None)
+            vs, tex = bake(mm)
             cname = "pr_%s_%s" % (name, lod)
             lines.append("static const float %s_v[%d] = {" % (cname, vs.size))
             for row in vs:
@@ -654,6 +659,11 @@ def main():
     lines.append("const TreeLod prop_lods[PM_COUNT * 2] = {")
     for cname, nv, h, r in table:
         lines.append("    { %d, %s_v, %s_t, %.3ff, %.3ff }," % (nv, cname, cname, h, r))
+    lines.append("};")
+    lines.append("/* topo da chamine de cada modelo (x, y, z; y < 0 = sem chamine): sai fumaca dali */")
+    lines.append("const float prop_chimney[PM_COUNT][3] = {")
+    for c in chims:
+        lines.append("    { %.3ff, %.3ff, %.3ff }," % (c if c else (0.0, -1.0, 0.0)))
     lines.append("};")
     open(os.path.join(outdir, "prop_data.c"), "w").write("\n".join(lines) + "\n")
     if os.environ.get("PREVIEW"):
