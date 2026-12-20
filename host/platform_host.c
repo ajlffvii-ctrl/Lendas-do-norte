@@ -375,10 +375,10 @@ void plat_tri_tex_blend(const SV *a, const SV *b, const SV *c, int tex)
     const TexImage *t;
     float area;
     int minx, maxx, miny, maxy, x, y;
-    if (tex <= 0 || tex >= TX_COUNT) return;
+    if (tex < 0 || tex >= TX_COUNT) return;
     if (nodraw < 0) nodraw = getenv("NODRAW") != 0;
     if (nodraw) return;
-    t = &tex_images[tex];
+    t = tex ? &tex_images[tex] : 0;
     area = edge(a->x, a->y, b->x, b->y, c->x, c->y);
     if (area == 0.0f) return;
     minx = (int)fminf(a->x, fminf(b->x, c->x)); maxx = (int)fmaxf(a->x, fmaxf(b->x, c->x)) + 1;
@@ -399,7 +399,7 @@ void plat_tri_tex_blend(const SV *a, const SV *b, const SV *c, int tex)
             iq = 1.0f / (q > 1e-6f ? q : 1e-6f);
             u = (w0 * a->u * a->q + w1 * b->u * b->q + w2 * c->u * c->q) * iq;
             v = (w0 * a->v * a->q + w1 * b->v * b->q + w2 * c->v * c->q) * iq;
-            al = tex_sample(t, u, v, tc) / 128.0f * (w0 * a->r + w1 * b->r + w2 * c->r) / 128.0f;
+            al = (t ? tex_sample(t, u, v, tc) / 128.0f : 1.0f) * (w0 * a->r + w1 * b->r + w2 * c->r) / 128.0f;
             if (al > 1.0f) al = 1.0f;
             cr = (w0 * a->g + w1 * b->g + w2 * c->g); cg = cr;
             cb2 = (w0 * a->b + w1 * b->b + w2 * c->b);
@@ -408,3 +408,6 @@ void plat_tri_tex_blend(const SV *a, const SV *b, const SV *c, int tex)
             fb[y][x][2] = (unsigned char)(fb[y][x][2] * (1 - al) + cb2 * al);
         }
 }
+
+/* no PC a ordem de desenho ja e a das chamadas (a "VU" desenha na hora) */
+void plat_refl_tri(const SV *a, const SV *b, const SV *c, int tex) { plat_tri_tex_blend(a, b, c, tex); }

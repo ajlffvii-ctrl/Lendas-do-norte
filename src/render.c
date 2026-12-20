@@ -281,6 +281,7 @@ int r_blend;          /* 1: triangulos com textura misturados ao fundo (nuvens) 
 
 static void emit(const SV *a, const SV *b, const SV *c)
 {
+    if (r_blend == 2) { plat_refl_tri(a, b, c, draw_tex); return; }
     if (r_blend) { plat_tri_tex_blend(a, b, c, draw_tex); return; }
     if (r_shadow_alpha) { plat_shadow_tri(a, b, c, (unsigned char)r_shadow_alpha); return; }
     if (draw_tex) plat_tri_tex(a, b, c, draw_tex);

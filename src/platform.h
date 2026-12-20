@@ -50,6 +50,9 @@ void plat_rect(float x, float y, float w, float h, unsigned char r, unsigned cha
 #define FX_BLOOD 3
 /* nuvens: textura misturada ao fundo; v->r = opacidade (0..128), v->g = brilho, v->b = brilho do azul */
 void plat_tri_tex_blend(const SV *a, const SV *b, const SV *c, int tex);
+/* reflexo na agua: como plat_tri_tex_blend (r = opacidade, cor = g,g,b; tex 0 = sem textura), mas fica para
+   depois da VU1 (a agua e desenhada por ela) e testa a profundidade sem gravar */
+void plat_refl_tri(const SV *a, const SV *b, const SV *c, int tex);
 /* sombra no chao: triangulo ja projetado (u, v no atlas de particulas), escurece o fundo com alfa */
 void plat_shadow_tri(const SV *a, const SV *b, const SV *c, unsigned char alpha);
 void plat_sprite(float sx, float sy, float q, float half, int cell,

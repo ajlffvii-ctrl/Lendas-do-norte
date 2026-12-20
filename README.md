@@ -184,3 +184,4 @@ Na pausa, aperte **X** para abrir a tela de equipamentos. L1/R1 (ou o direcional
 - Começa com roupas de viajante, armadura de couro, espada de ferro e escudo de madeira. Os outros itens vêm das recompensas de Bjorn, dos baús e do Senhor Draugr.
 
 - **Ruínas com hera e musgo:** faixas de hera sobem pelos pilares e arcos (textura própria que repete sem emenda, recortada pelo teste de alfa) e há tapetes de musgo em cima das pedras; tudo vai junto na malha da VU1 de cada ruína.
+- **Reflexo no lago:** o céu e as nuvens (que andam com o vento) se refletem na água, mais forte quanto mais de lado se olha (efeito Fresnel), com um leve tremor de ondinhas; faíscas do sol piscam na água na direção do sol. A camada é desenhada depois da VU1, testando a profundidade sem gravar.

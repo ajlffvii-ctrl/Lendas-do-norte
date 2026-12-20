@@ -266,6 +266,102 @@ static void build_water(void)
         }
 }
 
+/* ---- reflexo no lago ---- */
+static short wcell[256][2];
+static int nwcell;
+
+static void list_water_cells(void)
+{
+    int i, j;
+    nwcell = 0;
+    for (i = 0; i + 2 < NV; i += 2)
+        for (j = 0; j + 2 < NV; j += 2)
+            if (water_cell(i, j) && nwcell < 256) { wcell[nwcell][0] = (short)i; wcell[nwcell][1] = (short)j; nwcell++; }
+}
+
+/* vertice do reflexo: ceu (layer 0, sem textura) ou nuvens espelhadas (layer 1) */
+static void refl_vertex(VV *o, float x, float z, V3 cp, float t, int layer, Col sky)
+{
+    V3 p = r_to_view(v3(x, W_WATER + 0.03f, z));
+    float dx = x - cp.x, dz = z - cp.z, hy = cp.y - W_WATER, d = sqrtf(dx * dx + dz * dz + hy * hy);
+    float cs = hy / (d > 0.01f ? d : 0.01f), f1 = 1.0f - cs, fres, fog = r_fog_factor(p.z), al;
+    fres = 0.04f + 0.96f * f1 * f1 * f1 * f1 * f1;
+    o->x = p.x; o->y = p.y; o->z = p.z;
+    if (layer == 0) {
+        al = 128.0f * fres * 0.8f * (1.0f - fog);
+        o->r = al; o->g = (float)(sky.r + sky.g) * 0.5f; o->b = (float)sky.b;
+        o->u = o->v = 0.0f;
+    } else {
+        /* ponto da camada de nuvens (48 m acima da camera) que o raio refletido alcanca */
+        float k = (48.0f + hy) / (hy > 0.2f ? hy : 0.2f), cx = x + dx * k, cz = z + dz * k;
+        float ex = cx - cp.x, ez = cz - cp.z, c2 = (ex * ex + ez * ez) / (320.0f * 320.0f), ca = 1.0f - c2 * 1.6f;
+        if (ca < 0.0f) ca = 0.0f;
+        al = 128.0f * ca * (0.25f + 0.75f * fres) * 0.85f * (1.0f - fog);
+        o->r = al; o->g = 214.0f; o->b = 224.0f;
+        /* ondinhas: o reflexo treme um pouco */
+        o->u = (cx + t * 1.6f) / 150.0f + 0.004f * sinf(t * 1.7f + x * 0.9f + z * 0.4f);
+        o->v = (cz + t * 0.7f) / 150.0f + 0.004f * sinf(t * 1.3f + z * 0.8f - x * 0.3f);
+    }
+    r_vv_prep(o);
+}
+
+void world_draw_water_fx(float time)
+{
+    V3 cp = r_cam_pos();
+    Col sky = r_fog_color();
+    int n, layer, cnt = 0;
+    static int vis[256];
+    if (cp.y < W_WATER + 0.15f || nwcell == 0) return;
+#ifdef HOST_BUILD
+    if (getenv("NOREFL")) return;
+#endif
+    for (n = 0; n < nwcell; n++) {
+        float x = (float)(wcell[n][0] + 1) * W_CELL, z = (float)(wcell[n][1] + 1) * W_CELL;
+        vis[n] = r_sphere_visible(v3(x, W_WATER, z), 2.9f) && r_view_dist(v3(x, W_WATER, z)) < R_FOG_FAR;
+        cnt += vis[n];
+    }
+    if (!cnt) return;
+    r_blend = 2;
+    for (layer = 0; layer < 2; layer++)
+        for (n = 0; n < nwcell; n++) {
+            VV q[4];
+            int i = wcell[n][0], j = wcell[n][1];
+            if (!vis[n]) continue;
+            refl_vertex(&q[0], (float)i * W_CELL, (float)j * W_CELL, cp, time, layer, sky);
+            refl_vertex(&q[1], (float)i * W_CELL, (float)(j + 2) * W_CELL, cp, time, layer, sky);
+            refl_vertex(&q[2], (float)(i + 2) * W_CELL, (float)(j + 2) * W_CELL, cp, time, layer, sky);
+            refl_vertex(&q[3], (float)(i + 2) * W_CELL, (float)j * W_CELL, cp, time, layer, sky);
+            r_tri_view_tex(&q[0], &q[1], &q[2], layer ? TX_CLOUDS : TX_NONE);
+            r_tri_view_tex(&q[0], &q[2], &q[3], layer ? TX_CLOUDS : TX_NONE);
+        }
+    r_blend = 0;
+
+    /* brilho do sol: faiscas em volta do ponto onde o sol se reflete (alongadas para a camera) */
+    {
+        V3 sd = v3norm(v3(0.45f, 0.8f, -0.35f));
+        float hl = sqrtf(sd.x * sd.x + sd.z * sd.z), hx = sd.x / hl, hz = sd.z / hl;
+        float reach = (cp.y - W_WATER) * hl / sd.y;
+        int s;
+        for (s = 0; s < 40; s++) {
+            unsigned h = (unsigned)s * 2654435761u;
+            float a1 = (float)((h >> 8) & 1023) / 1023.0f, a2 = (float)((h >> 18) & 1023) / 1023.0f;
+            float ph = a1 * 6.2832f, sp = 2.3f + a2 * 2.6f;
+            float tw = sinf(time * sp + ph);
+            /* as ondas espalham o brilho: perto do ponto do reflexo e numa faixa mais longe, mais fraco */
+            float a3 = (float)((h >> 4) & 255) / 255.0f;
+            float along = reach * 0.6f + a3 * a3 * 16.0f + 0.5f * sinf(time * 0.37f + ph);
+            float side = (a2 - 0.5f) * (1.0f + along * 0.35f);
+            float px = cp.x + hx * along - hz * side, pz = cp.z + hz * along + hx * side;
+            float sx, sy, q, hf, fg;
+            if (tw < 0.55f) continue;
+            if (world_height(px, pz) > W_WATER - 0.08f) continue;
+            if (!r_sprite(v3(px, W_WATER + 0.04f, pz), 0.22f + 0.14f * a2, &sx, &sy, &q, &hf, &fg)) continue;
+            plat_sprite(sx, sy, q, hf, FX_GLOW, 255, 246, 214,
+                        (unsigned char)(128.0f * (tw - 0.55f) / 0.45f * (1.0f - fg) * (1.0f - 0.5f * a3)), 1);
+        }
+    }
+}
+
 void world_init(void)
 {
     int i, j, k;
@@ -481,6 +577,7 @@ void world_init(void)
     bake_ground_shade();
     build_chunks();
     build_water();
+    list_water_cells();
 
     /* capim, flores e pedrinhas: celulas de grama, planas, longe de caminhos, casas e objetos */
     for (i = 0; i < W_CELLS; i++)

@@ -31,6 +31,7 @@ void r_draw_captured(int vstart, int vcount, int tstart, int tcount);
 int  r_captured_to_vu(int vstart, int vcount, int tstart, int tcount);
 V3   r_cam_pos(void);
 void r_clouds(float t);         /* camada de nuvens (logo depois de r_sky) */
+extern int r_blend;          /* 1 nuvens; 2 reflexo na agua (plat_refl_tri) */
 extern int r_shadow_alpha;   /* > 0: r_tri_view_tex desenha sombra (alfa 0..128) */
 
 typedef struct {
