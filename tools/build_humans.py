@@ -137,6 +137,33 @@ def eyes(ch, color, tag="eye", grow=1.0, lids=None):
                 # palpebra fechada: calota um pouco maior, no tom de pele
                 for v, t in cap(c, r * 1.07, [0.0, 0.5, 1.0, 1.35], 8):
                     world_part(ch, "Head", (v, t), lids, "lids")
+                # cilios: na borda da palpebra de cima (olho aberto, parte "lashes") e, com o olho fechado,
+                # na emenda das palpebras apontando para baixo (vao junto com a palpebra, parte "lids")
+                fem = c[1] < 1.68
+                L = r * (0.5 if fem else 0.4)
+                for open_ in (True, False):
+                    rr = r * (1.03 if open_ else 1.085)
+                    hs = np.linspace(-0.8, 0.8, 9) * (1 if c[0] < 0 else -1)
+                    roots, tips = [], []
+                    for h in hs:
+                        va = 0.24 * np.cos(h * 1.3) if open_ else -0.2 * np.cos(h)
+                        n = np.array([np.sin(h) * np.cos(va), np.sin(va), np.cos(h) * np.cos(va)])
+                        k = 1.0 - 0.45 * abs(h) / 0.8                     # mais curtos nos cantos
+                        # para fora do lado de fora do olho (canto externo mais longo)
+                        outer = 1.0 + 0.25 * (h * (1 if c[0] < 0 else -1) < 0)
+                        dirv = n * 0.55 + (np.array([0, 0.62, 0.15]) if open_ else np.array([0, -0.35, 0.35]))
+                        dirv /= np.linalg.norm(dirv)
+                        root = c + n * rr
+                        roots.append(root)
+                        Lk = L * (1.0 if open_ else 0.55)
+                        tips.append(root + dirv * Lk * k * outer + n * Lk * 0.25 * k)
+                    vs = np.array(roots + tips)
+                    m = len(roots)
+                    ts = []
+                    for i in range(m - 1):
+                        ts += [[i, i + 1, m + i + 1], [i, m + i + 1, m + i]]
+                        ts += [[i, m + i + 1, i + 1], [i, m + i, m + i + 1]]   # dos dois lados
+                    world_part(ch, "Head", (vs, ts), (34, 24, 20), "lashes" if open_ else "lids_lash")
         return
     _eyes_box(ch, color, tag, grow, lids)
 
@@ -622,7 +649,7 @@ def prism(poly, y0, y1):
 
 
 # pecas equipaveis do heroi, na ordem das partes do modelo (depois dos cabelos)
-EQUIP_TAGS = ["arm_leather", "arm_iron", "arm_steel",
+EQUIP_TAGS = ["lashes", "arm_iron", "arm_steel",
               "wpn_iron", "wpn_steel", "wpn_axe", "wpn_mace",
               "shd_wood", "shd_iron", "under", "cover",
               "she_iron", "she_steel", "she_axe", "she_mace", "scab_iron", "scab_steel", "shb_wood", "shb_iron",
@@ -1486,14 +1513,14 @@ def build_model(m, lib, out, preview):
                 if lod == 0:
                     print(cname, tg, spec[0], len(t), "triangulos", file=sys.stderr)
             continue
-        sel = np.where(tags == tg)[0]
+        sel = np.where((tags == tg) | ((tags == "lids_lash") if tg == "lids" else False))[0]
         if len(sel) == 0:      # parte que deixou de existir (ex.: pecas da armadura de couro, agora roupa inteira)
             out.append(mesh_c("%s_e%d" % (cname, k), *empty_part()))
             continue
         p, t, c, b, w = subset(pos, tris, cols, wb, ww, sel)
         fl = np.full(len(t), F_FLAT)
         if tg == "lids" and m["skin_flag"]:
-            fl = np.full(len(t), F_FLAT | F_SKIN)   # palpebra no tom de pele escolhido
+            fl = np.where(tags[sel] == "lids", F_FLAT | F_SKIN, F_FLAT)   # palpebra no tom de pele; cilios escuros
         if tg.startswith(("wpn_", "she_", "shd_", "shb_")):
             # lamina, aro e placas de metal: cinza e claro -> reflexo (ouro e madeira ficam sem)
             sat = c.max(1) - c.min(1)

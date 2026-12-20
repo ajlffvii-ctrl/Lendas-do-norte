@@ -1512,7 +1512,7 @@ static void villagers_init(void)
             if (v->hair < 3) parts |= 1u << (1 + v->hair);
             if (v->beard) parts |= 1u << 4;
         }
-        parts |= 1u << HP_LIDS;          /* palpebras: so aparecem quando pisca */
+        parts |= (1u << HP_LIDS) | (1u << HP_LASHES);   /* palpebras e cilios: trocam na piscada */
         v->variant = skin_variant(v->female ? &skin_hero_f : &skin_hero_m, &l, parts);
         v->blink_t = 1.0f + (float)i * 0.73f;
         if (v->guard) {
@@ -1788,7 +1788,7 @@ static void draw_villagers(void)
 #ifdef HOST_BUILD
                                || getenv("BLINK")
 #endif
-                               ? 0u : 1u << HP_LIDS);
+                               ? 1u << HP_LASHES : 1u << HP_LIDS);
     }
 }
 
@@ -2307,7 +2307,7 @@ void game_update(const Input *in, float dt)
    equipados (na mao / na bainha / nas costas), para sacar e guardar sem montar de novo */
 static unsigned hero_keep(void)
 {
-    unsigned m = hero_parts() | (1u << HP_LIDS);
+    unsigned m = hero_parts() | (1u << HP_LIDS) | (1u << HP_LASHES);
     int w = equipped[EQ_WEAPON], sh = equipped[EQ_SHIELD];
     if (w >= 0 && items[w].part) {
         int p = items[w].part;
@@ -2341,7 +2341,7 @@ static void draw_player(void)
     hero_vu_trim();
     look = hero_look();
     skin_draw(hero_model(), &pl_sa, o, pl.yaw, 1.0f, col(255, 60, 50), pl.hurt > 0.0f ? 0.5f : 0.0f,
-              hero_parts() | (fmodf(gtime, 4.3f) < 0.13f ? 1u << HP_LIDS : 0u), &look);   /* pisca */
+              hero_parts() | (fmodf(gtime, 4.3f) < 0.13f ? 1u << HP_LIDS : 1u << HP_LASHES), &look);   /* pisca */
     if (equipped[EQ_CAPE] >= 0) cloth_draw(&pl_cloth, col(255, 60, 50), pl.hurt > 0.0f ? 0.5f : 0.0f);
     if (hero_flap()) flap_draw(&pl_flap, col(255, 60, 50), pl.hurt > 0.0f ? 0.5f : 0.0f);
     if (pl.cast_t > 0.0f) {

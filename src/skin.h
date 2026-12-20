@@ -77,7 +77,8 @@ typedef struct SkinAnim_ {
 typedef struct { Col skin; Col hair; const Col *armor; Col under; } SkinLook;
 
 /* partes dos modelos do heroi: 0 corpo, 1..4 cabelos/barba, depois os equipamentos */
-enum { HP_ARM_LEATHER = 5, HP_ARM_IRON, HP_ARM_STEEL, HP_WPN_IRON, HP_WPN_STEEL, HP_WPN_AXE, HP_WPN_MACE,
+enum { HP_LASHES = 5, HP_ARM_IRON,   /* HP_LASHES: cilios do olho aberto (na piscada vem os de HP_LIDS) */
+       HP_ARM_STEEL, HP_WPN_IRON, HP_WPN_STEEL, HP_WPN_AXE, HP_WPN_MACE,
        HP_SHD_WOOD, HP_SHD_IRON,
        HP_UNDER, HP_COVER,                                     /* COVER = pele/roupa sob a roupa de baixo */
        HP_SHE_IRON, HP_SHE_STEEL, HP_SHE_AXE, HP_SHE_MACE,     /* armas embainhadas no quadril */
