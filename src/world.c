@@ -335,31 +335,6 @@ void world_draw_water_fx(float time)
             r_tri_view_tex(&q[0], &q[2], &q[3], layer ? TX_CLOUDS : TX_NONE);
         }
     r_blend = 0;
-
-    /* brilho do sol: faiscas em volta do ponto onde o sol se reflete (alongadas para a camera) */
-    {
-        V3 sd = v3norm(v3(0.45f, 0.8f, -0.35f));
-        float hl = sqrtf(sd.x * sd.x + sd.z * sd.z), hx = sd.x / hl, hz = sd.z / hl;
-        float reach = (cp.y - W_WATER) * hl / sd.y;
-        int s;
-        for (s = 0; s < 40; s++) {
-            unsigned h = (unsigned)s * 2654435761u;
-            float a1 = (float)((h >> 8) & 1023) / 1023.0f, a2 = (float)((h >> 18) & 1023) / 1023.0f;
-            float ph = a1 * 6.2832f, sp = 2.3f + a2 * 2.6f;
-            float tw = sinf(time * sp + ph);
-            /* as ondas espalham o brilho: perto do ponto do reflexo e numa faixa mais longe, mais fraco */
-            float a3 = (float)((h >> 4) & 255) / 255.0f;
-            float along = reach * 0.6f + a3 * a3 * 16.0f + 0.5f * sinf(time * 0.37f + ph);
-            float side = (a2 - 0.5f) * (1.0f + along * 0.35f);
-            float px = cp.x + hx * along - hz * side, pz = cp.z + hz * along + hx * side;
-            float sx, sy, q, hf, fg;
-            if (tw < 0.55f) continue;
-            if (world_height(px, pz) > W_WATER - 0.08f) continue;
-            if (!r_sprite(v3(px, W_WATER + 0.04f, pz), 0.22f + 0.14f * a2, &sx, &sy, &q, &hf, &fg)) continue;
-            plat_sprite(sx, sy, q, hf, FX_GLOW, 255, 246, 214,
-                        (unsigned char)(128.0f * (tw - 0.55f) / 0.45f * (1.0f - fg) * (1.0f - 0.5f * a3)), 1);
-        }
-    }
 }
 
 void world_init(void)

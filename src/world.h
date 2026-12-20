@@ -47,7 +47,7 @@ int   world_collide(float *x, float *z, float r);
 V3    world_house_point(int n, float lx, float lz);
 float world_house_yaw(int n);
 void  world_draw_terrain(void);
-/* reflexo do ceu e das nuvens no lago + brilho do sol na agua (depois do terreno e dos objetos) */
+/* reflexo do ceu e das nuvens no lago (depois do terreno e dos objetos) */
 void  world_draw_water_fx(float time);
 void  world_draw_objects(float time);
 void  world_draw_clutter(void);      /* capim, flores e pedrinhas perto da camera */
