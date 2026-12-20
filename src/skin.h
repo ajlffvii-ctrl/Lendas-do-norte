@@ -30,7 +30,7 @@ typedef struct {
     int nframes;
     float fps;
     int loop;
-    const float *mats;           /* nframes*nbones*12 (3x4 por linha) */
+    const short *mats;           /* nframes*nbones*12 (3x4 por linha); rotacao /32767, deslocamento /8192 */
 } SkinClip;
 
 typedef struct { int bone; float p[3]; } SkinAnchor;

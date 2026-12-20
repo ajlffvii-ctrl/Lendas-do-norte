@@ -90,7 +90,10 @@ static void sample(const SkinModel *m, int clip, float t, float w)
     const SkinClip *c = &m->clips[clip];
     float f = t * c->fps, k;
     int f0 = (int)f, f1, b, i;
-    const float *A, *B;
+    const short *A, *B;
+    static const float qs[12] = { 1 / 32767.0f, 1 / 32767.0f, 1 / 32767.0f, 1 / 8192.0f,
+                                  1 / 32767.0f, 1 / 32767.0f, 1 / 32767.0f, 1 / 8192.0f,
+                                  1 / 32767.0f, 1 / 32767.0f, 1 / 32767.0f, 1 / 8192.0f };
     if (f0 < 0) f0 = 0;
     if (f0 >= c->nframes) f0 = c->nframes - 1;
     f1 = f0 + 1;
@@ -102,7 +105,7 @@ static void sample(const SkinModel *m, int clip, float t, float w)
     B = c->mats + f1 * m->nbones * 12;
     for (b = 0; b < m->nbones; b++)
         for (i = 0; i < 12; i++) {
-            float v = A[b * 12 + i] + (B[b * 12 + i] - A[b * 12 + i]) * k;
+            float a = (float)A[b * 12 + i], v = (a + ((float)B[b * 12 + i] - a) * k) * qs[i];
             bm[b][i] = w >= 1.0f ? v : bm[b][i] + (v - bm[b][i]) * w;
         }
 }

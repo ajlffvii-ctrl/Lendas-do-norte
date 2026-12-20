@@ -299,3 +299,141 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+# ---------------- folhagem com recorte (alfa): cachos de folhas e galho de pinheiro ----------------
+def _ss_draw(n, ss, fn, seed):
+    """desenha em ss vezes o tamanho (antisserrilhado) e reduz; fn(draw, N, rng) desenha RGBA"""
+    from PIL import Image, ImageDraw
+    N = n * ss
+    im = Image.new("RGBA", (N, N), (0, 0, 0, 0))
+    fn(ImageDraw.Draw(im), N, np.random.default_rng(seed))
+    a = np.asarray(im.resize((n, n), Image.LANCZOS), float)
+    return a
+
+
+def _leaf(draw, cx, cy, ln, wd, ang, col):
+    t = np.linspace(0, 1, 9)
+    half = wd * np.sin(np.pi * t) ** 0.8 * (1.0 - 0.35 * t)
+    ca, sa = np.cos(ang), np.sin(ang)
+    pts = []
+    for s_, h in zip(t, half):
+        pts.append((cx + ca * s_ * ln - sa * h, cy + sa * s_ * ln + ca * h))
+    for s_, h in zip(t[::-1], half[::-1]):
+        pts.append((cx + ca * s_ * ln + sa * h, cy + sa * s_ * ln - ca * h))
+    draw.polygon(pts, fill=col)
+
+
+def tex_leaves(n):
+    """cacho de folhas largas (carvalho/arbusto) que enche o quadro, com borda recortada"""
+    def fn(d, N, r):
+        c = N / 2
+        # galhinhos
+        for k in range(5):
+            a = -np.pi / 2 + r.uniform(-1.1, 1.1)
+            d.line([(c, N * 0.98), (c + np.cos(a) * N * 0.35, N * 0.98 + np.sin(a) * N * 0.55)],
+                   fill=(70, 52, 34, 255), width=max(2, N // 90))
+        for k in range(520):
+            # posicao dentro de um contorno arredondado e irregular
+            for _ in range(20):
+                x, y = r.uniform(0.04, 0.96) * N, r.uniform(0.04, 0.96) * N
+                rr = np.hypot(x - c, (y - c) * 1.05) / (N * 0.47)
+                ang = np.arctan2(y - c, x - c)
+                if rr < 0.92 + 0.08 * np.sin(ang * 7 + 1.3):
+                    break
+            depth = k / 520.0                        # as ultimas ficam por cima e mais claras
+            top = 1.0 - y / N
+            g = r.uniform(0.85, 1.15)
+            base = np.array([52, 96, 38]) * (0.62 + 0.45 * depth + 0.18 * top) * g
+            if r.random() < 0.12:
+                base = base * np.array([1.12, 1.05, 0.72])     # folhas amareladas
+            ln = N * r.uniform(0.055, 0.085)
+            _leaf(d, x, y, ln, ln * 0.42, r.uniform(0, 2 * np.pi), tuple(np.clip(base, 0, 255).astype(int)) + (255,))
+    return _ss_draw(n, 4, fn, 11)
+
+
+def tex_pinebr(n):
+    """galho de pinheiro visto de cima: raiz na esquerda (u = 0), ponta na direita; afina para a ponta"""
+    def fn(d, N, r):
+        cy = N / 2
+        L = N * 0.97
+        d.line([(0, cy), (L, cy)], fill=(74, 56, 38, 255), width=max(3, N // 60))
+        # raminhos laterais com agulhas
+        for k in range(44):
+            s0 = r.uniform(0.03, 0.95)
+            x0 = s0 * L
+            half = N * 0.47 * (1.0 - 0.72 * s0) * r.uniform(0.75, 1.0)
+            side = 1 if k % 2 else -1
+            x1, y1 = x0 + half * 0.55, cy + side * half
+            d.line([(x0, cy), (x1, y1)], fill=(66, 52, 36, 255), width=max(2, N // 110))
+            m = int(22 * (1.0 - 0.5 * s0)) + 8
+            for j in range(m):
+                t = j / m
+                px, py = x0 + (x1 - x0) * t, cy + (y1 - cy) * t
+                for sd in (-1, 1):
+                    a = np.arctan2(y1 - cy, x1 - x0) + sd * r.uniform(0.6, 1.0)
+                    ln = N * r.uniform(0.05, 0.085) * (1.0 - 0.4 * t)
+                    g = r.uniform(0.8, 1.2) * (0.75 + 0.35 * t)
+                    col = np.clip(np.array([34, 70, 40]) * g, 0, 255).astype(int)
+                    d.line([(px, py), (px + np.cos(a) * ln, py + np.sin(a) * ln)], fill=tuple(col) + (255,),
+                           width=max(3, N // 90))
+        # agulhas na ponta do eixo
+        for j in range(60):
+            t = j / 60
+            px = t * L
+            for sd in (-1, 1):
+                a = sd * r.uniform(0.5, 1.0)
+                ln = N * r.uniform(0.04, 0.07) * (1.0 - 0.5 * t)
+                col = np.clip(np.array([38, 78, 44]) * r.uniform(0.85, 1.2), 0, 255).astype(int)
+                d.line([(px, cy), (px + np.cos(a) * ln, cy + np.sin(a) * ln)], fill=tuple(col) + (255,),
+                       width=max(3, N // 90))
+    return _ss_draw(n, 4, fn, 12)
+
+
+def tex_tuft(n):
+    """tufo de capim visto de lado: laminas finas saindo da base (v = 1 embaixo), pontas mais claras"""
+    def fn(d, N, r):
+        for k in range(70):
+            x0 = N * r.uniform(0.15, 0.85)
+            h = N * r.uniform(0.45, 0.97)
+            lean = N * r.uniform(-0.28, 0.28)
+            w = N * r.uniform(0.018, 0.032)
+            g = r.uniform(0.75, 1.2)
+            dry = r.random() < 0.15
+            base = np.array([70, 98, 40]) if not dry else np.array([120, 112, 62])
+            m = 6
+            for j in range(m):
+                t0, t1 = j / m, (j + 1) / m
+                ya, yb = N - h * t0, N - h * t1
+                xa, xb = x0 + lean * t0 ** 1.6, x0 + lean * t1 ** 1.6
+                wa, wb = w * (1 - t0), w * (1 - t1) + 0.5
+                col = np.clip(base * g * (0.7 + 0.5 * t1), 0, 255).astype(int)
+                d.polygon([(xa - wa, ya), (xa + wa, ya), (xb + wb, yb), (xb - wb, yb)], fill=tuple(col) + (255,))
+    return _ss_draw(n, 4, fn, 21)
+
+
+def tex_flowers(n):
+    """capim mais baixo com flores do campo (brancas, amarelas e roxas) nas pontas"""
+    def fn(d, N, r):
+        cols = [(236, 236, 228), (232, 204, 70), (150, 110, 196), (236, 236, 228)]
+        for k in range(40):
+            x0 = N * r.uniform(0.12, 0.88)
+            h = N * r.uniform(0.3, 0.7)
+            lean = N * r.uniform(-0.15, 0.15)
+            w = N * r.uniform(0.014, 0.024)
+            col = np.clip(np.array([74, 100, 42]) * r.uniform(0.8, 1.15), 0, 255).astype(int)
+            d.polygon([(x0 - w, N), (x0 + w, N), (x0 + lean + 0.6, N - h), (x0 + lean - 0.6, N - h)], fill=tuple(col) + (255,))
+        for k in range(14):
+            x0 = N * r.uniform(0.15, 0.85)
+            h = N * r.uniform(0.45, 0.8)
+            lean = N * r.uniform(-0.12, 0.12)
+            d.line([(x0, N), (x0 + lean, N - h)], fill=(66, 92, 40, 255), width=max(2, N // 70))
+            c = cols[k % len(cols)]
+            rr = N * r.uniform(0.035, 0.055)
+            cx, cy = x0 + lean, N - h
+            for p in range(5):
+                a = p * 2 * np.pi / 5 + r.uniform(0, 1)
+                px, py = cx + np.cos(a) * rr * 0.6, cy + np.sin(a) * rr * 0.6
+                d.ellipse([px - rr * 0.5, py - rr * 0.5, px + rr * 0.5, py + rr * 0.5], fill=c + (255,))
+            d.ellipse([cx - rr * 0.3, cy - rr * 0.3, cx + rr * 0.3, cy + rr * 0.3], fill=(220, 170, 40, 255))
+    return _ss_draw(n, 4, fn, 22)

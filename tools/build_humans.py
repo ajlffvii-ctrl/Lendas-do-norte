@@ -1434,7 +1434,9 @@ def build_model(m, lib, out, preview):
             for tm in times:
                 mats.extend(lib.skin_mats(ch, clip, tm)[:, :3, :4].ravel())
             nm = "anim_%d" % len(ANIM_CACHE)
-            out.append("/* %s %s */\n" % (m["body"][0], clip) + carr(nm, "float", [ff(x) for x in mats], 12))
+            # 16 bits por numero: rotacao /32767, deslocamento /8192 (ate 4 m); metade da memoria do float
+            q = [int(round(np.clip(x * (8192.0 if i % 4 == 3 else 32767.0), -32767, 32767))) for i, x in enumerate(mats)]
+            out.append("/* %s %s */\n" % (m["body"][0], clip) + carr(nm, "short", [str(x) for x in q], 16))
             ANIM_CACHE[key] = (nm, n, n / dur if loop else (n - 1) / dur, loop)
         refs.append(ANIM_CACHE[key])
     out.append("static const SkinClip %s_clips[%d] = {\n    %s\n};" % (

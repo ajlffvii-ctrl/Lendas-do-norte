@@ -122,6 +122,11 @@ int plat_init(void)
     gsKit_init_screen(gs);
     gsKit_mode_switch(gs, GS_ONESHOT);
     gsKit_set_test(gs, GS_ZTEST_ON);
+    /* teste de alfa: descarta o pixel com alfa < 0x10 (recorte da folhagem); o resto tem alfa 0x80 */
+    gs->Test->ATST = 5;     /* GEQUAL */
+    gs->Test->AREF = 0x10;
+    gs->Test->AFAIL = 0;    /* KEEP: nao grava cor nem profundidade */
+    gsKit_set_test(gs, GS_ATEST_ON);
 
     init_pad();
     plat_tex_init();
@@ -279,8 +284,10 @@ int plat_tex_init(void)
             gsKit_texture_send((u32 *)t->mip[k - 1], lw, lw, lv[k], GS_PSM_T8, tbw[k], GS_CLUT_TEXTURE);
 #endif
         gsKit_texture_send(clut, 16, 16, vclut, GS_PSM_CT32, 1, GS_CLUT_PALLETE);
-        /* TCC=0 (so RGB), TFX=0 (modula a cor do vertice); CLD=1 carrega a paleta junto */
-        tex0v[i] = GS_SETREG_TEX0(lv[0] / 256, tbw[0], GS_PSM_T8, ilog2(w), ilog2(w), 0, 0,
+        /* TCC=0 (so RGB; folhagem: TCC=1, usa o alfa da paleta para o recorte), TFX=0 (modula a cor do vertice);
+           CLD=1 carrega a paleta junto */
+        tex0v[i] = GS_SETREG_TEX0(lv[0] / 256, tbw[0], GS_PSM_T8, ilog2(w), ilog2(w),
+                                  (i >= TX_LEAVES && i <= TX_FLOWERS) ? 1 : 0, 0,
                                   vclut / 256, GS_PSM_CT32, 0, 0, GS_CLUT_STOREMODE_LOAD);
         mipv[i] = GS_SETREG_MIPTBP1(lv[1] / 256, tbw[1], lv[2] / 256, tbw[2], lv[3] / 256, tbw[3]);
         /* LOD = log2(z) + K, com K = log2(texels por metro / distancia focal em pixels);

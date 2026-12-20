@@ -8,6 +8,8 @@ enum {
     TX_PLANK, TX_SHINGLE, TX_MASONRY, TX_RUIN, TX_WATER,
     TX_KWOOD, TX_KWEAR, TX_KROCK, TX_KPLASTER,   /* texturas com cor propria (modelos do kit de Quaternius) */
     TX_METAL,    /* reflexo de metal (matcap): s,t pela normal na camera */
+    TX_LEAVES, TX_PINEBR,   /* folhagem com recorte (alfa 0 = descarta no teste de alfa do GS) */
+    TX_TUFT, TX_FLOWERS,    /* capim e flores do chao, com recorte */
     TX_FX,       /* atlas de particulas 2x2 (fogo, fumaca, brilho, sangue), com alfa */
     TX_COUNT
 };

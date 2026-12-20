@@ -48,6 +48,7 @@ V3    world_house_point(int n, float lx, float lz);
 float world_house_yaw(int n);
 void  world_draw_terrain(void);
 void  world_draw_objects(float time);
+void  world_draw_clutter(void);      /* capim, flores e pedrinhas perto da camera */
 
 int  world_fires(float px, float pz, float range, V3 *pos, float *size, int max);
 int  world_chimneys(float px, float pz, float range, V3 *pos, int max);

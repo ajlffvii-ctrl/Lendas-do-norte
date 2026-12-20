@@ -263,7 +263,7 @@ int plat_tex_ok(void) { return 1; }
 unsigned long long plat_tex0(int tex) { return (tex > 0 && tex < TX_COUNT) ? 1ull : 0ull; }
 void plat_set_fog(unsigned char r, unsigned char g, unsigned char b) { hfog[0] = r; hfog[1] = g; hfog[2] = b; }
 
-static void tex_sample(const TexImage *t, float u, float v, float out[3])
+static float tex_sample(const TexImage *t, float u, float v, float out[3])
 {
     /* bilinear com repeticao, como o filtro do GS */
     float fu = u * t->w - 0.5f, fv = v * t->h - 0.5f;
@@ -276,6 +276,10 @@ static void tex_sample(const TexImage *t, float u, float v, float out[3])
         float c00 = (float)((p00 >> (8 * k)) & 255), c10 = (float)((p10 >> (8 * k)) & 255);
         float c01 = (float)((p01 >> (8 * k)) & 255), c11 = (float)((p11 >> (8 * k)) & 255);
         out[k] = (c00 + (c10 - c00) * ax) + ((c01 + (c11 - c01) * ax) - (c00 + (c10 - c00) * ax)) * ay;
+    }
+    {   /* alfa filtrado (so as texturas de folhagem tem alfa diferente de 0x80) */
+        float a00 = (float)(p00 >> 24), a10 = (float)(p10 >> 24), a01 = (float)(p01 >> 24), a11 = (float)(p11 >> 24);
+        return (a00 + (a10 - a00) * ax) + ((a01 + (a11 - a01) * ax) - (a00 + (a10 - a00) * ax)) * ay;
     }
 }
 
@@ -308,12 +312,12 @@ void plat_tri_tex(const SV *a, const SV *b, const SV *c, int tex)
             if (w0 < 0 || w1 < 0 || w2 < 0) continue;
             q = w0 * a->q + w1 * b->q + w2 * c->q;
             if (q < zb[y][x]) continue;
-            zb[y][x] = q;
             iq = 1.0f / (q > 1e-6f ? q : 1e-6f);
             u = (w0 * a->u * a->q + w1 * b->u * b->q + w2 * c->u * c->q) * iq;
             v = (w0 * a->v * a->q + w1 * b->v * b->q + w2 * c->v * c->q) * iq;
             f = (w0 * a->f + w1 * b->f + w2 * c->f) / 255.0f;
-            tex_sample(t, u, v, tc);
+            if (tex_sample(t, u, v, tc) < 16.0f) continue;     /* teste de alfa do GS (recorte) */
+            zb[y][x] = q;
             col[0] = (w0 * a->r + w1 * b->r + w2 * c->r) * tc[0] / 128.0f;
             col[1] = (w0 * a->g + w1 * b->g + w2 * c->g) * tc[1] / 128.0f;
             col[2] = (w0 * a->b + w1 * b->b + w2 * c->b) * tc[2] / 128.0f;

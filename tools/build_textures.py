@@ -46,6 +46,10 @@ TEXTURES = [
     ("krock", 128, "col", 1.0, 45),
     ("kplaster", 128, "col", 1.0, 64),
     ("metal", 128, "proc", 1.0, 114),     # reflexo das armaduras e armas (matcap)
+    ("leaves", 128, "alpha", 1.0, 90),    # cacho de folhas com recorte (copas e arbustos)
+    ("pinebr", 128, "alpha", 1.0, 90),    # galho de pinheiro com recorte
+    ("tuft", 64, "alpha", 1.0, 120),      # tufo de capim (chao perto da camera)
+    ("flowers", 64, "alpha", 1.0, 120),   # capim com flores do campo
 ]
 NMIP = 3     # niveis extras de mipmap (1/2, 1/4, 1/8)
 
@@ -83,6 +87,39 @@ def quantize(rgb):
     pal = np.array(q.getpalette()[:768], np.uint32).reshape(-1, 3)
     pal = np.vstack([pal, np.zeros((256 - len(pal), 3), np.uint32)])
     return np.asarray(q, np.uint8), pal, q
+
+
+def alpha_tex(name, n):
+    """RGBA com recorte: 255 cores para os pixels opacos, indice 255 = transparente (alfa 0).
+    Cor propria (como 'col'): escala para media 128; mipmaps pela media com alfa"""
+    a = getattr(mt, "tex_" + name)(n)
+    rgb, al = a[..., :3], a[..., 3] / 255.0
+    op = al >= 0.5
+    # cor dos pixels de borda: so dos opacos vizinhos (sem halo escuro)
+    lum = rgb[op] @ np.array([0.3, 0.59, 0.11])
+    sc = min(128.0 / lum.mean(), 250.0 / np.percentile(rgb[op], 99.7))
+    rgbs = np.clip(rgb * sc, 0, 255)
+    pim = Image.fromarray(np.round(np.where(op[..., None], rgbs, rgbs[op].mean(0))).astype(np.uint8))
+    q = pim.quantize(255, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    pal = np.array(q.getpalette()[:765], np.uint32).reshape(-1, 3)
+    pal = np.vstack([pal, np.zeros((256 - len(pal), 3), np.uint32)])
+    pal[255] = np.round(rgbs[op].mean(0)).astype(np.uint32)   # cor do transparente = media (sem borda preta no filtro)
+    idx = np.asarray(q, np.uint8).copy()
+    idx[~op] = 255
+    mipl = []
+    cur, cal = rgbs * al[..., None], al
+    for _ in range(NMIP):
+        h, w = cal.shape
+        cur = cur.reshape(h // 2, 2, w // 2, 2, 3).sum(axis=(1, 3))
+        cal = cal.reshape(h // 2, 2, w // 2, 2).sum(axis=(1, 3))
+        col = cur / np.maximum(cal[..., None], 1e-6)
+        cur, cal = cur / 4.0, cal / 4.0
+        im = Image.fromarray(np.round(np.clip(col, 0, 255)).astype(np.uint8))
+        m = np.asarray(im.quantize(palette=q, dither=Image.Dither.NONE), np.uint8).copy()
+        m[cal < 0.42] = 255          # um pouco mais generoso: a copa nao some de longe
+        mipl.append(m)
+    alpha = np.full(256, 0x80, np.uint32); alpha[255] = 0
+    return idx, pal, alpha, mipl, sc
 
 
 def mips(rgb, qimg):
@@ -133,6 +170,20 @@ def main():
              '#include "tex.h"', ""]
     gains, prev, total = {}, [], 0
     for name, n, mode, k, dens in TEXTURES:
+        if mode == "alpha":
+            idx, pal, alpha, amips, s = alpha_tex(name, n)
+            gains[name] = 128.0 / s
+            vals = pal[:, 0] | (pal[:, 1] << 8) | (pal[:, 2] << 16) | (alpha << 24)
+            lines.append("static const unsigned int tp_%s[256] __attribute__((aligned(16))) = {" % name)
+            for i in range(0, 256, 8):
+                lines.append("    " + ", ".join("0x%08x" % v for v in vals[i:i + 8]) + ",")
+            lines.append("};")
+            carr(lines, "ti_%s" % name, idx)
+            for lv, m in enumerate(amips):
+                carr(lines, "ti_%s_m%d" % (name, lv + 1), m)
+            prev.append((name, (pal[idx] * (idx[..., None] != 255) + 60 * (idx[..., None] == 255)).astype(np.uint8)))
+            total += (n * n * 4) // 3 + 1024
+            continue
         rgb, s = make(name, n, mode, k)
         idx, pal, qimg = quantize(rgb)
         if mode == "col":

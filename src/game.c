@@ -2805,6 +2805,7 @@ void game_render(void)
     world_draw_terrain();
     PROF_MARK(1);
     world_draw_objects(gtime);
+    world_draw_clutter();
     draw_chests();
     PROF_MARK(2);
     skin_stat_reset();

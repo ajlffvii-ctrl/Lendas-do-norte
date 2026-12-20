@@ -18,6 +18,7 @@ static Col   vcol[NV][NV];
 static float tuv[NV][NV][2];   /* coordenadas de textura do solo (esticadas nas encostas) */
 static unsigned char vtex[NV][NV];          /* tipo de solo de cada vertice */
 static unsigned char ttex[W_CELLS][W_CELLS][2];   /* textura de cada triangulo do solo */
+static unsigned char clutter[W_CELLS][W_CELLS];   /* capim/flores da celula: 0 = nada; 1..4 modelo, bits 4-5 giro */
 static float ch_minh[NCH][NCH], ch_maxh[NCH][NCH];
 static int tree_vu[TREE_NMODELS * 2];   /* malha da VU1 de cada modelo da natureza (perto, longe) */
 static int prop_vu[PM_COUNT * 2];       /* malha da VU1 das casas e objetos da vila */
@@ -173,11 +174,19 @@ void world_init(void)
             Col c = colmix(col(72, 104, 48), col(112, 118, 60), nz);   /* grama de tundra */
             int tx = TX_GRASS;
             n = world_normal(x, z);
-            if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 13.0f) {
-                c = colmix(c, col(118, 98, 68), 0.45f);
-                if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 9.0f) tx = TX_DIRT;
+            {   /* bordas da terra batida irregulares (manchas), com cascalho cinza no meio do caminho */
+                float rn = fbm(x * 0.33f + 7.0f, z * 0.33f + 3.0f) - 0.5f;
+                float gv = fbm(x * 0.6f + 31.0f, z * 0.6f + 17.0f);
+                if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 13.0f) {
+                    c = colmix(c, col(118, 98, 68), 0.45f);
+                    if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 9.0f + rn * 5.0f) tx = TX_DIRT;
+                }
+                if (path_dist(x, z) < 2.2f + rn * 1.8f) {
+                    c = colmix(col(128, 104, 72), col(124, 120, 112), smooth(0.5f, 0.72f, gv));
+                    tx = TX_DIRT;
+                } else if (path_dist(x, z) < 3.4f + rn * 1.8f)
+                    c = colmix(c, col(120, 106, 70), 0.35f);      /* grama pisada na beira */
             }
-            if (path_dist(x, z) < 2.2f) { c = col(128, 104, 72); tx = TX_DIRT; }
             if (n.y < 0.80f) {
                 c = colmix(c, col(112, 108, 104), smooth(0.80f, 0.70f, n.y));
                 if (n.y < 0.76f) tx = TX_ROCK;
@@ -375,6 +384,93 @@ void world_init(void)
         w_objs[w_nobjs - 1].radius = 0.0f;
     }
     bake_objects();
+
+    /* capim, flores e pedrinhas: celulas de grama, planas, longe de caminhos, casas e objetos */
+    for (i = 0; i < W_CELLS; i++)
+        for (j = 0; j < W_CELLS; j++) {
+            float x = ((float)i + 0.5f) * W_CELL, z = ((float)j + 0.5f) * W_CELL;
+            float dens = fbm(x * 0.12f + 70.0f, z * 0.12f + 40.0f), hsh;
+            int ok = vtex[i][j] == TX_GRASS && vtex[i + 1][j] == TX_GRASS && vtex[i][j + 1] == TX_GRASS &&
+                     vtex[i + 1][j + 1] == TX_GRASS && ttex[i][j][0] == TX_GRASS && ttex[i][j][1] == TX_GRASS;
+            clutter[i][j] = 0;
+            if (!ok || world_normal(x, z).y < 0.88f || path_dist(x, z) < 3.4f) continue;
+            if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 11.0f || dist2d(x, z, RUIN_X, RUIN_Z) < 12.0f) continue;
+            hsh = fbm(x * 3.1f + 5.0f, z * 2.7f + 9.0f) * 997.0f;
+            hsh -= (float)(int)hsh;
+            if (hsh > 0.25f + 0.75f * dens) continue;            /* ralo ou cheio, em manchas */
+            for (k = 0; k < w_nobjs; k++) {
+                const Obj *o = &w_objs[k];
+                float rr = o->type == OB_HOUSE || o->type == OB_TAVERN ? 6.0f :
+                           o->type == OB_PINE || o->type == OB_BUSH || o->type == OB_ROCK ? 0.9f * o->s : 2.0f;
+                if (dist2d(x, z, o->x, o->z) < rr + 1.2f) break;
+            }
+            if (k < w_nobjs) continue;
+            k = (int)(hsh * 4000.0f);
+            clutter[i][j] = (unsigned char)(1 + (k & 3) + ((k >> 2) & 3) * 16);
+        }
+}
+
+/* capim perto da camera: cada celula e uma malha de 2 x 2 m, inclinada no plano do terreno */
+#define CLUTTER_R 13.0f
+void world_draw_clutter(void)
+{
+    V3 cp = r_cam_pos();
+    int i0 = (int)((cp.x - CLUTTER_R) / W_CELL), i1 = (int)((cp.x + CLUTTER_R) / W_CELL);
+    int j0 = (int)((cp.z - CLUTTER_R) / W_CELL), j1 = (int)((cp.z + CLUTTER_R) / W_CELL), i, j;
+    float V[12];
+    if (i0 < 0) i0 = 0;
+    if (j0 < 0) j0 = 0;
+    if (i1 > W_CELLS - 1) i1 = W_CELLS - 1;
+    if (j1 > W_CELLS - 1) j1 = W_CELLS - 1;
+    r_view_matrix(V);
+    for (i = i0; i <= i1; i++)
+        for (j = j0; j <= j1; j++) {
+            int cl = clutter[i][j], idx, vu, rot, a, b;
+            float bx = ((float)i + 0.5f) * W_CELL, bz = ((float)j + 0.5f) * W_CELL, by, sx, sz, c, sn;
+            float M[12], MV[12];
+            const TreeLod *t;
+            if (!cl || dist2d(bx, bz, cp.x, cp.z) > CLUTTER_R) continue;
+            by = (hgt[i][j] + hgt[i + 1][j] + hgt[i][j + 1] + hgt[i + 1][j + 1]) * 0.25f;
+            if (!r_sphere_visible(v3(bx, by + 0.3f, bz), 1.6f)) continue;
+            idx = (TM_GRASS1 + (cl & 15) - 1) * 2;
+            t = &tree_lods[idx];
+            vu = tree_vu[idx];
+            sx = (hgt[i + 1][j] + hgt[i + 1][j + 1] - hgt[i][j] - hgt[i][j + 1]) / (2.0f * W_CELL);
+            sz = (hgt[i][j + 1] + hgt[i + 1][j + 1] - hgt[i][j] - hgt[i + 1][j]) / (2.0f * W_CELL);
+            rot = cl >> 4;
+            c = rot == 0 ? 1.0f : rot == 2 ? -1.0f : 0.0f;
+            sn = rot == 1 ? 1.0f : rot == 3 ? -1.0f : 0.0f;
+            /* local -> giro em y -> deslocado; a altura segue a inclinacao (sx, sz) do terreno */
+            M[0] = c;              M[1] = 0; M[2] = sn;             M[3] = bx;
+            M[4] = sx * c - sz * sn; M[5] = 1; M[6] = sx * sn + sz * c; M[7] = by;
+            M[8] = -sn;            M[9] = 0; M[10] = c;             M[11] = bz;
+            if (vu1_active() && vu >= 0) {
+                for (a = 0; a < 3; a++)
+                    for (b = 0; b < 4; b++)
+                        MV[a * 4 + b] = V[a * 4] * M[b] + V[a * 4 + 1] * M[4 + b] + V[a * 4 + 2] * M[8 + b] +
+                                        (b == 3 ? V[a * 4 + 3] : 0.0f);
+                if (r_view_dist(v3(bx, by, bz)) > 3.2f) {
+                    vu1_begin_skinned((const float (*)[12])MV, 1, 0.0f, 0, 0, 0, 0);
+                    vu1_draw_skinned(vu);
+                    continue;
+                }
+            }
+            /* colado na camera (ou sem VU1): EE, que recorta */
+            for (a = 0; a + 2 < t->nverts; a += 3) {
+                VV vv[3];
+                int q;
+                for (q = 0; q < 3; q++) {
+                    const float *v = t->v + (a + q) * 8;
+                    V3 p = r_to_view(v3(M[0] * v[0] + M[2] * v[2] + M[3], M[4] * v[0] + v[1] + M[6] * v[2] + M[7],
+                                        M[8] * v[0] + M[10] * v[2] + M[11]));
+                    vv[q].x = p.x; vv[q].y = p.y; vv[q].z = p.z;
+                    vv[q].r = v[3]; vv[q].g = v[4]; vv[q].b = v[5];
+                    vv[q].u = v[6]; vv[q].v = v[7];
+                    r_vv_prep(&vv[q]);
+                }
+                r_tri_view_tex(&vv[0], &vv[1], &vv[2], t->tex[a / 3]);
+            }
+        }
 }
 
 /* ---------- colisao ---------- */

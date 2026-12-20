@@ -90,6 +90,15 @@ sangue, aditiva para fogo e faíscas).
 perto e uma longe, feitas por `tools/build_trees.py` (redução QEM, cor já iluminada por face e coordenadas de
 textura): `python3 tools/build_trees.py PASTA/nature-pack/obj src`.
 
+As copas dos carvalhos e arbustos e os galhos dos pinheiros são **planos com textura recortada** (cachos de folhas
+e galhos de agulhas desenhados por `tools/make_textures.py`, com alfa): o GS descarta os pixels transparentes pelo
+teste de alfa, então não precisa ordenar nada. A copa original do pacote fica por dentro, afundada e mais escura,
+dando volume. Perto da câmera o chão ganha **tufos de capim, flores do campo e pedrinhas** (uma malha de 2 x 2 m
+por célula de grama, inclinada no plano do terreno e desenhada só até 13 m). As bordas da terra batida e dos
+caminhos são irregulares, com manchas de cascalho e grama pisada.
+
+As animações ficam guardadas com 16 bits por número (rotação /32767, deslocamento /8192), metade da memória.
+
 **Casas, cerca e caixotes** usam o **Medieval Village MegaKit** de [Quaternius](https://quaternius.com)
 (CC0; cópia só com glTF em [J-Ponzo/gltf-medieval-village-megakit](https://github.com/J-Ponzo/gltf-medieval-village-megakit)).
 A casa nórdica é montada por `tools/build_props.py`: alicerce de pedra, paredes de tábuas verticais, vigas e
