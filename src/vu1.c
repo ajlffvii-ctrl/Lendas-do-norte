@@ -257,6 +257,36 @@ void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b)
     v[8] = r; v[9] = g; v[10] = b;
 }
 
+void vu1_mesh_set_pos(int mesh, int vertex, float x, float y, float z, float nx, float ny, float nz)
+{
+    VuMesh *m = &meshes[mesh];
+    float *v;
+    if (vertex >= m->nverts) return;
+    v = m->data + ((vertex / BATCH_VERTS) * (2 + 4 * BATCH_VERTS) + 2 + (vertex % BATCH_VERTS) * 4) * 4;
+    v[0] = x; v[1] = y; v[2] = z;
+    v[4] = nx; v[5] = ny; v[6] = nz;
+}
+
+/* a malha inteira de uma vez: vertice i = p[idx[i]]; triangulos com flag 4 ficam sem normal */
+void vu1_mesh_set_positions(int mesh, const unsigned short *idx, const unsigned char *tri_flags,
+                            const float (*p)[3], const float (*n)[3])
+{
+    VuMesh *m = &meshes[mesh];
+    float *v = m->data + 2 * 4;
+    int i, inb = 0;
+    for (i = 0; i < m->nverts; i++) {
+        const float *a = p[idx[i]], *b = n[idx[i]];
+        v[0] = a[0]; v[1] = a[1]; v[2] = a[2];
+        if (tri_flags[i / 3] & 4) { v[4] = 0; v[5] = 0; v[6] = 0; }
+        else { v[4] = b[0]; v[5] = b[1]; v[6] = b[2]; }
+        v += 16;
+        if (++inb == BATCH_VERTS) { inb = 0; v += 2 * 4; }   /* pula o cabecalho do proximo lote */
+    }
+}
+
+static int frame_id;
+int vu1_frame_id(void) { return frame_id; }
+
 /* ---------- quadro ---------- */
 
 void vu1_frame_begin(void)
@@ -266,6 +296,7 @@ void vu1_frame_begin(void)
 #ifndef LDN_SINGLEBUF
     cur_buf ^= 1;
 #endif
+    frame_id++;
     frame_pk = frame_pks[cur_buf];
     arena = arenas[cur_buf];
     packet2_reset(frame_pk, 0);

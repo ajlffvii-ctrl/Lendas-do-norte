@@ -24,3 +24,9 @@ void vu1_draw_skinned(int mesh) { (void)mesh; }
 void vu1_frame_kick(void) {}
 void vu1_frame_wait(void) {}
 int vu1_tri_count(void) { return 0; }
+void vu1_mesh_set_pos(int mesh, int vertex, float x, float y, float z, float nx, float ny, float nz)
+{ (void)mesh; (void)vertex; (void)x; (void)y; (void)z; (void)nx; (void)ny; (void)nz; }
+int vu1_frame_id(void) { return 0; }
+void vu1_mesh_set_positions(int mesh, const unsigned short *idx, const unsigned char *tri_flags,
+                            const float (*p)[3], const float (*n)[3])
+{ (void)mesh; (void)idx; (void)tri_flags; (void)p; (void)n; }

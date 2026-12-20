@@ -220,6 +220,35 @@ static Col mesh_color(const SkinMesh *s, int i, const SkinLook *look)
     return c;
 }
 
+/* roupa presa a pele: transforma as ancoras como o corpo (espaco da camera) */
+static void pose_anchors(const SkinMesh *s)
+{
+    int i;
+    for (i = 0; i < s->nanc; i++) {
+        const float *p = s->apos + i * 3;
+        int b0 = s->awb[i * 2], b1 = s->awb[i * 2 + 1];
+        const float *M = bv[b0];
+        float nx = (float)s->anrm[i * 3], ny = (float)s->anrm[i * 3 + 1], nz = (float)s->anrm[i * 3 + 2];
+        float x = M[0] * p[0] + M[1] * p[1] + M[2] * p[2] + M[3];
+        float y = M[4] * p[0] + M[5] * p[1] + M[6] * p[2] + M[7];
+        float z = M[8] * p[0] + M[9] * p[1] + M[10] * p[2] + M[11];
+        float qx = M[0] * nx + M[1] * ny + M[2] * nz, qy = M[4] * nx + M[5] * ny + M[6] * nz;
+        float qz = M[8] * nx + M[9] * ny + M[10] * nz;
+        if (b1 != b0 && s->aww[i] < 253) {
+            const float *N = bv[b1];
+            float w0 = (float)s->aww[i] * (1.0f / 255.0f), w1 = 1.0f - w0;
+            x = x * w0 + (N[0] * p[0] + N[1] * p[1] + N[2] * p[2] + N[3]) * w1;
+            y = y * w0 + (N[4] * p[0] + N[5] * p[1] + N[6] * p[2] + N[7]) * w1;
+            z = z * w0 + (N[8] * p[0] + N[9] * p[1] + N[10] * p[2] + N[11]) * w1;
+            qx = qx * w0 + (N[0] * nx + N[1] * ny + N[2] * nz) * w1;
+            qy = qy * w0 + (N[4] * nx + N[5] * ny + N[6] * nz) * w1;
+            qz = qz * w0 + (N[8] * nx + N[9] * ny + N[10] * nz) * w1;
+        }
+        anc_p[i][0] = x; anc_p[i][1] = y; anc_p[i][2] = z;
+        anc_n[i][0] = qx; anc_n[i][1] = qy; anc_n[i][2] = qz;
+    }
+}
+
 static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, const SkinLook *look)
 {
     int i;
@@ -230,29 +259,7 @@ static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, cons
 
     if (s->nanc && s->nanc <= MAX_ANC) {
         /* roupa presa a pele: transforma as ancoras como o corpo e interpola */
-        for (i = 0; i < s->nanc; i++) {
-            const float *p = s->apos + i * 3;
-            int b0 = s->awb[i * 2], b1 = s->awb[i * 2 + 1];
-            const float *M = bv[b0];
-            float nx = (float)s->anrm[i * 3], ny = (float)s->anrm[i * 3 + 1], nz = (float)s->anrm[i * 3 + 2];
-            float x = M[0] * p[0] + M[1] * p[1] + M[2] * p[2] + M[3];
-            float y = M[4] * p[0] + M[5] * p[1] + M[6] * p[2] + M[7];
-            float z = M[8] * p[0] + M[9] * p[1] + M[10] * p[2] + M[11];
-            float qx = M[0] * nx + M[1] * ny + M[2] * nz, qy = M[4] * nx + M[5] * ny + M[6] * nz;
-            float qz = M[8] * nx + M[9] * ny + M[10] * nz;
-            if (b1 != b0 && s->aww[i] < 253) {
-                const float *N = bv[b1];
-                float w0 = (float)s->aww[i] * (1.0f / 255.0f), w1 = 1.0f - w0;
-                x = x * w0 + (N[0] * p[0] + N[1] * p[1] + N[2] * p[2] + N[3]) * w1;
-                y = y * w0 + (N[4] * p[0] + N[5] * p[1] + N[6] * p[2] + N[7]) * w1;
-                z = z * w0 + (N[8] * p[0] + N[9] * p[1] + N[10] * p[2] + N[11]) * w1;
-                qx = qx * w0 + (N[0] * nx + N[1] * ny + N[2] * nz) * w1;
-                qy = qy * w0 + (N[4] * nx + N[5] * ny + N[6] * nz) * w1;
-                qz = qz * w0 + (N[8] * nx + N[9] * ny + N[10] * nz) * w1;
-            }
-            anc_p[i][0] = x; anc_p[i][1] = y; anc_p[i][2] = z;
-            anc_n[i][0] = qx; anc_n[i][1] = qy; anc_n[i][2] = qz;
-        }
+        pose_anchors(s);
         for (i = 0; i < s->nverts; i++) {
             const unsigned short *a = s->att + i * 3;
             float w0 = (float)s->attw[i * 2] * (1.0f / 255.0f), w1 = (float)s->attw[i * 2 + 1] * (1.0f / 255.0f);
@@ -406,13 +413,62 @@ static int build_vu_mesh(const SkinMesh *s, const SkinLook *look)
     return vu1_mesh_end();
 }
 
+/* roupa presa a pele na VU1: a malha fica com um osso so (identidade) e o EE so move as
+   ancoras e reescreve as posicoes ja no espaco da camera a cada quadro; a VU1 faz o resto */
+static int dyn_frame[1024];
+
+static int build_vu_anchored(const SkinMesh *s, const SkinLook *look)
+{
+    int i, k, id;
+    if (s->nverts > MAX_VERTS || s->nanc > MAX_ANC) return -1;
+    if (!vu1_mesh_begin(s->ntris * 3)) return -1;
+    for (i = 0; i < s->ntris; i++) {
+        Col c = tri_color(s, i, look);
+        float amb = (s->flags[i] & 4) ? 1.0f : 0.55f;
+        for (k = 0; k < 3; k++) vu1_mesh_vertex(0, 0, 0, 1.0f, 0, 0, 0, amb, c.r, c.g, c.b, 0, 0);
+    }
+    id = vu1_mesh_end();
+    if (id >= 1024) return -1;
+    if (id >= 0) dyn_frame[id] = -1;
+    return id;
+}
+
+static int build_any(const SkinMesh *s, const SkinLook *look)
+{
+    return s->nanc ? build_vu_anchored(s, look) : build_vu_mesh(s, look);
+}
+
+static float dyn_p[MAX_VERTS][3], dyn_n[MAX_VERTS][3];
+
+static void update_anchored(const SkinMesh *s, int id, float nscale)
+{
+    int i;
+    pose_anchors(s);
+    for (i = 0; i < s->nverts; i++) {
+        const unsigned short *a = s->att + i * 3;
+        float w0 = (float)s->attw[i * 2] * (1.0f / 255.0f), w1 = (float)s->attw[i * 2 + 1] * (1.0f / 255.0f);
+        float w2 = 1.0f - w0 - w1, nx, ny, nz, l, off;
+        nx = anc_n[a[0]][0] * w0 + anc_n[a[1]][0] * w1 + anc_n[a[2]][0] * w2;
+        ny = anc_n[a[0]][1] * w0 + anc_n[a[1]][1] * w1 + anc_n[a[2]][1] * w2;
+        nz = anc_n[a[0]][2] * w0 + anc_n[a[1]][2] * w1 + anc_n[a[2]][2] * w2;
+        l = 1.0f / (sqrtf(nx * nx + ny * ny + nz * nz) + 1e-6f);
+        nx *= l; ny *= l; nz *= l;
+        off = (float)s->aoff[i] * (1.0f / 20000.0f) * nscale;
+        dyn_p[i][0] = anc_p[a[0]][0] * w0 + anc_p[a[1]][0] * w1 + anc_p[a[2]][0] * w2 + nx * off;
+        dyn_p[i][1] = anc_p[a[0]][1] * w0 + anc_p[a[1]][1] * w1 + anc_p[a[2]][1] * w2 + ny * off;
+        dyn_p[i][2] = anc_p[a[0]][2] * w0 + anc_p[a[1]][2] * w1 + anc_p[a[2]][2] * w2 + nz * off;
+        dyn_n[i][0] = nx; dyn_n[i][1] = ny; dyn_n[i][2] = nz;
+    }
+    vu1_mesh_set_positions(id, s->tris, s->flags, (const float (*)[3])dyn_p, (const float (*)[3])dyn_n);
+}
+
 /* malha da VU1 da parte; as marcadas como pendentes (-2) sao montadas no primeiro uso */
 static int vu_need(const SkinMesh *s, const SkinLook *look)
 {
     int i;
     for (i = 0; i < nvumap; i++)
         if (vumap[i].s == s) {
-            if (vumap[i].vu == -2) vumap[i].vu = build_vu_mesh(s, look);
+            if (vumap[i].vu == -2) vumap[i].vu = build_any(s, look);
             return vumap[i].vu;
         }
     return -1;
@@ -429,7 +485,7 @@ void skin_vu_prepare_lazy(const SkinModel *m, const SkinLook *look)
             const SkinMesh *s = m->parts[k].lod[l];
             if (vu_of(s) != -1 || nvumap >= 128) continue;
             vumap[nvumap].s = s;
-            vumap[nvumap].vu = s->nanc ? -1 : -2;
+            vumap[nvumap].vu = -2;
             nvumap++;
         }
     if (look) {
@@ -447,7 +503,7 @@ void skin_vu_prepare(const SkinModel *m, const SkinLook *look)
             const SkinMesh *s = m->parts[k].lod[l];
             if (vu_of(s) >= 0 || nvumap >= 128) continue;
             vumap[nvumap].s = s;
-            vumap[nvumap].vu = s->nanc ? -1 : build_vu_mesh(s, look);   /* roupa presa a pele: so no EE */
+            vumap[nvumap].vu = build_any(s, look);
             nvumap++;
         }
     if (look) {
@@ -501,7 +557,7 @@ int skin_variant(const SkinModel *m, const SkinLook *look, unsigned parts)
     for (k = 0; k < m->nparts; k++)
         for (l = 0; l < 2; l++) {
             const SkinMesh *s = m->parts[k].lod[l];
-            v->vu[k][l] = (short)((parts & (1u << k)) && vu1_ready() && !s->nanc ? build_vu_mesh(s, &v->look) : -1);
+            v->vu[k][l] = (short)((parts & (1u << k)) && vu1_ready() ? build_any(s, &v->look) : -1);
         }
     return nvariants++;
 }
@@ -523,18 +579,40 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
     mul34(C, V, W);
     for (b = 0; b < m->nbones; b++) mul34(bv[b], C, bm[b]);
 
-    /* VU1: longe o bastante da camera e com malhas prontas */
+    /* VU1: longe o bastante da camera; cada parte sem malha pronta vai pelo EE */
     if (vu1_active() && r_view_dist(pos) > 1.2f * scale) {
-        int ok = 1;
-        for (k = 0; k < m->nparts; k++)
-            if ((parts & (1u << k)) && (var ? var->vu[k][lod] : vu_need(m->parts[k].lod[lod], look)) < 0) ok = 0;
-        if (ok) {
-            if (look && !var) vu_recolor(m, look);
-            vu1_begin_skinned((const float (*)[12])bv, m->nbones, 0.62f / scale, tint.r, tint.g, tint.b, amt);
-            for (k = 0; k < m->nparts; k++)
-                if (parts & (1u << k)) vu1_draw_skinned(var ? var->vu[k][lod] : vu_of(m->parts[k].lod[lod]));
-            return;
+        static const float ident[1][12] = { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 } };
+        int id[32], fid = vu1_frame_id(), nvu = 0, ndyn = 0;
+        for (k = 0; k < m->nparts && k < 32; k++) {
+            const SkinMesh *s = m->parts[k].lod[lod];
+            id[k] = -1;
+            if (!(parts & (1u << k))) continue;
+            id[k] = var ? var->vu[k][lod] : vu_need(s, look);
+            if (id[k] >= 0 && s->nanc) {
+                if (dyn_frame[id[k]] == fid) id[k] = -1;   /* ja usada neste quadro por outro */
+                else ndyn++;
+            } else if (id[k] >= 0) nvu++;
         }
+        if (look && !var && (nvu || ndyn)) vu_recolor(m, look);
+        if (nvu) {
+            vu1_begin_skinned((const float (*)[12])bv, m->nbones, 0.62f / scale, tint.r, tint.g, tint.b, amt);
+            for (k = 0; k < m->nparts && k < 32; k++)
+                if (id[k] >= 0 && !m->parts[k].lod[lod]->nanc) vu1_draw_skinned(id[k]);
+        }
+        if (ndyn) {
+            vu1_begin_skinned(ident, 1, 0.62f, tint.r, tint.g, tint.b, amt);
+            for (k = 0; k < m->nparts && k < 32; k++) {
+                const SkinMesh *s = m->parts[k].lod[lod];
+                if (id[k] < 0 || !s->nanc) continue;
+                update_anchored(s, id[k], scale);
+                dyn_frame[id[k]] = fid;
+                vu1_draw_skinned(id[k]);
+            }
+        }
+        for (k = 0; k < m->nparts; k++)
+            if ((parts & (1u << k)) && (k >= 32 || id[k] < 0))
+                draw_mesh(m->parts[k].lod[lod], scale, tint, amt, look);
+        return;
     }
     for (k = 0; k < m->nparts; k++)
         if (parts & (1u << k))

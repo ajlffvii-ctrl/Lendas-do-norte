@@ -22,6 +22,11 @@ void vu1_mesh_vertex_tex(float x, float y, float z, float r, float g, float b, f
 int  vu1_mesh_end(void);             /* devolve o indice da malha, ou -1 */
 /* troca a cor de um vertice ja gravado (aparencia do heroi) */
 void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b);
+/* reescreve posicao e normal (malha sem textura, ja no espaco do osso 0) */
+void vu1_mesh_set_pos(int mesh, int vertex, float x, float y, float z, float nx, float ny, float nz);
+void vu1_mesh_set_positions(int mesh, const unsigned short *idx, const unsigned char *tri_flags,
+                            const float (*p)[3], const float (*n)[3]);
+int  vu1_frame_id(void);             /* muda a cada vu1_frame_begin */
 
 /* ---- por quadro ---- */
 void vu1_frame_begin(void);
