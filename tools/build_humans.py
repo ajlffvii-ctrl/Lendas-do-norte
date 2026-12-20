@@ -73,11 +73,20 @@ def eye_centers(ch):
     return [np.array([-0.032, 1.7, 0.07]), np.array([0.032, 1.7, 0.07])], 0.03
 
 
-def eyes(ch, color, tag="eye", grow=1.0):
+def eyes(ch, color, tag="eye", grow=1.0, lids=None):
+    """olho: branco, iris na cor do personagem e pupila; lids = cor da pele -> palpebras (parte "lids", piscar)"""
     cs, h = eye_centers(ch)
     for c in cs:
         s = h * 0.42 * grow
-        world_part(ch, "Head", boxc(c + [0, 0, 0.004], (s, s * 0.6, s * 0.5)), color, tag)
+        if tag != "eye":      # olhos que brilham (draugr): bloco so da cor
+            world_part(ch, "Head", boxc(c + [0, 0, 0.004], (s, s * 0.6, s * 0.5)), color, tag)
+            continue
+        zf = 0.003 + s * 0.15                      # frente do branco do olho (fino, sem saltar do rosto)
+        world_part(ch, "Head", boxc(c + [0, 0, 0.003], (s * 0.74, s * 0.4, s * 0.3)), (184, 176, 166), tag)
+        world_part(ch, "Head", boxc(c + [0, -s * 0.01, zf + 0.0005], (s * 0.4, s * 0.4, 0.001)), color, tag)
+        world_part(ch, "Head", boxc(c + [0, -s * 0.01, zf + 0.0011], (s * 0.18, s * 0.2, 0.001)), (14, 12, 12), tag)
+        if lids is not None:
+            world_part(ch, "Head", boxc(c + [0, s * 0.02, zf + 0.0004], (s * 0.86, s * 0.5, s * 0.4)), lids, "lids")
 
 
 def add_brows(ch, tint):
@@ -549,8 +558,9 @@ EQUIP_TAGS = ["arm_leather", "arm_iron", "arm_steel",
               "wpn_iron", "wpn_steel", "wpn_axe", "wpn_mace",
               "shd_wood", "shd_iron", "under", "cover",
               "she_iron", "she_steel", "she_axe", "she_mace", "scab_iron", "scab_steel", "shb_wood", "shb_iron",
-              "head", "of_p1", "of_p2", "of_r", "body_iron", "body_steel"]
+              "head", "of_p1", "of_p2", "of_r", "body_iron", "body_steel", "lids"]
 # moradores: so a cabeca do corpo ("head") e uma roupa inteira do pacote de roupas (Quaternius, CC0)
+HEAD_BUDGET = (1000, 340)   # rosto dos moradores e do heroi de roupa
 LOD_TAGS = ("under", "cover", "head", "of_p1", "of_p2", "of_r", "arm_iron", "arm_steel", "body_iron", "body_steel")
 ARMOR_BUDGET = (4200, 1300)
 
@@ -1009,14 +1019,14 @@ MODELS = [
          outfits=dict(of_p1=("Male_Peasant.gltf", "Peasant/T_Peasant_BaseColor.png"),
                       of_p2=("Male_Peasant.gltf", "Peasant/T_Peasant_2_BaseColor.png"),
                       of_r=("Male_Ranger.gltf", "Ranger/T_Ranger_BaseColor.png")), scheme=WARRIOR, budget=(2600, 800), skin_flag=True,
-         eyes=(34, 26, 22), brows=NEUTRAL, clips=HERO_CLIPS,
+         eyes=(96, 66, 42), brows=NEUTRAL, clips=HERO_CLIPS,
          hair=[("Hair_Long.gltf", NEUTRAL, 450, 130), ("Hair_SimpleParted.gltf", NEUTRAL, 300, 90),
                ("Hair_Buzzed.gltf", NEUTRAL, 160, 60), ("Hair_Beard.gltf", NEUTRAL, 200, 60)]),
     dict(cname="hero_f", body=FEMALE, gear=gear_hero, equip=EQUIP_TAGS,
          outfits=dict(of_p1=("Female_Peasant.gltf", "Peasant/T_Peasant_BaseColor.png"),
                       of_p2=("Female_Peasant.gltf", "Peasant/T_Peasant_2_BaseColor.png"),
                       of_r=("Female_Ranger.gltf", "Ranger/T_Ranger_3_BaseColor.png")), scheme=WARRIOR, budget=(2600, 800), skin_flag=True,
-         eyes=(34, 26, 22), brows=NEUTRAL, clips=HERO_CLIPS,
+         eyes=(96, 66, 42), brows=NEUTRAL, clips=HERO_CLIPS,
          hair=[("Hair_Long.gltf", NEUTRAL, 450, 130), ("Hair_Buns.gltf", NEUTRAL, 350, 100),
                ("Hair_BuzzedFemale.gltf", NEUTRAL, 160, 60), ("Hair_SimpleParted.gltf", NEUTRAL, 300, 90)]),
     dict(cname="elder", body=MALE, gear=gear_elder, scheme=ELDER, budget=(2000, 700), skin_flag=False,
@@ -1185,7 +1195,8 @@ ANIM_CACHE = {}
 def build_model(m, lib, out, preview):
     ch = human.Character(*m["body"])
     m["gear"](ch)
-    eyes(ch, m["eyes"], m.get("eye_tag", "eye"), 1.3 if m.get("eye_tag") == "glow" else 1.0)
+    eyes(ch, m["eyes"], m.get("eye_tag", "eye"), 1.3 if m.get("eye_tag") == "glow" else 1.0,
+         lids=(178, 134, 104) if m.get("equip") else None)
     add_brows(ch, m["brows"])
     pos, tris, cols, wb, ww, tags = ch.arrays()
     orig = cols.copy()
@@ -1362,13 +1373,17 @@ def build_model(m, lib, out, preview):
                 if not src:   # modelo sem cabeca separada: parte vazia
                     out.append(mesh_c("%s_e%d_l%d" % (cname, k, lod), *empty_part()))
                     continue
-                p, t, c, b, w, f = src[0]
+                # cabeca separada do corpo inteiro (sem a reducao do corpo), com orcamento proprio: rosto com forma
                 names = np.array(ch.jname)
-                dom = np.where(w[:, 0] >= w[:, 1], b[:, 0], b[:, 1])
                 ny = J(ch, "neck_01")[1]
+                selb = np.where(tags == "body")[0]
+                p, t, c4h, b, w = subset(pos, tris, np.c_[cols, skin * 255.0], wb, ww, selb)
+                dom = np.where(w[:, 0] >= w[:, 1], b[:, 0], b[:, 1])
                 keep = np.isin(names[dom], ["Head", "neck_01"])[t].all(1) & (p[t][:, :, 1].min(1) > ny - 0.07)
-                p2, t2, c2, b2, w2 = subset(p, t, c, b, w, np.where(keep)[0])
-                res = concat([(p2, t2, c2, b2, w2, f[keep])] + src[1:])
+                p2, t2, c2, b2, w2 = subset(p, t, c4h, b, w, np.where(keep)[0])
+                p2, t2, c2, b2, w2 = reduce(p2, t2, c2, b2, w2, HEAD_BUDGET[lod])
+                f2 = np.where(c2[:, 3] > 127, F_SKIN if m["skin_flag"] else 0, 0)
+                res = concat([(p2, t2, c2[:, :3], b2, w2, f2)] + src[1:])
                 out.append(mesh_c("%s_e%d_l%d" % (cname, k, lod), *res))
                 if lod == 0:
                     print(cname, "cabeca", len(res[1]), file=sys.stderr)
@@ -1391,6 +1406,10 @@ def build_model(m, lib, out, preview):
                 hp_, ht_, hc_, hb_, hw_, hf_ = head_src[0][0]
                 base = hc_[(hf_ & F_SKIN) > 0].mean(0) if ((hf_ & F_SKIN) > 0).any() else hc_.mean(0)
                 C[sk] = np.clip(base[None] * lum / max(lum.mean(), 1.0), 0, 255)
+            # tachas e fivelas quase brancas na textura viravam pontos brilhando: metal escurecido
+            lum_ = C.mean(1)
+            shiny = (lum_ > 120) & (C[:, 2] > C[:, 0] + 4) & ((C.max(1) - C.min(1)) < 40) & ~sk   # cinza-azulado
+            C = C.copy(); C[shiny] *= 0.55
             C4 = np.c_[C, sk * 255.0]
             for lod, tgt in ((0, OUTFIT_BUDGET[0]), (1, OUTFIT_BUDGET[1])):
                 p, t, c4, b, w = reduce(P, T, C4, B, W, tgt)
@@ -1405,6 +1424,8 @@ def build_model(m, lib, out, preview):
             continue
         p, t, c, b, w = subset(pos, tris, cols, wb, ww, sel)
         fl = np.full(len(t), F_FLAT)
+        if tg == "lids" and m["skin_flag"]:
+            fl = np.full(len(t), F_FLAT | F_SKIN)   # palpebra no tom de pele escolhido
         if tg.startswith(("wpn_", "she_", "shd_", "shb_")):
             # lamina, aro e placas de metal: cinza e claro -> reflexo (ouro e madeira ficam sem)
             sat = c.max(1) - c.min(1)

@@ -78,11 +78,13 @@ typedef struct { Col skin; Col hair; const Col *armor; Col under; } SkinLook;
 
 /* partes dos modelos do heroi: 0 corpo, 1..4 cabelos/barba, depois os equipamentos */
 enum { HP_ARM_LEATHER = 5, HP_ARM_IRON, HP_ARM_STEEL, HP_WPN_IRON, HP_WPN_STEEL, HP_WPN_AXE, HP_WPN_MACE,
-       HP_SHD_WOOD, HP_SHD_IRON, HP_UNDER, HP_COVER,
+       HP_SHD_WOOD, HP_SHD_IRON,
+       HP_UNDER, HP_COVER,                                     /* COVER = pele/roupa sob a roupa de baixo */
        HP_SHE_IRON, HP_SHE_STEEL, HP_SHE_AXE, HP_SHE_MACE,     /* armas embainhadas no quadril */
-       HP_SCAB_IRON, HP_SCAB_STEEL, HP_SHB_WOOD, HP_SHB_IRON,
-       HP_HEAD, HP_OF_P1, HP_OF_P2, HP_OF_R,
-       HP_BODY_IRON, HP_BODY_STEEL };   /* corpo sem o que a armadura de ferro / aco esconde */   /* moradores: cabeca + roupa inteira (camponesa 1/2, patrulheiro) */  /* bainhas e escudos nas costas */   /* COVER = pele/roupa sob a roupa de baixo */
+       HP_SCAB_IRON, HP_SCAB_STEEL, HP_SHB_WOOD, HP_SHB_IRON,  /* bainhas e escudos nas costas */
+       HP_HEAD, HP_OF_P1, HP_OF_P2, HP_OF_R,                   /* moradores: cabeca + roupa inteira */
+       HP_BODY_IRON, HP_BODY_STEEL,                            /* corpo sem o que a armadura de ferro/aco esconde */
+       HP_LIDS };                                              /* palpebras fechadas (so quando pisca) */
 
 /* contadores do quadro (medidor): partes desenhadas pelo EE, personagens inteiros pelo EE */
 void skin_vu_release(const SkinModel *m, unsigned keep);
@@ -115,6 +117,8 @@ void skin_vu_prepare_lazy(const SkinModel *m, const SkinLook *look);
 int  skin_variant(const SkinModel *m, const SkinLook *look, unsigned parts);
 const SkinModel *skin_variant_model(int v);
 void skin_draw_variant(int v, const SkinAnim *a, V3 pos, float yaw, float scale);
+/* como skin_draw_variant, sem as partes em hide (ex.: palpebras fora da piscada) */
+void skin_draw_variant_hide(int v, const SkinAnim *a, V3 pos, float yaw, float scale, unsigned hide);
 void skin_anchors(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale, V3 out[ANC_COUNT]);
 
 #endif

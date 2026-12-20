@@ -620,6 +620,13 @@ int skin_variant(const SkinModel *m, const SkinLook *look, unsigned parts)
 }
 
 const SkinModel *skin_variant_model(int v) { return variants[v].m; }
+static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale,
+                        Col tint, float amt, unsigned parts, const SkinLook *look, const Variant *var);
+void skin_draw_variant_hide(int v, const SkinAnim *a, V3 pos, float yaw, float scale, unsigned hide)
+{
+    const Variant *var = &variants[v];
+    draw_common(var->m, a, pos, yaw, scale, col(0, 0, 0), 0.0f, var->parts & ~hide, &var->look, var);
+}
 
 static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale,
                         Col tint, float amt, unsigned parts, const SkinLook *look, const Variant *var)

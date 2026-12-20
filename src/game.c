@@ -1391,6 +1391,7 @@ typedef struct {
     int cur, arrived, variant, talks, was_near, met;
     int guard, armed, variant_armed, target, atk_i, hit_pending;   /* guarda: lutando com um lobo */
     float fight_t, atk_t, swap_t, calm_t, spark_t;
+    float blink_t;               /* tempo ate a proxima piscada (negativo: piscando) */
     SkinAnim sa;
 } Villager;
 
@@ -1511,7 +1512,9 @@ static void villagers_init(void)
             if (v->hair < 3) parts |= 1u << (1 + v->hair);
             if (v->beard) parts |= 1u << 4;
         }
+        parts |= 1u << HP_LIDS;          /* palpebras: so aparecem quando pisca */
         v->variant = skin_variant(v->female ? &skin_hero_f : &skin_hero_m, &l, parts);
+        v->blink_t = 1.0f + (float)i * 0.73f;
         if (v->guard) {
             /* espada na mao e escudo no braco (luta) */
             unsigned ap = (parts & ~((1u << HP_SHE_IRON) | (1u << HP_SHB_WOOD))) | (1u << HP_WPN_IRON) | (1u << HP_SHD_WOOD);
@@ -1716,6 +1719,8 @@ static void villagers_update(float dt)
                           col(255, 210, 120));
         }
         skin_update(&v->sa, m, dt);
+        v->blink_t -= dt;                 /* piscar: 0,13 s a cada 2,5 a 6 s */
+        if (v->blink_t < -0.13f) v->blink_t = 2.5f + fxr() * 3.5f;
 #ifdef HOST_BUILD
         extern int host_frame;
         if (getenv("GREETAT") && host_frame == atoi(getenv("GREETAT"))) vil_greet(v);
@@ -1778,7 +1783,12 @@ static void draw_villagers(void)
         V3 o = v3(v->x, world_height(v->x, v->z), v->z);
         if (v->variant < 0 || dist2d(pl.x, pl.z, v->x, v->z) > 60.0f) continue;
         if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), 1.2f)) continue;
-        skin_draw_variant(v->armed && v->variant_armed >= 0 ? v->variant_armed : v->variant, &v->sa, o, v->yaw, 1.0f);
+        skin_draw_variant_hide(v->armed && v->variant_armed >= 0 ? v->variant_armed : v->variant, &v->sa, o, v->yaw, 1.0f,
+                               v->blink_t < 0.0f
+#ifdef HOST_BUILD
+                               || getenv("BLINK")
+#endif
+                               ? 0u : 1u << HP_LIDS);
     }
 }
 
@@ -2297,7 +2307,7 @@ void game_update(const Input *in, float dt)
    equipados (na mao / na bainha / nas costas), para sacar e guardar sem montar de novo */
 static unsigned hero_keep(void)
 {
-    unsigned m = hero_parts();
+    unsigned m = hero_parts() | (1u << HP_LIDS);
     int w = equipped[EQ_WEAPON], sh = equipped[EQ_SHIELD];
     if (w >= 0 && items[w].part) {
         int p = items[w].part;
@@ -2331,7 +2341,7 @@ static void draw_player(void)
     hero_vu_trim();
     look = hero_look();
     skin_draw(hero_model(), &pl_sa, o, pl.yaw, 1.0f, col(255, 60, 50), pl.hurt > 0.0f ? 0.5f : 0.0f,
-              hero_parts(), &look);
+              hero_parts() | (fmodf(gtime, 4.3f) < 0.13f ? 1u << HP_LIDS : 0u), &look);   /* pisca */
     if (equipped[EQ_CAPE] >= 0) cloth_draw(&pl_cloth, col(255, 60, 50), pl.hurt > 0.0f ? 0.5f : 0.0f);
     if (hero_flap()) flap_draw(&pl_flap, col(255, 60, 50), pl.hurt > 0.0f ? 0.5f : 0.0f);
     if (pl.cast_t > 0.0f) {
