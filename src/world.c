@@ -589,6 +589,21 @@ static void bake_objects(void)
 }
 
 /* modelo importado: VU1 com a matriz da instancia (longe da camera) ou EE com recorte (perto) */
+static void inst_tri(const TreeLod *t, int k, float bx, float by, float bz, float c, float sn, float s)
+{
+    VV vv[3];
+    int q;
+    for (q = 0; q < 3; q++) {
+        const float *v = t->v + (k + q) * 8;
+        V3 p = r_to_view(v3(bx + v[0] * c + v[2] * sn, by + v[1] * s, bz - v[0] * sn + v[2] * c));
+        vv[q].x = p.x; vv[q].y = p.y; vv[q].z = p.z;
+        vv[q].r = v[3]; vv[q].g = v[4]; vv[q].b = v[5];
+        vv[q].u = v[6]; vv[q].v = v[7];
+        r_vv_prep(&vv[q]);
+    }
+    r_tri_view_tex(&vv[0], &vv[1], &vv[2], t->tex[k / 3]);
+}
+
 static void draw_inst(const Obj *o, float d)
 {
     int prop = !(o->type == OB_PINE || o->type == OB_ROCK || o->type == OB_STUMP || o->type == OB_BUSH);
@@ -600,10 +615,10 @@ static void draw_inst(const Obj *o, float d)
     float bx = o->x, bz = o->z;
     float by = o->y + (o->type == OB_PINE ? -0.15f : o->type == OB_ROCK ? -0.25f * s :
                        o->type == OB_HOUSE || o->type == OB_TAVERN ? -0.08f : -0.03f);
-    if (vu1_active() && vu >= 0 && d > t->radius * s + 3.5f) {
+    if (vu1_active() && vu >= 0) {
         /* modelo -> mundo: giro em y (como r_local), escala, posicao; depois mundo -> camera */
         float V[12], M[12], MV[12];
-        int i, j;
+        int i, j, nb;
         M[0] = c;   M[1] = 0; M[2] = sn;  M[3] = bx;
         M[4] = 0;   M[5] = s; M[6] = 0;   M[7] = by;
         M[8] = -sn; M[9] = 0; M[10] = c;  M[11] = bz;
@@ -612,23 +627,37 @@ static void draw_inst(const Obj *o, float d)
             for (j = 0; j < 4; j++)
                 MV[i * 4 + j] = V[i * 4] * M[j] + V[i * 4 + 1] * M[4 + j] + V[i * 4 + 2] * M[8 + j] +
                                 (j == 3 ? V[i * 4 + 3] : 0.0f);
-        vu1_begin_skinned((const float (*)[12])MV, 1, 0.0f, 0, 0, 0, 0);
-        vu1_draw_skinned(vu);
-        return;
-    }
-    for (k = 0; k + 2 < t->nverts; k += 3) {
-        VV vv[3];
-        int q;
-        for (q = 0; q < 3; q++) {
-            const float *v = t->v + (k + q) * 8;
-            V3 p = r_to_view(v3(bx + v[0] * c + v[2] * sn, by + v[1] * s, bz - v[0] * sn + v[2] * c));
-            vv[q].x = p.x; vv[q].y = p.y; vv[q].z = p.z;
-            vv[q].r = v[3]; vv[q].g = v[4]; vv[q].b = v[5];
-            vv[q].u = v[6]; vv[q].v = v[7];
-            r_vv_prep(&vv[q]);
+        if (d > t->radius * s + 3.5f) {
+            vu1_begin_skinned((const float (*)[12])MV, 1, 0.0f, 0, 0, 0, 0);
+            vu1_draw_skinned(vu);
+            return;
         }
-        r_tri_view_tex(&vv[0], &vv[1], &vv[2], t->tex[k / 3]);
+        nb = vu1_mesh_batches(vu);
+        if (nb > 0 && vu1_room(nb * 3)) {
+            /* perto da camera: cada lote que fica todo na frente dela (e dentro da banda de
+               guarda) vai pela VU1; so os que cruzam a camera passam pelo EE, que recorta */
+            int begun = 0, b;
+            for (b = 0; b < nb; b++) {
+                const float *sp = vu1_batch_sphere(vu, b);
+                float r = sp[3] * s, z0;
+                float vx = MV[0] * sp[0] + MV[1] * sp[1] + MV[2] * sp[2] + MV[3];
+                float vy = MV[4] * sp[0] + MV[5] * sp[1] + MV[6] * sp[2] + MV[7];
+                float vz = MV[8] * sp[0] + MV[9] * sp[1] + MV[10] * sp[2] + MV[11];
+                if (vz + r < R_NEAR) continue;                           /* atras da camera */
+                z0 = vz - r;
+                if (z0 > R_NEAR * 1.6f && fabsf(vx) + r < 3.0f * z0 && fabsf(vy) + r < 3.0f * z0) {
+                    if (!begun) { vu1_begin_skinned((const float (*)[12])MV, 1, 0.0f, 0, 0, 0, 0); begun = 1; }
+                    vu1_draw_batch(vu, b);
+                } else {
+                    int n, q;
+                    const int *tri = vu1_batch_tris(vu, b, &n);
+                    for (q = 0; q < n; q++) inst_tri(t, tri[q] * 3, bx, by, bz, c, sn, s);
+                }
+            }
+            return;
+        }
     }
+    for (k = 0; k + 2 < t->nverts; k += 3) inst_tri(t, k, bx, by, bz, c, sn, s);
 }
 
 static float obj_bound(int type)

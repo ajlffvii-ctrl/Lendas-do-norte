@@ -26,7 +26,13 @@ void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b);
 void vu1_mesh_set_pos(int mesh, int vertex, float x, float y, float z, float nx, float ny, float nz);
 void vu1_mesh_set_positions(int mesh, const unsigned short *idx, const unsigned char *tri_flags,
                             const float (*p)[3], const float (*n)[3]);
-int  vu1_frame_id(void);             /* muda a cada vu1_frame_begin */
+int  vu1_frame_id(void);
+/* lotes de uma malha (para desenhar so os longe da camera pela VU1 e o resto pelo EE) */
+int  vu1_mesh_batches(int mesh);
+const float *vu1_batch_sphere(int mesh, int b);              /* x, y, z, raio (modelo) */
+const int *vu1_batch_tris(int mesh, int b, int *count);      /* triangulos originais */
+int  vu1_room(int qw);
+void vu1_draw_batch(int mesh, int b);             /* muda a cada vu1_frame_begin */
 
 /* ---- por quadro ---- */
 void vu1_frame_begin(void);

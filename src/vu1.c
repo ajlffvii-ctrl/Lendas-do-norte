@@ -2,6 +2,7 @@
 #include <kernel.h>
 #include <malloc.h>
 #include <string.h>
+#include <math.h>
 #include <tamtypes.h>
 #include <dma.h>
 #include <packet2.h>
@@ -26,6 +27,10 @@ typedef struct {
     float *data;           /* lotes: cabecalho + GIFtag + vertices */
     int nverts;
     int textured;          /* tem lotes com textura (vertices reordenados por textura) */
+    int nb;                /* lotes */
+    float *sph;            /* por lote: centro (x, y, z) e raio, no espaco do modelo */
+    int *bdata;            /* por lote: inicio (qwords em data), qwords, 1o triangulo, triangulos */
+    int *order;            /* triangulo na ordem dos lotes -> triangulo original */
 } VuMesh;
 
 static VuMesh meshes[MAX_MESHES];
@@ -186,6 +191,22 @@ int vu1_mesh_end(void)
     }
     m = &meshes[nmeshes];
     ntri = build_n / 3;
+    /* coordenadas de textura pequenas: o GS so enderecou ate ~16 mil texels (14.4 bits);
+       u e v grandes (solo longe da origem) viram faixas esticadas no PS2 de verdade.
+       A textura repete, entao cada triangulo e levado para perto de 0 */
+#ifndef LDN_OLDVU
+    for (i = 0; i < ntri; i++) {
+        float *v0 = build_buf + i * 48, mu, mv;
+        if (!build_tex[i * 3]) continue;
+        mu = v0[12]; mv = v0[13];
+        for (k = 1; k < 3; k++) {
+            if (v0[k * 16 + 12] < mu) mu = v0[k * 16 + 12];
+            if (v0[k * 16 + 13] < mv) mv = v0[k * 16 + 13];
+        }
+        mu = floorf(mu); mv = floorf(mv);
+        for (k = 0; k < 3; k++) { v0[k * 16 + 12] -= mu; v0[k * 16 + 13] -= mv; }
+    }
+#endif
     /* triangulos agrupados por textura (estavel), cada grupo em lotes proprios */
     order = (int *)malloc((size_t)ntri * sizeof(int));
     sorted = (float *)malloc((size_t)build_n * 16 * sizeof(float));
@@ -214,6 +235,9 @@ int vu1_mesh_end(void)
         return -1;
     }
     m->nverts = build_n;
+    m->nb = nb;
+    m->sph = (float *)malloc((size_t)nb * 4 * sizeof(float));
+    m->bdata = (int *)malloc((size_t)nb * 4 * sizeof(int));
     off = 0;
     b = 0;
     i = 0;   /* vertice atual (na ordem agrupada) */
@@ -229,6 +253,27 @@ int vu1_mesh_end(void)
         memcpy(blk + hq * 4, sorted + i * 16, (size_t)cnt * 16 * sizeof(float));
         packet2_utils_vu_add_unpack_data(m->chain, 0, blk, hq + 4 * cnt, 1);
         packet2_utils_vu_add_start_program(m->chain, 0);
+        if (m->sph && m->bdata) {
+            /* esfera do lote: centro da caixa e o vertice mais longe dele */
+            float lo[3], hi[3], r2 = 0.0f, *sp = m->sph + b * 4;
+            int q, j;
+            for (j = 0; j < 3; j++) lo[j] = hi[j] = sorted[i * 16 + j];
+            for (q = 0; q < cnt; q++)
+                for (j = 0; j < 3; j++) {
+                    float x = sorted[(i + q) * 16 + j];
+                    if (x < lo[j]) lo[j] = x;
+                    if (x > hi[j]) hi[j] = x;
+                }
+            for (j = 0; j < 3; j++) sp[j] = (lo[j] + hi[j]) * 0.5f;
+            for (q = 0; q < cnt; q++) {
+                float dx = sorted[(i + q) * 16] - sp[0], dy = sorted[(i + q) * 16 + 1] - sp[1];
+                float dz = sorted[(i + q) * 16 + 2] - sp[2], d2 = dx * dx + dy * dy + dz * dz;
+                if (d2 > r2) r2 = d2;
+            }
+            sp[3] = sqrtf(r2);
+            m->bdata[b * 4] = off; m->bdata[b * 4 + 1] = hq + 4 * cnt;
+            m->bdata[b * 4 + 2] = i / 3; m->bdata[b * 4 + 3] = cnt / 3;
+        }
         off += hq + 4 * cnt;
         i += cnt;
         b++;
@@ -237,7 +282,8 @@ int vu1_mesh_end(void)
     packet2_vif_nop(m->chain, 0);
     packet2_vif_nop(m->chain, 0);
     packet2_chain_close_tag(m->chain);
-    free(order);
+    m->order = order;      /* fica: o EE desenha lotes avulsos pela ordem original */
+    if (!m->sph || !m->bdata) m->nb = 0;
     free(sorted);
     free(build_buf);
     free(build_tex);
@@ -282,6 +328,36 @@ void vu1_mesh_set_positions(int mesh, const unsigned short *idx, const unsigned 
         v += 16;
         if (++inb == BATCH_VERTS) { inb = 0; v += 2 * 4; }   /* pula o cabecalho do proximo lote */
     }
+}
+
+int vu1_mesh_batches(int mesh) { return mesh >= 0 && mesh < nmeshes ? meshes[mesh].nb : 0; }
+
+const float *vu1_batch_sphere(int mesh, int b) { return meshes[mesh].sph + b * 4; }
+
+const int *vu1_batch_tris(int mesh, int b, int *count)
+{
+    const VuMesh *m = &meshes[mesh];
+    *count = m->bdata[b * 4 + 3];
+    return m->order + m->bdata[b * 4 + 2];
+}
+
+/* espaco no pacote do quadro para mais n qwords (com folga para o fim do quadro) */
+int vu1_room(int qw)
+{
+    if (!ready) return 0;
+    return (int)frame_pk->max_qwords_count - (int)packet2_get_qw_count(frame_pk) > qw + 256;
+}
+
+/* um lote so (depois de vu1_begin_skinned): o resto da malha fica para o EE */
+void vu1_draw_batch(int mesh, int b)
+{
+    const VuMesh *m;
+    if (!ready || !skin_ok || mesh < 0 || mesh >= nmeshes) return;
+    m = &meshes[mesh];
+    if (b < 0 || b >= m->nb) return;
+    packet2_utils_vu_add_unpack_data(frame_pk, 0, m->data + m->bdata[b * 4] * 4, (u32)m->bdata[b * 4 + 1], 1);
+    packet2_utils_vu_add_start_program(frame_pk, 0);
+    frame_tris += m->bdata[b * 4 + 3];
 }
 
 static int frame_id;

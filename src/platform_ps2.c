@@ -330,8 +330,16 @@ void plat_tri_tex(const SV *a, const SV *b, const SV *c, int tex)
     const SV *v[3];
     u64 *p, *p0;
     int k, nq;
+    float ou, ov;
     if (tex <= 0 || tex >= TX_COUNT || !tex0v[tex]) { plat_tri(a, b, c); return; }
     v[0] = a; v[1] = b; v[2] = c;
+    /* u e v perto de 0 (a textura repete): o GS perde precisao com coordenadas grandes */
+    ou = a->u; ov = a->v;
+    if (b->u < ou) ou = b->u;
+    if (c->u < ou) ou = c->u;
+    if (b->v < ov) ov = b->v;
+    if (c->v < ov) ov = c->v;
+    ou = floorf(ou); ov = floorf(ov);
     if (!queue_room()) return;
     nq = 1 + 9 + (tex != cur_tex ? 3 : 0);
     p = p0 = gsKit_heap_alloc(gs, nq, nq * 16, GIF_AD);
@@ -348,7 +356,7 @@ void plat_tri_tex(const SV *a, const SV *b, const SV *c, int tex)
         float q = v[k]->q > 1e-5f ? v[k]->q : 1e-5f;     /* q ~ 1/z: textura com perspectiva */
         *p++ = GS_SETREG_RGBAQ(v[k]->r, v[k]->g, v[k]->b, 0x80, 0) | (fbits(q) << 32);
         *p++ = GS_RGBAQ;
-        *p++ = fbits(v[k]->u * q) | (fbits(v[k]->v * q) << 32);
+        *p++ = fbits((v[k]->u - ou) * q) | (fbits((v[k]->v - ov) * q) << 32);
         *p++ = GS_ST;
         *p++ = GS_SETREG_XYZF2((int)(v[k]->x * 16.0f) + gs->OffsetX, (int)(v[k]->y * 16.0f) + gs->OffsetY,
                                zq(v[k]->q), v[k]->f);

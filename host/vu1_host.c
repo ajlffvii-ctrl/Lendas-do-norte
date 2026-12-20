@@ -30,3 +30,8 @@ int vu1_frame_id(void) { return 0; }
 void vu1_mesh_set_positions(int mesh, const unsigned short *idx, const unsigned char *tri_flags,
                             const float (*p)[3], const float (*n)[3])
 { (void)mesh; (void)idx; (void)tri_flags; (void)p; (void)n; }
+int vu1_mesh_batches(int mesh) { (void)mesh; return 0; }
+const float *vu1_batch_sphere(int mesh, int b) { (void)mesh; (void)b; return 0; }
+const int *vu1_batch_tris(int mesh, int b, int *count) { (void)mesh; (void)b; *count = 0; return 0; }
+int vu1_room(int qw) { (void)qw; return 0; }
+void vu1_draw_batch(int mesh, int b) { (void)mesh; (void)b; }
