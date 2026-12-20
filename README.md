@@ -111,8 +111,9 @@ profundidade (raso esverdeado, fundo azul escuro) e vai pela VU1, um pedaço por
 vão pela VU1: cada peça do modelo feito por código vira um osso e o EE só calcula as matrizes.
 
 Os rostos dos moradores (e do herói de roupa) saem do corpo inteiro com orçamento próprio (cerca de 1.100
-triângulos), em vez da cabeça do corpo já reduzido. Os olhos têm branco, íris e pupila, e todos piscam: as
-pálpebras são uma parte própria no tom de pele, desenhada só durante a piscada (0,13 s a cada 2,5 a 6 s).
+triângulos), em vez da cabeça do corpo já reduzido. Os olhos são globos por anéis no lugar dos olhos originais do
+modelo (pupila, íris clara no meio e escura na borda, anel do limbo, branco com a sombra da pálpebra em cima e um
+brilho de luz), e todos piscam: as pálpebras são calotas no tom de pele, uma parte própria, desenhada só durante a piscada (0,13 s a cada 2,5 a 6 s).
 
 As animações ficam guardadas com 16 bits por número (rotação /32767, deslocamento /8192), metade da memória.
 

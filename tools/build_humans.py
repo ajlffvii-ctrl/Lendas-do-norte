@@ -73,7 +73,75 @@ def eye_centers(ch):
     return [np.array([-0.032, 1.7, 0.07]), np.array([0.032, 1.7, 0.07])], 0.03
 
 
+def eyeballs(ch):
+    """centro e raio de cada globo ocular original (MI_Eyes)"""
+    g = ch.g
+    for mesh in g.j["meshes"]:
+        for p in mesh["primitives"]:
+            if g.j["materials"][p["material"]]["name"] == "MI_Eyes":
+                V = g.acc(p["attributes"]["POSITION"])
+                out = []
+                for side in (V[V[:, 0] <= 0], V[V[:, 0] > 0]):
+                    lo, hi = side.min(0), side.max(0)
+                    out.append(((lo + hi) / 2, float((hi - lo).mean() / 2)))
+                return out
+    return None
+
+
+def cap(c, r, rings, seg, rot=0.0):
+    """calota de esfera virada para +z: aneis nos angulos 'rings' (radianos a partir da frente)"""
+    out = []
+    for i in range(len(rings) - 1):
+        a0, a1 = rings[i], rings[i + 1]
+        vs, ts = [], []
+        for k in range(seg):
+            for a in (a0, a1):
+                ph = rot + 2 * np.pi * k / seg
+                vs.append(c + r * np.array([np.sin(a) * np.cos(ph), np.sin(a) * np.sin(ph), np.cos(a)]))
+        for k in range(seg):
+            k2 = (k + 1) % seg
+            i00, i01, i10, i11 = 2 * k, 2 * k + 1, 2 * k2, 2 * k2 + 1
+            if a0 > 1e-6:
+                ts.append([i00, i01, i10])          # virado para fora
+            ts.append([i01, i11, i10])
+        out.append((np.array(vs), ts))
+    return out
+
+
 def eyes(ch, color, tag="eye", grow=1.0, lids=None):
+    if tag == "eye" and eyeballs(ch) is not None:
+        # globo ocular por aneis (cor por triangulo): pupila, iris clara por dentro e escura na borda,
+        # anel do limbo, branco (mais escuro em cima: sombra da palpebra) e um brilho no canto
+        iris = np.array(color, float)
+        for c, r in eyeballs(ch):
+            c = c + [0, 0, -r * 0.04]
+            ring_cols = [(10, 8, 8), tuple(np.clip(iris * 1.45, 0, 255)), tuple(iris), tuple(iris * 0.62), (36, 28, 22)]
+            angs = [0.0, 0.11, 0.2, 0.28, 0.34, 0.38]
+            for (v, t), cc in zip(cap(c, r, angs, 12), ring_cols):
+                world_part(ch, "Head", (v, t), cc, tag)
+            for k, (v, t) in enumerate(cap(c, r, [0.38, 0.7, 1.05, 1.45], 12)):
+                top = v[:, 1] > c[1] + r * 0.25
+                # branco: a metade de cima um pouco mais escura
+                tt = np.array(t)
+                up = top[tt].mean(1) > 0.5
+                if (~up).any():
+                    world_part(ch, "Head", (v, tt[~up].tolist()), (214, 206, 196), tag)
+                if up.any():
+                    world_part(ch, "Head", (v, tt[up].tolist()), (172, 164, 154), tag)
+            # brilho (reflexo da luz) no alto, a esquerda da iris
+            hc = c + r * np.array([-0.12, 0.12, 0.99]) * 1.01
+            hv = np.array([hc + [-r * 0.06, -r * 0.06, 0], hc + [r * 0.06, -r * 0.06, 0],
+                           hc + [r * 0.06, r * 0.06, 0], hc + [-r * 0.06, r * 0.06, 0]])
+            world_part(ch, "Head", (hv, [[0, 1, 2], [0, 2, 3]]), (250, 248, 240), "glow")
+            if lids is not None:
+                # palpebra fechada: calota um pouco maior, no tom de pele
+                for v, t in cap(c, r * 1.07, [0.0, 0.5, 1.0, 1.35], 8):
+                    world_part(ch, "Head", (v, t), lids, "lids")
+        return
+    _eyes_box(ch, color, tag, grow, lids)
+
+
+def _eyes_box(ch, color, tag="eye", grow=1.0, lids=None):
     """olho: branco, iris na cor do personagem e pupila; lids = cor da pele -> palpebras (parte "lids", piscar)"""
     cs, h = eye_centers(ch)
     for c in cs:
