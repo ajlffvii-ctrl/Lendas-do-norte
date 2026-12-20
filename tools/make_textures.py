@@ -437,3 +437,27 @@ def tex_flowers(n):
                 d.ellipse([px - rr * 0.5, py - rr * 0.5, px + rr * 0.5, py + rr * 0.5], fill=c + (255,))
             d.ellipse([cx - rr * 0.3, cy - rr * 0.3, cx + rr * 0.3, cy + rr * 0.3], fill=(220, 170, 40, 255))
     return _ss_draw(n, 4, fn, 22)
+
+
+def tex_bushleaf(n):
+    """arbusto: folhas pequenas e densas, algumas frutinhas vermelhas"""
+    def fn(d, N, r):
+        c = N / 2
+        for k in range(700):
+            for _ in range(20):
+                x, y = r.uniform(0.03, 0.97) * N, r.uniform(0.03, 0.97) * N
+                rr = np.hypot(x - c, (y - c) * 1.1) / (N * 0.48)
+                ang = np.arctan2(y - c, x - c)
+                if rr < 0.9 + 0.1 * np.sin(ang * 9 + 0.7):
+                    break
+            depth = k / 700.0
+            top = 1.0 - y / N
+            base = np.array([58, 92, 40]) * (0.6 + 0.45 * depth + 0.15 * top) * r.uniform(0.85, 1.15)
+            ln = N * r.uniform(0.04, 0.06)
+            _leaf(d, x, y, ln, ln * 0.45, r.uniform(0, 2 * np.pi), tuple(np.clip(base, 0, 255).astype(int)) + (255,))
+        for k in range(16):
+            x, y = r.uniform(0.2, 0.8) * N, r.uniform(0.2, 0.8) * N
+            rr = N * 0.022
+            d.ellipse([x - rr, y - rr, x + rr, y + rr], fill=(170, 34, 30, 255))
+            d.ellipse([x - rr * 0.4, y - rr * 0.6, x, y - rr * 0.2], fill=(230, 120, 110, 255))
+    return _ss_draw(n, 4, fn, 31)

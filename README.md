@@ -90,11 +90,12 @@ sangue, aditiva para fogo e faíscas).
 perto e uma longe, feitas por `tools/build_trees.py` (redução QEM, cor já iluminada por face e coordenadas de
 textura): `python3 tools/build_trees.py PASTA/nature-pack/obj src`.
 
-As copas dos carvalhos e arbustos e os galhos dos pinheiros são **planos com textura recortada** (cachos de folhas
-e galhos de agulhas desenhados por `tools/make_textures.py`, com alfa): o GS descarta os pixels transparentes pelo
+As florestas são só de árvores de copa (os pinheiros saíram). As copas dos carvalhos e os arbustos são **planos com
+textura recortada** (cachos de folhas, folhas miúdas com frutinhas, desenhados por `tools/make_textures.py`, com alfa): o GS descarta os pixels transparentes pelo
 teste de alfa, então não precisa ordenar nada. A copa original do pacote fica por dentro, afundada e mais escura,
-dando volume. Perto da câmera o chão ganha **tufos de capim, flores do campo e pedrinhas** (uma malha de 2 x 2 m
-por célula de grama, inclinada no plano do terreno e desenhada só até 13 m). As bordas da terra batida e dos
+dando volume. Perto da câmera o chão ganha **tufos de capim (baixo e alto), flores do campo, pedrinhas e, na floresta,
+samambaias** (uma malha de 2 x 2 m
+por célula de grama, inclinada no plano do terreno e desenhada só até 16 m). As pedras têm musgo nas faces de cima. As bordas da terra batida e dos
 caminhos são irregulares, com manchas de cascalho e grama pisada.
 
 As animações ficam guardadas com 16 bits por número (rotação /32767, deslocamento /8192), metade da memória.

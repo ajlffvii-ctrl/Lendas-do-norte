@@ -345,7 +345,7 @@ void world_init(void)
         w_objs[w_nobjs - 1].model = TM_ROCK1 + (k % 3);
     }
 
-    /* pinheiros, em manchas de floresta */
+    /* arvores de copa (carvalhos), em manchas de floresta; os pinheiros sairam */
     for (k = 0; k < 3000 && w_nobjs < 300; k++) {
         float x = 6.0f + frand() * 116.0f, z = 6.0f + frand() * 116.0f, s = 0.8f + frand() * 0.5f;
         float h = world_height(x, z), forest = fbm(x * 0.05f + 50.0f, z * 0.05f + 30.0f);
@@ -353,18 +353,15 @@ void world_init(void)
         if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 16.0f) continue;
         if (dist2d(x, z, RUIN_X, RUIN_Z) < 13.0f) continue;
         if (dist2d(x, z, 72.0f, 100.0f) < 4.0f) continue;   /* bau escondido */
-        if (path_dist(x, z) < 3.2f || h < W_WATER + 0.7f || h > 16.0f) continue;
-        if (world_normal(x, z).y < 0.75f) continue;
-        if (!spot_free(x, z, 1.2f)) continue;
+        if (path_dist(x, z) < 3.6f || h < W_WATER + 0.7f || h > 12.0f) continue;
+        if (world_normal(x, z).y < 0.78f) continue;
+        if (!spot_free(x, z, 1.9f)) continue;
+        s = 0.75f + frand() * 0.5f;
         add_obj(OB_PINE, x, z, frand() * 6.28f, s);
-        {   /* modelo: pinheiros (com neve no alto); arvores de copa nas partes baixas e perto do lago */
+        {
             Obj *o = &w_objs[w_nobjs - 1];
-            float r = frand();
-            if (h > 10.5f) o->model = r < 0.5f ? TM_PINE1S : TM_PINE2S;
-            else if (h < 7.5f && (r < 0.3f || (dist2d(x, z, LAKE_X, LAKE_Z) < 22.0f && r < 0.6f)))
-                o->model = TM_OAK1 + (int)(frand() * 2.99f);
-            else o->model = TM_PINE1 + (int)(frand() * 2.99f);
-            if (o->model >= TM_OAK1) o->radius = 0.4f * s;
+            o->model = TM_OAK1 + (int)(frand() * 2.99f);
+            o->radius = 0.4f * s;
         }
     }
 
@@ -397,7 +394,7 @@ void world_init(void)
             if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 11.0f || dist2d(x, z, RUIN_X, RUIN_Z) < 12.0f) continue;
             hsh = fbm(x * 3.1f + 5.0f, z * 2.7f + 9.0f) * 997.0f;
             hsh -= (float)(int)hsh;
-            if (hsh > 0.25f + 0.75f * dens) continue;            /* ralo ou cheio, em manchas */
+            if (hsh > 0.4f + 0.6f * dens) continue;            /* ralo ou cheio, em manchas */
             for (k = 0; k < w_nobjs; k++) {
                 const Obj *o = &w_objs[k];
                 float rr = o->type == OB_HOUSE || o->type == OB_TAVERN ? 6.0f :
@@ -406,12 +403,17 @@ void world_init(void)
             }
             if (k < w_nobjs) continue;
             k = (int)(hsh * 4000.0f);
-            clutter[i][j] = (unsigned char)(1 + (k & 3) + ((k >> 2) & 3) * 16);
+            {   /* na floresta: samambaias; no campo: capim, flores e pedrinhas */
+                float forest = fbm(x * 0.05f + 50.0f, z * 0.05f + 30.0f);
+                int m = forest > 0.46f ? 5 + (k & 1) : 1 + (k % 5 == 4 ? 3 : k & 3);
+                if (forest > 0.4f && forest <= 0.46f) m = (k & 1) ? 6 : 1 + (k & 3);
+                clutter[i][j] = (unsigned char)(m + ((k >> 3) & 3) * 16);
+            }
         }
 }
 
 /* capim perto da camera: cada celula e uma malha de 2 x 2 m, inclinada no plano do terreno */
-#define CLUTTER_R 13.0f
+#define CLUTTER_R 16.0f
 void world_draw_clutter(void)
 {
     V3 cp = r_cam_pos();

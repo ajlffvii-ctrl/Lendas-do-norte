@@ -2,9 +2,10 @@
 #ifndef TREES_H
 #define TREES_H
 
-enum { TM_PINE1, TM_PINE2, TM_PINE3, TM_PINE1S, TM_PINE2S, TM_OAK1, TM_OAK2, TM_OAK3,
+enum { TM_OAK1,   /* (os pinheiros sairam do jogo) */
+        TM_OAK2, TM_OAK3,
        TM_ROCK1, TM_ROCK2, TM_ROCK3, TM_STUMP1, TM_BUSH1, TM_BUSH2, TM_BUSH3,
-       TM_GRASS1, TM_GRASS2, TM_GRASS3, TM_GRASS4,   /* capim/flores/pedrinhas de uma celula do chao */
+       TM_GRASS1, TM_GRASS2, TM_GRASS3, TM_GRASS4, TM_GRASS5, TM_GRASS6,  /* capim/flores/pedrinhas/samambaias */
        TREE_NMODELS };
 
 typedef struct {

@@ -50,6 +50,7 @@ TEXTURES = [
     ("pinebr", 128, "alpha", 1.0, 90),    # galho de pinheiro com recorte
     ("tuft", 64, "alpha", 1.0, 120),      # tufo de capim (chao perto da camera)
     ("flowers", 64, "alpha", 1.0, 120),   # capim com flores do campo
+    ("bushleaf", 64, "alpha", 1.0, 100),  # folhas miudas dos arbustos, com frutinhas
 ]
 NMIP = 3     # niveis extras de mipmap (1/2, 1/4, 1/8)
 

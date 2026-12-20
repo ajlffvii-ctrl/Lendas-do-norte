@@ -18,11 +18,6 @@ from decimate import decimate          # noqa: E402
 
 # (nome no pacote, nome no jogo, altura final em m, triangulos perto, triangulos longe)
 MODELS = [
-    ("pine_tree_1", "pine1", 5.4, 300, 150),
-    ("pine_tree_2", "pine2", 5.6, 300, 150),
-    ("pine_tree_3", "pine3", 4.4, 260, 130),
-    ("pine_tree_1_snow", "pine1s", 5.4, 380, 190),
-    ("pine_tree_2_snow", "pine2s", 5.6, 380, 190),
     ("common_tree_1", "oak1", 6.0, 420, 200),
     ("common_tree_2", "oak2", 5.4, 380, 180),
     ("common_tree_3", "oak3", 6.0, 420, 200),
@@ -38,10 +33,10 @@ MODELS = [
 
 # textura e cor base por material (a cor do vertice; a textura so da o detalhe)
 TX_BARK, TX_NEEDLES, TX_SNOW, TX_ROCK, TX_WOOD = 6, 7, 4, 3, 8
-TX_LEAVES, TX_PINEBR, TX_TUFT, TX_FLOWERS = 19, 20, 21, 22     # folhagem com recorte (src/tex.h)
+TX_LEAVES, TX_PINEBR, TX_TUFT, TX_FLOWERS, TX_BUSHLEAF = 19, 20, 21, 22, 23    # folhagem com recorte (src/tex.h)
 LEAFY = ("leaves", "leaves_dark", "DarkGreen")
 # folhagem por planos com recorte: (base perto, base longe, planos perto, planos longe)
-FOLIAGE = {"oak": (240, 110, 36, 14), "pine": (130, 60, 12, 7), "bush": (60, 30, 8, 4)}
+FOLIAGE = {"oak": (240, 110, 36, 14), "pine": (130, 60, 12, 7), "bush": (50, 24, 22, 9)}
 MAT = {
     "Gray": (TX_ROCK, (132, 129, 122), 0.9),
     "trunk_inner": (TX_WOOD, (178, 144, 100), 1.2),
@@ -120,6 +115,11 @@ def bake(V, F, mats, oak, dark=1.0):
         if k in LEAFY:
             kl *= dark
         col = np.clip(np.array(base) * kl, 0, 255)
+        if k == "Gray":
+            # pedra mais escura, com musgo nas faces de cima (em manchas)
+            ctr = (a + b + c) / 3
+            moss = np.clip((n[1] - 0.35) / 0.4, 0, 1) * (0.55 + 0.45 * np.sin(ctr[0] * 7.1 + ctr[2] * 5.3))
+            col = np.clip(np.array(base) * 0.82 * kl * (1 - moss) + np.array([78, 98, 52]) * kl * moss, 0, 255)
         an = np.abs(n)
         for p in (a, b, c):
             if an[1] >= an[0] and an[1] >= an[2]:
@@ -166,10 +166,11 @@ def foliage(kind, V, F, mats, ncards, seed):
     FL = F[lf]
     y0, y1 = V[FL][:, :, 1].min(), V[FL][:, :, 1].max()
     if kind in ("oak", "bush"):
-        g = _gain("leaves")
+        txl = TX_LEAVES if kind == "oak" else TX_BUSHLEAF
+        g = _gain("leaves" if kind == "oak" else "bushleaf")
         A = 0.5 * np.linalg.norm(np.cross(V[FL[:, 1]] - V[FL[:, 0]], V[FL[:, 2]] - V[FL[:, 0]]), axis=1)
         fi = rng.choice(len(FL), ncards, p=A / A.sum())
-        size = (1.5 if kind == "oak" else 0.62) * (V[FL][:, :, 1].max() / (6.0 if kind == "oak" else 0.85)) ** 0.5
+        size = (1.5 if kind == "oak" else 0.6) * (V[FL][:, :, 1].max() / (6.0 if kind == "oak" else 0.85)) ** 0.5
         for f in fi:
             a, b, c = V[FL[f, 0]], V[FL[f, 1]], V[FL[f, 2]]
             r1, r2 = rng.random(2)
@@ -189,9 +190,9 @@ def foliage(kind, V, F, mats, ncards, seed):
             col = np.clip(np.array([g, g, g]) * kl, 0, 255)
             fl = [0, 0, 1, 1] if rng.random() < 0.5 else [1, 0, 0, 1]
             h = sz / 2
-            _quad(out, tex, ctr, u_ * h, v_ * h, fl, col, TX_LEAVES)
+            _quad(out, tex, ctr, u_ * h, v_ * h, fl, col, txl)
             # o segundo plano cruza o primeiro (contem a normal): volume de qualquer angulo
-            _quad(out, tex, ctr + n * sz * 0.08, u_ * h * 0.9, n * h * 0.8, [0, 0, 1, 1], col * 0.9, TX_LEAVES)
+            _quad(out, tex, ctr + n * sz * 0.08, u_ * h * 0.9, n * h * 0.8, [0, 0, 1, 1], col * 0.9, txl)
     else:
         g = _gain("pinebr")
         P = V[np.unique(FL)]
@@ -233,22 +234,40 @@ def foliage(kind, V, F, mats, ncards, seed):
 def clutter_patch(variant, seed):
     """um quadrado de 2 x 2 m de chao (centro na origem): tufos de capim, flores e pedrinhas"""
     rng = np.random.default_rng(seed)
-    nt, nf, npb = [(6, 0, 0), (4, 2, 0), (3, 0, 3), (7, 1, 0)][variant]
+    # (capim, flores, pedrinhas, samambaias, capim alto?)
+    nt, nf, npb, nfern, tall = [(12, 0, 0, 0, 0), (9, 3, 0, 0, 0), (8, 0, 3, 0, 0), (9, 0, 0, 0, 1),
+                                (4, 0, 0, 2, 0), (6, 0, 1, 1, 0)][variant]
     out, tex = [], []
-    gt, gf = _gain("tuft"), _gain("flowers")
+    gt, gf, gp = _gain("tuft"), _gain("flowers"), _gain("pinebr")
     pts = []
-    def spot():
-        for _ in range(40):
-            p = rng.uniform(-0.85, 0.85, 2)
-            if all(np.hypot(*(p - q)) > 0.45 for q in pts):
+    def spot(gap=0.3):
+        for _ in range(60):
+            p = rng.uniform(-0.9, 0.9, 2)
+            if all(np.hypot(*(p - q)) > gap for q in pts):
                 break
         pts.append(p)
         return p
+    for k in range(nfern):
+        # samambaia: roseta de folhas (o galho de agulhas serve de fronde), saindo do centro e arqueando
+        x, z = spot(0.7)
+        nfr = 7
+        L = rng.uniform(0.55, 0.75)
+        a0 = rng.uniform(0, 2 * np.pi)
+        for j in range(nfr):
+            a = a0 + j * 2 * np.pi / nfr + rng.uniform(-0.2, 0.2)
+            d = np.array([np.cos(a), 0.0, np.sin(a)])
+            up = rng.uniform(0.45, 0.75)
+            along = (d * np.cos(up) + np.array([0, np.sin(up), 0])) * L / 2
+            ctr = np.array([x, 0.02, z]) + along
+            side = np.array([-d[2], 0.0, d[0]]) * L * 0.22
+            kl = rng.uniform(0.8, 1.0)
+            col = np.clip(np.array([gp * 0.95, gp * 1.15, gp * 0.7]) * kl, 0, 255)
+            _quad(out, tex, ctr, along, side, [0, 0, 1, 1], [col * 0.7, col * 1.05, col * 1.05, col * 0.7], TX_PINEBR)
     for k in range(nt + nf):
         x, z = spot()
         fl = k >= nt
-        h = rng.uniform(0.28, 0.42) if fl else rng.uniform(0.34, 0.55)
-        w = h * rng.uniform(0.9, 1.15)
+        h = rng.uniform(0.24, 0.36) if fl else (rng.uniform(0.5, 0.78) if tall else rng.uniform(0.24, 0.42))
+        w = h * rng.uniform(0.75, 1.0) * (0.7 if tall else 1.0)
         g = gf if fl else gt
         kl = rng.uniform(0.7, 0.88)
         bot, top = np.array([g, g, g]) * kl * 0.72, np.array([g, g, g]) * kl * 1.04
@@ -326,7 +345,7 @@ def main():
             table.append((cname, len(vs), height, rad))
             print("%-8s %-4s %4d triangulos (original %d)" % (name, lod, len(tex), len(F)))
     # capim, flores e pedrinhas do chao (uma celula de 2 x 2 m; mesma malha perto e longe)
-    for v in range(4):
+    for v in range(6):
         vs, tex = clutter_patch(v, 100 + v)
         for lod in ("near", "far"):
             cname = "tr_grass%d_%s" % (v + 1, lod)
