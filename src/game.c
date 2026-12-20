@@ -132,8 +132,8 @@ static const char *eq_cat_names[EQ_NCAT] = { "ARMADURAS", "CAPAS", "ARMAS", "ESC
 /* paletas da roupa: botas, barra da calca, calca, cinto, tronco, manga, antebraco */
 static const Col pal_travel[7] = { {70, 50, 36}, {150, 130, 100}, {90, 80, 64}, {60, 42, 28}, {136, 112, 80}, {136, 112, 80}, {120, 98, 70} };
 static const Col pal_leather[7] = { {60, 42, 30}, {122, 92, 62}, {82, 62, 44}, {50, 34, 22}, {112, 76, 46}, {100, 70, 44}, {84, 58, 38} };
-static const Col pal_iron[7] = { {70, 50, 36}, {164, 142, 108}, {76, 66, 56}, {54, 38, 26}, {112, 80, 52}, {120, 122, 128}, {90, 64, 42} };
-static const Col pal_steel[7] = { {62, 62, 68}, {110, 110, 118}, {70, 66, 62}, {50, 40, 30}, {150, 152, 160}, {152, 154, 162}, {132, 134, 142} };
+static const Col pal_iron[7] = { {58, 40, 28}, {90, 70, 50}, {70, 58, 46}, {50, 36, 24}, {92, 66, 44}, {84, 60, 40}, {78, 56, 38} };   /* gibao de couro sob a malha */
+static const Col pal_steel[7] = { {40, 38, 40}, {60, 58, 62}, {52, 50, 54}, {44, 36, 30}, {58, 56, 60}, {64, 62, 66}, {64, 62, 66} };   /* gibao cinza-escuro sob as placas */
 
 typedef struct {
     const char *name;
@@ -154,8 +154,8 @@ enum { IT_TRAVEL, IT_LEATHER, IT_IRON, IT_STEEL,
 static const Item items[N_ITEMS] = {
     { "ROUPAS DE VIAJANTE", EQ_ARMOR, HP_OF_P1, pal_travel, {0, 0, 0}, 0, 0, 4, "CAMISA DE LINHO, COLETE E BOTAS" },
     { "ARMADURA DE COURO", EQ_ARMOR, HP_OF_R, pal_leather, {0, 0, 0}, 0, 0, 12, "COURO COM OMBREIRA E BRAÇADEIRAS" },
-    { "ARMADURA DE FERRO", EQ_ARMOR, HP_ARM_IRON, pal_iron, {0, 0, 0}, 0, 0, 22, "OMBREIRAS DE FERRO E GOLA DE PELE" },
-    { "ARMADURA DE AÇO", EQ_ARMOR, HP_ARM_STEEL, pal_steel, {0, 0, 0}, 0, 0, 34, "AÇO NÓRDICO COM DETALHES DE OURO" },
+    { "ARMADURA DE FERRO", EQ_ARMOR, HP_ARM_IRON, pal_iron, {0, 0, 0}, 0, 0, 22, "COTA DE MALHA, PEITORAL E OMBREIRAS" },
+    { "ARMADURA DE AÇO", EQ_ARMOR, HP_ARM_STEEL, pal_steel, {0, 0, 0}, 0, 0, 34, "PLACAS DE AÇO EM LAMELAS, FRISO DE OURO" },
     { "CAPA DE LÃ MARROM", EQ_CAPE, 0, 0, {128, 108, 82}, 0, 0, 1, "SIMPLES E QUENTE" },
     { "CAPA VERMELHA", EQ_CAPE, 0, 0, {136, 30, 28}, 0, 0, 2, "TOMADA DO SENHOR DRAUGR" },
     { "CAPA AZUL", EQ_CAPE, 0, 0, {42, 62, 124}, 0, 0, 2, "TINGIDA COM ANIL DO SUL" },
@@ -1719,8 +1719,8 @@ static const Ware wares_smith[] = {
     { "MACHADO DE GUERRA", 170, W_ITEM, IT_AXE, "MAIS DANO, UM POUCO MAIS LENTO. DANO x1,45" },
     { "MAÇA DE FERRO", 160, W_ITEM, IT_MACE, "PESADA E LENTA. DANO x1,6" },
     { "ESCUDO DE FERRO", 140, W_ITEM, IT_SHIELD_IRON, "COM O BRASÃO DE PEDRAFRIA. DEFESA +20" },
-    { "ARMADURA DE FERRO", 190, W_ITEM, IT_IRON, "OMBREIRAS DE FERRO E GOLA DE PELE. DEFESA +22" },
-    { "ARMADURA DE AÇO", 420, W_ITEM, IT_STEEL, "AÇO NÓRDICO COM DETALHES DE OURO. DEFESA +34" },
+    { "ARMADURA DE FERRO", 190, W_ITEM, IT_IRON, "COTA DE MALHA, PEITORAL E OMBREIRAS. DEFESA +22" },
+    { "ARMADURA DE AÇO", 420, W_ITEM, IT_STEEL, "PLACAS DE AÇO EM LAMELAS. DEFESA +34" },
 };
 static const Ware wares_tavern[] = {
     { "CANECA DE HIDROMEL", 6, W_MEAD, 0, "DOCE E FORTE. VIGOR CHEIO" },

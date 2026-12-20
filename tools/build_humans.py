@@ -551,7 +551,7 @@ EQUIP_TAGS = ["arm_leather", "arm_iron", "arm_steel",
               "head", "of_p1", "of_p2", "of_r"]
 # moradores: so a cabeca do corpo ("head") e uma roupa inteira do pacote de roupas (Quaternius, CC0)
 LOD_TAGS = ("under", "cover", "head", "of_p1", "of_p2", "of_r", "arm_iron", "arm_steel")
-ARMOR_BUDGET = (2800, 900)
+ARMOR_BUDGET = (3600, 1100)
 
 
 def shield_back(ch, dx=0.0, dy=-0.08, roll=0.0, pitch=16.0, gap=0.075):
@@ -657,8 +657,6 @@ def gear_hero(ch):
     zf = surface_z(pts, by, front=True)
 
     # ---- armaduras de metal: feitas sobre o corpo (tools/armor.py), dobram junto com ele ----
-    world_part(ch, "spine_03", xform(cyl(0.21 * sc, 0.13 * sc, 0.12, 12), t=S3 + [0, 0.119, -0.037]), fur, "arm_iron")
-    world_part(ch, "pelvis", boxc((0, by, zf + 0.022), (0.045, 0.032, 0.018)), gold, "arm_iron")
     ch.armor_parts = {"arm_iron": armor.build(ch, "iron", 0), "arm_steel": armor.build(ch, "steel", 0)}
 
     # ---- arma embainhada (quadril esquerdo, lamina para baixo e para tras) e escudo nas costas ----
