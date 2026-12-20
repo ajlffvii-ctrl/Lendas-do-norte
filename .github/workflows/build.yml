@@ -28,10 +28,8 @@ jobs:
             iso "testes/Teste_$1.iso"
           }
           mkdir -p testes
+          variant P_paralelo "-DLDN_PIPELINE" src/vu1_draw.vsm
           variant F_vu_desligada "-DLDN_VUOFF" src/vu1_draw.vsm
-          variant H_buffer_simples "-DLDN_SINGLEBUF" src/vu1_draw.vsm
-          variant J_titulo_sem_vu "-DLDN_TITLE_EE" src/vu1_draw.vsm
-          variant K_buffer_simples_titulo_sem_vu "-DLDN_SINGLEBUF -DLDN_TITLE_EE" src/vu1_draw.vsm
           make clean >/dev/null
           make
           mips64r5900el-ps2-elf-size lendas.elf || true

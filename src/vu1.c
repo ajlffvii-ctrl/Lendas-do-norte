@@ -396,8 +396,9 @@ void vu1_frame_kick(void)
     packet2_chain_open_cnt(frame_pk, 0, 0, 0);
     packet2_vif_flush(frame_pk, 0);
     {
+        /* 2 codigos no tag + 68 = 17 qwords certinhos (contagem quebrada desalinha a cadeia DMA) */
         int k;
-        for (k = 0; k < 71; k++) packet2_vif_nop(frame_pk, 0);
+        for (k = 0; k < 69; k++) packet2_vif_nop(frame_pk, 0);
     }
     packet2_chain_close_tag(frame_pk);
 #endif

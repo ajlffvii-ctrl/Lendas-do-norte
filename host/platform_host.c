@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <time.h>
 #include "../src/platform.h"
 #include "../src/tex.h"
 
@@ -88,6 +89,7 @@ float plat_dt(void) { return 1.0f / 60.0f; }
 float plat_work_ms(void) { return 0.0f; }
 float plat_wait_ms(void) { return 0.0f; }
 float plat_free_mb(void) { return 0.0f; }
+unsigned int plat_cycles(void) { return (unsigned int)(clock() * (294912000.0 / CLOCKS_PER_SEC)); }
 int plat_tex_regs(int tex, unsigned long long r[3]) { r[0] = r[1] = r[2] = 0; return tex > 0 && tex < TX_COUNT; }
 
 void plat_input(Input *in)

@@ -25,7 +25,9 @@ static float work_ms;
 static float wait_ms;
 static unsigned int frame_start;
 
+#ifndef LDN_SINGLEBUF
 static int flipped_early;
+#endif
 
 static void count_prim(void)
 {
@@ -407,6 +409,7 @@ void plat_end(void)
 }
 
 float plat_wait_ms(void) { return wait_ms; }
+unsigned int plat_cycles(void) { return read_count(); }
 
 /* maior bloco livre na memoria (MB), medido uma vez depois de carregar tudo */
 float plat_free_mb(void)

@@ -16,7 +16,10 @@
 double prof_acc[6]; static double prof_t;
 #define PROF_MARK(i) do { double t_ = (double)clock() / CLOCKS_PER_SEC; if (i) prof_acc[i - 1] += t_ - prof_t; prof_t = t_; } while (0)
 #else
-#define PROF_MARK(i)
+static float prof_ms[6];
+static unsigned int prof_t;
+#define PROF_MARK(i) do { unsigned int t_ = plat_cycles(); \
+    if (i) prof_ms[(i) - 1] = prof_ms[(i) - 1] * 0.9f + 0.1f * (float)(t_ - prof_t) / 294912.0f; prof_t = t_; } while (0)
 #endif
 
 /* ------------------------------------------------------------------ */
@@ -1740,6 +1743,7 @@ static void update_equip(const Input *in, unsigned pressed, float dt)
 
 void game_update(const Input *in, float dt)
 {
+    PROF_MARK(0);
     unsigned pressed = in->buttons & ~prev_buttons;
     int i;
     prev_buttons = in->buttons;
@@ -2400,6 +2404,7 @@ void game_render(void)
     default: break;
     }
 
+    PROF_MARK(4);
     if (show_perf) {
         char pb[96];
         /* EE = calculo do quadro; GS = espera pelo desenho do quadro anterior (VU1 + GS) */
@@ -2407,6 +2412,12 @@ void game_render(void)
                 (int)(plat_work_ms() + 0.5f), (int)(plat_wait_ms() + 0.5f), r_tri_count, vu1_tri_count(),
                 vu1_active() ? " VU1" : "", plat_free_mb());
         font_draw(W - (float)font_width(pb, 1) - 10, 46, 1, pb, 255, 255, 120);
+#ifndef HOST_BUILD
+        /* onde vai o tempo do EE: logica, terreno, cenario, personagens, efeitos+HUD */
+        sprintf(pb, "LOG %.1f  TER %.1f  CEN %.1f  PER %.1f  HUD %.1f", prof_ms[5], prof_ms[0], prof_ms[1],
+                prof_ms[2], prof_ms[3]);
+        font_draw(W - (float)font_width(pb, 1) - 10, 60, 1, pb, 255, 255, 120);
+#endif
     }
     plat_end();
 }

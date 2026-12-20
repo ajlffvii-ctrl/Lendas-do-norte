@@ -47,6 +47,12 @@ float plat_dt(void);
 /* tempo de processamento do ultimo quadro, sem a espera do vsync (ms) */
 float plat_work_ms(void);
 float plat_wait_ms(void);
-float plat_free_mb(void);     /* memoria livre (maior bloco), em MB */     /* tempo esperando a VU1/GS terminar o quadro anterior */
+float plat_free_mb(void);
+unsigned int plat_cycles(void);  /* contador de ciclos do EE (294,912 MHz) */
+
+/* quadro em serie (testado no PS2); -DLDN_PIPELINE liga o EE e a VU1 em paralelo */
+#ifndef LDN_PIPELINE
+#define LDN_SINGLEBUF
+#endif     /* memoria livre (maior bloco), em MB */     /* tempo esperando a VU1/GS terminar o quadro anterior */
 
 #endif
