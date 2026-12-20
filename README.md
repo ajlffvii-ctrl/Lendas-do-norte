@@ -98,6 +98,13 @@ samambaias** (uma malha de 2 x 2 m
 por célula de grama, inclinada no plano do terreno e desenhada só até 16 m). As pedras têm musgo nas faces de cima. As bordas da terra batida e dos
 caminhos são irregulares, com manchas de cascalho e grama pisada.
 
+Os troncos dos carvalhos são afinados abaixo da copa e cada modelo tem uma cor de casca. Nas encostas íngremes a
+textura do chão é projetada de lado (sem esticar a pedra). O céu tem uma **camada de nuvens** (textura que repete sem
+emenda, feita por FFT) misturada ao fundo e andando com o vento; some perto do horizonte. Os personagens têm
+**sombra macia no chão** (o disco do atlas de partículas numa grade que segue o terreno, escurecendo a cena depois
+da VU1). As janelas têm vidraça em quatro quadros com cruz de madeira, e a bainha da espada é de couro afunilada,
+com bocal, cinta e ponteira de metal. Folhas e capim que encostam na câmera somem em vez de ir para o EE.
+
 As animações ficam guardadas com 16 bits por número (rotação /32767, deslocamento /8192), metade da memória.
 
 **Casas, cerca e caixotes** usam o **Medieval Village MegaKit** de [Quaternius](https://quaternius.com)

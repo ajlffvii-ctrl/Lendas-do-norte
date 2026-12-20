@@ -5,6 +5,7 @@
 #include "game.h"
 #include "mathx.h"
 #include "render.h"
+#include "tex.h"
 #include "world.h"
 #include "font.h"
 #include "models.h"
@@ -1700,6 +1701,45 @@ static void villagers_update(float dt)
     }
 }
 
+/* sombra macia no chao, uma grade 4 x 4 que segue o terreno (desenhada depois da cena, escurecendo) */
+static void draw_shadow(float x, float z, float rad, int alpha)
+{
+    static const int N = 4;
+    VV g[5][5];
+    int i, j;
+    V3 cp = r_cam_pos();
+    if (dist2d(x, z, cp.x, cp.z) > 28.0f) return;
+    if (!r_sphere_visible(v3(x, world_height(x, z), z), rad)) return;
+    for (i = 0; i <= N; i++)
+        for (j = 0; j <= N; j++) {
+            float dx = ((float)i / N - 0.5f) * 2.0f * rad, dz = ((float)j / N - 0.5f) * 2.0f * rad;
+            V3 p = r_to_view(v3(x + dx, world_height(x + dx, z + dz) + 0.05f, z + dz));
+            g[i][j].x = p.x; g[i][j].y = p.y; g[i][j].z = p.z;
+            g[i][j].r = g[i][j].g = g[i][j].b = 0;
+            g[i][j].u = 0.5f * ((float)i / N);                /* celula do disco no atlas (canto de baixo, esquerda) */
+            g[i][j].v = 0.5f + 0.5f * ((float)j / N);
+            r_vv_prep(&g[i][j]);
+        }
+    r_shadow_alpha = alpha;
+    for (i = 0; i < N; i++)
+        for (j = 0; j < N; j++) {
+            r_tri_view_tex(&g[i][j], &g[i + 1][j + 1], &g[i + 1][j], TX_FX);
+            r_tri_view_tex(&g[i][j], &g[i][j + 1], &g[i + 1][j + 1], TX_FX);
+        }
+    r_shadow_alpha = 0;
+}
+
+static void draw_shadows(void)
+{
+    int i;
+    if (state != ST_TITLE) draw_shadow(pl.x, pl.z, 0.55f, 110);
+    for (i = 0; i < n_vil; i++)
+        if (vil[i].variant >= 0) draw_shadow(vil[i].x, vil[i].z, 0.5f, 100);
+    draw_shadow(npc_x, npc_z, 0.5f, 100);
+    for (i = 0; i < MAX_EN; i++)
+        if (en[i].alive) draw_shadow(en[i].x, en[i].z, en[i].type == EN_WOLF ? 0.6f : 0.55f, 100);
+}
+
 static void draw_villagers(void)
 {
     int i;
@@ -2801,6 +2841,7 @@ void game_render(void)
     PROF_MARK(6);                       /* logica (game_update ate aqui) */
     r_begin(&cam, sky, fog);
     r_sky();
+    r_clouds(gtime);
     PROF_MARK(0);
     world_draw_terrain();
     PROF_MARK(1);
@@ -2821,6 +2862,7 @@ void game_render(void)
 #else
     if (state == ST_EQUIP) draw_equip();
 #endif
+    draw_shadows();
     PROF_MARK(7);                       /* heroi (e telas de criacao/equipamento) */
     draw_effects();
 

@@ -461,3 +461,16 @@ def tex_bushleaf(n):
             d.ellipse([x - rr, y - rr, x + rr, y + rr], fill=(170, 34, 30, 255))
             d.ellipse([x - rr * 0.4, y - rr * 0.6, x, y - rr * 0.2], fill=(230, 120, 110, 255))
     return _ss_draw(n, 4, fn, 31)
+
+
+def tex_clouds(n):
+    """nuvens que repetem sem emenda (ruido por FFT): retorna so o alfa 0..255"""
+    r = np.random.default_rng(41)
+    f = np.fft.fftfreq(n)[:, None] ** 2 + np.fft.fftfreq(n)[None, :] ** 2
+    f[0, 0] = 1
+    spec = (r.normal(size=(n, n)) + 1j * r.normal(size=(n, n))) / f ** 1.1
+    spec[0, 0] = 0
+    a = np.real(np.fft.ifft2(spec))
+    a = (a - a.mean()) / a.std()
+    a = np.clip((a - 0.15) * 0.75, 0, 1) ** 0.8          # ceu aberto entre as nuvens
+    return a * 255.0

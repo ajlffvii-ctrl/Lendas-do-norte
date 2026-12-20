@@ -330,3 +330,81 @@ void plat_tri_tex(const SV *a, const SV *b, const SV *c, int tex)
 }
 
 float plat_queue_ms(void) { return 0.0f; }
+
+/* sombra: escurece o que ja esta desenhado (testa a profundidade, nao grava) */
+void plat_shadow_tri(const SV *a, const SV *b, const SV *c, unsigned char alpha)
+{
+    const TexImage *t = &tex_images[TX_FX];
+    float area;
+    int minx, maxx, miny, maxy, x, y;
+    if (nodraw < 0) nodraw = getenv("NODRAW") != 0;
+    if (nodraw) return;
+    area = edge(a->x, a->y, b->x, b->y, c->x, c->y);
+    if (area == 0.0f) return;
+    minx = (int)fminf(a->x, fminf(b->x, c->x)); maxx = (int)fmaxf(a->x, fmaxf(b->x, c->x)) + 1;
+    miny = (int)fminf(a->y, fminf(b->y, c->y)); maxy = (int)fmaxf(a->y, fmaxf(b->y, c->y)) + 1;
+    if (minx < 0) minx = 0;
+    if (miny < 0) miny = 0;
+    if (maxx > W) maxx = W;
+    if (maxy > H) maxy = H;
+    for (y = miny; y < maxy; y++)
+        for (x = minx; x < maxx; x++) {
+            float px = x + 0.5f, py = y + 0.5f, w0, w1, w2, q, iq, u, v, tc[3], al;
+            int k;
+            w0 = edge(b->x, b->y, c->x, c->y, px, py) / area;
+            w1 = edge(c->x, c->y, a->x, a->y, px, py) / area;
+            w2 = 1.0f - w0 - w1;
+            if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+            q = w0 * a->q + w1 * b->q + w2 * c->q;
+            if (q < zb[y][x]) continue;
+            iq = 1.0f / (q > 1e-6f ? q : 1e-6f);
+            u = (w0 * a->u * a->q + w1 * b->u * b->q + w2 * c->u * c->q) * iq;
+            v = (w0 * a->v * a->q + w1 * b->v * b->q + w2 * c->v * c->q) * iq;
+            if (u < 0.0f) u = 0.0f;
+            if (u > 0.999f) u = 0.999f;
+            if (v < 0.0f) v = 0.0f;
+            if (v > 0.999f) v = 0.999f;
+            al = tex_sample(t, u, v, tc) * (float)alpha / (128.0f * 128.0f);
+            for (k = 0; k < 3; k++) fb[y][x][k] = (unsigned char)((float)fb[y][x][k] * (1.0f - al));
+        }
+}
+
+/* nuvens: mistura com o fundo (opacidade = alfa da textura * r / 128) */
+void plat_tri_tex_blend(const SV *a, const SV *b, const SV *c, int tex)
+{
+    const TexImage *t;
+    float area;
+    int minx, maxx, miny, maxy, x, y;
+    if (tex <= 0 || tex >= TX_COUNT) return;
+    if (nodraw < 0) nodraw = getenv("NODRAW") != 0;
+    if (nodraw) return;
+    t = &tex_images[tex];
+    area = edge(a->x, a->y, b->x, b->y, c->x, c->y);
+    if (area == 0.0f) return;
+    minx = (int)fminf(a->x, fminf(b->x, c->x)); maxx = (int)fmaxf(a->x, fmaxf(b->x, c->x)) + 1;
+    miny = (int)fminf(a->y, fminf(b->y, c->y)); maxy = (int)fmaxf(a->y, fmaxf(b->y, c->y)) + 1;
+    if (minx < 0) minx = 0;
+    if (miny < 0) miny = 0;
+    if (maxx > W) maxx = W;
+    if (maxy > H) maxy = H;
+    for (y = miny; y < maxy; y++)
+        for (x = minx; x < maxx; x++) {
+            float px = x + 0.5f, py = y + 0.5f, w0, w1, w2, q, iq, u, v, tc[3], al, cr, cg, cb2;
+            w0 = edge(b->x, b->y, c->x, c->y, px, py) / area;
+            w1 = edge(c->x, c->y, a->x, a->y, px, py) / area;
+            w2 = 1.0f - w0 - w1;
+            if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+            q = w0 * a->q + w1 * b->q + w2 * c->q;
+            if (q < zb[y][x]) continue;
+            iq = 1.0f / (q > 1e-6f ? q : 1e-6f);
+            u = (w0 * a->u * a->q + w1 * b->u * b->q + w2 * c->u * c->q) * iq;
+            v = (w0 * a->v * a->q + w1 * b->v * b->q + w2 * c->v * c->q) * iq;
+            al = tex_sample(t, u, v, tc) / 128.0f * (w0 * a->r + w1 * b->r + w2 * c->r) / 128.0f;
+            if (al > 1.0f) al = 1.0f;
+            cr = (w0 * a->g + w1 * b->g + w2 * c->g); cg = cr;
+            cb2 = (w0 * a->b + w1 * b->b + w2 * c->b);
+            fb[y][x][0] = (unsigned char)(fb[y][x][0] * (1 - al) + cr * al);
+            fb[y][x][1] = (unsigned char)(fb[y][x][1] * (1 - al) + cg * al);
+            fb[y][x][2] = (unsigned char)(fb[y][x][2] * (1 - al) + cb2 * al);
+        }
+}

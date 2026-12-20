@@ -51,6 +51,7 @@ TEXTURES = [
     ("tuft", 64, "alpha", 1.0, 120),      # tufo de capim (chao perto da camera)
     ("flowers", 64, "alpha", 1.0, 120),   # capim com flores do campo
     ("bushleaf", 64, "alpha", 1.0, 100),  # folhas miudas dos arbustos, com frutinhas
+    ("clouds", 128, "cloud", 1.0, 0),     # nuvens (indice = opacidade; paleta branca com alfa)
 ]
 NMIP = 3     # niveis extras de mipmap (1/2, 1/4, 1/8)
 
@@ -171,6 +172,23 @@ def main():
              '#include "tex.h"', ""]
     gains, prev, total = {}, [], 0
     for name, n, mode, k, dens in TEXTURES:
+        if mode == "cloud":
+            al = getattr(mt, "tex_" + name)(n)
+            idx = np.clip(np.round(al), 0, 255).astype(np.uint8)
+            vals = [0xffffff | (int(round(i * 128 / 255.0)) << 24) for i in range(256)]
+            lines.append("static const unsigned int tp_%s[256] __attribute__((aligned(16))) = {" % name)
+            for i in range(0, 256, 8):
+                lines.append("    " + ", ".join("0x%08x" % v for v in vals[i:i + 8]) + ",")
+            lines.append("};")
+            carr(lines, "ti_%s" % name, idx)
+            cur = al
+            for lv in range(NMIP):
+                h, w = cur.shape
+                cur = cur.reshape(h // 2, 2, w // 2, 2).mean(axis=(1, 3))
+                carr(lines, "ti_%s_m%d" % (name, lv + 1), np.clip(np.round(cur), 0, 255).astype(np.uint8))
+            prev.append((name, np.repeat(idx[..., None], 3, 2)))
+            total += (n * n * 4) // 3 + 1024
+            continue
         if mode == "alpha":
             idx, pal, alpha, amips, s = alpha_tex(name, n)
             gains[name] = 128.0 / s

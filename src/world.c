@@ -156,6 +156,25 @@ static int spot_free(float x, float z, float r)
     return 1;
 }
 
+/* encosta ingreme: textura projetada de lado (no plano vertical mais de frente para a face), sem esticar */
+static const int ter_tri[6][2] = { {0,0}, {1,1}, {1,0}, {0,0}, {0,1}, {1,1} };
+static int steep_uv(int x0, int z0, int t, float uv[3][2])
+{
+    V3 p[3], n;
+    int k;
+    for (k = 0; k < 3; k++) {
+        int xi = x0 + ter_tri[t * 3 + k][0], zi = z0 + ter_tri[t * 3 + k][1];
+        p[k] = v3((float)xi * W_CELL, hgt[xi][zi], (float)zi * W_CELL);
+    }
+    n = v3norm(v3cross(v3sub(p[1], p[0]), v3sub(p[2], p[0])));
+    if (fabsf(n.y) >= 0.72f) return 0;
+    for (k = 0; k < 3; k++) {
+        uv[k][0] = (fabsf(n.x) > fabsf(n.z) ? p[k].z : p[k].x) * T_UV;
+        uv[k][1] = -p[k].y * T_UV;
+    }
+    return 1;
+}
+
 void world_init(void)
 {
     int i, j, k;
@@ -249,14 +268,15 @@ void world_init(void)
             if (!vu1_ready() || !vu1_mesh_begin(CHUNK * CHUNK * 6)) continue;
             for (a = 0; a < CHUNK; a++)
                 for (b = 0; b < CHUNK; b++) {
-                    int x0 = i * CHUNK + a, z0 = j * CHUNK + b;
-                    static const int tri[6][2] = { {0,0}, {1,1}, {1,0}, {0,0}, {0,1}, {1,1} };
+                    int x0 = i * CHUNK + a, z0 = j * CHUNK + b, st = 0;
+                    float suv[3][2];
                     for (t = 0; t < 6; t++) {
-                        int xi = x0 + tri[t][0], zi = z0 + tri[t][1];
+                        int xi = x0 + ter_tri[t][0], zi = z0 + ter_tri[t][1];
                         Col c = vcol[xi][zi];
-                        float wx = (float)xi * W_CELL, wz = (float)zi * W_CELL;
-                        vu1_mesh_vertex_tex(wx, hgt[xi][zi], wz, c.r, c.g, c.b, tuv[xi][zi][0], tuv[xi][zi][1],
-                                            ttex[x0][z0][t / 3]);
+                        float wx = (float)xi * W_CELL, wz = (float)zi * W_CELL, u = tuv[xi][zi][0], v = tuv[xi][zi][1];
+                        if (t % 3 == 0) st = steep_uv(x0, z0, t / 3, suv);
+                        if (st) { u = suv[t % 3][0]; v = suv[t % 3][1]; }
+                        vu1_mesh_vertex_tex(wx, hgt[xi][zi], wz, c.r, c.g, c.b, u, v, ttex[x0][z0][t / 3]);
                     }
                 }
             ch_vu[i][j] = vu1_mesh_end();
@@ -456,6 +476,26 @@ void world_draw_clutter(void)
                     vu1_draw_skinned(vu);
                     continue;
                 }
+                {   /* perto: por lote; o que encosta na camera some, o resto vai pela VU1 */
+                    int nb = vu1_mesh_batches(vu), bb, begun = 0;
+                    if (nb > 0 && vu1_room(nb * 3)) {
+                        for (bb = 0; bb < nb; bb++) {
+                            const float *sp = vu1_batch_sphere(vu, bb);
+                            float vx, vy, vz, r = sp[3] * 1.2f;
+                            float wx = M[0] * sp[0] + M[2] * sp[2] + M[3];
+                            float wy = M[4] * sp[0] + sp[1] + M[6] * sp[2] + M[7];
+                            float wz = M[8] * sp[0] + M[10] * sp[2] + M[11];
+                            vx = V[0] * wx + V[1] * wy + V[2] * wz + V[3];
+                            vy = V[4] * wx + V[5] * wy + V[6] * wz + V[7];
+                            vz = V[8] * wx + V[9] * wy + V[10] * wz + V[11];
+                            if (vz - r <= R_NEAR * 1.6f) continue;
+                            if (fabsf(vx) + r > 3.6f * (vz - r) || fabsf(vy) + r > 3.6f * (vz - r)) continue;
+                            if (!begun) { vu1_begin_skinned((const float (*)[12])MV, 1, 0.0f, 0, 0, 0, 0); begun = 1; }
+                            vu1_draw_batch(vu, bb);
+                        }
+                        continue;
+                    }
+                }
             }
             /* colado na camera (ou sem VU1): EE, que recorta */
             for (a = 0; a + 2 < t->nverts; a += 3) {
@@ -571,9 +611,16 @@ void world_draw_terrain(void)
                 }
             for (a = 0; a < CHUNK; a++)
                 for (b = 0; b < CHUNK; b++) {
-                    int i = ci * CHUNK + a, j = cj * CHUNK + b;
-                    r_tri_view_tex(&vv[a][b], &vv[a + 1][b + 1], &vv[a + 1][b], ttex[i][j][0]);
-                    r_tri_view_tex(&vv[a][b], &vv[a][b + 1], &vv[a + 1][b + 1], ttex[i][j][1]);
+                    int i = ci * CHUNK + a, j = cj * CHUNK + b, t;
+                    for (t = 0; t < 2; t++) {
+                        VV q[3];
+                        float suv[3][2];
+                        int k;
+                        for (k = 0; k < 3; k++) q[k] = vv[a + ter_tri[t * 3 + k][0]][b + ter_tri[t * 3 + k][1]];
+                        if (steep_uv(i, j, t, suv))
+                            for (k = 0; k < 3; k++) { q[k].u = suv[k][0]; q[k].v = suv[k][1]; r_vv_prep(&q[k]); }
+                        r_tri_view_tex(&q[0], &q[1], &q[2], ttex[i][j][t]);
+                    }
                 }
 
         water:
@@ -736,12 +783,14 @@ static void draw_inst(const Obj *o, float d)
                 float vz = MV[8] * sp[0] + MV[9] * sp[1] + MV[10] * sp[2] + MV[11];
                 if (vz + r < R_NEAR) continue;                           /* atras da camera */
                 z0 = vz - r;
-                if (z0 > R_NEAR * 1.6f && fabsf(vx) + r < 3.0f * z0 && fabsf(vy) + r < 3.0f * z0) {
+                if (z0 > R_NEAR * 1.6f && fabsf(vx) + r < 3.6f * z0 && fabsf(vy) + r < 3.6f * z0) {
                     if (!begun) { vu1_begin_skinned((const float (*)[12])MV, 1, 0.0f, 0, 0, 0, 0); begun = 1; }
                     vu1_draw_batch(vu, b);
                 } else {
                     int n, q;
                     const int *tri = vu1_batch_tris(vu, b, &n);
+                    /* folhas encostando na camera somem (como entrar na moita): nada de recortar no EE */
+                    if (n && t->tex[tri[0]] >= TX_LEAVES && t->tex[tri[0]] <= TX_BUSHLEAF && z0 <= R_NEAR * 1.6f) continue;
                     for (q = 0; q < n; q++) inst_tri(t, tri[q] * 3, bx, by, bz, c, sn, s);
                 }
             }

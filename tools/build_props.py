@@ -51,7 +51,7 @@ MAT = {
     "kplaster": (TX["TX_KPLASTER"], (GAIN["kplaster"],) * 3, True),
     "masonry": (TX["TX_MASONRY"], mean_col("masonry"), True),
     "ruin": (TX["TX_RUIN"], mean_col("ruin"), True),
-    "glass": (0, (232, 176, 84), False),
+    "glass": (0, (226, 164, 76), False),
     "dark": (0, (34, 26, 20), False),
     "water": (TX["TX_WATER"], (46, 84, 112), False),
     "coal": (0, (60, 22, 10), False),
@@ -278,9 +278,21 @@ def building(kit, cfg, near=True):
             q = [(wx - wh, WY0, g), (wx + wh, WY0, g), (wx + wh, WY1, g), (wx - wh, WY1, g)]
             if zs < 0:
                 q = [q[1], q[0], q[3], q[2]]
-            m.quad(q[0], q[1], q[2], q[3], (0, 0), (1, 0), (1, 1), (0, 1), "glass")
             if not near:
+                m.quad(q[0], q[1], q[2], q[3], (0, 0), (1, 0), (1, 1), (0, 1), "glass")
                 continue
+            # vidraca em 4 quadros (cada um com um brilho: luz de dentro desigual), cruz de madeira por fora
+            xm, ym = wx, (WY0 + WY1) / 2
+            for ix, (xa_, xb_) in enumerate(((wx - wh, xm), (xm, wx + wh))):
+                for iy, (ya_, yb_) in enumerate(((WY0, ym), (ym, WY1))):
+                    qq = [(xa_, ya_, g), (xb_, ya_, g), (xb_, yb_, g), (xa_, yb_, g)]
+                    if zs < 0:
+                        qq = [qq[1], qq[0], qq[3], qq[2]]
+                    m.quad(qq[0], qq[1], qq[2], qq[3], (0, 0), (1, 0), (1, 1), (0, 1), "glass",
+                           (1.0, 0.8, 0.88, 0.7)[ix * 2 + iy])
+            zc = zs * (HZ + 0.02)
+            beam(m, (xm, WY0, zc), (xm, WY1, zc), 0.05, 0.05, k=0.75)
+            beam(m, (wx - wh, ym, zc), (wx + wh, ym, zc), 0.05, 0.05, k=0.75)
             zo = zs * (HZ + 0.06)
             beam(m, (wx - wh - 0.08, WY0 - 0.06, zo), (wx + wh + 0.08, WY0 - 0.06, zo), 0.12, 0.1)
             beam(m, (wx - wh - 0.08, WY1 + 0.06, zo), (wx + wh + 0.08, WY1 + 0.06, zo), 0.12, 0.1)

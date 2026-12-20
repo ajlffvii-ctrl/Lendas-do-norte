@@ -11,6 +11,7 @@ enum {
     TX_LEAVES, TX_PINEBR,   /* folhagem com recorte (alfa 0 = descarta no teste de alfa do GS) */
     TX_TUFT, TX_FLOWERS,    /* capim e flores do chao, com recorte */
     TX_BUSHLEAF,            /* folhas dos arbustos, com recorte */
+    TX_CLOUDS,              /* nuvens: indice = opacidade (desenhadas com mistura, logo depois do ceu) */
     TX_FX,       /* atlas de particulas 2x2 (fogo, fumaca, brilho, sangue), com alfa */
     TX_COUNT
 };

@@ -287,7 +287,7 @@ int plat_tex_init(void)
         /* TCC=0 (so RGB; folhagem: TCC=1, usa o alfa da paleta para o recorte), TFX=0 (modula a cor do vertice);
            CLD=1 carrega a paleta junto */
         tex0v[i] = GS_SETREG_TEX0(lv[0] / 256, tbw[0], GS_PSM_T8, ilog2(w), ilog2(w),
-                                  (i >= TX_LEAVES && i <= TX_BUSHLEAF) ? 1 : 0, 0,
+                                  (i >= TX_LEAVES && i <= TX_CLOUDS) ? 1 : 0, 0,
                                   vclut / 256, GS_PSM_CT32, 0, 0, GS_CLUT_STOREMODE_LOAD);
         mipv[i] = GS_SETREG_MIPTBP1(lv[1] / 256, tbw[1], lv[2] / 256, tbw[2], lv[3] / 256, tbw[3]);
         /* LOD = log2(z) + K, com K = log2(texels por metro / distancia focal em pixels);
@@ -345,6 +345,38 @@ static u64 fbits(float f)
     union { float f; u32 u; } c;
     c.f = f;
     return c.u;
+}
+
+/* triangulo com textura misturado ao fundo (nuvens): cor fixa, opacidade = textura * v->r / 128 */
+void plat_tri_tex_blend(const SV *a, const SV *b, const SV *c, int tex)
+{
+    const SV *v[3];
+    u64 *p, *p0;
+    int k, nq;
+    float ou, ov;
+    if (tex <= 0 || tex >= TX_COUNT || !tex0v[tex] || !queue_room()) return;
+    v[0] = a; v[1] = b; v[2] = c;
+    ou = floorf(fminf(a->u, fminf(b->u, c->u))); ov = floorf(fminf(a->v, fminf(b->v, c->v)));
+    nq = 1 + 9 + 4;
+    p = p0 = gsKit_heap_alloc(gs, nq, nq * 16, GIF_AD);
+    if (p0 == gs->CurQueue->last_tag) { *p++ = GIF_TAG_AD(nq); *p++ = GIF_AD; }
+    *p++ = tex0v[tex]; *p++ = GS_TEX0_1;
+    *p++ = tex1v[tex]; *p++ = GS_TEX1_1;
+    *p++ = mipv[tex]; *p++ = GS_MIPTBP1_1;
+    *p++ = GS_SETREG_ALPHA(0, 1, 0, 1, 0); *p++ = GS_ALPHA_1;     /* (Cs - Cd) * As + Cd */
+    cur_tex = tex;
+    *p++ = GS_SETREG_PRIM(GS_PRIM_PRIM_TRIANGLE, 1, 1, 0, 1, 0, 0, 0, 0);
+    *p++ = GS_PRIM;
+    for (k = 0; k < 3; k++) {
+        float q = v[k]->q > 1e-5f ? v[k]->q : 1e-5f;
+        *p++ = GS_SETREG_RGBAQ(v[k]->g, v[k]->g, v[k]->b, v[k]->r, 0) | (fbits(q) << 32);
+        *p++ = GS_RGBAQ;
+        *p++ = fbits((v[k]->u - ou) * q) | (fbits((v[k]->v - ov) * q) << 32);
+        *p++ = GS_ST;
+        *p++ = GS_SETREG_XYZ2((int)(v[k]->x * 16.0f) + gs->OffsetX, (int)(v[k]->y * 16.0f) + gs->OffsetY, zq(v[k]->q));
+        *p++ = GS_XYZ2;
+    }
+    count_prim();
 }
 
 void plat_tri_tex(const SV *a, const SV *b, const SV *c, int tex)
@@ -461,6 +493,63 @@ static void fx_flush(void)
     cur_tex = -1;
 }
 
+/* sombras no chao: triangulos com o disco macio do atlas, escurecendo o que ja foi desenhado
+   (Cd * (1 - As)); ficam para depois da VU1, como as particulas */
+#define MAX_SHD 600
+typedef struct { float x, y, q, u, v; unsigned char a; } ShdV;
+static ShdV shd[MAX_SHD * 3];
+static int nshd;
+
+void plat_shadow_tri(const SV *a, const SV *b, const SV *c, unsigned char alpha)
+{
+    const SV *v[3];
+    int k;
+    if (nshd >= MAX_SHD) return;
+    v[0] = a; v[1] = b; v[2] = c;
+    for (k = 0; k < 3; k++) {
+        ShdV *d = &shd[nshd * 3 + k];
+        d->x = v[k]->x; d->y = v[k]->y; d->q = v[k]->q; d->u = v[k]->u; d->v = v[k]->v; d->a = alpha;
+    }
+    nshd++;
+}
+
+static void shd_flush(void)
+{
+    u64 *p, *p0;
+    int i, k, nq;
+    if (nshd == 0) return;
+    if (!tex0v[TX_FX] || !queue_room()) { nshd = 0; return; }
+    nq = 5 + nshd * 10;
+    p = p0 = gsKit_heap_alloc(gs, nq, nq * 16, GIF_AD);
+    if (p0 == gs->CurQueue->last_tag) { *p++ = GIF_TAG_AD(nq); *p++ = GIF_AD; }
+    *p++ = GS_SETREG_ZBUF(gs->ZBuffer / 8192, gs->PSMZ, 1);       /* testa a profundidade, nao grava */
+    *p++ = GS_ZBUF_1;
+    *p++ = tex0v[TX_FX] | ((u64)1 << 34);                          /* TCC = 1: alfa do disco */
+    *p++ = GS_TEX0_1;
+    *p++ = GS_SETREG_TEX1(0, 0, 1, 1, 0, 0, 0);
+    *p++ = GS_TEX1_1;
+    *p++ = GS_SETREG_CLAMP(GS_CMODE_CLAMP, GS_CMODE_CLAMP, 0, 0, 0, 0);
+    *p++ = GS_CLAMP_1;
+    *p++ = GS_SETREG_ALPHA(0, 1, 0, 1, 0);                         /* (Cs - Cd) * As + Cd, Cs = preto */
+    *p++ = GS_ALPHA_1;
+    for (i = 0; i < nshd; i++) {
+        *p++ = GS_SETREG_PRIM(GS_PRIM_PRIM_TRIANGLE, 0, 1, 0, 1, 0, 0, 0, 0);
+        *p++ = GS_PRIM;
+        for (k = 0; k < 3; k++) {
+            const ShdV *d = &shd[i * 3 + k];
+            float q = d->q > 1e-5f ? d->q : 1e-5f;
+            *p++ = GS_SETREG_RGBAQ(0, 0, 0, d->a, 0) | (fbits(q) << 32);
+            *p++ = GS_RGBAQ;
+            *p++ = fbits(d->u * q) | (fbits(d->v * q) << 32);
+            *p++ = GS_ST;
+            *p++ = GS_SETREG_XYZ2((int)(d->x * 16.0f) + gs->OffsetX, (int)(d->y * 16.0f) + gs->OffsetY, zq(d->q));
+            *p++ = GS_XYZ2;
+        }
+    }
+    nshd = 0;
+    cur_tex = -1;
+}
+
 static void fx_end(void)
 {
     u64 *p = gsKit_heap_alloc(gs, 1, 16, GIF_AD), *p0 = p;
@@ -491,8 +580,9 @@ void plat_end(void)
     vu1_frame_wait();
     now = read_count();
     wait_ms = wait_ms * 0.9f + 0.1f * ((float)(now - t0) / 294912.0f);
-    if (nspr) {
-        /* particulas por cima da cena (a VU1 ja desenhou) */
+    if (nspr || nshd) {
+        /* sombras e particulas por cima da cena (a VU1 ja desenhou) */
+        shd_flush();
         fx_flush();
         fx_end();
         gsKit_queue_exec(gs);
@@ -514,7 +604,7 @@ void plat_end(void)
         gsKit_sync_flip(gs);
     }
     flipped_early = 0;
-    if (nspr) { fx_flush(); fx_end(); }
+    if (nspr || nshd) { shd_flush(); fx_flush(); fx_end(); }
     gsKit_queue_exec(gs);          /* fundo, triangulos do EE e HUD deste quadro */
     prims = 0;
     dmaKit_wait_fast();

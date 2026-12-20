@@ -96,7 +96,7 @@ def reduce(V, F, mats, target):
     return np.asarray(V), np.asarray(F), mats
 
 
-def bake(V, F, mats, oak, dark=1.0):
+def bake(V, F, mats, oak, dark=1.0, bark=None):
     """vertices soltos: x y z r g b u v, textura por triangulo"""
     out, tex = [], []
     for f, m in zip(F, mats):
@@ -104,6 +104,8 @@ def bake(V, F, mats, oak, dark=1.0):
         tx, base, sc = MAT[k]
         if oak and k in OAK_LEAVES:
             base = OAK_LEAVES[k]
+        if bark is not None and k == "trunk":
+            base = bark
         a, b, c = V[f[0]], V[f[1]], V[f[2]]
         n = np.cross(b - a, c - a)
         ln = np.linalg.norm(n)
@@ -295,6 +297,31 @@ def clutter_patch(variant, seed):
     return np.array(out, float), tex
 
 
+def thin_trunk(V, F, mats, k=0.62):
+    """afina o tronco (so abaixo da copa): cada vertice se aproxima do eixo do tronco naquela altura"""
+    lf = np.array([m in LEAFY for m in mats])
+    tr = np.array([m.startswith("trunk") for m in mats])
+    if not lf.any() or not tr.any():
+        return V
+    y0 = V[F[lf]][:, :, 1].min()
+    vi = np.unique(F[tr])
+    V = V.copy()
+    P = V[vi]
+    out = P.copy()
+    for i, p in enumerate(P):
+        if p[1] > y0:
+            continue
+        m = np.abs(P[:, 1] - p[1]) < 0.15
+        c = P[m][:, [0, 2]].mean(0)
+        f = k + (1 - k) * np.clip((p[1] - (y0 - 0.9)) / 0.9, 0, 1)
+        out[i, [0, 2]] = c + (p[[0, 2]] - c) * f
+    V[vi] = out
+    return V
+
+
+BARK = {"oak1": (104, 74, 48), "oak2": (98, 86, 70), "oak3": (82, 62, 44)}   # casca de cada carvalho
+
+
 def shrink_leaves(V, F, mats, d):
     """afunda a copa original (vira o miolo escuro por tras dos planos)"""
     lf = np.array([m in LEAFY for m in mats])
@@ -328,8 +355,10 @@ def main():
             if kind:
                 fb = FOLIAGE[kind]
                 V2 = shrink_leaves(V, F, mats, {"oak": 0.3, "pine": 0.3, "bush": 0.1}[kind])
+                if kind == "oak":
+                    V2 = thin_trunk(V2, F, mats)
                 Vr, Fr, Mr = reduce(V2, F, mats, fb[li])
-                vs, tex = bake(Vr, Fr, Mr, oak, dark=0.72 if kind != "pine" else 0.6)
+                vs, tex = bake(Vr, Fr, Mr, oak, dark=0.72 if kind != "pine" else 0.6, bark=BARK.get(name))
                 ex, et = foliage(kind, V, F, mats, fb[2 + li], zlib.crc32(name.encode()) & 0xffff)
                 vs = np.vstack([vs, np.array(ex, float)]) if ex else vs
                 tex = list(tex) + et

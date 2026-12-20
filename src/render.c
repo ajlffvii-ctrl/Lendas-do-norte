@@ -1,5 +1,6 @@
 /* Lendas do Norte - pipeline 3D por software no EE (transformacao, recorte, luz, neblina) */
 #include "render.h"
+#include "tex.h"
 #include "platform.h"
 #include "vu1.h"
 
@@ -260,8 +261,13 @@ static void quick_sv(const VV *v, SV *s)
 
 static int draw_tex;   /* textura do triangulo sendo desenhado (0 = sem) */
 
+int r_shadow_alpha;   /* > 0: os triangulos viram sombra no chao (plat_shadow_tri) */
+int r_blend;          /* 1: triangulos com textura misturados ao fundo (nuvens) */
+
 static void emit(const SV *a, const SV *b, const SV *c)
 {
+    if (r_blend) { plat_tri_tex_blend(a, b, c, draw_tex); return; }
+    if (r_shadow_alpha) { plat_shadow_tri(a, b, c, (unsigned char)r_shadow_alpha); return; }
     if (draw_tex) plat_tri_tex(a, b, c, draw_tex);
     else plat_tri(a, b, c);
 }
@@ -700,4 +706,36 @@ int r_captured_to_vu(int vstart, int vcount, int tstart, int tcount)
                 vu1_mesh_vertex(p[0], p[1], p[2], 1.0f, 0, 0, 0, 1.0f, c[0], c[1], c[2], 0, 0);
         }
     return vu1_mesh_end();
+}
+
+/* nuvens: um plano alto que acompanha a camera; a textura fica presa ao mundo e anda com o vento.
+   Some perto do horizonte (opacidade pelo vertice) */
+void r_clouds(float t)
+{
+    enum { N = 8 };
+    static VV g[N + 1][N + 1];
+    V3 cp = cam_pos;
+    float ext = 320.0f, hy = cp.y + 48.0f;
+    int i, j;
+    for (i = 0; i <= N; i++)
+        for (j = 0; j <= N; j++) {
+            float dx = ((float)i / N - 0.5f) * 2.0f * ext, dz = ((float)j / N - 0.5f) * 2.0f * ext;
+            float wx = cp.x + dx, wz = cp.z + dz, d2 = (dx * dx + dz * dz) / (ext * ext), al;
+            V3 p = r_to_view(v3(wx, hy, wz));
+            al = 1.0f - d2 * 1.6f;
+            if (al < 0.0f) al = 0.0f;
+            g[i][j].x = p.x; g[i][j].y = p.y; g[i][j].z = p.z;
+            g[i][j].r = 128.0f * al; g[i][j].g = 238.0f; g[i][j].b = 246.0f;
+            g[i][j].u = (wx + t * 1.6f) / 150.0f;
+            g[i][j].v = (wz + t * 0.7f) / 150.0f;
+            r_vv_prep(&g[i][j]);
+        }
+    r_blend = 1;
+    for (i = 0; i < N; i++)
+        for (j = 0; j < N; j++) {
+            /* visto de baixo */
+            r_tri_view_tex(&g[i][j], &g[i + 1][j], &g[i + 1][j + 1], TX_CLOUDS);
+            r_tri_view_tex(&g[i][j], &g[i + 1][j + 1], &g[i][j + 1], TX_CLOUDS);
+        }
+    r_blend = 0;
 }

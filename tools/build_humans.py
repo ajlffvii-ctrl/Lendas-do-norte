@@ -685,14 +685,19 @@ def gear_hero(ch):
         world_part(ch_, "spine_03", (vb, t), color, tag.replace("shd_", "shb_"))
 
     # bainhas das espadas (ficam na cintura sempre que a espada estiver equipada)
-    for tag, zl, cc in (("scab_iron", 0.98, (58, 40, 26)), ("scab_steel", 1.18, (44, 36, 32))):
-        xc_ = Hh[0] - 0.064
-        v, t = box(xc_ - 0.021, Hh[1] - 0.052, Hh[2] + 0.1, xc_ + 0.021, Hh[1] + 0.042, Hh[2] + zl)
-        world_part(ch, "pelvis", (she_xf(v), t), cc, tag)
-        v, t = box(xc_ - 0.024, Hh[1] - 0.056, Hh[2] + 0.1, xc_ + 0.024, Hh[1] + 0.046, Hh[2] + 0.15)
-        world_part(ch, "pelvis", (she_xf(v), t), gold, tag)
-        v, t = box(xc_ - 0.024, Hh[1] - 0.056, Hh[2] + zl - 0.07, xc_ + 0.024, Hh[1] + 0.046, Hh[2] + zl + 0.01)
-        world_part(ch, "pelvis", (she_xf(v), t), metal, tag)
+    for tag, zl, cc, trim in (("scab_iron", 0.96, (66, 44, 28), metal), ("scab_steel", 1.08, (48, 36, 30), gold)):
+        # bainha de couro afunilada e achatada, com bocal, uma cinta no meio e ponteira de metal
+        xc_, yc_ = Hh[0] - 0.064, Hh[1] - 0.005
+
+        def seg(r0, r1, z0, z1, col, n=10):
+            v, t = cyl(r0, r1, z1 - z0, n, axis=2)
+            v = v * np.array([0.42, 1.0, 1.0]) + np.array([xc_, yc_, Hh[2] + z0])
+            world_part(ch, "pelvis", (she_xf(v), t), col, tag)
+        seg(0.034, 0.021, 0.12, zl - 0.06, cc)
+        seg(0.039, 0.037, 0.095, 0.17, trim)
+        zm = 0.12 + 0.42 * (zl - 0.18)
+        seg(0.031, 0.030, zm, zm + 0.022, trim)
+        seg(0.024, 0.006, zl - 0.08, zl + 0.03, trim)
 
     # ---- armas (mao direita; lamina ao longo de +Z) ----
     H = J(ch, "hand_r")
