@@ -60,8 +60,12 @@ conversa usa o `Idle_Talking_Loop` da Universal Animation Library.
 Equipamento do herói: as **roupas de viajante** são a roupa de camponês e a **armadura de couro** é a do
 patrulheiro (mesmo pacote de roupas). As **espadas** (ferro e aço longa), o **machado** e os **escudos** (madeira e
 ferro) vêm do **Fantasy Props MegaKit** de [Quaternius](https://quaternius.com/packs/fantasypropsmegakit.html)
-(CC0), com a cor tirada da textura do kit em cada triângulo; armaduras de ferro e aço e a maça continuam feitas
-por código.
+(CC0), com a cor tirada da textura do kit em cada triângulo. As **armaduras de ferro** (cota de malha, cinto,
+ombreiras de lamelas, braçadeiras, joelheiras e grevas) e **de aço** (peitoral com quina, gola, fraldão e
+ombreiras em lamelas sobrepostas, cotoveleiras, joelheiras, grevas e sapatos de placa, com frisos dourados) são
+feitas por `tools/armor.py` sobre a própria pele do corpo: cada peça é afastada da pele, alisada até virar chapa,
+ganha borda dobrada e herda os pesos dos ossos, então dobra junto com o corpo em qualquer animação. A maça
+continua feita por código.
 
 **Efeitos** (fogo, fumaça, faíscas, brilho e sangue): texturas do **Particle Pack** de
 [Kenney](https://kenney.nl) (CC0), juntas num atlas de 128x128 com transparência (`assets/fx/`). As partículas

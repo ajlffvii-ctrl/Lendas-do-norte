@@ -9,6 +9,7 @@ import gltf
 from human import box, cyl, xform
 import decimate
 import outfits
+import armor
 
 FPS = 15.0
 SLOTS = ["IDLE", "WALK", "RUN", "ATTACK", "DEATH", "HIT", "CAST", "SPRINT", "TALK",
@@ -549,7 +550,8 @@ EQUIP_TAGS = ["arm_leather", "arm_iron", "arm_steel",
               "she_iron", "she_steel", "she_axe", "she_mace", "scab_iron", "scab_steel", "shb_wood", "shb_iron",
               "head", "of_p1", "of_p2", "of_r"]
 # moradores: so a cabeca do corpo ("head") e uma roupa inteira do pacote de roupas (Quaternius, CC0)
-LOD_TAGS = ("under", "cover", "head", "of_p1", "of_p2", "of_r")
+LOD_TAGS = ("under", "cover", "head", "of_p1", "of_p2", "of_r", "arm_iron", "arm_steel")
+ARMOR_BUDGET = (2800, 900)
 
 
 def shield_back(ch, dx=0.0, dy=-0.08, roll=0.0, pitch=16.0, gap=0.075):
@@ -654,25 +656,10 @@ def gear_hero(ch):
     by = J(ch, "spine_01")[1] - 0.04
     zf = surface_z(pts, by, front=True)
 
-    # ---- armaduras (pecas; as cores da roupa vem da paleta) ----
-    for side, b in ((1, "upperarm_l"), (-1, "upperarm_r")):
-        U = J(ch, b)
-        world_part(ch, b, xform(cyl(0.105 * sc, 0.075 * sc, 0.075 * sc, 9), t=U + [side * 0.06 * sc, 0.012, 0.005]), (62, 42, 26), "arm_leather")
-        world_part(ch, b, xform(cyl(0.125 * sc, 0.07 * sc, 0.1 * sc, 9), t=U + [side * 0.068 * sc, 0.015, 0.005]), metal, "arm_iron")
-        world_part(ch, b, xform(cyl(0.14 * sc, 0.08 * sc, 0.11 * sc, 10), t=U + [side * 0.07 * sc, 0.02, 0.005]), steel, "arm_steel")
-        world_part(ch, b, xform(cyl(0.146 * sc, 0.143 * sc, 0.018, 10, caps=False), t=U + [side * 0.07 * sc, 0.016, 0.005]), gold, "arm_steel")
-    world_part(ch, "spine_03", xform(cyl(0.2 * sc, 0.13 * sc, 0.1, 12), t=S3 + [0, 0.122, -0.037]), dleather, "arm_leather")
+    # ---- armaduras de metal: feitas sobre o corpo (tools/armor.py), dobram junto com ele ----
     world_part(ch, "spine_03", xform(cyl(0.21 * sc, 0.13 * sc, 0.12, 12), t=S3 + [0, 0.119, -0.037]), fur, "arm_iron")
-    world_part(ch, "spine_03", xform(cyl(0.22 * sc, 0.135 * sc, 0.13, 12), t=S3 + [0, 0.116, -0.037]), (70, 66, 62), "arm_steel")
-    world_part(ch, "pelvis", boxc((0, by, zf + 0.01), (0.04, 0.028, 0.016)), (150, 116, 60), "arm_leather")
-    world_part(ch, "pelvis", boxc((0, by, zf + 0.01), (0.045, 0.032, 0.018)), gold, "arm_iron")
-    world_part(ch, "pelvis", boxc((0, by, zf + 0.012), (0.05, 0.036, 0.02)), gold, "arm_steel")
-    for b in ("lowerarm_l", "lowerarm_r"):
-        Lw = J(ch, b)
-        hb = J(ch, "hand_l" if b.endswith("l") else "hand_r")
-        mid = (Lw * 0.35 + hb * 0.65)
-        world_part(ch, b, xform(cyl(0.05 * sc, 0.046 * sc, 0.11, 8, axis=0, caps=False), t=mid + [-0.055 if b.endswith("l") else -0.055, 0, 0]),
-                   steel, "arm_steel")
+    world_part(ch, "pelvis", boxc((0, by, zf + 0.022), (0.045, 0.032, 0.018)), gold, "arm_iron")
+    ch.armor_parts = {"arm_iron": armor.build(ch, "iron", 0), "arm_steel": armor.build(ch, "steel", 0)}
 
     # ---- arma embainhada (quadril esquerdo, lamina para baixo e para tras) e escudo nas costas ----
     Hh = J(ch, "hand_r")
@@ -1279,6 +1266,19 @@ def build_model(m, lib, out, preview):
                 cp, ct, cc, cb, cw, cf, cr, cm = cover[lod]
                 out.append(mesh_c("%s_e%d_l%d" % (cname, k, lod), cp, ct, cc, cb, cw, cf, reg=cr, mod=cm))
             continue
+        if tg in ("arm_iron", "arm_steel"):
+            AP, AT, AC, AB, AW, AF = ch.armor_parts[tg]
+            sel = np.where(tags == tg)[0]       # pecas rigidas (gola de pele, fivela)
+            gp, gt, gc, gb, gw = subset(pos, tris, cols, wb, ww, sel)
+            for lod in (0, 1):
+                C4 = np.c_[AC, AF * 40.0]
+                p, t, c4, b, w = reduce(AP, AT, C4, AB, AW, ARMOR_BUDGET[lod])
+                f = np.round(c4[:, 3] / 40.0).astype(int)
+                res = concat([(p, t, c4[:, :3], b, w, f), (gp, gt, gc, gb, gw, np.full(len(gt), F_FLAT))])
+                out.append(mesh_c("%s_e%d_l%d" % (cname, k, lod), *res))
+                if lod == 0:
+                    print(cname, tg, len(res[1]), "triangulos", file=sys.stderr)
+            continue
         if tg == "head":
             for lod in (0, 1):
                 src = head_src.get(lod)
@@ -1323,6 +1323,9 @@ def build_model(m, lib, out, preview):
                     print(cname, tg, spec[0], len(t), "triangulos", file=sys.stderr)
             continue
         sel = np.where(tags == tg)[0]
+        if len(sel) == 0:      # parte que deixou de existir (ex.: pecas da armadura de couro, agora roupa inteira)
+            out.append(mesh_c("%s_e%d" % (cname, k), *empty_part()))
+            continue
         p, t, c, b, w = subset(pos, tris, cols, wb, ww, sel)
         out.append(mesh_c("%s_e%d" % (cname, k), p, t, c, b, w, np.full(len(t), F_FLAT)))
     nh = len(m["hair"]) + 1

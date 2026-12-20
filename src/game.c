@@ -213,6 +213,7 @@ static void equip_defaults(void)
     equip_item(IT_SHIELD_WOOD);
 #ifdef HOST_BUILD
     if (getenv("ALLITEMS")) for (i = 0; i < N_ITEMS; i++) owned[i] = 1;   /* teste no simulador */
+    if (getenv("HEROARMOR")) { equip_item(atoi(getenv("HEROARMOR"))); equipped[EQ_CAPE] = -1; }
 #endif
 }
 
