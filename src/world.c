@@ -735,6 +735,140 @@ static void ruin_block(V3 base, float hx, float hz, float h, float yaw, Col c)
     r_mtaper(&m, h - 0.08f, h, hx, hz, hx - 0.07f, hz - 0.07f, 0, colscale(c, 1.05f), 0);
 }
 
+/* ---- hera e musgo nas ruinas (cartoes com a textura de folhas, cortados pelo teste de alfa) ---- */
+static unsigned ivy_seed;
+static float ivy_rnd(void) { ivy_seed = ivy_seed * 1103515245u + 12345u; return (float)((ivy_seed >> 9) & 0xFFFF) / 65535.0f; }
+
+/* quadrilatero com a face voltada para "out" (a iluminacao usa a normal da ordem dos vertices) */
+static void ivy_quad(V3 a, V3 b, V3 c, V3 d, V3 out, Col col_)
+{
+    V3 n = v3cross(v3sub(b, a), v3sub(c, a));
+    if (v3dot(n, out) < 0.0f) r_quad(a, d, c, b, col_, 0);
+    else r_quad(a, b, c, d, col_, 0);
+}
+
+/* uma faixa de hera subindo pela face de normal local (nx,nz) de um pilar quadrado.
+   prof(y) = distancia da face ao eixo naquela altura (base larga, cinta, fuste) */
+static float pil_prof(float y, int kind)   /* kind: 0 pilar inteiro, 1 quebrado, 2 perna do arco */
+{
+    if (kind == 2) return 0.515f;
+    if (y < 0.399f) return 0.635f;
+    if (kind == 0 && y > 1.401f && y < 1.649f) return 0.555f;
+    return 0.515f;
+}
+
+static void ivy_strip(V3 b, float yaw, float nx, float nz, float ytop, int kind)
+{
+    float lv[16], c = (ivy_rnd() - 0.5f) * 0.5f, w0 = 0.3f + ivy_rnd() * 0.18f;
+    float tx = -nz, tz = nx, cprev = c, wprev = w0;
+    int n = 0, k;
+    V3 out = r_local(v3(0, 0, 0), yaw, nx, 0, nz);
+    Col g = col(104, 108, 96);
+    /* niveis: quebras onde a face muda de profundidade, e passos de ~0.45 m */
+    lv[n++] = 0.0f; lv[n++] = 0.4f;
+    for (k = 0; k < 12 && n < 15; k++) {
+        float y = lv[n - 1] + 0.45f;
+        if (kind == 0 && lv[n - 1] < 1.4f && y > 1.4f) y = 1.4f;
+        else if (kind == 0 && lv[n - 1] >= 1.4f && lv[n - 1] < 1.65f) y = 1.65f;
+        if (y >= ytop) { lv[n++] = ytop; break; }
+        lv[n++] = y;
+    }
+    out = v3sub(out, r_local(v3(0, 0, 0), yaw, 0, 0, 0));
+    for (k = 0; k + 1 < n; k++) {
+        float y0 = lv[k], y1 = lv[k + 1], ym = (y0 + y1) * 0.5f;
+        float d = pil_prof(ym, kind) + 0.012f;
+        float t1 = 1.0f - (y1 / ytop) * 0.55f;
+        float c1 = cprev + (ivy_rnd() - 0.5f) * 0.22f, w1 = (0.24f + ivy_rnd() * 0.2f) * t1;
+        Col gc = colscale(g, 0.85f + ivy_rnd() * 0.3f);
+        if (c1 > 0.28f) c1 = 0.28f;
+        if (c1 < -0.28f) c1 = -0.28f;
+        if (k + 2 == n) w1 *= 0.35f;   /* ponta afinando */
+        ivy_quad(r_local(b, yaw, nx * d + tx * (cprev - wprev), y0, nz * d + tz * (cprev - wprev)),
+                 r_local(b, yaw, nx * d + tx * (cprev + wprev), y0, nz * d + tz * (cprev + wprev)),
+                 r_local(b, yaw, nx * d + tx * (c1 + w1), y1, nz * d + tz * (c1 + w1)),
+                 r_local(b, yaw, nx * d + tx * (c1 - w1), y1, nz * d + tz * (c1 - w1)), out, gc);
+        /* degrau da base: a hera passa por cima da borda */
+        if (kind != 2 && y1 > 0.399f && y1 < 0.401f) {
+            V3 up = v3(0, 1, 0);
+            float da = 0.527f, db = 0.647f;
+            ivy_quad(r_local(b, yaw, nx * da + tx * (c1 - w1), 0.412f, nz * da + tz * (c1 - w1)),
+                     r_local(b, yaw, nx * da + tx * (c1 + w1), 0.412f, nz * da + tz * (c1 + w1)),
+                     r_local(b, yaw, nx * db + tx * (c1 + w1), 0.412f, nz * db + tz * (c1 + w1)),
+                     r_local(b, yaw, nx * db + tx * (c1 - w1), 0.412f, nz * db + tz * (c1 - w1)), up, gc);
+        }
+        cprev = c1; wprev = w1;
+    }
+}
+
+/* tapete de musgo irregular em cima de um bloco (topo em y, meia-largura h) */
+static void moss_top(V3 b, float yaw, float y, float hx, float hz)
+{
+    int k;
+    V3 up = v3(0, 1, 0), ctr = r_local(b, yaw, (ivy_rnd() - 0.5f) * hx * 0.5f, y + 0.012f, (ivy_rnd() - 0.5f) * hz * 0.5f);
+    Col g = col(104, 74, 46);
+    V3 p[7];
+    for (k = 0; k < 7; k++) {
+        float a = (float)k * 6.2832f / 7.0f, r = 0.55f + ivy_rnd() * 0.45f;
+        float lx = cosf(a) * hx * r, lz = sinf(a) * hz * r;
+        p[k] = r_local(b, yaw, lx, y + 0.012f, lz);
+    }
+    for (k = 0; k < 7; k++) {
+        V3 a = p[k], c = p[(k + 1) % 7];
+        V3 n = v3cross(v3sub(a, ctr), v3sub(c, ctr));
+        if (n.y > 0) r_tri(ctr, a, c, g, 0); else r_tri(ctr, c, a, g, 0);
+    }
+    (void)up;
+}
+
+static void ruin_greenery(const Obj *o, int idx)
+{
+    V3 b = v3(o->x, o->y, o->z);
+    float y = o->yaw;
+    int f, nf, q0;
+    static const float fn[4][2] = { {1, 0}, {-1, 0}, {0, 1}, {0, -1} };
+    ivy_seed = 2654435761u * (unsigned)(idx + 7);
+    ivy_rnd(); ivy_rnd();
+    r_tex(TX_IVY, 2.2f);
+    switch (o->type) {
+    case OB_PILLAR:
+        nf = 2 + (ivy_rnd() < 0.5f);
+        q0 = (int)(ivy_rnd() * 4.0f) & 3;
+        for (f = 0; f < nf; f++) {
+            int q = (q0 + f * 3) & 3;
+            ivy_strip(b, y, fn[q][0], fn[q][1], 1.3f + ivy_rnd() * 2.4f, 0);
+        }
+        r_tex(TX_IVY, 4.0f);
+        moss_top(b, y, 4.35f, 0.55f, 0.55f);
+        if (ivy_rnd() < 0.7f) moss_top(b, y, 0.4f, 0.6f, 0.6f);
+        break;
+    case OB_PILLAR_BROKEN:
+        nf = 1 + (ivy_rnd() < 0.7f);
+        q0 = (int)(ivy_rnd() * 4.0f) & 3;
+        for (f = 0; f < nf; f++) {
+            int q = (q0 + f * 3) & 3;
+            ivy_strip(b, y + 0.2f, fn[q][0], fn[q][1], 0.9f + ivy_rnd() * 0.6f, 1);
+        }
+        r_tex(TX_IVY, 4.0f);
+        moss_top(b, y + 0.2f, 1.5f, 0.45f, 0.45f);
+        moss_top(r_local(b, y, 1.3f, 0, 0.6f), y + 0.9f, 0.4f, 0.38f, 0.8f);
+        break;
+    case OB_ARCH: {
+        V3 l = r_local(b, y, -1.7f, 0, 0), r = r_local(b, y, 1.7f, 0, 0);
+        ivy_strip(l, y, -1, 0, 2.0f + ivy_rnd() * 1.8f, 2);
+        ivy_strip(r, y, 0, (ivy_rnd() < 0.5f) ? 1.0f : -1.0f, 1.2f + ivy_rnd() * 1.5f, 2);
+        r_tex(TX_IVY, 4.0f);
+        moss_top(b, y, 4.65f, 2.1f, 0.5f);
+        break;
+    }
+    case OB_ALTAR:
+        r_tex(TX_IVY, 4.0f);
+        moss_top(r_local(b, y, -0.6f, 0, 0.2f), y, 1.12f, 0.7f, 0.5f);
+        break;
+    default: break;
+    }
+    r_tex(TX_NONE, 1.0f);
+}
+
 static void draw_obj(const Obj *o, float time, int idx)
 {
     V3 b = v3(o->x, o->y, o->z);
@@ -802,6 +936,7 @@ static void bake_objects(void)
         r_tex_frame(v3(o->x, o->y, o->z), o->yaw);
         r_capture_begin();
         draw_obj(o, -1.0f, i);
+        ruin_greenery(o, i);
         r_capture_end(&o->bv, &o->bnv, &o->bt, &o->bnt);
         o->vu_near = r_captured_to_vu(o->bv, o->bnv, o->bt, o->bnt);
     }

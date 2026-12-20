@@ -463,6 +463,45 @@ def tex_bushleaf(n):
     return _ss_draw(n, 4, fn, 31)
 
 
+def tex_ivy(n):
+    """hera que repete sem emenda: cipos finos e folhas de 3 a 5 pontas, cobrindo ~70% (para paredes e musgo)"""
+    def fn(d, N, r):
+        def wrap(f):
+            for ox in (-N, 0, N):
+                for oy in (-N, 0, N):
+                    f(ox, oy)
+        # cipos
+        for k in range(7):
+            x, y = r.uniform(0, N), r.uniform(0, N)
+            a = r.uniform(-np.pi, np.pi)
+            pts = [(x, y)]
+            for _ in range(14):
+                a += r.uniform(-0.5, 0.5)
+                x += np.cos(a) * N * 0.05; y += np.sin(a) * N * 0.05
+                pts.append((x, y))
+            wrap(lambda ox, oy: d.line([(px + ox, py + oy) for px, py in pts], fill=(62, 48, 30, 255), width=max(2, N // 110)))
+        for k in range(150):
+            x, y = r.uniform(0, N), r.uniform(0, N)
+            depth = k / 150.0
+            ln = N * r.uniform(0.07, 0.11)
+            ang = r.uniform(0, 2 * np.pi)
+            nl = int(r.integers(3, 6))
+            base = np.array([46, 82, 34]) * (0.62 + 0.5 * depth) * r.uniform(0.82, 1.18)
+            if r.uniform() < 0.15:
+                base = base * np.array([1.15, 1.05, 0.8])     # algumas mais amareladas
+            colr = tuple(np.clip(base, 0, 255).astype(int)) + (255,)
+            vein = tuple(np.clip(base * 1.35, 0, 255).astype(int)) + (255,)
+            def leaf(ox, oy):
+                for j in range(nl):
+                    aa = ang + (j - (nl - 1) / 2) * (1.25 if nl == 3 else 0.85)
+                    l2 = ln * (1.0 if j == (nl - 1) // 2 else 0.72)
+                    _leaf(d, x + ox, y + oy, l2, l2 * 0.55, aa, colr)
+                d.line([(x + ox, y + oy), (x + ox + np.cos(ang) * ln * 0.8, y + oy + np.sin(ang) * ln * 0.8)],
+                       fill=vein, width=max(1, N // 200))
+            wrap(leaf)
+    return _ss_draw(n, 4, fn, 53)
+
+
 def tex_clouds(n):
     """nuvens que repetem sem emenda (ruido por FFT): retorna so o alfa 0..255"""
     r = np.random.default_rng(41)

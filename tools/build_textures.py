@@ -51,6 +51,7 @@ TEXTURES = [
     ("tuft", 64, "alpha", 1.0, 120),      # tufo de capim (chao perto da camera)
     ("flowers", 64, "alpha", 1.0, 120),   # capim com flores do campo
     ("bushleaf", 64, "alpha", 1.0, 100),  # folhas miudas dos arbustos, com frutinhas
+    ("ivy", 64, "alpha", 1.0, 110),       # hera que repete sem emenda (ruinas) e musgo
     ("clouds", 128, "cloud", 1.0, 0),     # nuvens (indice = opacidade; paleta branca com alfa)
 ]
 NMIP = 3     # niveis extras de mipmap (1/2, 1/4, 1/8)
