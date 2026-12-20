@@ -5,6 +5,7 @@ import os
 import sys
 import numpy as np
 import human
+import gltf
 from human import box, cyl, xform
 import decimate
 import outfits
@@ -583,6 +584,67 @@ def sheath_grip(ch):
 human.SHEATH = sheath_grip
 
 
+# ---- armas do Fantasy Props MegaKit (Quaternius, CC0): espada, machado e escudo de madeira ----
+KIT_W = "/home/claude/ext/fpk/"
+
+
+def _srgb(c):
+    c = np.clip(c, 0, 1)
+    return np.where(c <= 0.0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - 0.055)
+
+
+def kit_weapon(name, budget, recolor=None):
+    """malha do kit (com a cor de cada triangulo tirada da textura x cor do vertice) ja reduzida.
+    recolor(grupo, lum) -> cor nova; grupo = cor do vertice arredondada (separa lamina, cabo, aro...)"""
+    g = gltf.GLTF(KIT_W + name + ".gltf")
+    G = g.globals({})
+    P, T, C = [], [], []
+    off = 0
+    for ni, nd in enumerate(g.j["nodes"]):
+        if "mesh" not in nd:
+            continue
+        for p in g.j["meshes"][nd["mesh"]]["primitives"]:
+            A = p["attributes"]
+            V = g.acc(A["POSITION"])
+            UV = g.acc(A["TEXCOORD_0"])
+            VC = g.acc(A["COLOR_0"])[:, :3] if "COLOR_0" in A else np.ones((len(V), 3))
+            I = g.acc(p["indices"]).reshape(-1, 3)
+            mat = g.j["materials"][p["material"]]
+            ti = mat["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+            img = human.tex(KIT_W + g.j["images"][g.j["textures"][ti]["source"]]["uri"])
+            V = (np.c_[V, np.ones(len(V))] @ G[ni].T)[:, :3]
+            uvc = (UV[I[:, 0]] + UV[I[:, 1]] + UV[I[:, 2]]) / 3
+            col = (human.sample(img, UV[I[:, 0]]) + human.sample(img, UV[I[:, 1]]) + human.sample(img, UV[I[:, 2]]) +
+                   2 * human.sample(img, uvc)) / 5
+            grp = np.round(VC[I].mean(1), 2)
+            if "Vertex" in mat["name"]:
+                col = col * _srgb(VC[I].mean(1))
+            if recolor is not None:
+                lum = col.mean(1) / max(col.mean(), 1.0)
+                col = np.array([recolor(mat["name"], tuple(gp), c, l) for gp, c, l in zip(grp, col, lum)], float)
+            P.append(V); T.append(I + off); C.append(col)
+            off += len(V)
+    P, T, C = np.vstack(P), np.vstack(T), np.vstack(C)
+    B = np.zeros((len(P), 2), int); W = np.tile([1.0, 0.0], (len(P), 1))
+    if budget and budget < len(T):
+        P, T, C, B, W = decimate.decimate(P, T, C, B, W, budget)
+    return P, T, np.clip(C, 0, 255)
+
+
+def _metal(target, lo=0.7, hi=1.3):
+    return lambda l: np.array(target, float) * float(np.clip(l, lo, hi))
+
+
+def _sword_colors(blade, guard, grip):
+    def f(mat, gp, c, l):
+        if gp[0] > 0.6:
+            return _metal(blade, 0.8, 1.2)(l)
+        if gp[0] > 0.35:
+            return _metal(guard)(l)
+        return _metal(grip)(l)
+    return f
+
+
 def gear_hero(ch):
     metal, steel, fur, wood = (146, 148, 156), (178, 180, 190), (156, 134, 100), (118, 82, 48)
     gold, leather, dleather = (206, 172, 80), (104, 70, 42), (72, 50, 32)
@@ -651,25 +713,18 @@ def gear_hero(ch):
     x0, x1 = H[0] - 0.084, H[0] - 0.044
     xc = H[0] - 0.064
     grip = lambda tag, col=(72, 50, 32), z0=-0.135, z1=0.065: wpart(ch, "hand_r", box(x0, H[1] - 0.03, H[2] + z0, x1, H[1] + 0.02, H[2] + z1), col, tag)
-    # espada de ferro
-    grip("wpn_iron")
-    wpart(ch, "hand_r", box(x0, H[1] - 0.085, H[2] + 0.065, x1, H[1] + 0.075, H[2] + 0.1), gold, "wpn_iron")
-    wpart(ch, "hand_r", box(xc - 0.006, H[1] - 0.035, H[2] + 0.1, xc + 0.006, H[1] + 0.025, H[2] + 0.98), (208, 212, 222), "wpn_iron")
-    wpart(ch, "hand_r", box(H[0] - 0.079, H[1] - 0.02, H[2] - 0.175, H[0] - 0.049, H[1] + 0.01, H[2] - 0.135), gold, "wpn_iron")
-    # espada longa de aco: guarda larga, lamina maior e mais clara, com ponta
-    grip("wpn_steel", (40, 34, 30), -0.16)
-    wpart(ch, "hand_r", box(x0 - 0.004, H[1] - 0.12, H[2] + 0.065, x1 + 0.004, H[1] + 0.11, H[2] + 0.095), (170, 172, 184), "wpn_steel")
-    wpart(ch, "hand_r", box(xc - 0.007, H[1] - 0.04, H[2] + 0.095, xc + 0.007, H[1] + 0.03, H[2] + 1.06), (226, 230, 240), "wpn_steel")
-    wpart(ch, "hand_r", two_sided(quad((xc, H[1] - 0.04, H[2] + 1.06), (xc, H[1] + 0.03, H[2] + 1.06),
-                                            (xc, H[1] - 0.005, H[2] + 1.16), (xc, H[1] - 0.005, H[2] + 1.16))), (226, 230, 240), "wpn_steel")
-    wpart(ch, "hand_r", box(H[0] - 0.08, H[1] - 0.025, H[2] - 0.205, H[0] - 0.048, H[1] + 0.015, H[2] - 0.16), (170, 172, 184), "wpn_steel")
-    # machado de guerra: cabo de madeira e lamina larga
-    wpart(ch, "hand_r", box(x0 + 0.004, H[1] - 0.026, H[2] - 0.2, x1 - 0.004, H[1] + 0.016, H[2] + 0.66), wood, "wpn_axe")
-    wpart(ch, "hand_r", box(x0, H[1] - 0.03, H[2] + 0.5, x1, H[1] + 0.03, H[2] + 0.62), (110, 110, 118), "wpn_axe")
-    wpart(ch, "hand_r", two_sided(quad((xc, H[1] + 0.03, H[2] + 0.5), (xc, H[1] + 0.03, H[2] + 0.62),
-                                            (xc, H[1] + 0.24, H[2] + 0.69), (xc, H[1] + 0.22, H[2] + 0.42))), (176, 178, 186), "wpn_axe")
-    wpart(ch, "hand_r", two_sided(quad((xc, H[1] - 0.03, H[2] + 0.53), (xc, H[1] - 0.03, H[2] + 0.59),
-                                            (xc, H[1] - 0.11, H[2] + 0.57), (xc, H[1] - 0.11, H[2] + 0.555))), (150, 150, 158), "wpn_axe")
+    # espadas: Sword_Bronze do kit, de ferro (escura) e de aco (clara, maior, guarda dourada)
+    # (no kit a lamina sobe em +Y e a guarda abre em X; aqui a lamina vai em +Z e a guarda em Y)
+    def kit_on_hand(P, sc, zoff):
+        return np.c_[np.full(len(P), xc) + P[:, 2] * sc, H[1] - 0.005 + P[:, 0] * sc, H[2] + zoff + P[:, 1] * sc]
+    for tag, sc, cols in (("wpn_iron", 1.0, ((196, 200, 210), (92, 90, 96), (62, 44, 30))),
+                          ("wpn_steel", 1.12, ((226, 230, 240), (196, 160, 70), (40, 32, 28)))):
+        P, T, C = kit_weapon("Sword_Bronze", 360, _sword_colors(*cols))
+        wpart(ch, "hand_r", (kit_on_hand(P, sc, -0.02 * sc), T), C, tag)
+    # machado: Axe_Bronze do kit (cabo em +Y, lamina para -X no kit -> lamina para +Y aqui)
+    P, T, C = kit_weapon("Axe_Bronze", 300, lambda mat, gp, c, l: _metal((176, 178, 186), 0.75, 1.2)(l) if gp[2] < 0.5 else c)
+    Pa = np.c_[np.full(len(P), xc) + P[:, 2], H[1] - 0.005 - P[:, 0], H[2] + 0.2 + P[:, 1] * 1.05]
+    wpart(ch, "hand_r", (Pa, T[:, ::-1]), C, "wpn_axe")   # troca de eixos espelha: inverte a ordem
     # maca: cabo reforcado e cabeca com flanges
     wpart(ch, "hand_r", box(x0 + 0.004, H[1] - 0.026, H[2] - 0.17, x1 - 0.004, H[1] + 0.016, H[2] + 0.56), (90, 86, 84), "wpn_mace")
     head = H + [-0.064, -0.005, 0.64]
@@ -683,18 +738,21 @@ def gear_hero(ch):
     # ---- escudos (antebraco esquerdo) ----
     L = J(ch, "lowerarm_l")
     c = L + np.array([0.097, 0.045, 0.003])
-    spart(ch, "lowerarm_l", xform(cyl(0.3, 0.3, 0.04, 12), t=c), wood, "shd_wood")
-    spart(ch, "lowerarm_l", xform(cyl(0.31, 0.305, 0.03, 12, caps=False), t=c), metal, "shd_wood")
-    spart(ch, "lowerarm_l", xform(cyl(0.075, 0.035, 0.05, 8), t=c + [0, 0.04, 0]), metal, "shd_wood")
-    kite = [(-0.24, 0.22), (0.12, 0.25), (0.36, 0.0), (0.12, -0.25), (-0.24, -0.22)]
-    v, t = prism(kite, 0.0, 0.035)
-    spart(ch, "lowerarm_l", (v + c, t), (120, 124, 134), "shd_iron")
-    stripe = [(-0.235, 0.05), (0.3, 0.05), (0.3, -0.05), (-0.235, -0.05)]
-    v, t = prism(stripe, 0.035, 0.042)
-    spart(ch, "lowerarm_l", (v + c, t), (150, 34, 30), "shd_iron")
-    v, t = prism([(-0.25, 0.235), (-0.21, 0.235), (-0.21, -0.235), (-0.25, -0.235)], 0.035, 0.045)
-    spart(ch, "lowerarm_l", (v + c, t), gold, "shd_iron")
-    spart(ch, "lowerarm_l", xform(cyl(0.05, 0.03, 0.04, 8), t=c + [0.03, 0.042, 0]), gold, "shd_iron")
+    # escudos: Shield_Wooden do kit (frente em +Z no kit -> frente em +Y aqui); o de ferro tem placas de metal
+    def shield_cols(iron):
+        def f(mat, gp, col_, l):
+            if mat == "MI_Trim_Furniture":
+                return _metal((120, 124, 134), 0.75, 1.25)(l) if iron else col_
+            if gp[0] < 0.4:            # aro e reforcos
+                return _metal((96, 98, 108) if iron else (70, 70, 78))(l)
+            if gp[0] < 0.8:            # anel do centro
+                return _metal((206, 172, 80))(l)
+            return col_
+        return f
+    for tag, iron in (("shd_wood", False), ("shd_iron", True)):
+        P, T, C = kit_weapon("Shield_Wooden", 520, shield_cols(iron))
+        Ps = c + np.c_[P[:, 0], P[:, 2] - 0.01, -P[:, 1]]
+        spart(ch, "lowerarm_l", (Ps, T), C, tag)
 
 
 WARRIOR = dict(boots=(70, 50, 36), cuff=(164, 142, 108), pants=(76, 66, 56), belt=(54, 38, 26),

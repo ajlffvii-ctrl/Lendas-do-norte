@@ -580,7 +580,7 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
     for (b = 0; b < m->nbones; b++) mul34(bv[b], C, bm[b]);
 
     /* VU1: longe o bastante da camera; cada parte sem malha pronta vai pelo EE */
-    if (vu1_active() && r_view_dist(pos) > 1.2f * scale) {
+    if (vu1_active() && r_view_dist(pos) > 0.5f * scale) {
         static const float ident[1][12] = { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 } };
         int id[32], fid = vu1_frame_id(), nvu = 0, ndyn = 0;
         for (k = 0; k < m->nparts && k < 32; k++) {

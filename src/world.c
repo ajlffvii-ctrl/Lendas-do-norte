@@ -301,7 +301,6 @@ void world_init(void)
     add_obj(OB_BARREL, TAVERN_X - 5.5f, TAVERN_Z - 3.0f, 0.0f, 1.0f);
     add_obj(OB_BARREL, TAVERN_X - 5.6f, TAVERN_Z - 2.1f, 1.0f, 1.0f);
     add_obj(OB_BARREL, TAVERN_X + 5.5f, TAVERN_Z - 2.9f, 0.4f, 1.0f);
-    add_obj(OB_FIRE, VILLAGE_X - 3.5f, VILLAGE_Z + 2.5f, 0.0f, 1.0f);
     add_obj(OB_FENCE, VILLAGE_X - 12.0f, VILLAGE_Z, PI_F * 0.5f, 1.0f);
     add_obj(OB_FENCE, VILLAGE_X - 12.0f, VILLAGE_Z + 4.0f, PI_F * 0.5f, 1.0f);
     add_obj(OB_FENCE, VILLAGE_X - 12.0f, VILLAGE_Z - 4.0f, PI_F * 0.5f, 1.0f);

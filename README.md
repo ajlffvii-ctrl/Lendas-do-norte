@@ -57,6 +57,12 @@ Fantasy** de [Quaternius](https://quaternius.com/packs/modularcharacteroutfitsfa
 mesmo esqueleto por `tools/outfits.py`. O aceno de cumprimento é montado por código em cima do `Idle_Loop` e a
 conversa usa o `Idle_Talking_Loop` da Universal Animation Library.
 
+Equipamento do herói: as **roupas de viajante** são a roupa de camponês e a **armadura de couro** é a do
+patrulheiro (mesmo pacote de roupas). As **espadas** (ferro e aço longa), o **machado** e os **escudos** (madeira e
+ferro) vêm do **Fantasy Props MegaKit** de [Quaternius](https://quaternius.com/packs/fantasypropsmegakit.html)
+(CC0), com a cor tirada da textura do kit em cada triângulo; armaduras de ferro e aço e a maça continuam feitas
+por código.
+
 **Efeitos** (fogo, fumaça, faíscas, brilho e sangue): texturas do **Particle Pack** de
 [Kenney](https://kenney.nl) (CC0), juntas num atlas de 128x128 com transparência (`assets/fx/`). As partículas
 são desenhadas pelo GS como sprites no fim do quadro, por cima da cena da VU1 (mistura normal para fumaça e
@@ -110,7 +116,8 @@ Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
   frascos, placas penduradas com o símbolo de cada loja e poço novo de pedra com água.
 - Os moradores usam a cabeça do herói com roupas inteiras do pacote de roupas e cabelos próprios; cada um tem
   malhas prontas na VU1 (`skin_variant` em `src/skin.c`).
-- Fogueira e forja com chamas, brasas e fumaça; chaminés soltando fumaça; faíscas na bigorna do Ulf, no escudo
+- Lojas: a câmera recua com suavidade e deixa o vendedor à esquerda; a lista fica no canto inferior direito.
+- Forja com chamas, brasas e fumaça; chaminés soltando fumaça; faíscas na bigorna do Ulf, no escudo
   e nos golpes nos draugr; sangue nos lobos e no jogador; bola de fogo com rastro e explosão.
 
 ## Estrutura

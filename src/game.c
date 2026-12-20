@@ -87,6 +87,7 @@ static int cam_mode;   /* 0 = colada no ombro, 1 = afastada */
 static int show_perf;
 static float fps_avg = 60.0f;
 static float dlg_blend;   /* 0 = camera de jogo, 1 = close no rosto do NPC */
+static float shop_blend;  /* 0 = close do dialogo, 1 = enquadramento da loja (vendedor a esquerda, caixa a direita) */
 static V3 dlg_eye;
 static int dlg_eye_ok;
 static Enemy en[MAX_EN];
@@ -151,8 +152,8 @@ enum { IT_TRAVEL, IT_LEATHER, IT_IRON, IT_STEEL,
        IT_SHIELD_WOOD, IT_SHIELD_IRON, N_ITEMS };
 
 static const Item items[N_ITEMS] = {
-    { "ROUPAS DE VIAJANTE", EQ_ARMOR, 0, pal_travel, {0, 0, 0}, 0, 0, 4, "TÚNICA E CALÇA DE LÃ" },
-    { "ARMADURA DE COURO", EQ_ARMOR, HP_ARM_LEATHER, pal_leather, {0, 0, 0}, 0, 0, 12, "LEVE E CONFORTÁVEL" },
+    { "ROUPAS DE VIAJANTE", EQ_ARMOR, HP_OF_P1, pal_travel, {0, 0, 0}, 0, 0, 4, "CAMISA DE LINHO, COLETE E BOTAS" },
+    { "ARMADURA DE COURO", EQ_ARMOR, HP_OF_R, pal_leather, {0, 0, 0}, 0, 0, 12, "COURO COM OMBREIRA E BRAÇADEIRAS" },
     { "ARMADURA DE FERRO", EQ_ARMOR, HP_ARM_IRON, pal_iron, {0, 0, 0}, 0, 0, 22, "OMBREIRAS DE FERRO E GOLA DE PELE" },
     { "ARMADURA DE AÇO", EQ_ARMOR, HP_ARM_STEEL, pal_steel, {0, 0, 0}, 0, 0, 34, "AÇO NÓRDICO COM DETALHES DE OURO" },
     { "CAPA DE LÃ MARROM", EQ_CAPE, 0, 0, {128, 108, 82}, 0, 0, 1, "SIMPLES E QUENTE" },
@@ -241,6 +242,8 @@ static unsigned hero_parts(void)
         else m |= 1u << p;
     }
     if (equipped[EQ_ARMOR] < 0) m |= 1u << HP_UNDER;      /* sem armadura: roupa de baixo */
+    else if (items[equipped[EQ_ARMOR]].part >= HP_OF_P1)
+        m = (m & ~1u) | (1u << HP_HEAD);                  /* roupa inteira do pacote de roupas: so a cabeca do corpo */
     else m |= 1u << HP_COVER;                             /* com armadura: o corpo inteiro com a roupa */
 #ifdef HOST_BUILD
     if (getenv("HIDEBODY")) m &= ~1u;
@@ -1798,9 +1801,21 @@ static void draw_shop(void)
     float W = (float)plat_width(), H = (float)plat_height();
     int n, i;
     const Ware *w = shop_wares(&n);
-    float x = 24, y = 74;
+    float x, y, top, pw = 0.0f, ph = 92.0f + 30.0f * (float)n;
     char buf[80];
-    panel(x, y - 50, 400, 92 + 30 * n, 22, 20, 18);
+    /* caixa no canto inferior direito, larga so o necessario (o rosto do vendedor fica livre a esquerda) */
+    for (i = 0; i < n; i++) {
+        float ww = (float)font_width(w[i].name, 2) + 96.0f;
+        if (ww > pw) pw = ww;
+    }
+    if ((float)font_width(shop_title(), 2) + 30.0f > pw) pw = (float)font_width(shop_title(), 2) + 30.0f;
+    if ((float)font_width(w[shop_row].desc, 1) + 34.0f > pw) pw = (float)font_width(w[shop_row].desc, 1) + 34.0f;
+    if (pw < 300.0f) pw = 300.0f;
+    if (pw > W * 0.62f) pw = W * 0.62f;
+    x = W - pw - 20.0f;
+    y = H - 50.0f - ph + 50.0f;
+    top = y - 50.0f;
+    panel(x, top, pw, ph, 22, 20, 18);
     font_draw(x + 14, y - 40, 2, shop_title(), 245, 214, 120);
     sprintf(buf, "OURO: %d", pl.gold);
     font_draw(x + 14, y - 14, 2, buf, 240, 226, 190);
@@ -1809,16 +1824,20 @@ static void draw_shop(void)
         int sel = i == shop_row, have = w[i].kind == W_ITEM && owned[w[i].arg];
         float ry = y + (float)i * 30;
         unsigned char g = (unsigned char)(have ? 120 : (sel ? 214 : 204));
-        if (sel) plat_rect(x + 6, ry - 6, 388, 28, 58, 48, 30);
+        if (sel) plat_rect(x + 6, ry - 6, pw - 12, 28, 58, 48, 30);
         font_draw(x + 16, ry, 2, w[i].name, have ? 120 : (sel ? 250 : 210), g, have ? 110 : (sel ? 120 : 194));
         if (have) sprintf(buf, "JÁ TEM");
         else sprintf(buf, "%d", w[i].price);
-        font_draw(x + 384 - (float)font_width(buf, 2), ry, 2, buf, pl.gold >= w[i].price || have ? 240 : 200,
+        font_draw(x + pw - 16 - (float)font_width(buf, 2), ry, 2, buf, pl.gold >= w[i].price || have ? 240 : 200,
                   pl.gold >= w[i].price || have ? 210 : 90, pl.gold >= w[i].price || have ? 120 : 80);
     }
     y += 30 * (float)n + 4;
     font_draw(x + 16, y, 1, w[shop_row].desc, 200, 196, 186);
-    if (shop_msg_t > 0.0f) font_draw_centered(W * 0.5f, H * 0.5f + 40, 2, shop_msg, 250, 230, 150, 1);
+    if (shop_msg_t > 0.0f) {   /* aviso logo acima da caixa */
+        float mw = (float)font_width(shop_msg, 2) + 24.0f;
+        plat_rect(x + pw - mw, top - 36, mw, 28, 22, 20, 18);
+        font_draw(x + pw - mw + 12, top - 30, 2, shop_msg, 250, 230, 150);
+    }
     font_draw_centered(W * 0.5f, H - 30, 1, "CIMA/BAIXO: ESCOLHER   X: COMPRAR   BOLA: SAIR", 220, 216, 206, 1);
 }
 
@@ -2078,6 +2097,7 @@ void game_update(const Input *in, float dt)
     if (dt > 0.0f) fps_avg = fps_avg * 0.93f + 0.07f * (1.0f / dt);
     if (state == ST_DIALOG || state == ST_SHOP) dlg_blend = clampf(dlg_blend + dt / 0.8f, 0.0f, 1.0f);
     else dlg_blend = clampf(dlg_blend - dt / 0.6f, 0.0f, 1.0f);
+    shop_blend = clampf(shop_blend + (state == ST_SHOP ? dt : -dt) / 0.9f, 0.0f, 1.0f);
     if (dlg_blend > 0.0f) {
         /* ponto entre os olhos do NPC, suavizado para acompanhar a cabeca sem tremer */
         const SkinModel *sm = dlg_who >= 0 ? vil_model(&vil[dlg_who]) : &skin_elder;
@@ -2690,7 +2710,17 @@ void game_render(void)
         float fx = sinf(syaw), fz = cosf(syaw);
         V3 look = v3(dlg_eye.x, dlg_eye.y - 0.07f, dlg_eye.z);
         V3 cp = v3(dlg_eye.x + fx * 0.74f - fz * 0.14f, dlg_eye.y + 0.01f, dlg_eye.z + fz * 0.74f + fx * 0.14f);
-        V3 d = v3sub(look, cp);
+        V3 d;
+        if (shop_blend > 0.0f) {
+            /* loja: a camera recua e olha para o lado; o vendedor fica a esquerda e a caixa a direita */
+            float sk = shop_blend * shop_blend * (3.0f - 2.0f * shop_blend);
+            float rx = fz, rz = -fx;      /* direita de quem olha para o vendedor */
+            V3 lk = v3(dlg_eye.x + rx * 0.62f, dlg_eye.y - 0.24f, dlg_eye.z + rz * 0.62f);
+            V3 sp = v3(dlg_eye.x + fx * 1.75f + rx * 0.36f, dlg_eye.y - 0.02f, dlg_eye.z + fz * 1.75f + rz * 0.36f);
+            look = v3add(look, v3scale(v3sub(lk, look), sk));
+            cp = v3add(cp, v3scale(v3sub(sp, cp), sk));
+        }
+        d = v3sub(look, cp);
         float cyaw = atan2f(d.x, d.z), cpitch = -asinf(clampf(d.y / (v3len(d) + 1e-6f), -1.0f, 1.0f));
         cam.pos = v3add(cam.pos, v3scale(v3sub(cp, cam.pos), k));
         cam.yaw = wrap_angle(cam.yaw + wrap_angle(cyaw - cam.yaw) * k);
