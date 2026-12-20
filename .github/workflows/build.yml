@@ -13,6 +13,8 @@ jobs:
         run: apk add --no-cache build-base git xorriso
 
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Compilar o ELF e as ISOs (normal + versoes de teste)
         run: |
@@ -27,9 +29,16 @@ jobs:
             make VARIANT_FLAGS="$2" VSM="$3"
             iso "testes/Teste_$1.iso"
           }
+          old() {       # versao de um commit anterior (para achar onde quebrou)
+            git config --global --add safe.directory "$PWD"
+            rm -rf /tmp/w && git worktree add -f /tmp/w "$1" >/dev/null 2>&1
+            (cd /tmp/w && make clean >/dev/null && make >/dev/null) && cp /tmp/w/lendas.elf lendas.elf && iso "testes/Teste_$2.iso"
+            git worktree remove --force /tmp/w
+          }
           mkdir -p testes
-          variant A_sem_metal "-DLDN_NOMETAL" src/vu1_draw.vsm
-          variant B_microcodigo_anterior "-DLDN_NOMETAL" src/vu1_draw_prev.vsm
+          old dced6e7 1_moradores_e_efeitos
+          old bce9962 2_loja_e_armas
+          variant 3_limiar_antigo "-DLDN_VUNEAR12" src/vu1_draw.vsm
           variant F_vu_desligada "-DLDN_VUOFF" src/vu1_draw.vsm
           make clean >/dev/null
           make
