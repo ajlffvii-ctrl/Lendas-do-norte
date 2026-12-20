@@ -259,6 +259,7 @@ void plat_end(void)
 static unsigned char hfog[3] = { 160, 170, 180 };
 
 int plat_tex_init(void) { return 1; }
+int plat_tex_ok(void) { return 1; }
 unsigned long long plat_tex0(int tex) { return (tex > 0 && tex < TX_COUNT) ? 1ull : 0ull; }
 void plat_set_fog(unsigned char r, unsigned char g, unsigned char b) { hfog[0] = r; hfog[1] = g; hfog[2] = b; }
 

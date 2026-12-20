@@ -28,7 +28,8 @@ jobs:
             iso "testes/Teste_$1.iso"
           }
           mkdir -p testes
-          variant P_paralelo "-DLDN_PIPELINE" src/vu1_draw.vsm
+          variant A_sem_metal "-DLDN_NOMETAL" src/vu1_draw.vsm
+          variant B_microcodigo_anterior "-DLDN_NOMETAL" src/vu1_draw_prev.vsm
           variant F_vu_desligada "-DLDN_VUOFF" src/vu1_draw.vsm
           make clean >/dev/null
           make

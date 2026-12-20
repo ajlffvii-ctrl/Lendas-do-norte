@@ -357,7 +357,11 @@ static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, cons
         }
         c = mesh_color(s, i, look);
         if (amt > 0.0f) c = colmix(c, tint, amt);
+#ifdef LDN_NOMETAL
+        if (0) {
+#else
         if ((fl & 32) && !s->nanc) {
+#endif
             /* metal: textura de reflexo pela normal (como a VU1); a neblina fica com o GS */
             float ny0 = vny[i0], ny1 = vny[i1], ny2 = vny[i2], nx0 = vnx[i0], nx1 = vnx[i1], nx2 = vnx[i2];
             if (fl & 1) {   /* face plana: a mesma normal nos tres */
@@ -423,7 +427,11 @@ static int build_vu_mesh(const SkinMesh *s, const SkinLook *look)
             if (fl & 4) { n = v3(0, 0, 0); amb = 1.0f; }
             else if (!(fl & 1)) n = v3((float)s->nrm[v * 3] / 127.0f, (float)s->nrm[v * 3 + 1] / 127.0f,
                                        (float)s->nrm[v * 3 + 2] / 127.0f);
+#ifdef LDN_NOMETAL
+            if (0)
+#else
             if (fl & 32)   /* metal: desenhado com a textura de reflexo */
+#endif
                 vu1_mesh_vertex_metal(p[0], p[1], p[2], (float)s->ww[v] / 255.0f, n.x, n.y, n.z, amb,
                                       c.r, c.g, c.b, s->wb[v * 2], s->wb[v * 2 + 1], TX_METAL);
             else

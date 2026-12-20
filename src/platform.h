@@ -57,7 +57,8 @@ float plat_dt(void);
 float plat_work_ms(void);
 float plat_wait_ms(void);
 float plat_free_mb(void);
-unsigned int plat_cycles(void);  /* contador de ciclos do EE (294,912 MHz) */
+unsigned int plat_cycles(void);
+int plat_tex_ok(void);              /* 0 = faltou memoria de video para as texturas */  /* contador de ciclos do EE (294,912 MHz) */
 
 /* quadro em serie (testado no PS2); -DLDN_PIPELINE liga o EE e a VU1 em paralelo */
 #ifndef LDN_PIPELINE

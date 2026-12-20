@@ -2799,8 +2799,8 @@ void game_render(void)
         font_draw(W - (float)font_width(pb, 1) - 10, 46, 1, pb, 255, 255, 120);
 #ifndef HOST_BUILD
         /* onde vai o tempo do EE: logica, terreno, cenario, personagens, efeitos+HUD */
-        sprintf(pb, "LOG %.1f  TER %.1f  CEN %.1f  PER %.1f  HUD %.1f", prof_ms[5], prof_ms[0], prof_ms[1],
-                prof_ms[2], prof_ms[3]);
+        sprintf(pb, "LOG %.1f  TER %.1f  CEN %.1f  PER %.1f  HUD %.1f%s", prof_ms[5], prof_ms[0], prof_ms[1],
+                prof_ms[2], prof_ms[3], plat_tex_ok() ? "" : "  SEM VRAM");
         font_draw(W - (float)font_width(pb, 1) - 10, 60, 1, pb, 255, 255, 120);
 #endif
     }

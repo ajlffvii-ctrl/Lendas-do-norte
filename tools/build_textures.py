@@ -42,7 +42,7 @@ TEXTURES = [
     ("ruin", 128, "mod", 1.0, 64),
     ("water", 128, "proc", 1.0, 23),
     ("kwood", 256, "col", 1.0, 170),
-    ("kwear", 256, "col", 1.0, 170),
+    ("kwear", 128, "col", 1.0, 170),     # 128: sobra memoria de video para o reflexo do metal
     ("krock", 128, "col", 1.0, 45),
     ("kplaster", 128, "col", 1.0, 64),
     ("metal", 128, "proc", 1.0, 114),     # reflexo das armaduras e armas (matcap)

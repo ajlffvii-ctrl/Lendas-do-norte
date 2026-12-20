@@ -226,6 +226,9 @@ static int small_block(int w)
     return w == 64 ? 0 : w == 32 ? 16 : 20;
 }
 
+static int tex_ok;
+int plat_tex_ok(void) { return tex_ok; }
+
 int plat_tex_init(void)
 {
     /* 8 bits por pixel (PSMT8) + paleta CT32 + 3 niveis de mipmap com a mesma paleta.
@@ -236,7 +239,8 @@ int plat_tex_init(void)
     for (i = 1; i < TX_COUNT; i++) need += (u32)tex_pages(tex_images[i].w) * 8192;
     base = gsKit_vram_alloc(gs, need + 8192, GSKIT_ALLOC_USERBUFFER);
     for (i = 0; i < TX_COUNT; i++) tex0v[i] = tex1v[i] = mipv[i] = 0;
-    if (base == GSKIT_ALLOC_ERROR) return 0;      /* sem espaco: tudo sem textura */
+    if (base == GSKIT_ALLOC_ERROR) { tex_ok = 0; return 0; }      /* sem espaco: tudo sem textura */
+    tex_ok = 1;
     page = (base + 8191) & ~8191u;
     for (i = 1; i < TX_COUNT; i++) {
         const TexImage *t = &tex_images[i];
