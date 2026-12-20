@@ -263,7 +263,9 @@ void vu1_frame_begin(void)
 {
     if (!ready) return;
     /* troca de buffer: o outro ainda pode estar sendo desenhado (quadro anterior) */
+#ifndef LDN_SINGLEBUF
     cur_buf ^= 1;
+#endif
     frame_pk = frame_pks[cur_buf];
     arena = arenas[cur_buf];
     packet2_reset(frame_pk, 0);
@@ -390,6 +392,7 @@ void vu1_frame_kick(void)
     if (frame_tris == 0) return;
     /* FLUSH espera a VU1 e o GIF (PATH1) terminarem; os NOPs depois enchem a FIFO do VIF,
        entao o fim do DMA so chega depois que o desenho acabou de verdade */
+#ifndef LDN_SINGLEBUF
     packet2_chain_open_cnt(frame_pk, 0, 0, 0);
     packet2_vif_flush(frame_pk, 0);
     {
@@ -397,6 +400,7 @@ void vu1_frame_kick(void)
         for (k = 0; k < 71; k++) packet2_vif_nop(frame_pk, 0);
     }
     packet2_chain_close_tag(frame_pk);
+#endif
     packet2_utils_vu_add_end_tag(frame_pk);
     dma_channel_send_packet2(frame_pk, DMA_CHANNEL_VIF1, 1);   /* sem esperar: roda junto com o EE */
     in_flight = 1;

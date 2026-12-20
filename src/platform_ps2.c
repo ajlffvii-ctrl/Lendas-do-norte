@@ -25,12 +25,27 @@ static float work_ms;
 static float wait_ms;
 static unsigned int frame_start;
 
+static int flipped_early;
+
 static void count_prim(void)
 {
-#ifdef LDN_SERIAL
+#if defined(LDN_SERIAL) || defined(LDN_SINGLEBUF)
     if (++prims >= 1200) { gsKit_queue_exec(gs); prims = 0; }
 #else
+    /* fila quase cheia (muito desenho pelo EE): mostra o quadro anterior agora e ja manda
+       o que este quadro tem; o resto vai no fim */
+    GSQUEUE *q = gs->CurQueue;
     prims++;
+    if ((u32)q->pool_cur + 262144 >= (u32)q->pool_max[q->dbuf]) {
+        if (!flipped_early) {
+            vu1_frame_wait();
+            gsKit_sync_flip(gs);
+            flipped_early = 1;
+        }
+        gsKit_queue_exec(gs);
+        dmaKit_wait_fast();
+        prims = 0;
+    }
 #endif
 }
 
@@ -349,7 +364,7 @@ void plat_rect(float x, float y, float w, float h, unsigned char r, unsigned cha
 
 void plat_end(void)
 {
-#ifdef LDN_SERIAL
+#if defined(LDN_SERIAL) || defined(LDN_SINGLEBUF)
     /* modo antigo (teste): tudo em serie */
     unsigned int now, t0;
     gsKit_queue_exec(gs);
@@ -371,10 +386,13 @@ void plat_end(void)
     unsigned int now = read_count(), t0;
     work_ms = work_ms * 0.9f + 0.1f * ((float)(now - frame_start) / 294912.0f);
     t0 = now;
-    vu1_frame_wait();
-    now = read_count();
-    wait_ms = wait_ms * 0.9f + 0.1f * ((float)(now - t0) / 294912.0f);
-    gsKit_sync_flip(gs);
+    if (!flipped_early) {
+        vu1_frame_wait();
+        now = read_count();
+        wait_ms = wait_ms * 0.9f + 0.1f * ((float)(now - t0) / 294912.0f);
+        gsKit_sync_flip(gs);
+    }
+    flipped_early = 0;
     gsKit_queue_exec(gs);          /* fundo, triangulos do EE e HUD deste quadro */
     prims = 0;
     dmaKit_wait_fast();

@@ -398,6 +398,8 @@ void game_init(void)
         SkinLook l0;
         l0.skin = skin_vals[0];
         l0.hair = hcol_vals[0];
+        l0.armor = 0;                     /* antes ficava com lixo da pilha (ponteiro invalido) */
+        l0.under = col(196, 186, 162);
         skin_vu_prepare_lazy(&skin_hero_m, &l0);
         skin_vu_prepare_lazy(&skin_hero_f, &l0);
         skin_vu_prepare(&skin_elder, 0);
@@ -2247,6 +2249,14 @@ void game_render(void)
     V3 target;
 
     plat_begin((unsigned char)fog.r, (unsigned char)fog.g, (unsigned char)fog.b);
+#ifdef LDN_TITLE_EE
+    {   /* teste: tela de titulo sem a VU1; liga ao sair dela */
+        static int was_title = 1;
+        if (state == ST_TITLE) vu1_set_enabled(0);
+        else if (was_title) vu1_set_enabled(vu1_ready());
+        was_title = state == ST_TITLE;
+    }
+#endif
 
     if (state == ST_PAUSE) {
         draw_pause();

@@ -28,19 +28,10 @@ jobs:
             iso "testes/Teste_$1.iso"
           }
           mkdir -p testes
-          variant B_vu_antiga "-DLDN_OLDVU" src/vu1_draw_old.vsm
-          variant C_em_serie "-DLDN_SERIAL" src/vu1_draw.vsm
-          variant D_sem_mipmap "-DLDN_NOMIP" src/vu1_draw.vsm
-          variant E_tudo_antigo "-DLDN_OLDVU -DLDN_SERIAL -DLDN_NOMIP" src/vu1_draw_old.vsm
           variant F_vu_desligada "-DLDN_VUOFF" src/vu1_draw.vsm
-          # G: a versao anterior (vila com moradores), para comparar
-          git config --global --add safe.directory "$PWD"
-          git fetch --depth=10 origin main
-          rm -rf /tmp/antiga && mkdir -p /tmp/antiga
-          git archive 5798de0 | tar -x -C /tmp/antiga
-          make -C /tmp/antiga
-          cp /tmp/antiga/lendas.elf lendas.elf
-          iso testes/Teste_G_versao_anterior.iso
+          variant H_buffer_simples "-DLDN_SINGLEBUF" src/vu1_draw.vsm
+          variant J_titulo_sem_vu "-DLDN_TITLE_EE" src/vu1_draw.vsm
+          variant K_buffer_simples_titulo_sem_vu "-DLDN_SINGLEBUF -DLDN_TITLE_EE" src/vu1_draw.vsm
           make clean >/dev/null
           make
           mips64r5900el-ps2-elf-size lendas.elf || true
