@@ -615,6 +615,7 @@ void game_init(void)
 
 static int dlg_who;
 static float vil_px(int i);
+static void talk_begin(const char *line);
 static float vil_pz(int i);
 
 static void dialog_start(int after)
@@ -623,6 +624,7 @@ static void dialog_start(int after)
     dlg_i = 0;
     dlg_after = after;
     state = ST_DIALOG;
+    talk_begin(dlg_lines[0]);
     pl.yaw = atan2f(tx - pl.x, tz - pl.z);
     pl.move = 0.0f;
 }
@@ -1392,11 +1394,54 @@ typedef struct {
     int guard, armed, variant_armed, target, atk_i, hit_pending;   /* guarda: lutando com um lobo */
     float fight_t, atk_t, swap_t, calm_t, spark_t;
     float blink_t;               /* tempo ate a proxima piscada (negativo: piscando) */
+    float talk_t, mouth_t;       /* falando ainda por talk_t s; troca da boca (aberta/fechada) */
+    int mouth_open;
     SkinAnim sa;
 } Villager;
 
 static Villager vil[MAX_VIL];
 static int n_vil;
+
+/* boca: enquanto fala, abre e fecha em tempos variados (silabas); calado fica fechada */
+static float npc_talk_t, npc_mouth_t;
+static int npc_mouth_open;
+static void mouth_step(float *talk_t, float *mouth_t, int *open, int chatting, float dt)
+{
+    if (*talk_t > 0.0f) *talk_t -= dt;
+    if (*talk_t <= 0.0f && !chatting) { *open = 0; *mouth_t = 0.0f; return; }
+    *mouth_t -= dt;
+    if (*mouth_t <= 0.0f) {
+        *open = !*open;
+        *mouth_t = *open ? 0.07f + fxr() * 0.1f : 0.05f + fxr() * 0.08f;
+        if (!*open && fxr() < 0.12f) *mouth_t += 0.18f;   /* pausa entre palavras */
+    }
+}
+
+static int npc_blinking(void)
+{
+#ifdef HOST_BUILD
+    if (getenv("BLINK")) return 1;
+#endif
+    return fmodf(gtime + 1.1f, 3.9f) < 0.13f;
+}
+
+static int npc_talking(void)
+{
+#ifdef HOST_BUILD
+    if (getenv("MOUTH")) return 1;
+#endif
+    return npc_mouth_open;
+}
+
+/* fala de dialogo: o tempo de boca mexendo vem do tamanho do texto */
+static void talk_begin(const char *line)
+{
+    float t = line ? (float)strlen(line) * 0.05f : 1.0f;
+    if (t < 1.0f) t = 1.0f;
+    if (t > 5.0f) t = 5.0f;
+    if (dlg_who >= 0) vil[dlg_who].talk_t = t;
+    else npc_talk_t = t;
+}
 /* dlg_who: quem fala (-1 = Bjorn, senao o morador) */
 static float vil_px(int i) { return vil[i].x; }
 static float vil_pz(int i) { return vil[i].z; }
@@ -1512,7 +1557,7 @@ static void villagers_init(void)
             if (v->hair < 3) parts |= 1u << (1 + v->hair);
             if (v->beard) parts |= 1u << 4;
         }
-        parts |= (1u << HP_LIDS) | (1u << HP_LASHES);   /* palpebras e cilios: trocam na piscada */
+        parts |= (1u << HP_LIDS) | (1u << HP_LASHES) | (1u << HP_MOUTH);   /* palpebras e cilios: trocam na piscada */
         v->variant = skin_variant(v->female ? &skin_hero_f : &skin_hero_m, &l, parts);
         v->blink_t = 1.0f + (float)i * 0.73f;
         if (v->guard) {
@@ -1721,6 +1766,10 @@ static void villagers_update(float dt)
         skin_update(&v->sa, m, dt);
         v->blink_t -= dt;                 /* piscar: 0,13 s a cada 2,5 a 6 s */
         if (v->blink_t < -0.13f) v->blink_t = 2.5f + fxr() * 3.5f;
+        /* conversa com gestos com outro morador: fala em trechos, um de cada vez */
+        mouth_step(&v->talk_t, &v->mouth_t, &v->mouth_open,
+                   v->sa.clip == CLIP_CHAT && !(state == ST_DIALOG && dlg_who == i) &&
+                   fmodf(gtime * 0.37f + (float)i * 0.5f, 1.0f) < 0.5f, dt);
 #ifdef HOST_BUILD
         extern int host_frame;
         if (getenv("GREETAT") && host_frame == atoi(getenv("GREETAT"))) vil_greet(v);
@@ -1783,12 +1832,13 @@ static void draw_villagers(void)
         V3 o = v3(v->x, world_height(v->x, v->z), v->z);
         if (v->variant < 0 || dist2d(pl.x, pl.z, v->x, v->z) > 60.0f) continue;
         if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), 1.2f)) continue;
-        skin_draw_variant_hide(v->armed && v->variant_armed >= 0 ? v->variant_armed : v->variant, &v->sa, o, v->yaw, 1.0f,
-                               v->blink_t < 0.0f
+        int blink = v->blink_t < 0.0f, talk = v->mouth_open;
 #ifdef HOST_BUILD
-                               || getenv("BLINK")
+        blink |= getenv("BLINK") != 0;
+        talk |= getenv("MOUTH") != 0;
 #endif
-                               ? 1u << HP_LASHES : 1u << HP_LIDS);
+        skin_draw_variant_hide(v->armed && v->variant_armed >= 0 ? v->variant_armed : v->variant, &v->sa, o, v->yaw, 1.0f,
+                               (blink ? 1u << HP_LASHES : 1u << HP_LIDS) | (talk ? 0u : 1u << HP_MOUTH));
     }
 }
 
@@ -2080,6 +2130,7 @@ static void animate(float dt)
         else skin_play(&npc_sa, state == ST_DIALOG && dlg_who < 0 ? CLIP_CHAT : CLIP_IDLE, 0, 1.0f);
     }
     skin_update(&npc_sa, &skin_elder, dt);
+    mouth_step(&npc_talk_t, &npc_mouth_t, &npc_mouth_open, 0, dt);
 
     for (i = 0; i < n_en; i++) {
         Enemy *e = &en[i];
@@ -2248,6 +2299,7 @@ void game_update(const Input *in, float dt)
         if (pressed & (BTN_CROSS | BTN_CIRCLE)) {
             dlg_i++;
             if (dlg_i >= dlg_n) dialog_finished();
+            else talk_begin(dlg_lines[dlg_i]);
         }
         if (dlg_who < 0) npc_yaw = turn_to(npc_yaw, atan2f(pl.x - npc_x, pl.z - npc_z), 4.0f * dt);
         villagers_update(dt);
@@ -2307,7 +2359,7 @@ void game_update(const Input *in, float dt)
    equipados (na mao / na bainha / nas costas), para sacar e guardar sem montar de novo */
 static unsigned hero_keep(void)
 {
-    unsigned m = hero_parts() | (1u << HP_LIDS) | (1u << HP_LASHES);
+    unsigned m = hero_parts() | (1u << HP_LIDS) | (1u << HP_LASHES) | (1u << HP_MOUTH);
     int w = equipped[EQ_WEAPON], sh = equipped[EQ_SHIELD];
     if (w >= 0 && items[w].part) {
         int p = items[w].part;
@@ -2357,7 +2409,9 @@ static void draw_npc(void)
 {
     V3 o = v3(npc_x, world_height(npc_x, npc_z), npc_z);
     if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), 1.5f)) return;
-    skin_draw(&skin_elder, &npc_sa, o, npc_yaw, 1.0f, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
+    /* Bjorn: partes 3 cilios, 4 palpebras, 5 boca (pisca e mexe a boca quando fala) */
+    skin_draw(&skin_elder, &npc_sa, o, npc_yaw, 1.0f, col(0, 0, 0), 0.0f,
+              ~((npc_blinking() ? 1u << 3 : 1u << 4) | (npc_talking() ? 0u : 1u << 5)), 0);
     if (CAPES) cloth_draw(&npc_cloth, col(0, 0, 0), 0.0f);
 }
 

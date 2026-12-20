@@ -85,7 +85,8 @@ enum { HP_LASHES = 5, HP_ARM_IRON,   /* HP_LASHES: cilios do olho aberto (na pis
        HP_SCAB_IRON, HP_SCAB_STEEL, HP_SHB_WOOD, HP_SHB_IRON,  /* bainhas e escudos nas costas */
        HP_HEAD, HP_OF_P1, HP_OF_P2, HP_OF_R,                   /* moradores: cabeca + roupa inteira */
        HP_BODY_IRON, HP_BODY_STEEL,                            /* corpo sem o que a armadura de ferro/aco esconde */
-       HP_LIDS };                                              /* palpebras fechadas (so quando pisca) */
+       HP_LIDS,                                                /* palpebras fechadas (so quando pisca) */
+       HP_MOUTH };                                             /* boca aberta (so enquanto fala) */
 
 /* contadores do quadro (medidor): partes desenhadas pelo EE, personagens inteiros pelo EE */
 void skin_vu_release(const SkinModel *m, unsigned keep);

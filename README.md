@@ -185,3 +185,4 @@ Na pausa, aperte **X** para abrir a tela de equipamentos. L1/R1 (ou o direcional
 
 - **Ruínas com hera e musgo:** faixas de hera sobem pelos pilares e arcos (textura própria que repete sem emenda, recortada pelo teste de alfa) e há tapetes de musgo em cima das pedras; tudo vai junto na malha da VU1 de cada ruína.
 - **Reflexo no lago:** o céu e as nuvens (que andam com o vento) se refletem na água, mais forte quanto mais de lado se olha (efeito Fresnel) com um leve tremor de ondinhas. A camada é desenhada depois da VU1, testando a profundidade sem gravar.
+- **Boca que mexe ao falar:** moradores e o Bjorn abrem e fecham a boca (dentes, interior escuro e língua) enquanto falam no diálogo — o tempo vem do tamanho da fala — e também quando conversam entre si com gestos, em trechos alternados. O Bjorn agora também pisca.

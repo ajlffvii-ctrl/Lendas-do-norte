@@ -108,6 +108,61 @@ def cap(c, r, rings, seg, rot=0.0):
     return out
 
 
+def mouth(ch):
+    """boca aberta (parte "mouth", so aparece enquanto o personagem fala): por cima da emenda dos labios,
+    seguindo a superficie do rosto; dentes de cima, escuro por dentro e a lingua no fundo"""
+    eb = eyeballs(ch)
+    if eb is None:
+        return
+    (c0, r), _ = eb
+    g = ch.g
+    V = None
+    for mesh in g.j["meshes"]:
+        for p in mesh["primitives"]:
+            if g.j["materials"][p["material"]]["name"].startswith("MI_Superhero"):
+                V = g.acc(p["attributes"]["POSITION"])
+    if V is None:
+        return
+    ey, fem = c0[1], c0[1] < 1.68
+    F = V[V[:, 2] > c0[2] + 0.010]                      # frente do rosto (sem o interior da boca)
+    mid = F[(np.abs(F[:, 0]) < 0.004) & (F[:, 1] > ey - 0.085) & (F[:, 1] < ey - 0.062)]
+    if len(mid) == 0:
+        return
+    sy = mid[np.argmin(mid[:, 2]), 1]                   # emenda dos labios: o ponto mais fundo do perfil
+    from scipy.spatial import cKDTree
+    tree = cKDTree(F[:, :2])
+
+    def surf(x, y):
+        d, i = tree.query([x, y], k=5)
+        w = 1.0 / (d + 1e-4)
+        return np.array([x, y, (F[i, 2] * w).sum() / w.sum() + 0.0012])
+
+    hw = 0.019 if fem else 0.021
+    hb = 0.0082 if fem else 0.0090
+    us = np.linspace(-1, 1, 13)
+    rows = []
+    for u in us:
+        k = 1.0 - u * u
+        top = sy + 0.0012 * k
+        bot = sy - hb * k ** 0.7
+        teeth = top - 0.0024 * k
+        midr = bot + (teeth - bot) * 0.4
+        rows.append([surf(u * hw, y) for y in (top, teeth, midr, bot)])
+    rows = np.array(rows)                               # [coluna][linha]
+    n = len(us)
+    vs = rows.reshape(-1, 3)
+    cols = {0: [], 1: [], 2: []}
+    for i in range(n - 1):
+        uc = (us[i] + us[i + 1]) / 2
+        for j in range(3):
+            a, b, c, d = i * 4 + j, (i + 1) * 4 + j, (i + 1) * 4 + j + 1, i * 4 + j + 1
+            kind = 0 if (j == 0 and abs(uc) < 0.65) else (2 if j == 2 and abs(uc) < 0.7 else 1)
+            cols[kind] += [[a, b, c], [a, c, d], [a, c, b], [a, d, c]]   # dos dois lados
+    for kind, cc in ((0, (196, 188, 170)), (1, (52, 20, 22)), (2, (104, 48, 48))):
+        if cols[kind]:
+            world_part(ch, "Head", (vs, cols[kind]), cc, "mouth")
+
+
 def eyes(ch, color, tag="eye", grow=1.0, lids=None):
     if tag == "eye" and eyeballs(ch) is not None:
         # globo ocular por aneis (cor por triangulo): pupila, iris clara por dentro e escura na borda,
@@ -653,7 +708,7 @@ EQUIP_TAGS = ["lashes", "arm_iron", "arm_steel",
               "wpn_iron", "wpn_steel", "wpn_axe", "wpn_mace",
               "shd_wood", "shd_iron", "under", "cover",
               "she_iron", "she_steel", "she_axe", "she_mace", "scab_iron", "scab_steel", "shb_wood", "shb_iron",
-              "head", "of_p1", "of_p2", "of_r", "body_iron", "body_steel", "lids"]
+              "head", "of_p1", "of_p2", "of_r", "body_iron", "body_steel", "lids", "mouth"]
 # moradores: so a cabeca do corpo ("head") e uma roupa inteira do pacote de roupas (Quaternius, CC0)
 HEAD_BUDGET = (1000, 340)   # rosto dos moradores e do heroi de roupa
 LOD_TAGS = ("under", "cover", "head", "of_p1", "of_p2", "of_r", "arm_iron", "arm_steel", "body_iron", "body_steel")
@@ -1125,6 +1180,7 @@ MODELS = [
          hair=[("Hair_Long.gltf", NEUTRAL, 450, 130), ("Hair_Buns.gltf", NEUTRAL, 350, 100),
                ("Hair_BuzzedFemale.gltf", NEUTRAL, 160, 60), ("Hair_SimpleParted.gltf", NEUTRAL, 300, 90)]),
     dict(cname="elder", body=MALE, gear=gear_elder, scheme=ELDER, budget=(2000, 700), skin_flag=False,
+         extra=["lashes", "lids", "mouth"],   # partes 3, 4 e 5: cilios, palpebras (piscar) e boca (falar)
          eyes=(34, 26, 22), brows=(206, 206, 200),
          hair=[("Hair_Long.gltf", (206, 206, 200), 420, 120), ("Hair_Beard.gltf", (214, 214, 208), 220, 60)],
          clips=dict(IDLE="Idle_Loop", WALK="Walk_Loop", RUN="Jog_Fwd_Loop", ATTACK="Punch_Cross", DEATH="Death01",
@@ -1290,8 +1346,11 @@ ANIM_CACHE = {}
 def build_model(m, lib, out, preview):
     ch = human.Character(*m["body"])
     m["gear"](ch)
+    talks = bool(m.get("equip") or m.get("extra"))
     eyes(ch, m["eyes"], m.get("eye_tag", "eye"), 1.3 if m.get("eye_tag") == "glow" else 1.0,
-         lids=(178, 134, 104) if m.get("equip") else None)
+         lids=m.get("lid_col", (178, 134, 104)) if talks else None)
+    if talks:
+        mouth(ch)
     add_brows(ch, m["brows"])
     pos, tris, cols, wb, ww, tags = ch.arrays()
     orig = cols.copy()
@@ -1426,7 +1485,7 @@ def build_model(m, lib, out, preview):
                 hair_stats.append(len(t))
                 if k == 0:
                     show.append((p, t, c, b, w, None))
-    equip = m.get("equip", [])
+    equip = m.get("equip") or m.get("extra", [])
     for k, tg in enumerate(equip):
         if tg == "under":
             fem = m["body"] is FEMALE
