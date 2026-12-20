@@ -1367,9 +1367,15 @@ def build_model(m, lib, out, preview):
             c4, fl, body_reg, body_mod = c4[ki], fl[ki], body_reg[ki], body_mod[ki]
         groups.append((p, t, c4[:, :3], b, w, fl))
         sel = np.where(tags == "brow")[0]
+        eb = eyeballs(ch)
+        if len(sel) and eb is not None:
+            # a malha de sobrancelhas do modelo traz tambem os cilios na cor do cabelo (as "pontas" em cima do
+            # olho): fica so o que esta acima do olho
+            cy = (pos[tris[sel]].mean(1)[:, 1] - eb[0][0][1]) / eb[0][1]
+            sel = sel[cy > 0.6]
         if len(sel):
             p, t, c, b, w = subset(pos, tris, cols, wb, ww, sel)
-            p, t, c, b, w = reduce(p, t, c, b, w, 60 if lod == 0 else 16)
+            p, t, c, b, w = reduce(p, t, c, b, w, 220 if lod == 0 else 70)   # 60 cortava a sobrancelha
             groups.append((p, t, c, b, w, np.full(len(t), F_TWO | hair_flag)))
             head_src[lod].append(groups[-1])
         for tg, fl in (("gear", F_FLAT), ("eye", F_FLAT), ("glow", F_FLAT | F_EMIS)):
