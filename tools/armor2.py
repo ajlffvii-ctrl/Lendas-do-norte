@@ -1,3 +1,4 @@
+import sys
 """Armaduras de metal modeladas por pecas (cascas lisas feitas por secoes), ajustadas ao corpo.
 
 Cada peca e uma "loft": uma serie de secoes ao longo de um eixo (coluna, braco, perna, pe). O raio de cada
@@ -52,6 +53,58 @@ class Prof:
 
     def point(self, s, th, r):
         return self.o + self.d * s + (np.outer(np.cos(th), self.u) + np.outer(np.sin(th), self.v)) * r[:, None]
+
+
+def _ray_first(O, D, AP, AT, tmax):
+    """distancia ate o primeiro triangulo (AP, AT) ao longo de cada raio, ou inf"""
+    v0, e1, e2 = AP[AT[:, 0]], AP[AT[:, 1]] - AP[AT[:, 0]], AP[AT[:, 2]] - AP[AT[:, 0]]
+    lo, hi = AP[AT].min(1), AP[AT].max(1)
+    out = np.full(len(O), np.inf)
+    for i0 in range(0, len(O), 48):
+        o, d = O[i0:i0 + 48], D[i0:i0 + 48]
+        near = np.all((hi + tmax > o.min(0)) & (lo - tmax < o.max(0)), 1)
+        a0, a1, a2 = v0[near], e1[near], e2[near]
+        if len(a0) == 0:
+            continue
+        pv = np.cross(d[:, None, :], a2[None])
+        det = np.einsum("ijk,jk->ij", pv, a1)
+        ok = np.abs(det) > 1e-12
+        inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+        tv = o[:, None, :] - a0[None]
+        u = np.einsum("ijk,ijk->ij", tv, pv) * inv
+        qv = np.cross(tv, a1[None])
+        v = np.einsum("ijk,ik->ij", qv, d) * inv
+        tt = np.einsum("ijk,jk->ij", qv, a2) * inv
+        hit = ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (tt > 0) & (tt < tmax)
+        tt = np.where(hit, tt, np.inf)
+        out[i0:i0 + 48] = tt.min(1)
+    return out
+
+
+def _tuck_under(k, i, back=0.045, gap=0.016):
+    """afunda os vertices da peca i do kit que ficam por fora (ou rente) das outras pecas"""
+    off = sum(len(p) for p in k.P[:i])
+    Pm, Tm = k.P[i], k.T[i] - off
+    others = [j for j in range(len(k.P)) if j != i]
+    KP = np.vstack([k.P[j] for j in others])
+    offs = np.cumsum([0] + [len(k.P[j]) for j in others])
+    KT = np.vstack([k.T[j] - sum(len(p) for p in k.P[:j]) + offs[n] for n, j in enumerate(others)])
+    key = np.round(Pm / 0.0005).astype(np.int64)
+    _, inv = np.unique(key, axis=0, return_inverse=True)
+    inv = inv.ravel()
+    fn = np.cross(Pm[Tm[:, 1]] - Pm[Tm[:, 0]], Pm[Tm[:, 2]] - Pm[Tm[:, 0]])
+    acc = np.zeros((inv.max() + 1, 3))
+    for c in range(3):
+        np.add.at(acc, inv[Tm[:, c]], fn)
+    N = acc[inv]
+    N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
+    h = _ray_first(Pm - N * back, N, KP, KT, back + 0.04)
+    move = np.isfinite(h) & (h < back + gap)
+    dz = np.where(move, h - back - gap, 0.0)
+    # vertices repetidos (malha facetada) andam juntos
+    dsum = np.zeros(inv.max() + 1); np.minimum.at(dsum, inv, dz)
+    k.P[i] = Pm + N * dsum[inv][:, None]
+    print("malha afundada sob as placas:", int((dsum < 0).sum()), "pontos", file=sys.stderr)
 
 
 class Kit:
@@ -351,7 +404,10 @@ def build(ch, kind):
     # botas de placa: moldadas no proprio pe (sola, peito do pe e calcanhar), alisadas
     an_y = J("foot_l")[1]
     a0.piece(b.named("foot", "ball", "calf") & (P[:, 1] < an_y + 0.06), 0.013, metal, bright, smooth=4, rim=True, budget=260)
+    mail_k = None
     for i in range(len(a0.P)):
+        if not steel and i == 1:
+            mail_k = len(k.P)
         metal_piece = steel or i != 0          # luva de couro (ferro) nao; manopla, cota de malha e botas sim
         k.add(a0.P[i], a0.T[i] - sum(len(p) for p in a0.P[:i]), a0.C[i], a0.Bw[i], a0.Ww[i],
               a0.F[i] | (32 if metal_piece else 0))
@@ -367,7 +423,7 @@ def build(ch, kind):
         n_t = 2
         for i in range(n_t):
             s0 = 0.1 + i * 0.07
-            th_c = side * 0.35 if steel else side * 1.2
+            th_c = -side * 0.35 if steel else -side * 1.2      # lado de fora da coxa
             k.shell(thp, np.linspace(s0 - 0.015, s0 + 0.07, 3), th_c - 1.0, th_c + 1.0, 0.03 + 0.007 * i,
                     metal, bright if steel else trim, hangw, nth=16, bead=(False, True, True, True))
         if steel:
@@ -398,6 +454,9 @@ def build(ch, kind):
         k.shell(cp, np.linspace(Lc - 0.06, Lc - 0.005, 3), -np.pi, np.pi, 0.026,
                 metal, trim if not steel else gold, _blend(ic_, iff, Lc - 0.03, Lc), nth=18, close=True,
                 bead=(True, True, False, False))
+    if mail_k is not None:
+        # a cota de malha nao passa por fora das placas: onde tem placa por cima, a malha afunda para baixo dela
+        _tuck_under(k, mail_k)
     if not steel:
         # aba de pano vermelha na frente: agora e tecido simulado no jogo (src/cloth.c, flap_*);
         # aqui so fica a posicao do topo (ancoras ANC_FLAP_L/R no quadril)
