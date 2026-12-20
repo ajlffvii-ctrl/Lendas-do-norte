@@ -1,5 +1,6 @@
 /* Lendas do Norte - animacao por esqueleto (skinning) no EE */
 #include "skin.h"
+#include "tex.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include "render.h"
@@ -23,6 +24,7 @@ static PoseSlot pose_cache[POSE_CACHE];
 static unsigned pose_clock;
 static float (*bm)[12] = pose_cache[0].mats;
 static float vlight[MAX_VERTS];
+static float vnx[MAX_VERTS], vny[MAX_VERTS];   /* normal em espaco de camera (reflexo do metal) */
 static VV vview[MAX_VERTS];
 
 void skin_init(SkinAnim *a, int clip)
@@ -301,6 +303,8 @@ static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, cons
         r_vv_prep(v);
         vfog[i] = r_fog_factor(z);
         /* luz por vertice: normal girada pelo osso direto para o espaco da camera */
+        vnx[i] = (M[0] * nx + M[1] * ny + M[2] * nz) * inv_n;
+        vny[i] = (M[4] * nx + M[5] * ny + M[6] * nz) * inv_n;
         d = ((M[0] * nx + M[1] * ny + M[2] * nz) * L.x + (M[4] * nx + M[5] * ny + M[6] * nz) * L.y +
              (M[8] * nx + M[9] * ny + M[10] * nz) * L.z) * inv_n;
         vlight[i] = 0.55f + 0.62f * (d > 0.0f ? d : 0.0f);
@@ -353,6 +357,19 @@ static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, cons
         }
         c = mesh_color(s, i, look);
         if (amt > 0.0f) c = colmix(c, tint, amt);
+        if ((fl & 32) && !s->nanc) {
+            /* metal: textura de reflexo pela normal (como a VU1); a neblina fica com o GS */
+            float ny0 = vny[i0], ny1 = vny[i1], ny2 = vny[i2], nx0 = vnx[i0], nx1 = vnx[i1], nx2 = vnx[i2];
+            if (fl & 1) {   /* face plana: a mesma normal nos tres */
+                nx1 = nx2 = nx0 = (nx0 + nx1 + nx2) * (1.0f / 3.0f);
+                ny1 = ny2 = ny0 = (ny0 + ny1 + ny2) * (1.0f / 3.0f);
+            }
+            a0.r = c.r * k0; a0.g = c.g * k0; a0.b = c.b * k0; a0.u = 0.5f + 0.5f * nx0; a0.v = 0.5f - 0.5f * ny0;
+            a1.r = c.r * k1; a1.g = c.g * k1; a1.b = c.b * k1; a1.u = 0.5f + 0.5f * nx1; a1.v = 0.5f - 0.5f * ny1;
+            a2.r = c.r * k2; a2.g = c.g * k2; a2.b = c.b * k2; a2.u = 0.5f + 0.5f * nx2; a2.v = 0.5f - 0.5f * ny2;
+            r_tri_view_tex(&a0, &a1, &a2, TX_METAL);
+            continue;
+        }
         f = vfog[i0];
         a0.r = c.r * k0 + (fog.r - c.r * k0) * f; a0.g = c.g * k0 + (fog.g - c.g * k0) * f; a0.b = c.b * k0 + (fog.b - c.b * k0) * f;
         f = vfog[i1];
@@ -406,8 +423,12 @@ static int build_vu_mesh(const SkinMesh *s, const SkinLook *look)
             if (fl & 4) { n = v3(0, 0, 0); amb = 1.0f; }
             else if (!(fl & 1)) n = v3((float)s->nrm[v * 3] / 127.0f, (float)s->nrm[v * 3 + 1] / 127.0f,
                                        (float)s->nrm[v * 3 + 2] / 127.0f);
-            vu1_mesh_vertex(p[0], p[1], p[2], (float)s->ww[v] / 255.0f, n.x, n.y, n.z, amb,
-                            c.r, c.g, c.b, s->wb[v * 2], s->wb[v * 2 + 1]);
+            if (fl & 32)   /* metal: desenhado com a textura de reflexo */
+                vu1_mesh_vertex_metal(p[0], p[1], p[2], (float)s->ww[v] / 255.0f, n.x, n.y, n.z, amb,
+                                      c.r, c.g, c.b, s->wb[v * 2], s->wb[v * 2 + 1], TX_METAL);
+            else
+                vu1_mesh_vertex(p[0], p[1], p[2], (float)s->ww[v] / 255.0f, n.x, n.y, n.z, amb,
+                                c.r, c.g, c.b, s->wb[v * 2], s->wb[v * 2 + 1]);
         }
     }
     return vu1_mesh_end();

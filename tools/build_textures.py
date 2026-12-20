@@ -45,6 +45,7 @@ TEXTURES = [
     ("kwear", 256, "col", 1.0, 170),
     ("krock", 128, "col", 1.0, 45),
     ("kplaster", 128, "col", 1.0, 64),
+    ("metal", 128, "proc", 1.0, 114),     # reflexo das armaduras e armas (matcap)
 ]
 NMIP = 3     # niveis extras de mipmap (1/2, 1/4, 1/8)
 

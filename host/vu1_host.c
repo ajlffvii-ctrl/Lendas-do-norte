@@ -35,3 +35,6 @@ const float *vu1_batch_sphere(int mesh, int b) { (void)mesh; (void)b; return 0; 
 const int *vu1_batch_tris(int mesh, int b, int *count) { (void)mesh; (void)b; *count = 0; return 0; }
 int vu1_room(int qw) { (void)qw; return 0; }
 void vu1_draw_batch(int mesh, int b) { (void)mesh; (void)b; }
+void vu1_mesh_vertex_metal(float x, float y, float z, float w0, float nx, float ny, float nz, float amb,
+                           float r, float g, float b, int bone0, int bone1, int tex)
+{ (void)x; (void)y; (void)z; (void)w0; (void)nx; (void)ny; (void)nz; (void)amb; (void)r; (void)g; (void)b; (void)bone0; (void)bone1; (void)tex; }

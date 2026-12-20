@@ -382,6 +382,93 @@ def skin_loop():
     return ops
 
 
+def skin_tex_loop():
+    """skinning + luz como o laco comum, mas com textura de reflexo (matcap): s,t vem da normal ja
+    girada para a camera; a neblina e do GS (F no XYZF2), a cor do vertice fica sem neblina.
+    VF29 = (0.5, -0.5, 0.5, -) vem do cabecalho do lote."""
+    ops = []
+    regs = [("VF10", "VF11", "VF12", "VF13", "VF18", "VI07", "VI08"),
+            ("VF19", "VF20", "VF21", "VF22", "VF23", "VI10", "VI11"),
+            ("VF24", "VF25", "VF26", "VF27", "VF28", "VI12", "VI15")]
+    U = lambda s, **k: ops.append(Op("U", s, **k))
+    L = lambda s, **k: ops.append(Op("L", s, **k))
+    for i, (P, N, C, V0, V1, B0, B1) in enumerate(regs):
+        L("lq          %s,%d(VI04)" % (P, 4 * i))
+        L("lq          %s,%d(VI04)" % (N, 4 * i + 1))
+        L("lq          %s,%d(VI04)" % (C, 4 * i + 2))
+        L("ilw.x       %s,%d(VI04)" % (B0, 4 * i + 3))
+        L("ilw.y       %s,%d(VI04)" % (B1, 4 * i + 3))
+        for k in range(4):
+            L("lq          VF%d,%d(%s)" % (14 + k, k, B0))
+        U("mulax         ACC,VF14,%sx" % P)
+        U("madday        ACC,VF15,%sy" % P)
+        U("maddaz        ACC,VF16,%sz" % P)
+        U("maddw         %s,VF17,VF00w" % V0)
+        U("mulax         ACC,VF14,%sx" % N)
+        U("madday        ACC,VF15,%sy" % N)
+        U("maddz.xyz     %s,VF16,%sz" % (N, N))
+        for k in range(4):
+            L("lq          VF%d,%d(%s)" % (14 + k, k, B1))
+        U("mulax         ACC,VF14,%sx" % P)
+        U("madday        ACC,VF15,%sy" % P)
+        U("maddaz        ACC,VF16,%sz" % P)
+        U("maddw         %s,VF17,VF00w" % V1)
+        U("sub.xyz       %s,%s,%s" % (P, V0, V1))
+        U("mulw.xyz      %s,%s,%sw" % (P, P, P))
+        U("add.xyz       %s,%s,%s" % (V0, V1, P))
+        # reflexo: s = 0.5 + 0.5 nx, t = 0.5 - 0.5 ny, q = 1 (antes da luz mexer na normal)
+        U("mul.xy        %s,%s,VF29" % (P, N))
+        U("addz.xy       %s,%s,VF29z" % (P, P))
+        U("addw.z        %s,VF00,VF00w" % P)
+        # luz: k = ambiente + kd * max(0, dot(normal, luz))
+        U("mul.xyz       %s,%s,VF01" % (N, N))
+        U("mulax.w       ACC,VF00,%sx" % N)
+        U("madday.w      ACC,VF00,%sy" % N)
+        U("maddz.w       %s,VF00,%sz" % (P, N))
+        U("maxx.w        %s,%s,VF00x" % (P, P))
+        U("mulw.w        %s,%s,VF01w" % (P, P))
+        U("addw.w        %s,%s,%sw" % (P, P, N))
+        U("mulw.xyz      %s,%s,%sw" % (C, C, P))
+        # tinta
+        U("sub.xyz       %s,VF09,%s" % (N, C))
+        U("mulw.xyz      %s,%s,VF09w" % (N, N))
+        U("add.xyz       %s,%s,%s" % (C, C, N))
+        U("maxx.xyz      %s,%s,VF00x" % (C, C))
+        U("miniz.xyz     %s,%s,VF03z" % (C, C))
+        # recorte, projecao e neblina do GS
+        U("mul.xyz       %s,%s,VF04" % (V1, V0))
+        U("add.xyz       %s,%s,VF05" % (V1, V1))
+        U("mulz.w        %s,VF00,%sz" % (V1, V0))
+        U("clipw.xyz     %sxyz,%sw" % (V1, V1))
+        L("div         Q,VF00w,%sz" % V0)
+        U("mul.xy        %s,%s,VF06" % (V1, V0))
+        U("add.z         %s,VF00,VF07" % V1)
+        U("mulz.w        %s,VF06,%sz" % (V1, V0))
+        U("addw.w        %s,%s,VF08w" % (V1, V1))
+        U("maxx.w        %s,%s,VF00x" % (V1, V1))
+        U("miniz.w       %s,%s,VF03z" % (V1, V1))
+        U("mulq.xyz      %s,%s,Q" % (V1, V1))
+        U("mulq.xyz      %s,%s,Q" % (P, P))
+        U("add.xy        %s,%s,VF08" % (V1, V1))
+        U("ftoi4.xyzw    %s,%s" % (V1, V1))
+        U("ftoi0.xyzw    %s,%s" % (C, C))
+        L("sq.xyz      %s,%d(VI05)" % (P, 3 * i))
+        L("sq          %s,%d(VI05)" % (C, 3 * i + 1))
+        L("sq          %s,%d(VI05)" % (V1, 3 * i + 2), mem_w=("o%d" % i,))
+    Rc = regs[2][4]
+    L("fcand       VI01,262143")
+    L("iadd        VI01,VI01,VI13")
+    L("iand        VI01,VI01,VI14")
+    L("mtir        VI09,%sw" % Rc)
+    L("ior         VI09,VI09,VI01")
+    L("isw.w       VI09,8(VI05)", mem_w=("o2",))
+    L("iaddiu      VI04,VI04,12")
+    L("iaddiu      VI05,VI05,9")
+    L("isubiu      VI03,VI03,3")
+    L("ibne        VI03,VI00,skinTexLoop")
+    return ops
+
+
 HEADER = """; Lendas do Norte - microprograma da VU1 (gerado por tools/vu_gen.py; nao edite a mao)
 ; Para cada vertice: skinning com 2 ossos, luz, cor (tinta + neblina),
 ; recorte (perto da camera e banda de guarda), projecao e envio ao GS (XGKICK).
@@ -406,6 +493,8 @@ HEADER = """; Lendas do Norte - microprograma da VU1 (gerado por tools/vu_gen.py
 ;   lote com textura (cabecalho y = 1): +1 GIFtag A+D, +2 TEX0, +3 TEX1, +4 MIPTBP1,
 ;     +5 GIFtag dos triangulos, +6 vertices (x y z -) (-) (r g b 128) (u v 1 -); geometria estatica ja iluminada (so o osso 0);
 ;     saida por vertice: ST (s t q) + RGBAQ + XYZF2 (neblina feita pelo GS: F = 255 sem neblina)
+;   lote de skinning com reflexo (cabecalho y = 2): +1..+5 como o de textura, +6 (0.5, -0.5, 0.5, -),
+;     +7 vertices como os de skinning (4 qwords); saida como a do lote com textura
 
         .vu
         .align 4
@@ -430,6 +519,8 @@ PROLOGUE = [
 ]
 
 TEXSETUP = [
+    ("NOP", "iaddiu      VI09,VI00,2"), ("NOP", "NOP"), ("NOP", "NOP"), ("NOP", "NOP"),
+    ("NOP", "ibeq        VI11,VI09,skinTexSetup"), ("NOP", "NOP"),
     ("NOP", "lq          VF10,1(VI02)"), ("NOP", "lq          VF26,2(VI02)"),
     ("NOP", "lq          VF27,3(VI02)"), ("NOP", "lq          VF28,4(VI02)"),
     ("NOP", "lq          VF29,5(VI02)"), ("NOP", "iaddiu      VI04,VI02,6"),
@@ -441,6 +532,20 @@ TEXSETUP = [
     ("NOP", "iaddiu      VI13,VI00,0x7fff"), ("NOP", "iaddiu      VI14,VI13,1"),
     ("NOP", "lq          VF14,9(VI00)"), ("NOP", "lq          VF15,10(VI00)"),
     ("NOP", "lq          VF16,11(VI00)"), ("NOP", "lq          VF17,12(VI00)"),
+    ("NOP", "NOP"), ("NOP", "NOP"), ("NOP", "NOP"),
+]
+
+SKINTEXSETUP = [
+    ("NOP", "lq          VF10,1(VI02)"), ("NOP", "lq          VF26,2(VI02)"),
+    ("NOP", "lq          VF27,3(VI02)"), ("NOP", "lq          VF28,4(VI02)"),
+    ("NOP", "lq          VF30,5(VI02)"), ("NOP", "lq          VF29,6(VI02)"),
+    ("NOP", "iaddiu      VI04,VI02,7"),
+    ("NOP", "iadd        VI10,VI03,VI03"), ("NOP", "iadd        VI10,VI10,VI10"),
+    ("NOP", "iadd        VI05,VI04,VI10"), ("NOP", "iaddiu      VI06,VI05,0"),
+    ("NOP", "sq          VF10,0(VI05)"), ("NOP", "sq          VF26,1(VI05)"),
+    ("NOP", "sq          VF27,2(VI05)"), ("NOP", "sq          VF28,3(VI05)"),
+    ("NOP", "sq          VF30,4(VI05)"), ("NOP", "iaddiu      VI05,VI05,5"),
+    ("NOP", "iaddiu      VI13,VI00,0x7fff"), ("NOP", "iaddiu      VI14,VI13,1"),
     ("NOP", "NOP"), ("NOP", "NOP"), ("NOP", "NOP"),
 ]
 
@@ -469,11 +574,21 @@ def main():
     text.append("texLoop:")
     text += emit(tx, rows_t)
     text += lines(TAIL)
+    st = skin_tex_loop()
+    rows_st, _ = schedule(st)
+    text.append("")
+    text.append("; ---------- lote de skinning com reflexo (metal) ----------")
+    text.append("skinTexSetup:")
+    text += lines(SKINTEXSETUP)
+    text.append("skinTexLoop:")
+    text += emit(st, rows_st)
+    text += lines(TAIL)
     text.append("        .align 4")
     text.append("VU1Lendas_CodeEnd:")
     open(out, "w").write("\n".join(text) + "\n")
     print("skinning: %d ciclos por triangulo (%d instrucoes de cima, %d de baixo)" %
           (len(rows_s) + 1, sum(1 for o in sk if o.pipe == "U"), sum(1 for o in sk if o.pipe == "L")))
+    print("reflexo:  %d ciclos por triangulo" % (len(rows_st) + 1))
     print("textura:  %d ciclos por triangulo (%d de cima, %d de baixo)" %
           (len(rows_t) + 1, sum(1 for o in tx if o.pipe == "U"), sum(1 for o in tx if o.pipe == "L")))
 

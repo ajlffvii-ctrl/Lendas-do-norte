@@ -125,6 +125,15 @@ void vu1_mesh_vertex(float x, float y, float z, float w0,
     build_n++;
 }
 
+/* vertice de skinning com reflexo (metal): igual ao comum, desenhado com a textura de reflexo tex */
+void vu1_mesh_vertex_metal(float x, float y, float z, float w0,
+                           float nx, float ny, float nz, float amb,
+                           float r, float g, float b, int bone0, int bone1, int tex)
+{
+    vu1_mesh_vertex(x, y, z, w0, nx, ny, nz, amb, r, g, b, bone0, bone1);
+    if (build_buf && build_n > 0 && plat_tex0(tex)) build_tex[build_n - 1] = (unsigned char)(0x80 | tex);
+}
+
 void vu1_mesh_vertex_tex(float x, float y, float z, float r, float g, float b, float u, float v, int tex)
 {
     float *d;
@@ -197,7 +206,7 @@ int vu1_mesh_end(void)
 #ifndef LDN_OLDVU
     for (i = 0; i < ntri; i++) {
         float *v0 = build_buf + i * 48, mu, mv;
-        if (!build_tex[i * 3]) continue;
+        if (!build_tex[i * 3] || (build_tex[i * 3] & 0x80)) continue;   /* sem textura ou de skinning (sem u, v) */
         mu = v0[12]; mv = v0[13];
         for (k = 1; k < 3; k++) {
             if (v0[k * 16 + 12] < mu) mu = v0[k * 16 + 12];
@@ -221,7 +230,7 @@ int vu1_mesh_end(void)
             int per = t ? BATCH_TEX : BATCH_VERTS;
             int nv = cnt * 3, nbg = (nv + per - 1) / per;
             nb += nbg;
-            qw_total += nbg * (t ? TEX_HQ : 2) + 4 * nv;
+            qw_total += nbg * (t ? (t & 0x80 ? TEX_HQ + 1 : TEX_HQ) : 2) + 4 * nv;
             if (t) m->textured = 1;
         }
         if (k == ntri) break;
@@ -243,12 +252,16 @@ int vu1_mesh_end(void)
     i = 0;   /* vertice atual (na ordem agrupada) */
     while (i < build_n) {
         int tex = build_tex[order[i / 3] * 3];
-        int per = tex ? BATCH_TEX : BATCH_VERTS, cnt = 0, hq = tex ? TEX_HQ : 2;
+        int per = tex ? BATCH_TEX : BATCH_VERTS, cnt = 0, hq = tex ? (tex & 0x80 ? TEX_HQ + 1 : TEX_HQ) : 2;
         float *blk = m->data + off * 4;
         int *hdr = (int *)blk;
         while (i + cnt < build_n && cnt < per && build_tex[order[(i + cnt) / 3] * 3] == tex) cnt += 3;
-        hdr[0] = cnt; hdr[1] = tex ? 1 : 0; hdr[2] = 0; hdr[3] = 0;
-        if (tex) tex_tags((u64 *)(blk + 4), cnt, tex);
+        hdr[0] = cnt; hdr[1] = tex ? (tex & 0x80 ? 2 : 1) : 0; hdr[2] = 0; hdr[3] = 0;
+        if (tex) tex_tags((u64 *)(blk + 4), cnt, tex & 0x7f);
+        if (tex & 0x80) {   /* lote de skinning com reflexo: constante (0.5, -0.5, 0.5) do s,t */
+            float *k = blk + TEX_HQ * 4;
+            k[0] = 0.5f; k[1] = -0.5f; k[2] = 0.5f; k[3] = 0.0f;
+        }
         else gif_tag((u64 *)(blk + 4), cnt);
         memcpy(blk + hq * 4, sorted + i * 16, (size_t)cnt * 16 * sizeof(float));
         packet2_utils_vu_add_unpack_data(m->chain, 0, blk, hq + 4 * cnt, 1);

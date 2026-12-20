@@ -71,7 +71,7 @@ class Kit:
 
     # ------------------------------------------------------------------ casca por secoes
     def shell(self, prof, stations, th0, th1, clear, color, trim=None, weights=None, nth=28, bulge=None, ridge=0.0,
-              bead=(True, True, True, True), flare=None, shade=True, close=False):
+              bead=(True, True, True, True), flare=None, shade=True, close=False, metal=True):
         """stations: posicoes no eixo; th0..th1: arco (rad, 0 = direcao 'up' do perfil); clear: folga (m) ou f(s, th)
         weights(P, s, th) -> (B, W); bulge(s, th) -> raio extra; flare(s, th) -> raio extra nas beiradas"""
         K = prof.K
@@ -171,7 +171,7 @@ class Kit:
         if weights is None:
             raise ValueError("pesos")
         B, W = weights(P, ss, tt)
-        self.add(P, T, cols, B, W, np.zeros(len(T), int))
+        self.add(P, T, cols, B, W, np.full(len(T), 32 if metal else 0))   # 32 = metal (reflexo)
 
     def disc(self, c, n, r, color, bone, sides=10, h=0.006):
         """rebite / fivela: cupula baixa"""
@@ -181,7 +181,7 @@ class Kit:
         V = [c + n * h] + [c + (t1 * np.cos(a) + t2 * np.sin(a)) * r for a in np.arange(sides) * 2 * np.pi / sides]
         T = [[0, 1 + k, 1 + (k + 1) % sides] for k in range(sides)]
         self.add(V, T, np.tile(np.array(color, float), (sides, 1)), np.tile([bone, bone], (sides + 1, 1)),
-                 np.tile([1.0, 0.0], (sides + 1, 1)), np.full(sides, 1))
+                 np.tile([1.0, 0.0], (sides + 1, 1)), np.full(sides, 1 | 32))
 
 
 def _rigid(bone):
@@ -217,8 +217,9 @@ def build(ch, kind):
     pel = J("pelvis")
     steel = kind == "steel"
     if steel:
-        metal, trim, dark, gold = (188, 194, 206), (206, 170, 78), (128, 132, 144), (206, 170, 78)
-        bright = (222, 226, 236)
+        # cores multiplicadas pela textura de reflexo (media ~1x): base mais escura que a cor final
+        metal, trim, dark, gold = (150, 156, 168), (176, 140, 62), (104, 108, 120), (176, 140, 62)
+        bright = (176, 180, 192)
     else:
         metal, trim, dark, gold = (118, 122, 132), (176, 178, 186), (92, 94, 102), (196, 162, 76)
         bright = (176, 178, 186)
@@ -257,7 +258,7 @@ def build(ch, kind):
         k.shell(tp, np.linspace(waist + 0.04, top - 0.01, 8), -1.45, 1.45, lambda s, th: 0.026 + 0.008 * (np.abs(th) < 0.5),
                 metal, trim, w_torso, nth=26, ridge=0.01)
         k.shell(tp, np.linspace(waist - 0.015, waist - 0.06, 3), -np.pi, np.pi, 0.03, (96, 66, 40), (64, 44, 28),
-                _rigid(ji["pelvis"]), nth=34, bead=(True, True, False, False), close=True)
+                _rigid(ji["pelvis"]), nth=34, bead=(True, True, False, False), close=True, metal=False)
         # fivela redonda na frente do cinto
         r0 = tp.radii(waist - 0.04)
         zf = pel[2] + 0.02 + r0[tp.K // 2] + 0.042
@@ -337,8 +338,9 @@ def build(ch, kind):
                   (b.named("thigh") & (P[:, 1] > hip[1] - 0.16))) & (P[:, 1] < neck[1] - 0.03), 0.011, (138, 136, 132),
                  None, smooth=3, shade=A0._mail((138, 136, 132)), rim=False, flat=True)
     for i in range(len(a0.P)):
-        k.add(a0.P[i], a0.T[i] - (a0.T[i].min() if False else 0) - sum(len(p) for p in a0.P[:i]), a0.C[i], a0.Bw[i],
-              a0.Ww[i], a0.F[i])
+        metal_piece = steel or i == 1          # manopla de aco e cota de malha; luva de couro nao
+        k.add(a0.P[i], a0.T[i] - sum(len(p) for p in a0.P[:i]), a0.C[i], a0.Bw[i], a0.Ww[i],
+              a0.F[i] | (32 if metal_piece else 0))
 
     # ---------------- pernas (eixo para baixo; 0 rad = frente) ----------------
     for side, sfx in ((1, "l"), (-1, "r")):

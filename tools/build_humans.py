@@ -17,7 +17,7 @@ SLOTS = ["IDLE", "WALK", "RUN", "ATTACK", "DEATH", "HIT", "CAST", "SPRINT", "TAL
          "ATTACK2", "ATTACK3", "JUMP", "FALL", "LAND", "POWER",
          "UIDLE", "UATK1", "UATK2", "UATK3", "UPOWER", "SBACK", "SLEFT", "SRIGHT", "SFWD", "BLOCK", "RIDLE", "DRAW", "SHEATHE", "DRAW_S", "SHEATHE_S", "GREET", "CHAT"]
 LOOP = {"IDLE", "WALK", "RUN", "SPRINT", "TALK", "FALL", "UIDLE", "SBACK", "SLEFT", "SRIGHT", "SFWD", "BLOCK", "RIDLE", "CHAT"}
-F_FLAT, F_TWO, F_EMIS, F_SKIN, F_HAIR = 1, 2, 4, 8, 16
+F_FLAT, F_TWO, F_EMIS, F_SKIN, F_HAIR, F_METAL = 1, 2, 4, 8, 16, 32
 LUM_SKIN = 150.0
 NEUTRAL = (150, 150, 150)      # cabelo neutro: a cor e aplicada no jogo
 
@@ -1326,7 +1326,12 @@ def build_model(m, lib, out, preview):
             out.append(mesh_c("%s_e%d" % (cname, k), *empty_part()))
             continue
         p, t, c, b, w = subset(pos, tris, cols, wb, ww, sel)
-        out.append(mesh_c("%s_e%d" % (cname, k), p, t, c, b, w, np.full(len(t), F_FLAT)))
+        fl = np.full(len(t), F_FLAT)
+        if tg.startswith(("wpn_", "she_", "shd_", "shb_")):
+            # lamina, aro e placas de metal: cinza e claro -> reflexo (ouro e madeira ficam sem)
+            sat = c.max(1) - c.min(1)
+            fl = np.where((sat < 34) & (c.mean(1) > 80), F_FLAT | F_METAL, F_FLAT)
+        out.append(mesh_c("%s_e%d" % (cname, k), p, t, c, b, w, fl))
     nh = len(m["hair"]) + 1
     plist = ["{ { &%s_p%d_l0, &%s_p%d_l1 } }" % (cname, k, cname, k) for k in range(nh)]
     plist += ["{ { &%s_e%d_l0, &%s_e%d_l1 } }" % (cname, k, cname, k) if equip[k] in LOD_TAGS else

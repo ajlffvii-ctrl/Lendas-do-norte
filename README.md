@@ -70,6 +70,12 @@ modeladas por `tools/armor2.py` peça por peça: cada chapa é uma casca lisa fe
 enrolado nas bordas e peso preso a um osso (ou dividido nas articulações), então não amassa na animação. A maça
 continua feita por código.
 
+**Metal com reflexo**: armaduras, lâminas, aros e rebites usam uma textura de reflexo (matcap) gerada por
+`tools/make_textures.py` (céu claro, horizonte, chão quente e brilhos). A VU1 tem um laço próprio para isso
+(lote `y = 2` em `src/vu1_draw.vsm`): faz o skinning e a luz como o laço comum e tira s,t da normal já girada
+para a câmera, com a neblina feita pelo GS. O laço foi conferido no simulador da VU
+(`python3 tools/vu_check_reflexo.py src/vu1_draw.vsm`).
+
 **Efeitos** (fogo, fumaça, faíscas, brilho e sangue): texturas do **Particle Pack** de
 [Kenney](https://kenney.nl) (CC0), juntas num atlas de 128x128 com transparência (`assets/fx/`). As partículas
 são desenhadas pelo GS como sprites no fim do quadro, por cima da cena da VU1 (mistura normal para fumaça e

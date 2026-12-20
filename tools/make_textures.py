@@ -228,6 +228,35 @@ def tex_ruin(n):
     return rgb
 
 
+def tex_metal(n):
+    """reflexo de metal polido (matcap): o s,t vem da normal em espaco de camera. Ceu claro em cima,
+    linha escura do horizonte, chao quente e escuro embaixo, dois brilhos fortes e borda mais clara."""
+    rng = np.random.RandomState(11)
+    v, u = np.mgrid[0:n, 0:n] + 0.5
+    x = u / n * 2 - 1
+    y = 1 - v / n * 2
+    r2 = np.minimum(x * x + y * y, 0.999)
+    sc = np.where(x * x + y * y > 0.999, np.sqrt(0.999 / np.maximum(x * x + y * y, 1e-9)), 1.0)
+    x, y = x * sc, y * sc
+    z = np.sqrt(1 - x * x - y * y)
+    rx, ry, rz = 2 * z * x, 2 * z * y, 2 * z * z - 1          # reflexo da direcao de vista
+    sky = 150 + 95 * np.clip(ry, 0, 1) ** 0.6
+    ground = 122 - 34 * np.clip(-ry, 0, 1) ** 0.7
+    k = np.clip((ry + 0.1) / 0.2, 0, 1)
+    k = k * k * (3 - 2 * k)
+    lum = ground * (1 - k) + sky * k
+    lum -= 30 * np.exp(-((ry + 0.02) / 0.07) ** 2)                      # horizonte (contraste de cromado)
+    lum += 120 * np.exp(-(((rx + 0.45) ** 2 + (ry - 0.55) ** 2) / 0.03))   # luz principal
+    lum += 70 * np.exp(-(((rx - 0.75) ** 2 + (ry - 0.15) ** 2) / 0.02))    # luz de recorte
+    lum += 35 * (x * x + y * y) ** 3                                    # borda (fresnel)
+    lum += rng.normal(0, 4, (n, n))                                     # grao escovado
+    lum = np.clip(lum * 0.78, 20, 255)
+    tint_t = np.stack([0.95 + 0 * lum, 0.98 + 0 * lum, 1.04 + 0 * lum], -1)     # ceu frio
+    tint_g = np.stack([1.06 + 0 * lum, 0.98 + 0 * lum, 0.9 + 0 * lum], -1)      # chao quente
+    t = tint_g * (1 - k[..., None]) + tint_t * k[..., None]
+    return np.clip(lum[..., None] * t, 0, 255)
+
+
 def tex_water(n):
     lum = pnoise(n, 2.2, sx=1.0, sy=2.5) * 0.06 + ridges(n, 1.8, sx=1.0, sy=2.0) * 0.08
     return to_rgb(lum, tint=(0.97, 1.0, 1.03))
