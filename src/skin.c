@@ -388,7 +388,8 @@ static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, cons
 
 typedef struct { const SkinMesh *s; int vu; } VuMap;
 static VuMap vumap[192];
-static int st_ee, st_full;
+static int st_ee, st_full, st_part = -1;
+int skin_stat_part(void) { return st_part; }
 void skin_stat_reset(void) { st_ee = st_full = 0; }
 int skin_stat_ee(void) { return st_ee; }
 int skin_stat_full(void) { return st_full; }
@@ -545,6 +546,25 @@ void skin_vu_prepare(const SkinModel *m, const SkinLook *look)
     }
 }
 
+/* libera as malhas da VU1 das partes fora de keep (equipamento que saiu); voltam a ser montadas no uso.
+   Partes que nao couberam antes tentam de novo, agora com a memoria liberada. */
+void skin_vu_release(const SkinModel *m, unsigned keep)
+{
+    int k, l, i;
+    for (k = 0; k < m->nparts && k < 32; k++)
+        for (l = 0; l < 2; l++) {
+            const SkinMesh *s = m->parts[k].lod[l];
+            for (i = 0; i < nvumap; i++) {
+                if (vumap[i].s != s) continue;
+                if (!(keep & (1u << k)) && vumap[i].vu >= 0) {
+                    vu1_mesh_free(vumap[i].vu);
+                    vumap[i].vu = -2;
+                } else if (vumap[i].vu == -1) vumap[i].vu = -2;
+                break;
+            }
+        }
+}
+
 static void vu_recolor(const SkinModel *m, const SkinLook *look)
 {
     int k, l, i, slot;
@@ -645,6 +665,7 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
         for (k = 0; k < m->nparts; k++)
             if ((parts & (1u << k)) && (k >= 32 || id[k] < 0)) {
                 st_ee++;
+                st_part = k;
                 draw_mesh(m->parts[k].lod[lod], scale, tint, amt, look);
             }
         return;

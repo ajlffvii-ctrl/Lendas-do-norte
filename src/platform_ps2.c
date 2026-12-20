@@ -1,3 +1,5 @@
+#include <unistd.h>
+#include <malloc.h>
 /* Lendas do Norte - camada PS2: video com gsKit, controle com libpad */
 #include <stddef.h>
 #include <math.h>
@@ -527,16 +529,15 @@ unsigned int plat_cycles(void) { return read_count(); }
 /* maior bloco livre na memoria (MB), medido uma vez depois de carregar tudo */
 float plat_free_mb(void)
 {
+    /* livre de verdade: buracos do malloc + o que falta entre o topo do heap e o fim da RAM (menos a pilha).
+       (sondar com malloc grande enganava: mostrava sempre ~32 MB) */
     static float mb = -1.0f;
     static int calls;
-    if (mb < 0.0f || ++calls % 120 == 0) {   /* mede de novo a cada ~2 s (as malhas da VU1 sao montadas aos poucos) */
-        unsigned int lo = 0, hi = 32u << 20;
-        while (hi - lo > 65536) {
-            unsigned int mid = (lo + hi) / 2;
-            void *p = malloc(mid);
-            if (p) { free(p); lo = mid; } else hi = mid;
-        }
-        mb = (float)lo / 1048576.0f;
+    if (mb < 0.0f || ++calls % 60 == 0) {
+        struct mallinfo mi = mallinfo();
+        unsigned int top = (unsigned int)sbrk(0);
+        unsigned int end_ = 0x02000000u - 0x40000u;
+        mb = ((float)mi.fordblks + (top < end_ ? (float)(end_ - top) : 0.0f)) / 1048576.0f;
     }
     return mb;
 }

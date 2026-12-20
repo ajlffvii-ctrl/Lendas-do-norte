@@ -22,7 +22,9 @@ void vu1_mesh_vertex_metal(float x, float y, float z, float w0, float nx, float 
                            float r, float g, float b, int bone0, int bone1, int tex);
 void vu1_mesh_vertex_tex(float x, float y, float z, float r, float g, float b, float u, float v, int tex);
 int  vu1_mesh_end(void);
-int  vu1_mesh_count(void);            /* malhas montadas (medidor) */             /* devolve o indice da malha, ou -1 */
+int  vu1_mesh_count(void);            /* malhas montadas (medidor) */
+void vu1_mesh_free(int mesh);         /* libera a malha (a vaga e reaproveitada) */
+extern int vu1_fail_count;            /* malhas que nao couberam na memoria (medidor) */             /* devolve o indice da malha, ou -1 */
 /* troca a cor de um vertice ja gravado (aparencia do heroi) */
 void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b);
 /* reescreve posicao e normal (malha sem textura, ja no espaco do osso 0) */

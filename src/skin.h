@@ -85,9 +85,11 @@ enum { HP_ARM_LEATHER = 5, HP_ARM_IRON, HP_ARM_STEEL, HP_WPN_IRON, HP_WPN_STEEL,
        HP_BODY_IRON, HP_BODY_STEEL };   /* corpo sem o que a armadura de ferro / aco esconde */   /* moradores: cabeca + roupa inteira (camponesa 1/2, patrulheiro) */  /* bainhas e escudos nas costas */   /* COVER = pele/roupa sob a roupa de baixo */
 
 /* contadores do quadro (medidor): partes desenhadas pelo EE, personagens inteiros pelo EE */
+void skin_vu_release(const SkinModel *m, unsigned keep);
 void skin_stat_reset(void);
 int skin_stat_ee(void);
 int skin_stat_full(void);
+int skin_stat_part(void);    /* indice da ultima parte desenhada pelo EE */
 
 extern const SkinModel skin_hero_m, skin_hero_f, skin_elder, skin_draugr;
 #define SKIN_ALL_PARTS 0xFFFFFFFFu

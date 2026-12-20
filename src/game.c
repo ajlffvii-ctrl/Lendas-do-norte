@@ -2222,10 +2222,43 @@ void game_update(const Input *in, float dt)
 /* desenho de personagens                                              */
 /* ------------------------------------------------------------------ */
 
+/* partes do heroi que devem ficar na VU1: as que aparecem agora e as outras posicoes da arma e do escudo
+   equipados (na mao / na bainha / nas costas), para sacar e guardar sem montar de novo */
+static unsigned hero_keep(void)
+{
+    unsigned m = hero_parts();
+    int w = equipped[EQ_WEAPON], sh = equipped[EQ_SHIELD];
+    if (w >= 0 && items[w].part) {
+        int p = items[w].part;
+        m |= (1u << p) | (1u << (HP_SHE_IRON + (p - HP_WPN_IRON)));
+        if (p == HP_WPN_IRON) m |= 1u << HP_SCAB_IRON;
+        if (p == HP_WPN_STEEL) m |= 1u << HP_SCAB_STEEL;
+    }
+    if (sh >= 0 && items[sh].part) m |= (1u << items[sh].part) | (1u << (HP_SHB_WOOD + (items[sh].part - HP_SHD_WOOD)));
+    return m;
+}
+
+/* memoria: o que o heroi nao usa mais sai da VU1 (armaduras trocadas, o outro modelo da criacao) */
+static void hero_vu_trim(void)
+{
+    static unsigned last;
+    static const SkinModel *last_m;
+    unsigned k = hero_keep();
+    const SkinModel *m = hero_model();
+    if (state == ST_CREATE || state == ST_TITLE) return;
+    if (m == last_m && k == last) return;
+    if (last_m && last_m != m) skin_vu_release(last_m, 0);
+    skin_vu_release(&skin_hero_m == m ? &skin_hero_f : &skin_hero_m, 0);
+    skin_vu_release(m, k);
+    last = k; last_m = m;
+}
+
 static void draw_player(void)
 {
     V3 o = v3(pl.x, pl.y, pl.z);
-    SkinLook look = hero_look();
+    SkinLook look;
+    hero_vu_trim();
+    look = hero_look();
     skin_draw(hero_model(), &pl_sa, o, pl.yaw, 1.0f, col(255, 60, 50), pl.hurt > 0.0f ? 0.5f : 0.0f,
               hero_parts(), &look);
     if (equipped[EQ_CAPE] >= 0) cloth_draw(&pl_cloth, col(255, 60, 50), pl.hurt > 0.0f ? 0.5f : 0.0f);
@@ -2833,8 +2866,8 @@ void game_render(void)
                 prof_ms[6] + prof_ms[7] + prof_ms[8], prof_ms[3], plat_tex_ok() ? "" : "  SEM VRAM");
         font_draw(W - (float)font_width(pb, 1) - 10, 60, 1, pb, 255, 255, 120);
         /* personagens: moradores, NPC+inimigos, heroi; fila do GS; partes desenhadas pelo EE e malhas da VU1 */
-        sprintf(pb, "MOR %.1f  OUT %.1f  JOG %.1f  FILA %.1f  EE %d/%d  VU %d", prof_ms[7], prof_ms[8], prof_ms[6],
-                plat_queue_ms(), skin_stat_ee(), skin_stat_full(), vu1_mesh_count());
+        sprintf(pb, "MOR %.1f  OUT %.1f  JOG %.1f  FILA %.1f  EE %d/%d P%d  VU %d F%d", prof_ms[7], prof_ms[8], prof_ms[6],
+                plat_queue_ms(), skin_stat_ee(), skin_stat_full(), skin_stat_part(), vu1_mesh_count(), vu1_fail_count);
         font_draw(W - (float)font_width(pb, 1) - 10, 74, 1, pb, 255, 255, 120);
 #endif
     }
