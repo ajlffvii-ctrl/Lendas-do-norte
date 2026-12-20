@@ -84,6 +84,29 @@ static Player pl;
 static SkinAnim pl_sa, npc_sa;
 static SkinAnim pl_legs;      /* pernas do heroi: atacar andando e andar de lado com o alvo fixado */
 static Cloth pl_cloth, npc_cloth;
+static RArt wolf_art[2] = { { -1, 0 }, { -1, 0 } };   /* lobo montado para a VU1 (calmo / bravo) */
+
+#ifdef HOST_BUILD
+static void art_test_draw(float t)
+{
+    /* montagem (t = 0) e uma pose qualquer (t = 1): andando, virado, mordendo, em outro lugar */
+    Pose p;
+    p.walk = t * 2.3f; p.move = t; p.hurt = 0; p.time = t * 5.0f; p.cast = 0; p.atk = -1;
+    mdl_wolf(v3(t * 10.0f, t * 2.0f, -t * 4.0f), t * 1.1f, &p, 1, t > 0.5f ? 0.7f : 1.0f);
+}
+#endif
+
+static void wolf_art_build(void)
+{
+    int k;
+    for (k = 0; k < 2; k++) {
+        Pose p;
+        p.walk = 0; p.move = 0; p.hurt = 0; p.time = 0; p.cast = 0; p.atk = -1;
+        r_art_build_begin();
+        mdl_wolf(v3(0, 0, 0), 0.0f, &p, k, 1.0f);
+        r_art_build_end(&wolf_art[k]);
+    }
+}
 static Flap pl_flap;       /* aba de pano da armadura de ferro (tecido simulado) */
 static int cam_mode;   /* 0 = colada no ombro, 1 = afastada */
 static int show_perf;
@@ -540,7 +563,14 @@ void game_init(void)
         skin_vu_prepare_lazy(&skin_hero_f, &l0);
         skin_vu_prepare(&skin_elder, 0);
         skin_vu_prepare(&skin_draugr, 0);
+        wolf_art_build();
     }
+#ifdef HOST_BUILD
+    if (getenv("ARTTEST")) {
+        extern float r_art_selftest(void (*draw)(float t), int nbmax);
+        fprintf(stderr, "lobo: erro maximo %.6f m\n", r_art_selftest(art_test_draw, 0));
+    }
+#endif
 
     memset(&pl, 0, sizeof(pl));
     pl.maxhp = 100; pl.maxmp = 60; pl.maxsp = 100;
@@ -1701,11 +1731,11 @@ static void villagers_update(float dt)
     }
 }
 
-/* sombra macia no chao, uma grade 4 x 4 que segue o terreno (desenhada depois da cena, escurecendo) */
+/* sombra macia no chao, uma grade 2 x 2 que segue o terreno (desenhada depois da cena, escurecendo) */
 static void draw_shadow(float x, float z, float rad, int alpha)
 {
-    static const int N = 4;
-    VV g[5][5];
+    enum { N = 2 };               /* 2 x 2: o disco e pequeno perto da celula do terreno (2 m) */
+    VV g[N + 1][N + 1];
     int i, j;
     V3 cp = r_cam_pos();
     if (dist2d(x, z, cp.x, cp.z) > 28.0f) return;
@@ -2339,7 +2369,13 @@ static void draw_enemies(void)
             p.cast = 0;
             p.atk = e->atk_anim > 0.0f ? 1.0f - e->atk_anim / 0.35f : -1.0f;
             if (!e->alive) { o.y -= e->dead_t * 0.5f; if (e->dead_t > 2.5f) continue; }
-            mdl_wolf(o, e->yaw, &p, e->aggro, p.atk >= 0.0f ? sinf(p.atk * PI_F) : 0.0f);
+            if (vu1_active() && wolf_art[e->aggro ? 1 : 0].vu >= 0 && r_view_dist(o) > 1.2f) {
+                /* na VU1: so as matrizes das pecas saem do EE */
+                r_art_pose_begin();
+                mdl_wolf(o, e->yaw, &p, e->aggro, p.atk >= 0.0f ? sinf(p.atk * PI_F) : 0.0f);
+                r_art_pose_draw(&wolf_art[e->aggro ? 1 : 0], col(255, 60, 50), e->hurt > 0.0f ? 0.5f : 0.0f);
+            } else
+                mdl_wolf(o, e->yaw, &p, e->aggro, p.atk >= 0.0f ? sinf(p.atk * PI_F) : 0.0f);
             continue;
         }
         if (e->hurt > 0.0f) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(255, 60, 50), 0.5f, SKIN_ALL_PARTS, 0);

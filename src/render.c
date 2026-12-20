@@ -1,4 +1,5 @@
 /* Lendas do Norte - pipeline 3D por software no EE (transformacao, recorte, luz, neblina) */
+#include <string.h>
 #include "render.h"
 #include "tex.h"
 #include "platform.h"
@@ -25,6 +26,20 @@ static float cur_tscale = 1.0f, tf_yaw;
 static V3 tf_org;
 static int cap_nv, cap_nt, cap_v0, cap_t0;
 static VV cap_vv[4096];
+/* modelos articulados (lobo) na VU1: 1 = montando (cada primitiva vira um osso), 2 = so as matrizes */
+static int art_mode, art_n, art_cur;
+static M34 art_m[R_ART_MAXB];
+static unsigned char cap_bone[CAP_T];
+
+static int art_hook(const M34 *m)
+{
+    if (!art_mode) return 0;
+    if (art_n >= R_ART_MAXB) return art_mode == 2;
+    art_m[art_n] = *m;
+    art_cur = art_n++;
+    return art_mode == 2;
+}
+int r_art_active(void) { return art_mode != 0; }
 
 int r_tri_count;
 
@@ -295,6 +310,7 @@ void r_tri_view(const VV *a, const VV *b, const VV *c)
         cap_col[cap_nt][3] = cb(b->r); cap_col[cap_nt][4] = cb(b->g); cap_col[cap_nt][5] = cb(b->b);
         cap_col[cap_nt][6] = cb(c->r); cap_col[cap_nt][7] = cb(c->g); cap_col[cap_nt][8] = cb(c->b);
         cap_tex[cap_nt] = (unsigned char)cur_tex;
+        cap_bone[cap_nt] = (unsigned char)art_cur;
         if (cur_tex) tri_uv(a, b, c, cap_uv[cap_nt]);
         cap_nt++;
         return;
@@ -553,6 +569,7 @@ void r_mtaper(const M34 *m, float y0, float y1, float bx, float bz, float tx, fl
     V3 p[8];
     static const float sx[4] = { -1, 1, 1, -1 }, sz[4] = { -1, -1, 1, 1 };
     int i;
+    if (art_hook(m)) return;
     for (i = 0; i < 4; i++) {
         p[i] = m_pt(m, sx[i] * bx, y0, sz[i] * bz);
         p[i + 4] = m_pt(m, sx[i] * tx, y1, sz[i] * tz + toz);
@@ -591,6 +608,7 @@ void r_mcyl(const M34 *m, float y0, float y1, float r0, float r1, int sides, Col
     V3 bp[12], tp[12];
     float k = (r0 - r1) / (y1 - y0);
     int i;
+    if (art_hook(m)) return;
     if (sides > 12) sides = 12;
     for (i = 0; i < sides; i++) {
         float a = (float)i * 2.0f * PI_F / (float)sides, ca = cosf(a), sa = sinf(a);
@@ -621,8 +639,10 @@ void r_mcyl(const M34 *m, float y0, float y1, float r0, float r1, int sides, Col
 
 void r_mcone(const M34 *m, float y0, float h, float r, int sides, Col color, int flags)
 {
-    V3 ring[12], apex = m_pt(m, 0, y0 + h, 0);
+    V3 ring[12], apex;
     int i;
+    if (art_hook(m)) return;
+    apex = m_pt(m, 0, y0 + h, 0);
     if (sides > 12) sides = 12;
     for (i = 0; i < sides; i++) {
         float a = (float)i * 2.0f * PI_F / (float)sides;
@@ -739,3 +759,137 @@ void r_clouds(float t)
         }
     r_blend = 0;
 }
+
+/* ---------- modelo articulado na VU1 ---------- */
+
+static void m_inv(const M34 *m, M34 *o)
+{
+    /* inversa geral 3x3 (pode ter escala) + translacao */
+    float a00 = m->c[0][0], a01 = m->c[1][0], a02 = m->c[2][0];
+    float a10 = m->c[0][1], a11 = m->c[1][1], a12 = m->c[2][1];
+    float a20 = m->c[0][2], a21 = m->c[1][2], a22 = m->c[2][2];
+    float det = a00 * (a11 * a22 - a12 * a21) - a01 * (a10 * a22 - a12 * a20) + a02 * (a10 * a21 - a11 * a20);
+    float id = fabsf(det) > 1e-12f ? 1.0f / det : 0.0f;
+    float b00 = (a11 * a22 - a12 * a21) * id, b01 = (a02 * a21 - a01 * a22) * id, b02 = (a01 * a12 - a02 * a11) * id;
+    float b10 = (a12 * a20 - a10 * a22) * id, b11 = (a00 * a22 - a02 * a20) * id, b12 = (a02 * a10 - a00 * a12) * id;
+    float b20 = (a10 * a21 - a11 * a20) * id, b21 = (a01 * a20 - a00 * a21) * id, b22 = (a00 * a11 - a01 * a10) * id;
+    o->c[0][0] = b00; o->c[1][0] = b01; o->c[2][0] = b02;
+    o->c[0][1] = b10; o->c[1][1] = b11; o->c[2][1] = b12;
+    o->c[0][2] = b20; o->c[1][2] = b21; o->c[2][2] = b22;
+    o->t.x = -(b00 * m->t.x + b01 * m->t.y + b02 * m->t.z);
+    o->t.y = -(b10 * m->t.x + b11 * m->t.y + b12 * m->t.z);
+    o->t.z = -(b20 * m->t.x + b21 * m->t.y + b22 * m->t.z);
+}
+
+static void m_mul(const M34 *a, const M34 *b, M34 *o)   /* o = a * b */
+{
+    M34 r;
+    int i, k;
+    for (i = 0; i < 3; i++)
+        for (k = 0; k < 3; k++)
+            r.c[i][k] = a->c[0][k] * b->c[i][0] + a->c[1][k] * b->c[i][1] + a->c[2][k] * b->c[i][2];
+    r.t = m_pt(a, b->t.x, b->t.y, b->t.z);
+    *o = r;
+}
+
+void r_art_build_begin(void)
+{
+    r_capture_begin();
+    art_mode = 1;
+    art_n = 0;
+    art_cur = 0;
+}
+
+int r_art_build_end(RArt *a)
+{
+    int vs, vc, ts, tc, i, k;
+    r_capture_end(&vs, &vc, &ts, &tc);
+    art_mode = 0;
+    a->vu = -1;
+    a->nb = art_n;
+    for (i = 0; i < art_n; i++) m_inv(&art_m[i], &a->binv[i]);
+    if (vu1_ready() && tc > 0 && vu1_mesh_begin(tc * 3)) {
+        for (i = 0; i < tc; i++)
+            for (k = 0; k < 3; k++) {
+                const float *p = cap_pos[cap_tri[ts + i][k]];
+                const unsigned char *c = cap_col[ts + i] + k * 3;
+                int b = cap_bone[ts + i];
+                vu1_mesh_vertex(p[0], p[1], p[2], 1.0f, 0, 0, 0, 1.0f, c[0], c[1], c[2], b, b);
+            }
+        a->vu = vu1_mesh_end();
+    }
+    /* a captura e so para montar: devolve o espaco */
+    cap_nv = vs;
+    cap_nt = ts;
+    (void)vc;
+    return a->vu;
+}
+
+void r_art_pose_begin(void)
+{
+    art_mode = 2;
+    art_n = 0;
+}
+
+void r_art_pose_draw(const RArt *a, Col tint, float amt)
+{
+    static float mv[R_ART_MAXB][12];
+    float V[12];
+    int i, r;
+    art_mode = 0;
+    if (a->vu < 0 || art_n != a->nb) return;
+    r_view_matrix(V);
+    for (i = 0; i < art_n; i++) {
+        M34 s;
+        m_mul(&art_m[i], &a->binv[i], &s);
+        for (r = 0; r < 3; r++) {
+            mv[i][r * 4]     = s.c[0][0] * V[r * 4] + s.c[0][1] * V[r * 4 + 1] + s.c[0][2] * V[r * 4 + 2];
+            mv[i][r * 4 + 1] = s.c[1][0] * V[r * 4] + s.c[1][1] * V[r * 4 + 1] + s.c[1][2] * V[r * 4 + 2];
+            mv[i][r * 4 + 2] = s.c[2][0] * V[r * 4] + s.c[2][1] * V[r * 4 + 1] + s.c[2][2] * V[r * 4 + 2];
+            mv[i][r * 4 + 3] = s.t.x * V[r * 4] + s.t.y * V[r * 4 + 1] + s.t.z * V[r * 4 + 2] + V[r * 4 + 3];
+        }
+    }
+    vu1_begin_skinned((const float (*)[12])mv, art_n, 0.0f, tint.r, tint.g, tint.b, amt);
+    vu1_draw_skinned(a->vu);
+}
+
+#ifdef HOST_BUILD
+/* teste: as matrizes de pele (M * inversa da montagem) levam os vertices montados ate onde o EE os desenharia */
+float r_art_selftest(void (*draw)(float t), int nbmax)
+{
+    static float bind[CAP_T][3][3], tgt[CAP_T][3][3];
+    static unsigned char bone[CAP_T];
+    static M34 binv[R_ART_MAXB];
+    int vs, vc, ts, tc, i, k, n0, nb;
+    float err = 0.0f;
+    (void)nbmax;
+    r_capture_begin(); art_mode = 1; art_n = 0; art_cur = 0;
+    draw(0.0f);
+    r_capture_end(&vs, &vc, &ts, &tc); art_mode = 0;
+    nb = art_n;
+    for (i = 0; i < nb; i++) m_inv(&art_m[i], &binv[i]);
+    for (i = 0; i < tc; i++) {
+        bone[i] = cap_bone[ts + i];
+        for (k = 0; k < 3; k++) memcpy(bind[i][k], cap_pos[cap_tri[ts + i][k]], 12);
+    }
+    cap_nv = vs; cap_nt = ts;
+    n0 = tc;
+    r_capture_begin(); art_mode = 1; art_n = 0; art_cur = 0;
+    draw(1.0f);
+    r_capture_end(&vs, &vc, &ts, &tc); art_mode = 0;
+    if (tc != n0 || art_n != nb) return -1.0f;
+    for (i = 0; i < tc; i++) {
+        M34 s;
+        m_mul(&art_m[bone[i]], &binv[bone[i]], &s);
+        for (k = 0; k < 3; k++) {
+            V3 q = m_pt(&s, bind[i][k][0], bind[i][k][1], bind[i][k][2]);
+            const float *p = cap_pos[cap_tri[ts + i][k]];
+            float e = fabsf(q.x - p[0]) + fabsf(q.y - p[1]) + fabsf(q.z - p[2]);
+            if (e > err) err = e;
+        }
+    }
+    cap_nv = vs; cap_nt = ts;
+    (void)tgt;
+    return err;
+}
+#endif

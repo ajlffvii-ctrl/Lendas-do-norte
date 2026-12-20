@@ -81,6 +81,15 @@ V3 r_local(V3 origin, float yaw, float lx, float ly, float lz);
 
 /* ---------- matrizes locais (para modelos articulados) ---------- */
 typedef struct { float c[3][3]; V3 t; } M34;   /* c[k] = coluna k (eixo local k no mundo) */
+/* modelos articulados na VU1: montar uma vez (cada primitiva r_m* vira um osso), depois a cada quadro
+   chamar o mesmo desenho entre r_art_pose_begin e r_art_pose_draw (so junta as matrizes) */
+#define R_ART_MAXB 48
+typedef struct { int vu, nb; M34 binv[R_ART_MAXB]; } RArt;
+void r_art_build_begin(void);
+int  r_art_build_end(RArt *a);
+void r_art_pose_begin(void);
+void r_art_pose_draw(const RArt *a, Col tint, float amt);
+int  r_art_active(void);
 
 void m_from(M34 *m, V3 pos, float yaw);         /* posicao + giro em y */
 void m_tr(M34 *m, float x, float y, float z);   /* m = m * translacao */

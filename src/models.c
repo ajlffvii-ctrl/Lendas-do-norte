@@ -369,7 +369,8 @@ void mdl_wolf(V3 pos, float yaw, const Pose *p, int aggro, float lunge)
     M34 root, m, h;
     int k;
 
-    hi = r_view_dist(pos) < LOD_DIST;
+    /* na VU1 (r_art_*) o lobo tem sempre o mesmo numero de pecas: todos os detalhes */
+    hi = r_art_active() ? 1 : r_view_dist(pos) < LOD_DIST;
     g_hurt = p->hurt;
     m_from(&root, pos, yaw);
     m_tr(&root, 0, fabsf(s1) * 0.03f * mv, lunge * 0.45f);
@@ -403,10 +404,11 @@ void mdl_wolf(V3 pos, float yaw, const Pose *p, int aggro, float lunge)
     m_tr(&m, 0, 0.22f, 0);
     r_mbox(&m, -0.03f, -0.005f, -0.04f, 0.03f, 0.03f, 0.01f, col(30, 26, 24), 0);
     /* boca aberta ao atacar */
-    if (lunge > 0.2f) {
+    if (lunge > 0.2f || r_art_active()) {
         m = h;
         m_tr(&m, 0, -0.08f, 0.08f);
         m_rx(&m, PI_F * 0.5f + 0.5f * lunge);
+        if (lunge <= 0.2f) m_sc(&m, 0.0f);        /* boca fechada: a peca some */
         r_mtaper(&m, 0.0f, 0.18f, 0.05f, 0.015f, 0.035f, 0.012f, 0, col(120, 40, 40), 0);
     }
     /* orelhas */
