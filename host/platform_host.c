@@ -324,3 +324,5 @@ void plat_tri_tex(const SV *a, const SV *b, const SV *c, int tex)
             }
         }
 }
+
+float plat_queue_ms(void) { return 0.0f; }

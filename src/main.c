@@ -30,10 +30,10 @@ int main(int argc, char **argv)
     }
 #ifdef HOST_BUILD
     {
-        extern double prof_acc[6];
+        extern double prof_acc[10];
         extern int host_frame;
         printf("PERFIL ms/quadro: terreno %.3f  cenario %.3f  personagens %.3f  efeitos+player+hud %.3f\n",
-               prof_acc[0] * 1000 / host_frame, prof_acc[1] * 1000 / host_frame, prof_acc[2] * 1000 / host_frame, prof_acc[3] * 1000 / host_frame);
+               prof_acc[0] * 1000 / host_frame, prof_acc[1] * 1000 / host_frame, (prof_acc[6] + prof_acc[7] + prof_acc[8]) * 1000 / host_frame, prof_acc[3] * 1000 / host_frame);
     }
 #endif
     return 0;

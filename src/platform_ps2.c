@@ -29,10 +29,19 @@ static unsigned int frame_start;
 static int flipped_early;
 #endif
 
+static unsigned int read_count(void);
+static float queue_ms, queue_acc;
+float plat_queue_ms(void) { return queue_ms; }
+
 static void count_prim(void)
 {
 #if defined(LDN_SERIAL) || defined(LDN_SINGLEBUF)
-    if (++prims >= 1200) { gsKit_queue_exec(gs); prims = 0; }
+    if (++prims >= 1200) {
+        unsigned int t0 = read_count();
+        gsKit_queue_exec(gs);
+        queue_acc += (float)(read_count() - t0) / 294912.0f;
+        prims = 0;
+    }
 #else
     /* fila quase cheia (muito desenho pelo EE): mostra o quadro anterior agora e ja manda
        o que este quadro tem; o resto vai no fim */
@@ -502,6 +511,8 @@ void plat_end(void)
     dmaKit_wait_fast();
     vu1_frame_kick();              /* cena 3D deste quadro (o Z-buffer ordena) */
 #endif
+    queue_ms = queue_ms * 0.9f + 0.1f * queue_acc;
+    queue_acc = 0.0f;
     now = read_count();
     frame_dt = (float)(now - last_count) / 294912000.0f;
     if (frame_dt < 1.0f / 120.0f) frame_dt = 1.0f / 120.0f;
@@ -517,7 +528,8 @@ unsigned int plat_cycles(void) { return read_count(); }
 float plat_free_mb(void)
 {
     static float mb = -1.0f;
-    if (mb < 0.0f) {
+    static int calls;
+    if (mb < 0.0f || ++calls % 120 == 0) {   /* mede de novo a cada ~2 s (as malhas da VU1 sao montadas aos poucos) */
         unsigned int lo = 0, hi = 32u << 20;
         while (hi - lo > 65536) {
             unsigned int mid = (lo + hi) / 2;

@@ -10,7 +10,7 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 - Lobos, draugr e o chefe Senhor Draugr
 - Missão completa com o NPC Bjorn, bússola com marcador de objetivo e inimigos, baú escondido
 - Criação de personagem: sexo, cabelo, cor do cabelo, tom de pele e barba
-- Capas e mantos com física de tecido (vento, inércia, colisão com o corpo)
+- Tecido simulado: a aba de pano da armadura de ferro balança e bate nas coxas (as capas estão desligadas por enquanto; `-DLDN_CAPES` liga de novo)
 - Câmera colada no ombro estilo Skyrim (L3 alterna) e trava de mira estilo Dark Souls, com barra de vida do chefe
 - Textos em português com acentos (fonte própria)
 
@@ -61,14 +61,16 @@ Equipamento do herói: as **roupas de viajante** são a roupa de camponês e a *
 patrulheiro (mesmo pacote de roupas). As **espadas** (ferro e aço longa), o **machado** e os **escudos** (madeira e
 ferro) vêm do **Fantasy Props MegaKit** de [Quaternius](https://quaternius.com/packs/fantasypropsmegakit.html)
 (CC0), com a cor tirada da textura do kit em cada triângulo. As **armaduras de ferro** (meia armadura: cota de malha,
-peitoral, correia, cinto com fivela redonda, ombreiras grandes com aro e rebites, escarcelas, aba de pano,
-braceletes, luvas, joelheiras e caneleiras) e **de aço** (armadura de placas: peitoral com quina e friso dourado,
+peitoral e placa das costas presas por correias, cinto com fivela redonda, ombreiras grandes com aro e rebites, escarcelas, aba de pano (tecido simulado no jogo),
+braceletes, luvas, joelheiras, grevas fechadas e botas de placa) e **de aço** (armadura de placas: peitoral com quina e friso dourado,
 barriga em lamelas em V, gola alta, fraldão, escarcelas, ombreiras de 4 lamelas com aba, cotoveleiras, manoplas,
-coxotes, joelheiras com abas, grevas e sapatos de lamelas) são
+coxotes, joelheiras com abas, grevas e botas de placa) são
 modeladas por `tools/armor2.py` peça por peça: cada chapa é uma casca lisa feita de seções ao longo de um eixo
 (coluna, braço, perna, pé), com o raio tirado do próprio corpo e alisado (fica chapa, não copia músculo), friso
 enrolado nas bordas e peso preso a um osso (ou dividido nas articulações), então não amassa na animação. A maça
-continua feita por código.
+continua feita por código. As botas de placa são moldadas no próprio pé (casca alisada sobre a pele). Com
+armadura de metal o corpo é desenhado sem os triângulos que ficam escondidos sob ela (testado com raios saindo
+da pele em cone), o que tira uns 1.200 triângulos da VU1 por herói.
 
 **Metal com reflexo**: armaduras, lâminas, aros e rebites usam uma textura de reflexo (matcap) gerada por
 `tools/make_textures.py` (céu claro, horizonte, chão quente e brilhos). A VU1 tem um laço próprio para isso
@@ -121,7 +123,7 @@ Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
   depois guarda as armas e volta à ronda. As falas mudam com a missão e a cada conversa; o morador acena
   quando o jogador chega, vira para ele, conversa com gestos e a câmera faz o close no rosto.
 - **Lojas** (X para falar, depois CIMA/BAIXO e X para comprar, BOLA para sair):
-  - Armazém da Ingrid: poções de cura, magia e vigor, capa azul.
+  - Armazém da Ingrid: poções de cura, magia e vigor.
   - Ferraria do Ulf: espada longa de aço, machado, maça, escudo de ferro, armaduras de ferro e de aço.
   - Taverna do Javali Dourado: hidromel (vigor), ensopado (vida) e quarto para descansar (tudo cheio).
 - Construções novas: taverna (casa comprida com duas chaminés, mesas e barris), ferraria com forja ao ar
@@ -139,7 +141,7 @@ Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
 - `src/world.c`: terreno procedural, cenário e colisão
 - `src/game.c`: jogador, inimigos, missão, HUD e menus
 - `src/font.c`: fonte bitmap com acentos
-- `src/cloth.c`: tecido simulado (Verlet) para capas
+- `src/cloth.c`: tecido simulado (Verlet) para capas e para a aba de pano da armadura
 - `src/skin.c`: animação por esqueleto (skinning) com transição suave entre animações
 - `src/skin_data.c`: modelos e animações convertidos (gerado)
 - `src/platform_ps2.c`: vídeo (gsKit) e controle (libpad)
@@ -147,9 +149,9 @@ Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
 
 ## Equipamentos
 
-Na pausa, aperte **X** para abrir a tela de equipamentos. L1/R1 (ou o direcional para os lados) trocam a categoria (armaduras, capas, armas e escudos), o direcional para cima e para baixo escolhe o item e **X** equipa ou tira. O analógico direito gira o personagem.
+Na pausa, aperte **X** para abrir a tela de equipamentos. L1/R1 (ou o direcional para os lados) trocam a categoria (armaduras, armas e escudos), o direcional para cima e para baixo escolhe o item e **X** equipa ou tira. O analógico direito gira o personagem.
 
-- Armaduras, capas e escudos somam **defesa**, que reduz o dano recebido.
+- Armaduras e escudos somam **defesa**, que reduz o dano recebido.
 - Cada arma tem **dano** e **velocidade** próprios (o machado e a maça batem mais forte, mas são mais lentos).
-- Começa com roupas de viajante, armadura de couro, capa marrom, espada de ferro e escudo de madeira. Os outros itens vêm das recompensas de Bjorn, dos baús e do Senhor Draugr.
+- Começa com roupas de viajante, armadura de couro, espada de ferro e escudo de madeira. Os outros itens vêm das recompensas de Bjorn, dos baús e do Senhor Draugr.
 

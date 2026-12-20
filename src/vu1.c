@@ -58,6 +58,7 @@ int vu1_active(void) { return ready && enabled; }
 void vu1_set_enabled(int on) { enabled = on; }
 int vu1_enabled(void) { return enabled; }
 int vu1_tri_count(void) { return frame_tris; }
+int vu1_mesh_count(void) { return nmeshes; }
 
 int vu1_init(void)
 {

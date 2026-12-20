@@ -49,6 +49,8 @@ typedef struct {
 typedef enum {
     ANC_EYE_R, ANC_EYE_L, ANC_HAND_L, ANC_HAND_R, ANC_HEAD_TOP,
     ANC_CAPE_L, ANC_CAPE_R, ANC_TORSO, ANC_PELVIS, ANC_THIGH_L, ANC_THIGH_R, ANC_CALF_L, ANC_CALF_R,
+    ANC_FLAP_L, ANC_FLAP_R,      /* frente do cinto (topo da aba de pano da armadura) */
+    ANC_KNEE_L, ANC_KNEE_R,      /* frente dos joelhos */
     ANC_COUNT
 } SkinAnchorId;
 
@@ -79,7 +81,13 @@ enum { HP_ARM_LEATHER = 5, HP_ARM_IRON, HP_ARM_STEEL, HP_WPN_IRON, HP_WPN_STEEL,
        HP_SHD_WOOD, HP_SHD_IRON, HP_UNDER, HP_COVER,
        HP_SHE_IRON, HP_SHE_STEEL, HP_SHE_AXE, HP_SHE_MACE,     /* armas embainhadas no quadril */
        HP_SCAB_IRON, HP_SCAB_STEEL, HP_SHB_WOOD, HP_SHB_IRON,
-       HP_HEAD, HP_OF_P1, HP_OF_P2, HP_OF_R };   /* moradores: cabeca + roupa inteira (camponesa 1/2, patrulheiro) */  /* bainhas e escudos nas costas */   /* COVER = pele/roupa sob a roupa de baixo */
+       HP_HEAD, HP_OF_P1, HP_OF_P2, HP_OF_R,
+       HP_BODY_IRON, HP_BODY_STEEL };   /* corpo sem o que a armadura de ferro / aco esconde */   /* moradores: cabeca + roupa inteira (camponesa 1/2, patrulheiro) */  /* bainhas e escudos nas costas */   /* COVER = pele/roupa sob a roupa de baixo */
+
+/* contadores do quadro (medidor): partes desenhadas pelo EE, personagens inteiros pelo EE */
+void skin_stat_reset(void);
+int skin_stat_ee(void);
+int skin_stat_full(void);
 
 extern const SkinModel skin_hero_m, skin_hero_f, skin_elder, skin_draugr;
 #define SKIN_ALL_PARTS 0xFFFFFFFFu

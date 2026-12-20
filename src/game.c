@@ -13,10 +13,10 @@
 #include "vu1.h"
 #ifdef HOST_BUILD
 #include <time.h>
-double prof_acc[6]; static double prof_t;
+double prof_acc[10]; static double prof_t;
 #define PROF_MARK(i) do { double t_ = (double)clock() / CLOCKS_PER_SEC; if (i) prof_acc[i - 1] += t_ - prof_t; prof_t = t_; } while (0)
 #else
-static float prof_ms[6];
+static float prof_ms[10];
 static unsigned int prof_t;
 #define PROF_MARK(i) do { unsigned int t_ = plat_cycles(); \
     if (i) prof_ms[(i) - 1] = prof_ms[(i) - 1] * 0.9f + 0.1f * (float)(t_ - prof_t) / 294912.0f; prof_t = t_; } while (0)
@@ -83,6 +83,7 @@ static Player pl;
 static SkinAnim pl_sa, npc_sa;
 static SkinAnim pl_legs;      /* pernas do heroi: atacar andando e andar de lado com o alvo fixado */
 static Cloth pl_cloth, npc_cloth;
+static Flap pl_flap;       /* aba de pano da armadura de ferro (tecido simulado) */
 static int cam_mode;   /* 0 = colada no ombro, 1 = afastada */
 static int show_perf;
 static float fps_avg = 60.0f;
@@ -127,6 +128,12 @@ static const Col skin_vals[4] = {
 
 /* ---------- equipamentos ---------- */
 enum { EQ_ARMOR, EQ_CAPE, EQ_WEAPON, EQ_SHIELD, EQ_NCAT };
+/* capas desligadas por enquanto (itens, loja, menu e tecidos dos inimigos); -DLDN_CAPES liga de novo */
+#ifdef LDN_CAPES
+#define CAPES 1
+#else
+#define CAPES 0
+#endif
 static const char *eq_cat_names[EQ_NCAT] = { "ARMADURAS", "CAPAS", "ARMAS", "ESCUDOS" };
 
 /* paletas da roupa: botas, barra da calca, calca, cinto, tronco, manga, antebraco */
@@ -188,14 +195,16 @@ static float weapon_speed(void) { return equipped[EQ_WEAPON] >= 0 ? items[equipp
 static void equip_item(int it)
 {
     const Item *t = &items[it];
+    if (t->cat == EQ_CAPE && !CAPES) return;
     equipped[t->cat] = it;
+    if (t->cat == EQ_ARMOR) flap_reset(&pl_flap);
     if (t->cat == EQ_CAPE) { pl_cloth.color = t->cape; cloth_reset(&pl_cloth); }
 }
 
 static void give_item(int it)
 {
     char buf[64];
-    if (owned[it]) return;
+    if (owned[it] || (items[it].cat == EQ_CAPE && !CAPES)) return;
     owned[it] = 1;
     sprintf(buf, "NOVO EQUIPAMENTO: %s", items[it].name);
     msg_push(buf);
@@ -206,13 +215,14 @@ static void equip_defaults(void)
     int i;
     for (i = 0; i < N_ITEMS; i++) owned[i] = 0;
     for (i = 0; i < EQ_NCAT; i++) equipped[i] = -1;
-    owned[IT_TRAVEL] = owned[IT_LEATHER] = owned[IT_CAPE_BROWN] = owned[IT_SWORD_IRON] = owned[IT_SHIELD_WOOD] = 1;
+    owned[IT_TRAVEL] = owned[IT_LEATHER] = owned[IT_SWORD_IRON] = owned[IT_SHIELD_WOOD] = 1;
+    owned[IT_CAPE_BROWN] = CAPES;
     equip_item(IT_LEATHER);
     equip_item(IT_CAPE_BROWN);
     equip_item(IT_SWORD_IRON);
     equip_item(IT_SHIELD_WOOD);
 #ifdef HOST_BUILD
-    if (getenv("ALLITEMS")) for (i = 0; i < N_ITEMS; i++) owned[i] = 1;   /* teste no simulador */
+    if (getenv("ALLITEMS")) for (i = 0; i < N_ITEMS; i++) owned[i] = CAPES || items[i].cat != EQ_CAPE;   /* teste no simulador */
     if (getenv("HEROARMOR")) { equip_item(atoi(getenv("HEROARMOR"))); equipped[EQ_CAPE] = -1; }
 #endif
 }
@@ -245,6 +255,8 @@ static unsigned hero_parts(void)
     if (equipped[EQ_ARMOR] < 0) m |= 1u << HP_UNDER;      /* sem armadura: roupa de baixo */
     else if (items[equipped[EQ_ARMOR]].part >= HP_OF_P1)
         m = (m & ~1u) | (1u << HP_HEAD);                  /* roupa inteira do pacote de roupas: so a cabeca do corpo */
+    else if (items[equipped[EQ_ARMOR]].part == HP_ARM_IRON || items[equipped[EQ_ARMOR]].part == HP_ARM_STEEL)
+        m = (m & ~1u) | (1u << (items[equipped[EQ_ARMOR]].part == HP_ARM_IRON ? HP_BODY_IRON : HP_BODY_STEEL));
     else m |= 1u << HP_COVER;                             /* com armadura: o corpo inteiro com a roupa */
 #ifdef HOST_BUILD
     if (getenv("HIDEBODY")) m &= ~1u;
@@ -255,6 +267,12 @@ static unsigned hero_parts(void)
         if (hero_beard) m |= 1u << 4;
     }
     return m;
+}
+
+/* armadura com aba de pano na frente (tecido simulado) */
+static int hero_flap(void)
+{
+    return equipped[EQ_ARMOR] >= 0 && items[equipped[EQ_ARMOR]].part == HP_ARM_IRON && state != ST_TITLE;
 }
 
 static SkinLook hero_look(void)
@@ -504,6 +522,7 @@ static void reset_player(void)
     skin_init(&pl_legs, CLIP_WALK);
     pl_sa.legs = &pl_legs;
     cloth_reset(&pl_cloth);
+    flap_reset(&pl_flap);
 }
 
 void game_init(void)
@@ -1712,7 +1731,9 @@ static const Ware wares_store[] = {
     { "POÇÃO DE CURA", 25, W_POT, 0, "RESTAURA 50 DE VIDA (DIRECIONAL CIMA)" },
     { "POÇÃO DE MAGIA", 30, W_MPOT, 0, "RESTAURA 50 DE MAGIA (DIRECIONAL BAIXO)" },
     { "POÇÃO DE VIGOR", 20, W_SPOT, 0, "RESTAURA 80 DE VIGOR (DIRECIONAL ESQUERDA)" },
+#if CAPES
     { "CAPA AZUL", 90, W_ITEM, IT_CAPE_BLUE, "TINGIDA COM ANIL DO SUL. DEFESA +2" },
+#endif
 };
 static const Ware wares_smith[] = {
     { "ESPADA LONGA DE AÇO", 240, W_ITEM, IT_SWORD_STEEL, "LÂMINA LONGA E AFIADA. DANO x1,3" },
@@ -1859,7 +1880,8 @@ static void talk_villager(int i)
         break;
     case 1:   /* Ingrid */
         dlg_lines[0] = k % 2 ? "Uma poção na hora certa salva vidas.\nLeve algumas antes de sair da vila."
-                             : "Bem-vindo ao armazém de Pedrafria!\nPoções, capas e o que mais precisar.";
+                             : (CAPES ? "Bem-vindo ao armazém de Pedrafria!\nPoções, capas e o que mais precisar."
+                                      : "Bem-vindo ao armazém de Pedrafria!\nPoções e o que mais precisar.");
         dlg_n = 1;
         break;
     case 2:   /* Helga */
@@ -1901,7 +1923,9 @@ static void update_cloth(float dt)
     if (state != ST_TITLE) {
         skin_anchors(hero_model(), &pl_sa, v3(pl.x, pl.y, pl.z), pl.yaw, 1.0f, anc);
         if (equipped[EQ_CAPE] >= 0) cloth_update(&pl_cloth, anc, pl.yaw, 1.0f, dt, gtime);
+        if (hero_flap()) flap_update(&pl_flap, anc, pl.yaw, dt);
     }
+    if (!CAPES) return;
     if (dist2d(pl.x, pl.z, npc_x, npc_z) < 40.0f || state == ST_TITLE) {
         skin_anchors(&skin_elder, &npc_sa, v3(npc_x, world_height(npc_x, npc_z), npc_z), npc_yaw, 1.0f, anc);
         cloth_update(&npc_cloth, anc, npc_yaw, 1.0f, dt, gtime + 3.0f);
@@ -2063,8 +2087,8 @@ static void update_equip(const Input *in, unsigned pressed, float dt)
     int right = (pressed & (BTN_RIGHT | BTN_R1)) || (in->lx > 0.6f && prev_lx <= 0.6f);
     prev_lx = in->lx; prev_ly = in->ly;
 
-    if (left) { eq_cat = (eq_cat + EQ_NCAT - 1) % EQ_NCAT; eq_row = 0; }
-    if (right) { eq_cat = (eq_cat + 1) % EQ_NCAT; eq_row = 0; }
+    if (left) { eq_cat = (eq_cat + EQ_NCAT - 1) % EQ_NCAT; if (eq_cat == EQ_CAPE && !CAPES) eq_cat--; eq_row = 0; }
+    if (right) { eq_cat = (eq_cat + 1) % EQ_NCAT; if (eq_cat == EQ_CAPE && !CAPES) eq_cat++; eq_row = 0; }
     n = eq_list(eq_cat, list);
     if (n) {
         if (down) eq_row = (eq_row + 1) % n;
@@ -2205,6 +2229,7 @@ static void draw_player(void)
     skin_draw(hero_model(), &pl_sa, o, pl.yaw, 1.0f, col(255, 60, 50), pl.hurt > 0.0f ? 0.5f : 0.0f,
               hero_parts(), &look);
     if (equipped[EQ_CAPE] >= 0) cloth_draw(&pl_cloth, col(255, 60, 50), pl.hurt > 0.0f ? 0.5f : 0.0f);
+    if (hero_flap()) flap_draw(&pl_flap, col(255, 60, 50), pl.hurt > 0.0f ? 0.5f : 0.0f);
     if (pl.cast_t > 0.0f) {
         V3 h = skin_anchor(hero_model(), &pl_sa, 2, o, pl.yaw, 1.0f);
         /* bola de fogo se formando na mao */
@@ -2219,7 +2244,7 @@ static void draw_npc(void)
     V3 o = v3(npc_x, world_height(npc_x, npc_z), npc_z);
     if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), 1.5f)) return;
     skin_draw(&skin_elder, &npc_sa, o, npc_yaw, 1.0f, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
-    cloth_draw(&npc_cloth, col(0, 0, 0), 0.0f);
+    if (CAPES) cloth_draw(&npc_cloth, col(0, 0, 0), 0.0f);
 }
 
 static void draw_enemies(void)
@@ -2246,7 +2271,7 @@ static void draw_enemies(void)
         if (e->hurt > 0.0f) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(255, 60, 50), 0.5f, SKIN_ALL_PARTS, 0);
         else if (e->boss) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(70, 40, 60), 0.35f, SKIN_ALL_PARTS, 0);
         else skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
-        cloth_draw(&e->cloth, col(255, 60, 50), e->hurt > 0.0f ? 0.5f : 0.0f);
+        if (CAPES) cloth_draw(&e->cloth, col(255, 60, 50), e->hurt > 0.0f ? 0.5f : 0.0f);
         if (e->alive && e->boss && r_view_dist(o) < 30.0f) {
             /* coroa do Senhor Draugr */
             V3 top = skin_anchor(&skin_draugr, &e->sa, 4, o, e->yaw, sc);
@@ -2424,6 +2449,7 @@ static void draw_equip(void)
     tx = 24;
     for (c = 0; c < EQ_NCAT; c++) {
         float w = (float)font_width(eq_cat_names[c], 2) + 20;
+        if (c == EQ_CAPE && !CAPES) continue;
         if (c == eq_cat) plat_rect(tx, 52, w, 28, 92, 70, 34);
         else plat_rect(tx, 52, w, 28, 30, 27, 24);
         font_draw(tx + 10, 58, 2, eq_cat_names[c], c == eq_cat ? 252 : 180, c == eq_cat ? 220 : 174, c == eq_cat ? 130 : 160);
@@ -2738,6 +2764,7 @@ void game_render(void)
         }
     }
 #endif
+    PROF_MARK(6);                       /* logica (game_update ate aqui) */
     r_begin(&cam, sky, fog);
     r_sky();
     PROF_MARK(0);
@@ -2746,9 +2773,12 @@ void game_render(void)
     world_draw_objects(gtime);
     draw_chests();
     PROF_MARK(2);
-    draw_npc();
+    skin_stat_reset();
     draw_villagers();
+    PROF_MARK(8);                       /* moradores */
+    draw_npc();
     draw_enemies();
+    PROF_MARK(9);                       /* NPC e inimigos */
     if (state != ST_TITLE && dlg_blend < 0.6f) draw_player();
     if (state == ST_CREATE) draw_create();
 #ifdef HOST_BUILD
@@ -2756,7 +2786,7 @@ void game_render(void)
 #else
     if (state == ST_EQUIP) draw_equip();
 #endif
-    PROF_MARK(3);
+    PROF_MARK(7);                       /* heroi (e telas de criacao/equipamento) */
     draw_effects();
 
     switch (state) {
@@ -2800,8 +2830,12 @@ void game_render(void)
 #ifndef HOST_BUILD
         /* onde vai o tempo do EE: logica, terreno, cenario, personagens, efeitos+HUD */
         sprintf(pb, "LOG %.1f  TER %.1f  CEN %.1f  PER %.1f  HUD %.1f%s", prof_ms[5], prof_ms[0], prof_ms[1],
-                prof_ms[2], prof_ms[3], plat_tex_ok() ? "" : "  SEM VRAM");
+                prof_ms[6] + prof_ms[7] + prof_ms[8], prof_ms[3], plat_tex_ok() ? "" : "  SEM VRAM");
         font_draw(W - (float)font_width(pb, 1) - 10, 60, 1, pb, 255, 255, 120);
+        /* personagens: moradores, NPC+inimigos, heroi; fila do GS; partes desenhadas pelo EE e malhas da VU1 */
+        sprintf(pb, "MOR %.1f  OUT %.1f  JOG %.1f  FILA %.1f  EE %d/%d  VU %d", prof_ms[7], prof_ms[8], prof_ms[6],
+                plat_queue_ms(), skin_stat_ee(), skin_stat_full(), vu1_mesh_count());
+        font_draw(W - (float)font_width(pb, 1) - 10, 74, 1, pb, 255, 255, 120);
 #endif
     }
     plat_end();

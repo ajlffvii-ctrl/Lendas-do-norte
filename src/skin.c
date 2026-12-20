@@ -388,6 +388,10 @@ static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, cons
 
 typedef struct { const SkinMesh *s; int vu; } VuMap;
 static VuMap vumap[192];
+static int st_ee, st_full;
+void skin_stat_reset(void) { st_ee = st_full = 0; }
+int skin_stat_ee(void) { return st_ee; }
+int skin_stat_full(void) { return st_full; }
 static int nvumap;
 static const SkinModel *look_model[4];
 static SkinLook look_last[4];
@@ -639,10 +643,13 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
             }
         }
         for (k = 0; k < m->nparts; k++)
-            if ((parts & (1u << k)) && (k >= 32 || id[k] < 0))
+            if ((parts & (1u << k)) && (k >= 32 || id[k] < 0)) {
+                st_ee++;
                 draw_mesh(m->parts[k].lod[lod], scale, tint, amt, look);
+            }
         return;
     }
+    st_full++;
     for (k = 0; k < m->nparts; k++)
         if (parts & (1u << k))
             draw_mesh(m->parts[k].lod[lod], scale, tint, amt, look);

@@ -254,9 +254,20 @@ def build(ch, kind):
                 lambda s, th: 0.018 + 0.045 * np.clip((neck[1] - 0.02 - s) / 0.055, 0, 1), dark, gold,
                 _blend(sp3, ji["neck_01"], neck[1] - 0.06, neck[1]), nth=30, bead=(True, True, False, False), close=True)
     else:
-        # meia armadura: peitoral so na frente, cinto, correia
+        # peitoral na frente e placa das costas (com a quina da coluna), presas por correias nos lados
         k.shell(tp, np.linspace(waist + 0.04, top - 0.01, 8), -1.45, 1.45, lambda s, th: 0.026 + 0.008 * (np.abs(th) < 0.5),
                 metal, trim, w_torso, nth=26, ridge=0.01)
+        k.shell(tp, np.linspace(waist + 0.04, top - 0.035, 8), np.pi - 1.4, np.pi + 1.4, 0.025, metal, trim, w_torso, nth=24,
+                bulge=lambda s, th: 0.007 * np.exp(-((th - np.pi) / 0.22) ** 2))
+        for sgn in (1, -1):
+            for yy in (waist + 0.07, chest - 0.02):
+                k.shell(tp, np.linspace(yy - 0.014, yy + 0.014, 2), sgn * np.pi / 2 - 0.2, sgn * np.pi / 2 + 0.2, 0.022,
+                        (88, 60, 36), None, w_torso, nth=4, bead=(False, False, False, False), metal=False)
+                rr = tp.radii(yy)
+                th_ = sgn * np.pi / 2 + 0.12 * sgn
+                idx = int(((th_ + np.pi) / (2 * np.pi)) * tp.K) % tp.K
+                pnt = tp.point(yy, np.array([th_]), np.array([rr[idx] + 0.028]))[0]
+                k.disc(pnt, pnt - tp.o - tp.d * yy, 0.012, bright, sp3, sides=6, h=0.006)
         k.shell(tp, np.linspace(waist - 0.015, waist - 0.06, 3), -np.pi, np.pi, 0.03, (96, 66, 40), (64, 44, 28),
                 _rigid(ji["pelvis"]), nth=34, bead=(True, True, False, False), close=True, metal=False)
         # fivela redonda na frente do cinto
@@ -337,8 +348,11 @@ def build(ch, kind):
         a0.piece((b.named("spine", "clavicle", "pelvis") | (b.named("upperarm") & (np.abs(P[:, 0]) < el[0] - 0.07)) |
                   (b.named("thigh") & (P[:, 1] > hip[1] - 0.16))) & (P[:, 1] < neck[1] - 0.03), 0.011, (138, 136, 132),
                  None, smooth=3, shade=A0._mail((138, 136, 132)), rim=False, flat=True)
+    # botas de placa: moldadas no proprio pe (sola, peito do pe e calcanhar), alisadas
+    an_y = J("foot_l")[1]
+    a0.piece(b.named("foot", "ball", "calf") & (P[:, 1] < an_y + 0.06), 0.013, metal, bright, smooth=4, rim=True, budget=260)
     for i in range(len(a0.P)):
-        metal_piece = steel or i == 1          # manopla de aco e cota de malha; luva de couro nao
+        metal_piece = steel or i != 0          # luva de couro (ferro) nao; manopla, cota de malha e botas sim
         k.add(a0.P[i], a0.T[i] - sum(len(p) for p in a0.P[:i]), a0.C[i], a0.Bw[i], a0.Ww[i],
               a0.F[i] | (32 if metal_piece else 0))
 
@@ -377,37 +391,16 @@ def build(ch, kind):
             k.shell(cp, np.linspace(0.08, Lc - 0.045, 6), -np.pi, np.pi, 0.02, metal, bright, _rigid(ic_), nth=24,
                     ridge=0.01, close=True)
         else:
-            k.shell(cp, np.linspace(0.09, Lc - 0.08, 5), -1.35, 1.35, 0.02, metal, trim, _rigid(ic_), nth=16, ridge=0.008)
-        # sapato de placa (aco): lamelas sobre o peito do pe
-        if steel:
-            fpp = Prof(pts("foot_" + sfx, "ball_" + sfx, extra=(P[:, 1] > 0.015)), np.array([an[0], 0.012, an[2] - 0.04]),
-                       (0, 0, 1), (0, 1, 0))
-            for i in range(4):
-                s0 = 0.02 + i * 0.045
-                k.shell(fpp, np.linspace(s0, s0 + 0.05, 3), -1.35, 1.35, 0.01 + 0.002 * i, metal, bright, _rigid(iff),
-                        nth=14, bead=(False, True, False, False))
+            k.shell(cp, np.linspace(0.09, Lc - 0.05, 5), -np.pi, np.pi, 0.02, metal, trim, _rigid(ic_), nth=18, ridge=0.008,
+                    close=True)
+        # botas de placa: tornozeleira, calcanhar e lamelas sobre o pe ate a biqueira
+        # tornozeleira (anel em volta do tornozelo, presa a canela e ao pe)
+        k.shell(cp, np.linspace(Lc - 0.06, Lc - 0.005, 3), -np.pi, np.pi, 0.026,
+                metal, trim if not steel else gold, _blend(ic_, iff, Lc - 0.03, Lc), nth=18, close=True,
+                bead=(True, True, False, False))
     if not steel:
-        # aba de pano vermelha na frente (acompanha as duas coxas)
-        il, ir, ip = ji["thigh_l"], ji["thigh_r"], ji["pelvis"]
-        kn = J("calf_l")
-        rows = np.linspace(waist - 0.06, kn[1] + 0.1, 9)
+        # aba de pano vermelha na frente: agora e tecido simulado no jogo (src/cloth.c, flap_*);
+        # aqui so fica a posicao do topo (ancoras ANC_FLAP_L/R no quadril)
         zf0 = pel[2] + 0.02 + tp.radii(waist - 0.08)[tp.K // 2] + 0.035
-        V, B_, W_ = [], [], []
-        for i, y in enumerate(rows):
-            u = i / (len(rows) - 1)
-            for x in (-0.085, -0.03, 0.03, 0.085):
-                V.append((x * (1 - 0.12 * u), y, zf0 + 0.025 * u - 0.012 * abs(x) / 0.085))
-                if u < 0.15:
-                    B_.append((ip, ip)); W_.append((1.0, 0.0))
-                else:
-                    B_.append((il, ir)); W_.append((0.5, 0.5))
-        T = []
-        for i in range(len(rows) - 1):
-            for j in range(3):
-                a = i * 4 + j
-                T += [[a, a + 4, a + 1], [a + 1, a + 4, a + 5]]
-        T = np.array(T)
-        C = np.tile(np.array((122, 34, 30), float), (len(T), 1))
-        C[-6:] = (196, 162, 76)
-        k.add(V, T, C, B_, W_, np.full(len(T), 2))
+        ch.flap = (0.085, waist - 0.06, zf0)
     return k.result()

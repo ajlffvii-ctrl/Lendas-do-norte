@@ -549,9 +549,9 @@ EQUIP_TAGS = ["arm_leather", "arm_iron", "arm_steel",
               "wpn_iron", "wpn_steel", "wpn_axe", "wpn_mace",
               "shd_wood", "shd_iron", "under", "cover",
               "she_iron", "she_steel", "she_axe", "she_mace", "scab_iron", "scab_steel", "shb_wood", "shb_iron",
-              "head", "of_p1", "of_p2", "of_r"]
+              "head", "of_p1", "of_p2", "of_r", "body_iron", "body_steel"]
 # moradores: so a cabeca do corpo ("head") e uma roupa inteira do pacote de roupas (Quaternius, CC0)
-LOD_TAGS = ("under", "cover", "head", "of_p1", "of_p2", "of_r", "arm_iron", "arm_steel")
+LOD_TAGS = ("under", "cover", "head", "of_p1", "of_p2", "of_r", "arm_iron", "arm_steel", "body_iron", "body_steel")
 ARMOR_BUDGET = (4200, 1300)
 
 
@@ -1098,6 +1098,51 @@ def carr(name, ctype, vals, per_line=12):
     return "\n".join(s)
 
 
+def rays_blocked(O, D, AP, AT, tmax=0.25):
+    """para cada raio (origem O, direcao D): bate em algum triangulo (AP, AT) ate a distancia tmax?"""
+    v0, e1, e2 = AP[AT[:, 0]], AP[AT[:, 1]] - AP[AT[:, 0]], AP[AT[:, 2]] - AP[AT[:, 0]]
+    lo, hi = AP[AT].min(1), AP[AT].max(1)
+    out = np.zeros(len(O), bool)
+    for i0 in range(0, len(O), 48):
+        o, d = O[i0:i0 + 48], D[i0:i0 + 48]
+        # so os triangulos perto da origem
+        near = np.all((hi + tmax > o.min(0)) & (lo - tmax < o.max(0)), 1)
+        a0, a1, a2 = v0[near], e1[near], e2[near]
+        if len(a0) == 0:
+            continue
+        pv = np.cross(d[:, None, :], a2[None])
+        det = np.einsum("ijk,jk->ij", pv, a1)
+        ok = np.abs(det) > 1e-12
+        inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+        tv = o[:, None, :] - a0[None]
+        u = np.einsum("ijk,ijk->ij", tv, pv) * inv
+        qv = np.cross(tv, a1[None])
+        v = np.einsum("ijk,ik->ij", qv, d) * inv
+        tt = np.einsum("ijk,jk->ij", qv, a2) * inv
+        hit = ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (tt > 0.0005) & (tt < tmax)
+        out[i0:i0 + 48] = hit.any(1)
+    return out
+
+
+def hidden_under(p, t, AP, AT):
+    """triangulos do corpo escondidos pela armadura: cada vertice, olhando para fora num cone de 35 graus,
+    so ve armadura (pose de repouso)"""
+    N = vertex_normals(p, t)
+    used = np.unique(t)
+    P0, N0 = p[used], N[used]
+    t1 = np.cross(N0, [0, 1, 0]); bad = np.linalg.norm(t1, axis=1) < 0.1
+    t1[bad] = np.cross(N0[bad], [1, 0, 0]); t1 /= np.linalg.norm(t1, axis=1, keepdims=True)
+    t2 = np.cross(N0, t1)
+    cov = np.ones(len(used), bool)
+    ca, sa = np.cos(np.radians(35)), np.sin(np.radians(35))
+    dirs = [N0] + [N0 * ca + (t1 * np.cos(a) + t2 * np.sin(a)) * sa for a in np.arange(6) * np.pi / 3]
+    for D in dirs:
+        idx = np.where(cov)[0]
+        cov[idx] = rays_blocked(P0[idx] + N0[idx] * 0.002, D[idx], AP, AT)
+    vc = np.zeros(len(p), bool); vc[used] = cov
+    return vc[t].all(1)
+
+
 def mesh_c(pre, p, t, c, b, w, f, reg=None, mod=None, attach=None):
     nrm = vertex_normals(p, t)
     extra = []
@@ -1177,7 +1222,7 @@ def build_model(m, lib, out, preview):
     cname = m["cname"]
     hair_flag = F_HAIR if m["skin_flag"] else 0
     show = []
-    body_full, cover = {}, {}
+    body_full, cover, body_armor = {}, {}, {}
     head_src = {}
 
     for lod in (0, 1):
@@ -1225,6 +1270,22 @@ def build_model(m, lib, out, preview):
             if tg in ("eye", "glow"):
                 head_src[lod].append(groups[-1])
         res = concat(groups)
+        if has_reg and getattr(ch, "armor_parts", None):
+            # corpo sem o que fica escondido sob cada armadura de metal (menos triangulos para a VU1 e o GS)
+            cp_, ct_, cc_, cb_, cw_, cf_, cr_, cm_ = cover[lod]
+            nrest = len(res[1]) - len(body_reg)
+            allb = concat([res, (cp_, ct_, cc_, cb_, cw_, cf_)])
+            areg = np.r_[body_reg, np.zeros(nrest, int), cr_]
+            amod = np.r_[body_mod, np.ones(nrest), cm_]
+            ntb = len(body_reg)
+            for kind in ("iron", "steel"):
+                AP, AT = ch.armor_parts["arm_" + kind][:2]
+                hid = hidden_under(allb[0], allb[1], AP, AT)
+                hid[ntb:ntb + nrest] = False          # olhos, sobrancelhas, enfeites: ficam
+                keep = np.where(~hid)[0]
+                ap_, at_, ac_, ab_, aw_ = subset(allb[0], allb[1], allb[2], allb[3], allb[4], keep)
+                body_armor[(kind, lod)] = (ap_, at_, ac_, ab_, aw_, allb[5][keep], areg[keep], amod[keep])
+                print(cname, "corpo sob", kind, "lod%d" % lod, len(allb[1]), "->", len(keep), file=sys.stderr)
         if has_reg:
             nrest = len(res[1]) - len(body_reg)
             out.append(mesh_c("%s_p0_l%d" % (cname, lod), *res,
@@ -1259,6 +1320,14 @@ def build_model(m, lib, out, preview):
                 out.append(mesh_c("%s_e%d_l%d" % (cname, k, lod), gp, gt, np.full((n, 3), 40), gb, gw, np.zeros(n),
                                   reg=np.full(n, UNDER | 5), mod=np.ones(n), attach=att))
                 print(cname, "roupa de baixo lod%d" % lod, n, "triangulos", file=sys.stderr)
+            continue
+        if tg in ("body_iron", "body_steel"):
+            for lod in (0, 1):
+                if (tg[5:], lod) not in body_armor:
+                    out.append(mesh_c("%s_e%d_l%d" % (cname, k, lod), *empty_part()))
+                    continue
+                bp, bt, bc, bb, bw, bf, br, bm = body_armor[(tg[5:], lod)]
+                out.append(mesh_c("%s_e%d_l%d" % (cname, k, lod), bp, bt, bc, bb, bw, bf, reg=br, mod=bm))
             continue
         if tg == "cover":
             for lod in (0, 1):
@@ -1384,6 +1453,12 @@ def build_model(m, lib, out, preview):
                anchor("spine_02", J(ch, "spine_02") + [0, 0.02, -0.01]), anchor("pelvis", J(ch, "pelvis") + [0, -0.02, 0]),
                anchor("thigh_l", mid("thigh_l", "calf_l")), anchor("thigh_r", mid("thigh_r", "calf_r")),
                anchor("calf_l", mid("calf_l", "foot_l")), anchor("calf_r", mid("calf_r", "foot_r"))]
+    fl = getattr(ch, "flap", None)
+    if fl is None:   # modelos sem a armadura de ferro: frente do quadril
+        wy = J(ch, "spine_01")[1] - 0.06
+        fl = (0.085 * sc, wy, surface_z(pts, wy, front=True) + 0.035)
+    anchors += [anchor("pelvis", (fl[0], fl[1], fl[2])), anchor("pelvis", (-fl[0], fl[1], fl[2])),
+                anchor("calf_l", J(ch, "calf_l") + [0, 0, 0.02]), anchor("calf_r", J(ch, "calf_r") + [0, 0, 0.02])]
     out.append("static const SkinAnchor %s_anchors[%d] = { %s };" % (cname, len(anchors), ", ".join(anchors)))
     LEGS = ("root", "pelvis", "thigh_", "calf_", "foot_", "ball_")
     low = [1 if any(n == k or (k.endswith("_") and n.startswith(k)) for k in LEGS) else 0 for n in ch.jname]
