@@ -10,6 +10,7 @@ from human import box, cyl, xform
 import decimate
 import outfits
 import armor
+import armor2
 
 FPS = 15.0
 SLOTS = ["IDLE", "WALK", "RUN", "ATTACK", "DEATH", "HIT", "CAST", "SPRINT", "TALK",
@@ -551,7 +552,7 @@ EQUIP_TAGS = ["arm_leather", "arm_iron", "arm_steel",
               "head", "of_p1", "of_p2", "of_r"]
 # moradores: so a cabeca do corpo ("head") e uma roupa inteira do pacote de roupas (Quaternius, CC0)
 LOD_TAGS = ("under", "cover", "head", "of_p1", "of_p2", "of_r", "arm_iron", "arm_steel")
-ARMOR_BUDGET = (3600, 1100)
+ARMOR_BUDGET = (4200, 1300)
 
 
 def shield_back(ch, dx=0.0, dy=-0.08, roll=0.0, pitch=16.0, gap=0.075):
@@ -657,7 +658,7 @@ def gear_hero(ch):
     zf = surface_z(pts, by, front=True)
 
     # ---- armaduras de metal: feitas sobre o corpo (tools/armor.py), dobram junto com ele ----
-    ch.armor_parts = {"arm_iron": armor.build(ch, "iron", 0), "arm_steel": armor.build(ch, "steel", 0)}
+    ch.armor_parts = {"arm_iron": armor2.build(ch, "iron"), "arm_steel": armor2.build(ch, "steel")}
 
     # ---- arma embainhada (quadril esquerdo, lamina para baixo e para tras) e escudo nas costas ----
     Hh = J(ch, "hand_r")

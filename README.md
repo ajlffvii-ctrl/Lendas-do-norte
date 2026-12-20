@@ -65,8 +65,9 @@ peitoral, correia, cinto com fivela redonda, ombreiras grandes com aro e rebites
 braceletes, luvas, joelheiras e caneleiras) e **de aço** (armadura de placas: peitoral com quina e friso dourado,
 barriga em lamelas em V, gola alta, fraldão, escarcelas, ombreiras de 4 lamelas com aba, cotoveleiras, manoplas,
 coxotes, joelheiras com abas, grevas e sapatos de lamelas) são
-feitas por `tools/armor.py` sobre a própria pele do corpo: cada peça é afastada da pele, alisada até virar chapa,
-ganha borda dobrada e herda os pesos dos ossos, então dobra junto com o corpo em qualquer animação. A maça
+modeladas por `tools/armor2.py` peça por peça: cada chapa é uma casca lisa feita de seções ao longo de um eixo
+(coluna, braço, perna, pé), com o raio tirado do próprio corpo e alisado (fica chapa, não copia músculo), friso
+enrolado nas bordas e peso preso a um osso (ou dividido nas articulações), então não amassa na animação. A maça
 continua feita por código.
 
 **Efeitos** (fogo, fumaça, faíscas, brilho e sangue): texturas do **Particle Pack** de
