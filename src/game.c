@@ -223,6 +223,7 @@ static void equip_defaults(void)
     equip_item(IT_SHIELD_WOOD);
 #ifdef HOST_BUILD
     if (getenv("ALLITEMS")) for (i = 0; i < N_ITEMS; i++) owned[i] = CAPES || items[i].cat != EQ_CAPE;   /* teste no simulador */
+    if (getenv("HEROSEX")) hero_sex = atoi(getenv("HEROSEX"));
     if (getenv("HEROARMOR")) { equip_item(atoi(getenv("HEROARMOR"))); equipped[EQ_CAPE] = -1; }
 #endif
 }

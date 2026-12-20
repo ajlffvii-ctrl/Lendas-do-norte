@@ -1338,10 +1338,14 @@ def build_model(m, lib, out, preview):
             AP, AT, AC, AB, AW, AF = ch.armor_parts[tg]
             sel = np.where(tags == tg)[0]       # pecas rigidas (gola de pele, fivela)
             gp, gt, gc, gb, gw = subset(pos, tris, cols, wb, ww, sel)
+            mm = getattr(ch, "mail_mask", {}).get(tg[4:], np.zeros(len(AP), bool))[AT].all(1)   # por triangulo
             for lod in (0, 1):
-                C4 = np.c_[AC, AF * 40.0]
+                C4 = np.c_[AC, AF * 40.0, mm * 40.0]
                 p, t, c4, b, w = reduce(AP, AT, C4, AB, AW, ARMOR_BUDGET[lod])
                 f = np.round(c4[:, 3] / 40.0).astype(int)
+                mv_ = np.zeros(len(p), bool); mv_[t[c4[:, 4] > 20.0].ravel()] = True
+                p = armor2.tuck_arrays(p, t, mv_)
+                c4 = c4[:, :4]
                 res = concat([(p, t, c4[:, :3], b, w, f), (gp, gt, gc, gb, gw, np.full(len(gt), F_FLAT))])
                 out.append(mesh_c("%s_e%d_l%d" % (cname, k, lod), *res))
                 if lod == 0:

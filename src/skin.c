@@ -429,6 +429,7 @@ static int build_vu_mesh(const SkinMesh *s, const SkinLook *look)
             const float *p = s->pos + v * 3;
             V3 n = fn;
             float amb = 0.55f;
+            if ((fl & 32) && !(fl & 4)) amb = 0.8f;   /* metal: o reflexo ja da o volume; sem breu nas costas */
             if (fl & 4) { n = v3(0, 0, 0); amb = 1.0f; }
             else if (!(fl & 1)) n = v3((float)s->nrm[v * 3] / 127.0f, (float)s->nrm[v * 3 + 1] / 127.0f,
                                        (float)s->nrm[v * 3 + 2] / 127.0f);

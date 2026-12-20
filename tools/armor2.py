@@ -81,6 +81,27 @@ def _ray_first(O, D, AP, AT, tmax):
     return out
 
 
+def tuck_arrays(P, T, mail_v, back=0.05, gap=0.02):
+    """depois de reduzir: vertices da malha (mail_v) que ficam por fora/rente das outras pecas afundam"""
+    mt = mail_v[T].all(1)
+    if not mt.any() or mt.all():
+        return P
+    KT = T[~mt]
+    Tm = T[mt]
+    fn = np.cross(P[Tm[:, 1]] - P[Tm[:, 0]], P[Tm[:, 2]] - P[Tm[:, 0]])
+    N = np.zeros_like(P)
+    for c in range(3):
+        np.add.at(N, Tm[:, c], fn)
+    idx = np.where(mail_v & (np.linalg.norm(N, axis=1) > 0))[0]
+    n = N[idx] / np.linalg.norm(N[idx], axis=1, keepdims=True)
+    h = _ray_first(P[idx] - n * back, n, P, KT, back + 0.05)
+    mv = np.isfinite(h) & (h < back + gap)
+    P = P.copy()
+    P[idx[mv]] += n[mv] * (h[mv] - back - gap)[:, None]
+    print("malha afundada (reduzida):", int(mv.sum()), file=sys.stderr)
+    return P
+
+
 def _tuck_under(k, i, back=0.045, gap=0.016):
     """afunda os vertices da peca i do kit que ficam por fora (ou rente) das outras pecas"""
     off = sum(len(p) for p in k.P[:i])
@@ -418,13 +439,13 @@ def build(ch, kind):
         it, ic_, iff = ji["thigh_" + sfx], ji["calf_" + sfx], ji["foot_" + sfx]
         thp = Prof(pts("thigh_" + sfx, extra=(P[:, 0] * side > 0.0)), hip, (0, -1, 0), (0, 0, 1))
         Lt = np.linalg.norm(kn - hip)
-        hangw = lambda P_, s, th, it=it: (np.tile([it, ji["pelvis"]], (len(P_), 1)), np.tile([0.55, 0.45], (len(P_), 1)))
+        hangw = lambda P_, s, th, it=it: (np.tile([it, ji["pelvis"]], (len(P_), 1)), np.tile([0.8, 0.2], (len(P_), 1)))
         # escarcelas: placas penduradas na frente/lado da coxa
         n_t = 2
         for i in range(n_t):
             s0 = 0.1 + i * 0.07
             th_c = -side * 0.35 if steel else -side * 1.2      # lado de fora da coxa
-            k.shell(thp, np.linspace(s0 - 0.015, s0 + 0.07, 3), th_c - 1.0, th_c + 1.0, 0.03 + 0.007 * i,
+            k.shell(thp, np.linspace(s0 - 0.015, s0 + 0.07, 3), th_c - 1.0, th_c + 1.0, 0.038 + 0.007 * i,
                     metal, bright if steel else trim, hangw, nth=16, bead=(False, True, True, True))
         if steel:
             # coxote (frente da coxa)
@@ -462,4 +483,13 @@ def build(ch, kind):
         # aqui so fica a posicao do topo (ancoras ANC_FLAP_L/R no quadril)
         zf0 = pel[2] + 0.02 + tp.radii(waist - 0.08)[tp.K // 2] + 0.035
         ch.flap = (0.085, waist - 0.06, zf0)
-    return k.result()
+    res = k.result()
+    # marca dos vertices da cota de malha (para afundar de novo depois de reduzir os triangulos)
+    mm = np.zeros(len(res[0]), bool)
+    if mail_k is not None:
+        o = sum(len(p) for p in k.P[:mail_k])
+        mm[o:o + len(k.P[mail_k])] = True
+    if not hasattr(ch, "mail_mask"):
+        ch.mail_mask = {}
+    ch.mail_mask[kind] = mm
+    return res
