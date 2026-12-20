@@ -105,6 +105,11 @@ emenda, feita por FFT) misturada ao fundo e andando com o vento; some perto do h
 da VU1). As janelas têm vidraça em quatro quadros com cruz de madeira, e a bainha da espada é de couro afunilada,
 com bocal, cinta e ponteira de metal. Folhas e capim que encostam na câmera somem em vez de ir para o EE.
 
+O chão tem sombra assada nas cores (debaixo das copas, dos arbustos e rente às casas). As encostas de pedra têm
+faixas castanhas, fendas escuras e musgo embaixo; a neve só assenta onde a encosta é mais suave. O lago tem cor pela
+profundidade (raso esverdeado, fundo azul escuro) e vai pela VU1, um pedaço por trecho de terreno. Os lobos também
+vão pela VU1: cada peça do modelo feito por código vira um osso e o EE só calcula as matrizes.
+
 As animações ficam guardadas com 16 bits por número (rotação /32767, deslocamento /8192), metade da memória.
 
 **Casas, cerca e caixotes** usam o **Medieval Village MegaKit** de [Quaternius](https://quaternius.com)

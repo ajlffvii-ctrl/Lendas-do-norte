@@ -1,4 +1,6 @@
 /* Lendas do Norte - terreno procedural, objetos do cenario e colisao */
+#include <stdio.h>
+#include <stdlib.h>
 #include "world.h"
 #include "render.h"
 #include "vu1.h"
@@ -175,6 +177,95 @@ static int steep_uv(int x0, int z0, int t, float uv[3][2])
     return 1;
 }
 
+/* pedacos de terreno prontos para a VU1 (depois das sombras assadas nas cores) */
+static void build_chunks(void)
+{
+    int i, j;
+    for (i = 0; i < NCH; i++)
+        for (j = 0; j < NCH; j++) {
+            int a, b, t;
+            ch_vu[i][j] = -1;
+            if (!vu1_ready() || !vu1_mesh_begin(CHUNK * CHUNK * 6)) continue;
+            for (a = 0; a < CHUNK; a++)
+                for (b = 0; b < CHUNK; b++) {
+                    int x0 = i * CHUNK + a, z0 = j * CHUNK + b, st = 0;
+                    float suv[3][2];
+                    for (t = 0; t < 6; t++) {
+                        int xi = x0 + ter_tri[t][0], zi = z0 + ter_tri[t][1];
+                        Col c = vcol[xi][zi];
+                        float wx = (float)xi * W_CELL, wz = (float)zi * W_CELL, u = tuv[xi][zi][0], v = tuv[xi][zi][1];
+                        if (t % 3 == 0) st = steep_uv(x0, z0, t / 3, suv);
+                        if (st) { u = suv[t % 3][0]; v = suv[t % 3][1]; }
+                        vu1_mesh_vertex_tex(wx, hgt[xi][zi], wz, c.r, c.g, c.b, u, v, ttex[x0][z0][t / 3]);
+                    }
+                }
+            ch_vu[i][j] = vu1_mesh_end();
+        }
+
+}
+
+/* sombra assada no chao: debaixo das copas, dos arbustos e rente as paredes das casas */
+static void bake_ground_shade(void)
+{
+    int i, j, k;
+    for (i = 0; i < NV; i++)
+        for (j = 0; j < NV; j++) {
+            float x = (float)i * W_CELL, z = (float)j * W_CELL, sh = 0.0f;
+            for (k = 0; k < w_nobjs; k++) {
+                const Obj *o = &w_objs[k];
+                float d = dist2d(x, z, o->x, o->z), r, a;
+                if (o->type == OB_PINE) { r = 3.2f * o->s; a = 0.38f; }        /* carvalho: sombra da copa */
+                else if (o->type == OB_BUSH) { r = 1.4f * o->s; a = 0.25f; }
+                else if (o->type == OB_HOUSE || o->type == OB_TAVERN) { r = 6.5f; a = 0.22f; }
+                else continue;
+                if (d >= r) continue;
+                a *= 1.0f - smooth(0.45f * r, r, d);
+                if (a > sh) sh = sh + (a - sh) * 0.7f;
+            }
+            if (sh > 0.0f) vcol[i][j] = colscale(vcol[i][j], 1.0f - sh);
+        }
+}
+
+/* agua do lago: cor pela profundidade (raso esverdeado, fundo azul escuro); na VU1 uma malha por pedaco */
+static int wvu[NCH][NCH];
+static Col water_col(int xi, int zi)
+{
+    return colmix(col(104, 150, 140), col(34, 66, 100), smooth(0.1f, 1.8f, W_WATER - hgt[xi][zi]));
+}
+static int water_cell(int i, int j)   /* quadrado 2 x 2 celulas com agua */
+{
+    float m = hgt[i][j];
+    if (hgt[i + 2][j] < m) m = hgt[i + 2][j];
+    if (hgt[i][j + 2] < m) m = hgt[i][j + 2];
+    if (hgt[i + 2][j + 2] < m) m = hgt[i + 2][j + 2];
+    if (hgt[i + 1][j + 1] < m) m = hgt[i + 1][j + 1];
+    return m < W_WATER;
+}
+static const int wq[6][2] = { {0,0}, {0,2}, {2,2}, {0,0}, {2,2}, {2,0} };
+static void build_water(void)
+{
+    int ci, cj, a, b, t, n;
+    for (ci = 0; ci < NCH; ci++)
+        for (cj = 0; cj < NCH; cj++) {
+            wvu[ci][cj] = -1;
+            for (n = 0, a = 0; a < CHUNK; a += 2)
+                for (b = 0; b < CHUNK; b += 2) n += water_cell(ci * CHUNK + a, cj * CHUNK + b);
+            if (!n || !vu1_ready() || !vu1_mesh_begin(n * 6)) continue;
+            for (a = 0; a < CHUNK; a += 2)
+                for (b = 0; b < CHUNK; b += 2) {
+                    int i = ci * CHUNK + a, j = cj * CHUNK + b;
+                    if (!water_cell(i, j)) continue;
+                    for (t = 0; t < 6; t++) {
+                        int xi = i + wq[t][0], zi = j + wq[t][1];
+                        float x = (float)xi * W_CELL, z = (float)zi * W_CELL;
+                        Col c = water_col(xi, zi);
+                        vu1_mesh_vertex_tex(x, W_WATER, z, c.r, c.g, c.b, x * 0.18f, z * 0.18f, TX_WATER);
+                    }
+                }
+            wvu[ci][cj] = vu1_mesh_end();
+        }
+}
+
 void world_init(void)
 {
     int i, j, k;
@@ -207,12 +298,20 @@ void world_init(void)
                     c = colmix(c, col(120, 106, 70), 0.35f);      /* grama pisada na beira */
             }
             if (n.y < 0.80f) {
-                c = colmix(c, col(112, 108, 104), smooth(0.80f, 0.70f, n.y));
+                /* pedra com faixas e manchas (mais escura nas fendas, castanha em veios, musgo embaixo) */
+                float rv = fbm(x * 0.21f + 9.0f, z * 0.21f + h * 0.35f), rb = fbm(x * 0.07f + 3.0f, h * 0.5f + z * 0.05f);
+                Col rock = colmix(col(118, 114, 108), col(96, 86, 74), smooth(0.35f, 0.7f, rb));
+                rock = colscale(rock, 0.6f + 0.85f * rv);
+                if (h < 9.0f) rock = colmix(rock, col(86, 98, 62), 0.35f * smooth(9.0f, 5.0f, h) * smooth(0.4f, 0.7f, rv));
+                c = colmix(c, rock, smooth(0.80f, 0.70f, n.y));
                 if (n.y < 0.76f) tx = TX_ROCK;
             }
             if (h < W_WATER + 0.5f) { c = col(168, 152, 108); tx = TX_SAND; }
             if (h > 14.5f + nz * 3.0f) {
-                c = colmix(col(118, 114, 110), col(236, 240, 246), smooth(0.6f, 0.85f, n.y));
+                float rv = fbm(x * 0.21f + 9.0f, z * 0.21f + h * 0.35f), rb = fbm(x * 0.07f + 3.0f, h * 0.5f + z * 0.05f);
+                Col rock = colscale(colmix(col(124, 120, 114), col(98, 82, 64), smooth(0.38f, 0.62f, rb)), 0.55f + 0.95f * rv);
+                /* neve so onde assenta (menos ingreme) e mais no alto; veios de pedra aparecem por baixo */
+                c = colmix(rock, col(236, 240, 246), smooth(0.62f, 0.86f, n.y + (h - 18.0f) * 0.02f - (rv - 0.5f) * 0.25f));
                 tx = n.y > 0.72f ? TX_SNOW : TX_ROCK;
             }
             if (dist2d(x, z, RUIN_X, RUIN_Z) < 11.0f) { c = colmix(c, col(110, 106, 96), 0.55f); tx = TX_DIRT; }
@@ -258,28 +357,6 @@ void world_init(void)
                 }
             ch_minh[i][j] = mn;
             ch_maxh[i][j] = mx;
-        }
-
-    /* pedacos de terreno prontos para a VU1 */
-    for (i = 0; i < NCH; i++)
-        for (j = 0; j < NCH; j++) {
-            int a, b, t;
-            ch_vu[i][j] = -1;
-            if (!vu1_ready() || !vu1_mesh_begin(CHUNK * CHUNK * 6)) continue;
-            for (a = 0; a < CHUNK; a++)
-                for (b = 0; b < CHUNK; b++) {
-                    int x0 = i * CHUNK + a, z0 = j * CHUNK + b, st = 0;
-                    float suv[3][2];
-                    for (t = 0; t < 6; t++) {
-                        int xi = x0 + ter_tri[t][0], zi = z0 + ter_tri[t][1];
-                        Col c = vcol[xi][zi];
-                        float wx = (float)xi * W_CELL, wz = (float)zi * W_CELL, u = tuv[xi][zi][0], v = tuv[xi][zi][1];
-                        if (t % 3 == 0) st = steep_uv(x0, z0, t / 3, suv);
-                        if (st) { u = suv[t % 3][0]; v = suv[t % 3][1]; }
-                        vu1_mesh_vertex_tex(wx, hgt[xi][zi], wz, c.r, c.g, c.b, u, v, ttex[x0][z0][t / 3]);
-                    }
-                }
-            ch_vu[i][j] = vu1_mesh_end();
         }
 
     /* arvores: uma malha por modelo, desenhada em cada lugar com a matriz da instancia */
@@ -401,6 +478,9 @@ void world_init(void)
         w_objs[w_nobjs - 1].radius = 0.0f;
     }
     bake_objects();
+    bake_ground_shade();
+    build_chunks();
+    build_water();
 
     /* capim, flores e pedrinhas: celulas de grama, planas, longe de caminhos, casas e objetos */
     for (i = 0; i < W_CELLS; i++)
@@ -594,7 +674,8 @@ void world_draw_terrain(void)
                 V3 cp = r_cam_pos();
                 if (dist2d(cp.x, cp.z, c.x, c.z) > 15.0f + (mx - mn) * 0.5f) {
                     vu1_draw_static(ch_vu[ci][cj]);
-                    goto water;
+                    if (wvu[ci][cj] >= 0) vu1_draw_static(wvu[ci][cj]);
+                    continue;
                 }
             }
 
@@ -623,26 +704,26 @@ void world_draw_terrain(void)
                     }
                 }
 
-        water:
-            /* agua */
-            if (mn < W_WATER) {
+            /* agua perto da camera: pelo EE (recorta), com a mesma cor por profundidade */
+            if (mn < W_WATER)
                 for (a = 0; a < CHUNK; a += 2)
                     for (b = 0; b < CHUNK; b += 2) {
-                        float x0 = (float)(ci * CHUNK + a) * W_CELL, z0 = (float)(cj * CHUNK + b) * W_CELL;
-                        float x1 = x0 + 2.0f * W_CELL, z1 = z0 + 2.0f * W_CELL;
-                        float m = hgt[ci * CHUNK + a][cj * CHUNK + b];
-                        if (hgt[ci * CHUNK + a + 2][cj * CHUNK + b] < m) m = hgt[ci * CHUNK + a + 2][cj * CHUNK + b];
-                        if (hgt[ci * CHUNK + a][cj * CHUNK + b + 2] < m) m = hgt[ci * CHUNK + a][cj * CHUNK + b + 2];
-                        if (hgt[ci * CHUNK + a + 2][cj * CHUNK + b + 2] < m) m = hgt[ci * CHUNK + a + 2][cj * CHUNK + b + 2];
-                        if (world_height(x0 + W_CELL, z0 + W_CELL) < m) m = world_height(x0 + W_CELL, z0 + W_CELL);
-                        if (m >= W_WATER) continue;
-                        r_tex(TX_WATER, 0.18f);
-                        r_tex_frame(v3(0, 0, 0), 0.0f);
-                        r_quad(v3(x0, W_WATER, z0), v3(x0, W_WATER, z1), v3(x1, W_WATER, z1),
-                               v3(x1, W_WATER, z0), col(48, 92, 128), 0);
-                        r_tex(TX_NONE, 1.0f);
+                        int i = ci * CHUNK + a, j = cj * CHUNK + b, t;
+                        VV q[6];
+                        if (!water_cell(i, j)) continue;
+                        for (t = 0; t < 6; t++) {
+                            int xi = i + wq[t][0], zi = j + wq[t][1];
+                            float x = (float)xi * W_CELL, z = (float)zi * W_CELL;
+                            V3 p = r_to_view(v3(x, W_WATER, z));
+                            Col c = water_col(xi, zi);
+                            q[t].x = p.x; q[t].y = p.y; q[t].z = p.z;
+                            q[t].r = c.r; q[t].g = c.g; q[t].b = c.b;
+                            q[t].u = x * 0.18f; q[t].v = z * 0.18f;
+                            r_vv_prep(&q[t]);
+                        }
+                        r_tri_view_tex(&q[0], &q[1], &q[2], TX_WATER);
+                        r_tri_view_tex(&q[3], &q[4], &q[5], TX_WATER);
                     }
-            }
         }
 }
 
