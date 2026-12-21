@@ -84,29 +84,6 @@ static Player pl;
 static SkinAnim pl_sa, npc_sa;
 static SkinAnim pl_legs;      /* pernas do heroi: atacar andando e andar de lado com o alvo fixado */
 static Cloth pl_cloth, npc_cloth;
-static RArt wolf_art[2] = { { -1, 0 }, { -1, 0 } };   /* lobo montado para a VU1 (calmo / bravo) */
-
-#ifdef HOST_BUILD
-static void art_test_draw(float t)
-{
-    /* montagem (t = 0) e uma pose qualquer (t = 1): andando, virado, mordendo, em outro lugar */
-    Pose p;
-    p.walk = t * 2.3f; p.move = t; p.hurt = 0; p.time = t * 5.0f; p.cast = 0; p.atk = -1;
-    mdl_wolf(v3(t * 10.0f, t * 2.0f, -t * 4.0f), t * 1.1f, &p, 1, t > 0.5f ? 0.7f : 1.0f);
-}
-#endif
-
-static void wolf_art_build(void)
-{
-    int k;
-    for (k = 0; k < 2; k++) {
-        Pose p;
-        p.walk = 0; p.move = 0; p.hurt = 0; p.time = 0; p.cast = 0; p.atk = -1;
-        r_art_build_begin();
-        mdl_wolf(v3(0, 0, 0), 0.0f, &p, k, 1.0f);
-        r_art_build_end(&wolf_art[k]);
-    }
-}
 static Flap pl_flap;       /* aba de pano da armadura de ferro (tecido simulado) */
 static int cam_mode;   /* 0 = colada no ombro, 1 = afastada */
 static int show_perf;
@@ -563,14 +540,8 @@ void game_init(void)
         skin_vu_prepare_lazy(&skin_hero_f, &l0);
         skin_vu_prepare(&skin_elder, 0);
         skin_vu_prepare(&skin_draugr, 0);
-        wolf_art_build();
+        skin_vu_prepare(&skin_wolf, 0);
     }
-#ifdef HOST_BUILD
-    if (getenv("ARTTEST")) {
-        extern float r_art_selftest(void (*draw)(float t), int nbmax);
-        fprintf(stderr, "lobo: erro maximo %.6f m\n", r_art_selftest(art_test_draw, 0));
-    }
-#endif
 
     memset(&pl, 0, sizeof(pl));
     pl.maxhp = 100; pl.maxmp = 60; pl.maxsp = 100;
@@ -761,7 +732,7 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
     if (!e->alive) return;
     e->hp -= dmg;
     e->hurt = 0.25f;
-    if (e->type == EN_DRAUGR && e->hp - 0.0f > 0.0f && e->atk_anim <= 0.0f) skin_play(&e->sa, CLIP_HIT, 1, 1.3f);
+    if (e->hp > 0.0f && e->atk_anim <= 0.0f) skin_play(&e->sa, CLIP_HIT, 1, 1.3f);
     e->aggro = 1;
     e->foe = dmg_by_guard;
     move_body(&e->x, &e->z, kx, kz, 0.5f);
@@ -776,7 +747,7 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
     if (e->hp > 0.0f) return;
 
     e->alive = 0;
-    if (e->type == EN_DRAUGR) skin_play(&e->sa, CLIP_DEATH, 1, 1.0f);
+    skin_play(&e->sa, CLIP_DEATH, 1, 1.0f);
     e->dead_t = 0.0f;
     if (e->type == EN_WOLF) {
         int g = 5 + (int)(rnd() * 8.0f);
@@ -1214,7 +1185,7 @@ static void update_enemies(float dt)
                 e->move = 1.0f;
             } else if (e->atk_cd <= 0.0f) {
                 e->atk_cd = cd;
-                e->atk_anim = wolf ? 0.35f : 0.9f;
+                e->atk_anim = wolf ? 0.55f : 0.9f;
                 e->pending = 1;
             }
         } else {
@@ -1238,7 +1209,7 @@ static void update_enemies(float dt)
         e->anim += e->move * dt * (wolf ? 12.0f : 6.0f);
 
         /* o golpe acerta no meio da animacao, se o jogador ainda estiver perto */
-        if (e->pending && e->atk_anim < (wolf ? 0.18f : 0.45f)) {
+        if (e->pending && e->atk_anim < (wolf ? 0.27f : 0.45f)) {
             e->pending = 0;
             if (e->foe) { if (dist2d(guard_x, guard_z, e->x, e->z) < range * 1.35f) guard_bite = 0.4f; }
             else if (dist2d(pl.x, pl.z, e->x, e->z) < range * 1.35f && state == ST_PLAY) player_damage(dmg, e->x, e->z);
@@ -1821,7 +1792,7 @@ static void draw_shadows(void)
         if (vil[i].variant >= 0) draw_shadow(vil[i].x, vil[i].z, 0.5f, 100);
     draw_shadow(npc_x, npc_z, 0.5f, 100);
     for (i = 0; i < MAX_EN; i++)
-        if (en[i].alive) draw_shadow(en[i].x, en[i].z, en[i].type == EN_WOLF ? 0.6f : 0.55f, 100);
+        if (en[i].alive) draw_shadow(en[i].x, en[i].z, en[i].type == EN_WOLF ? 0.85f : 0.55f, 100);
 }
 
 static void draw_villagers(void)
@@ -2134,20 +2105,27 @@ static void animate(float dt)
 
     for (i = 0; i < n_en; i++) {
         Enemy *e = &en[i];
-        if (e->type != EN_DRAUGR) continue;
+        const SkinModel *em = e->type == EN_WOLF ? &skin_wolf : &skin_draugr;
         if (e->alive) {
-            if (e->atk_anim > 0.0f) {
+            if (e->type == EN_WOLF) {
+                if (e->atk_anim > 0.0f) {
+                    if (e->sa.clip != CLIP_ATTACK) skin_play(&e->sa, CLIP_ATTACK, 1, 1.33f / 0.55f);
+                } else if (e->sa.clip == CLIP_HIT && !skin_finished(&e->sa, em)) {
+                } else if (e->move > 0.5f) skin_play_sync(&e->sa, em, CLIP_RUN, 1.55f);   /* galope */
+                else if (e->move > 0.05f) skin_play_sync(&e->sa, em, CLIP_WALK, 1.45f);
+                else skin_play(&e->sa, CLIP_IDLE, 0, 1.0f);
+            } else if (e->atk_anim > 0.0f) {
                 if (e->sa.clip != CLIP_ATTACK && e->sa.clip != CLIP_ATTACK2)
                 {
                     int alt = (i & 1) ^ ((int)(e->x * 2.0f) & 1);
                     skin_play(&e->sa, alt ? CLIP_ATTACK2 : CLIP_ATTACK, 1, (alt ? 0.78f : 1.53f) / 0.9f);
                 }
-            } else if (e->sa.clip == CLIP_HIT && !skin_finished(&e->sa, &skin_draugr)) {
+            } else if (e->sa.clip == CLIP_HIT && !skin_finished(&e->sa, em)) {
             } else if (e->move > 0.5f) skin_play(&e->sa, CLIP_WALK, 0, e->boss ? 0.95f : 1.05f);
             else if (e->move > 0.05f) skin_play(&e->sa, CLIP_WALK, 0, 0.7f);
             else skin_play(&e->sa, CLIP_IDLE, 0, 1.0f);
         }
-        skin_update(&e->sa, &skin_draugr, dt);
+        skin_update(&e->sa, em, dt);
     }
 }
 
@@ -2428,18 +2406,9 @@ static void draw_enemies(void)
         }
         if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), e->boss ? 2.2f : 1.5f)) continue;
         if (e->type == EN_WOLF) {
-            Pose p;
-            p.walk = e->anim; p.move = e->move; p.hurt = e->hurt; p.time = gtime + (float)i;
-            p.cast = 0;
-            p.atk = e->atk_anim > 0.0f ? 1.0f - e->atk_anim / 0.35f : -1.0f;
-            if (!e->alive) { o.y -= e->dead_t * 0.5f; if (e->dead_t > 2.5f) continue; }
-            if (vu1_active() && wolf_art[e->aggro ? 1 : 0].vu >= 0 && r_view_dist(o) > 1.2f) {
-                /* na VU1: so as matrizes das pecas saem do EE */
-                r_art_pose_begin();
-                mdl_wolf(o, e->yaw, &p, e->aggro, p.atk >= 0.0f ? sinf(p.atk * PI_F) : 0.0f);
-                r_art_pose_draw(&wolf_art[e->aggro ? 1 : 0], col(255, 60, 50), e->hurt > 0.0f ? 0.5f : 0.0f);
-            } else
-                mdl_wolf(o, e->yaw, &p, e->aggro, p.atk >= 0.0f ? sinf(p.atk * PI_F) : 0.0f);
+            if (e->hurt > 0.0f) skin_draw(&skin_wolf, &e->sa, o, e->yaw, 1.0f, col(255, 60, 50), 0.5f, SKIN_ALL_PARTS, 0);
+            else if (e->aggro && e->alive) skin_draw(&skin_wolf, &e->sa, o, e->yaw, 1.0f, col(58, 54, 50), 0.25f, SKIN_ALL_PARTS, 0);
+            else skin_draw(&skin_wolf, &e->sa, o, e->yaw, 1.0f, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
             continue;
         }
         if (e->hurt > 0.0f) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(255, 60, 50), 0.5f, SKIN_ALL_PARTS, 0);

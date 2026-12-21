@@ -49,8 +49,12 @@ Com o PS2SDK e o gsKit instalados (ou a imagem Docker `ps2dev/ps2dev`): `make`
 
 Corpos humanos realistas do **Universal Base Characters** e animações da **Universal Animation Library**,
 ambos de [Quaternius](https://quaternius.com), licença CC0 (domínio público). Roupas, armaduras, espada,
-escudo, machado e manto são pintados/montados por código sobre o corpo. Os lobos e o cenário também são
-gerados por código.
+escudo, machado e manto são pintados/montados por código sobre o corpo. O cenário também é
+gerado por código. Os **lobos** são o modelo do pacote **Ultimate Animated Animals** de
+[Quaternius](https://quaternius.com/packs/ultimateanimatedanimals.html) (CC0), convertido por
+`tools/build_wolf.py` para o formato de skin do jogo (1.399 triângulos de perto, 550 de longe,
+46 ossos; clipes de parado, andar, galopar, morder, levar dano e morrer), com a pelagem
+clareada, olhos âmbar e o pelo mais escuro quando o lobo está bravo.
 
 As roupas dos moradores (camponês/camponesa em duas cores e patrulheiro) vêm do **Modular Character Outfits -
 Fantasy** de [Quaternius](https://quaternius.com/packs/modularcharacteroutfitsfantasy.html) (CC0), vestidas no
@@ -108,7 +112,8 @@ com bocal, cinta e ponteira de metal. Folhas e capim que encostam na câmera som
 O chão tem sombra assada nas cores (debaixo das copas, dos arbustos e rente às casas). As encostas de pedra têm
 faixas castanhas, fendas escuras e musgo embaixo; a neve só assenta onde a encosta é mais suave. O lago tem cor pela
 profundidade (raso esverdeado, fundo azul escuro) e vai pela VU1, um pedaço por trecho de terreno. Os lobos também
-vão pela VU1: cada peça do modelo feito por código vira um osso e o EE só calcula as matrizes.
+vão pela VU1, como os personagens com esqueleto: a malha fica residente e o EE só manda as
+matrizes dos ossos.
 
 Os rostos dos moradores (e do herói de roupa) saem do corpo inteiro com orçamento próprio (cerca de 1.100
 triângulos), em vez da cabeça do corpo já reduzido. Os olhos são globos por anéis no lugar dos olhos originais do
