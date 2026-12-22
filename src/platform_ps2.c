@@ -676,6 +676,8 @@ void plat_end(void)
 #endif
     queue_ms = queue_ms * 0.9f + 0.1f * queue_acc;
     queue_acc = 0.0f;
+    /* trava em 30 FPS: quadro estavel em vez de oscilar */
+    while ((unsigned int)(read_count() - last_count) < 294912000u / 30u) {}
     now = read_count();
     frame_dt = (float)(now - last_count) / 294912000.0f;
     if (frame_dt < 1.0f / 120.0f) frame_dt = 1.0f / 120.0f;
