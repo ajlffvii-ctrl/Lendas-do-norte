@@ -850,21 +850,6 @@ static void bash_hit(void)
     }
 }
 
-static void __attribute__((unused)) start_bash(void)   /* escudada desligada por enquanto */
-{
-    if (pl.sp < 18.0f) { msg_push("SEM VIGOR PARA ESCUDADA"); return; }
-    pl.sp -= 18.0f;
-    pl.bash = 1;
-    pl.combo = 0;
-    pl.combo_queued = 0;
-    pl.atk_len = pl.atk_t = 0.55f;
-    pl.atk_hit = 0.28f;
-    pl.atk_chain = 9.0f;
-    pl.hit_done = 0;
-    skin_play(&pl_sa, CLIP_BASH, 1, 0.67f / 0.55f);
-    if (lock_t >= 0 && en[lock_t].alive)
-        pl.yaw = atan2f(en[lock_t].x - pl.x, en[lock_t].z - pl.z);
-}
 
 /* sequencia de 3 golpes: direita->esquerda, revés esquerda->direita e corte pesado na diagonal */
 /* golpes: 0..2 = sequencia leve (direita->esquerda, reves, diagonal), 3 = golpe forte.

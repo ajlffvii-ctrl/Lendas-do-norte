@@ -700,11 +700,6 @@ void skin_draw_variant(int v, const SkinAnim *a, V3 pos, float yaw, float scale)
     draw_common(var->m, a, pos, yaw, scale, col(0, 0, 0), 0.0f, var->parts, &var->look, var);
 }
 
-void skin_draw_variant_tint(int v, const SkinAnim *a, V3 pos, float yaw, float scale, Col tint, float amt)
-{
-    const Variant *var = &variants[v];
-    draw_common(var->m, a, pos, yaw, scale, tint, amt, var->parts, &var->look, var);
-}
 
 V3 skin_anchor(const SkinModel *m, const SkinAnim *a, int idx, V3 pos, float yaw, float scale)
 {
