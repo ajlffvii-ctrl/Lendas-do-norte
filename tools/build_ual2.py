@@ -24,13 +24,6 @@ FPS = 15.0
 
 # nome no C -> (clipe no GLB, t0, t1 ou None = fim, loop)
 CLIPS = {
-    "ual2_sword_a":    ("Sword_Regular_A", 0.0, None, 0),
-    "ual2_sword_b":    ("Sword_Regular_B", 0.0, None, 0),
-    "ual2_sword_c":    ("Sword_Regular_C", 0.0, 0.95, 0),
-    "ual2_sword_heavy": ("Sword_Heavy_Combo", 0.55, 1.95, 0),
-    "ual2_block":      ("Sword_Block", 0.30, 1.20, 1),
-    "ual2_hit":        ("Hit_Knockback", 0.0, None, 0),
-    "ual2_hook":       ("Melee_Hook", 0.0, None, 0),
     "ual2_bash":       ("Shield_OneShot", 0.0, None, 0),
     "ual2_chest":      ("Chest_Open", 0.0, None, 0),
     "ual2_consume":    ("Consume", 0.0, None, 0),
@@ -142,27 +135,13 @@ def main():
     out = ["/* GERADO por tools/build_ual2.py a partir do Universal Animation\n"
            "   Library 2 (Quaternius, CC0). Nao editar a mao. */\n"
            "#include \"skin.h\"\n"]
-    FAST = {"ual2_sword_a", "ual2_sword_b", "ual2_sword_c",
-            "ual2_sword_heavy", "ual2_hook"}
+    FAST = set()  # combate do pacote removido (Antonio voltou ao original)
     for name, (clip, t0, t1, loop) in CLIPS.items():
         q, n, fps = bake(g, an, clip, t0, t1, loop,
                          30.0 if name in FAST else FPS)
         baked[name] = (q, n, fps)
         out.append("/* %s */\n%s" % (clip, carr(name, q)))
         print("%-18s %-22s %2d quadros  %.2fs" % (name, clip, n, n / fps))
-    # recuperacao nativa do pacote: Sword_Regular_A_Rec/B_Rec logo depois
-    # do golpe, voltando para a guarda do jeito que o animador fez
-    for name, rec in (("ual2_sword_a", "Sword_Regular_A_Rec"),
-                      ("ual2_sword_b", "Sword_Regular_B_Rec")):
-        q, n, fps = baked[name]
-        rq, rn, _ = bake(g, an, rec, 0.0, 0.50, 0, fps)
-        q = q + rq[65 * 12:]          # pula o 1o quadro (repete a pose final)
-        baked[name] = (q, n + rn - 1, fps)
-        out = [o for o in out if not o.startswith(
-            "/* Sword_Regular_%s */" % name[-1].upper())]
-        out.append("/* %s + %s (recuperacao) */\n%s"
-                   % (CLIPS[name][0], rec, carr(name, q)))
-        print("%-18s + %s   %2d quadros" % (name, rec, n + rn - 1))
     # dedos fixos RELATIVOS a mao (pose da guarda): nos clipes do UAL2 os
     # dedos dobram de repente; congelar no espaco estica a pele (rastro)
     guard = None
@@ -249,34 +228,6 @@ def main():
                          [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
                          [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
 
-    rest, guardp = pose_of("anim_25"), pose_of("anim_0")
-    if rest and guardp:
-        for name, a, b in (("ual2_draw", rest, guardp),
-                           ("ual2_sheathe", guardp, rest)):
-            frames = []
-            N = 11
-            for fi in range(N):
-                u = fi / (N - 1); u = u * u * (3 - 2 * u)
-                frame = []
-                for bone in range(65):
-                    Ma, Mb = to_mat(a, bone), to_mat(b, bone)
-                    qa, qb = mat_quat(Ma), mat_quat(Mb)
-                    d = float(qa @ qb)
-                    if d < 0:
-                        qb, d = -qb, -d
-                    if d > 0.9995:
-                        q = qa + (qb - qa) * u; q = q / np.linalg.norm(q)
-                    else:
-                        th = np.arccos(np.clip(d, -1, 1))
-                        q = (qa * np.sin((1 - u) * th) + qb * np.sin(u * th)) / np.sin(th)
-                    M = np.eye(4); M[:3, :3] = quat_mat(q)
-                    M[:3, 3] = Ma[:3, 3] + (Mb[:3, 3] - Ma[:3, 3]) * u
-                    frame += to_q(M)
-                frames += frame
-            baked[name] = (frames, N, 15.0)
-            out.append("/* %s: repouso <-> guarda (slerp) */\n%s"
-                       % (name, carr(name, frames)))
-        print("sacar/guardar novos: repouso <-> guarda")
     # escudada: empurrao partindo da pose da defesa antiga (anim_24 em
     # ual2_data.c, restaurada do skin_data original): recua um pouco,
     # avanca o tronco e o braco do escudo e volta para a guarda
@@ -284,8 +235,7 @@ def main():
     p24 = os.path.join(src_dir, "ual2_data.c")
     if os.path.exists(p24):
         prev = open(p24).read()
-    m24 = re.search(r"const short anim_24\[\d+\] = \{(.*?)\n\};", prev, re.S)
-    m56 = re.search(r"const short anim_56\[\d+\] = \{(.*?)\n\};", prev, re.S)
+    m24 = re.search(r"const short orig_m_24\[\d+\] = \{(.*?)\n\};", prev, re.S)
     if m24:
         base = [int(x) for x in re.findall(r"-?\d+", m24.group(1))][:65 * 12]
         names = [g.nodes[j]["name"] for j in g.j["skins"][0]["joints"]]
@@ -313,13 +263,6 @@ def main():
         out.append("/* escudada composta da base da defesa */\n" +
                    carr("ual2_bash", q))
         print("ual2_bash          (base da defesa)      %2d quadros" % len(push))
-    if m24:
-        out.append("/* defesa antiga (ShieldBlock feito a mao), restaurada */\n"
-                   "const short anim_24[%d] = {%s\n};\n"
-                   % (len(re.findall(r"-?\d+", m24.group(1))), m24.group(1)))
-    if m56:
-        out.append("const short anim_56[%d] = {%s\n};\n"
-                   % (len(re.findall(r"-?\d+", m56.group(1))), m56.group(1)))
     for mo in re.finditer(r"/\* orig_[mf]_\d+: clipe de combate original \*/\n"
                           r"const short orig_[mf]_\d+\[\d+\] = \{.*?\n\};\n",
                           prev, re.S):
@@ -328,14 +271,14 @@ def main():
         f.write("\n".join(out))
 
     decls = "".join("extern const short %s[];\n" % n
-                    for n in list(CLIPS) + ["ual2_bash", "ual2_draw", "ual2_sheathe"])
+                    for n in list(CLIPS) + ["ual2_bash"])
     import glob
     files = sorted(os.path.basename(p) for p in
                    glob.glob(os.path.join(src_dir, "skin_data*.c")))
     for fname in files + ["wolf_data.c"]:
         path = os.path.join(src_dir, fname)
         src = open(path).read()
-        if "ual2_sword_a" not in src.split("static const", 1)[0]:
+        if "ual2_chest" not in src.split("static const", 1)[0]:
             src = src.replace('#include "skin.h"\n',
                               '#include "skin.h"\n\n/* clipes do UAL2 (tools/build_ual2.py) */\n'
                               + decls, 1)
