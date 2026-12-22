@@ -2460,15 +2460,6 @@ static void draw_enemies(void)
         if (e->boss) skin_draw(&skin_zombie, &e->sa, o, e->yaw, sc, col(70, 40, 60), 0.35f, SKIN_ALL_PARTS, 0);
         else skin_draw(&skin_zombie, &e->sa, o, e->yaw, sc, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
         if (CAPES) cloth_draw(&e->cloth, col(0, 0, 0), 0.0f);
-        if (e->alive && e->boss && r_view_dist(o) < 30.0f) {
-            /* coroa do Senhor Draugr */
-            V3 top = skin_anchor(&skin_zombie, &e->sa, 4, o, e->yaw, sc);
-            for (k = 0; k < 5; k++) {
-                float a = (float)k * 2.0f * PI_F / 5.0f;
-                r_cone(v3(top.x + cosf(a) * 0.1f * sc, top.y - 0.12f * sc, top.z + sinf(a) * 0.1f * sc),
-                       0.04f * sc, 0.24f * sc, 4, col(196, 156, 64), 0);
-            }
-        }
     }
 }
 
