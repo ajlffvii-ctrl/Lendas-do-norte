@@ -425,11 +425,7 @@ extern const unsigned char hero_m_e26_ww[];
 
 /* clipes do UAL2 (tools/build_ual2.py) */
 extern const short ual2_chest[];
-extern const short ual2_farm[];
-extern const short ual2_water[];
-extern const short ual2_chop[];
 extern const short ual2_fold[];
-extern const short ual2_yes[];
 
 
 /* ---- hero_m ---- */
