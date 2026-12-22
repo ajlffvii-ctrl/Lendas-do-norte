@@ -753,8 +753,8 @@ void world_draw_terrain(void)
             float rad = 11.4f + (mx - mn) * 0.5f;
             {   /* streaming: monta perto, libera longe */
                 float dc = dist2d(cp0.x, cp0.z, c.x, c.z);
-                if (dc < 48.0f && ch_vu[ci][cj] < 0 && budget > 0) { ch_vu[ci][cj] = build_chunk(ci, cj); budget--; }
-                else if (dc > 72.0f && ch_vu[ci][cj] >= 0) { vu1_mesh_free(ch_vu[ci][cj]); ch_vu[ci][cj] = -1; }
+                if (dc < 36.0f && ch_vu[ci][cj] < 0 && budget > 0) { ch_vu[ci][cj] = build_chunk(ci, cj); budget--; }
+                else if (dc > 52.0f && ch_vu[ci][cj] >= 0) { vu1_mesh_free(ch_vu[ci][cj]); ch_vu[ci][cj] = -1; }
             }
             if (!r_sphere_visible(c, rad)) continue;
 
