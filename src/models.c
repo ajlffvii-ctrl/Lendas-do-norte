@@ -2,6 +2,7 @@
    Tudo e montado por codigo com primitivas afuniladas/cilindricas. */
 #include "models.h"
 #include "render.h"
+#include "chest_data.h"
 
 #define LOD_DIST 13.0f
 
@@ -342,27 +343,27 @@ void mdl_draugr(V3 pos, float yaw, const Pose *p, int boss)
     r_mtaper(&m, 0.5f, 0.78f, 0.012f, 0.16f, 0.018f, 0.1f, 0.05f, T(col(124, 124, 130)), 0);
 }
 
+static void chest_part(const M34 *m, const float *pos, const unsigned char *cols, int ntri)
+{
+    int i;
+    for (i = 0; i < ntri; i++) {
+        const float *p = pos + i * 9;
+        const unsigned char *c = cols + i * 9;
+        r_tri(m_pt(m, p[0], p[1], p[2]), m_pt(m, p[3], p[4], p[5]), m_pt(m, p[6], p[7], p[8]),
+              col(c[0], c[1], c[2]), 0);
+    }
+}
+
 void mdl_chest(V3 pos, float yaw, int opened)
 {
-    Col wood = col(116, 78, 42), band = col(200, 168, 72), dark = col(70, 46, 26);
     M34 m, lid;
-    int k;
     hi = r_view_dist(pos) < LOD_DIST;
     m_from(&m, pos, yaw);
-    r_mtaper(&m, -0.05f, 0.45f, 0.5f, 0.33f, 0.52f, 0.35f, 0, wood, 0);
-    for (k = -1; k <= 1; k += 2) r_mbox(&m, (float)k * 0.3f - 0.04f, -0.05f, -0.36f, (float)k * 0.3f + 0.04f, 0.46f, 0.36f, band, 0);
-    /* tampa curva (meio cilindro) com dobradica atras */
+    chest_part(&m, chest_base_pos, chest_base_col, (int)(sizeof(chest_base_pos) / 36));
     lid = m;
     m_tr(&lid, 0, 0.45f, -0.35f);
     if (opened) m_rx(&lid, -1.9f);
-    m_tr(&lid, 0, 0, 0.35f);
-    m_rz(&lid, -PI_F * 0.5f);
-    m_tr(&lid, 0, -0.52f, 0);
-    r_mcyl(&lid, 0.0f, 1.04f, 0.35f, 0.35f, sides(8), colscale(wood, 1.1f), 2);
-    if (!opened) {
-        r_mbox(&m, -0.07f, 0.3f, 0.34f, 0.07f, 0.46f, 0.38f, band, RF_EMISSIVE);
-        r_mbox(&m, -0.02f, 0.33f, 0.37f, 0.02f, 0.38f, 0.385f, dark, 0);
-    } else if (hi) {
-        r_mbox(&m, -0.44f, 0.3f, -0.28f, 0.44f, 0.42f, 0.28f, col(230, 190, 70), RF_EMISSIVE);  /* ouro */
-    }
+    chest_part(&lid, chest_lid_pos, chest_lid_col, (int)(sizeof(chest_lid_pos) / 36));
+    if (opened && hi)
+        r_mbox(&m, -0.44f, 0.3f, -0.28f, 0.44f, 0.42f, 0.28f, col(230, 190, 70), RF_EMISSIVE);
 }
