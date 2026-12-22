@@ -2536,7 +2536,7 @@ static void draw_enemies(void)
             continue;
         }
         if (e->type == EN_BANDIT) {
-            skin_draw_variant(bandit_variant, &e->sa, o, e->yaw, 1.0f);
+            skin_draw_variant_tint(bandit_variant, &e->sa, o, e->yaw, 1.0f, col(66, 30, 26), 0.58f);
             continue;
         }
         if (e->boss) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(70, 40, 60), 0.35f, SKIN_ALL_PARTS, 0);
