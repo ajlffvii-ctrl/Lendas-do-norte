@@ -77,7 +77,7 @@ typedef struct {
     unsigned char cell, add, a, kind;
 } Particle;
 
-#define MAX_EN 24
+#define MAX_EN 40
 #define MAX_FB 6
 #define MAX_PT 320
 #define MAX_MSG 4
@@ -562,35 +562,48 @@ void game_init(void)
     villagers_init();
 
     n_en = 0;
-    add_enemy(EN_WOLF, 130.0f, 126.0f, 0);
-    add_enemy(EN_WOLF, 137.0f, 139.0f, 0);
-    add_enemy(EN_WOLF, 143.0f, 122.0f, 0);
-    add_enemy(EN_WOLF, 128.0f, 150.0f, 0);
-    add_enemy(EN_WOLF, 149.0f, 134.0f, 0);
-    add_enemy(EN_WOLF, 154.0f, 127.0f, 1);   /* lobo branco, chefe da matilha */
+    add_enemy(EN_WOLF, 194.0f, 190.0f, 0);
+    add_enemy(EN_WOLF, 201.0f, 203.0f, 0);
+    add_enemy(EN_WOLF, 207.0f, 186.0f, 0);
+    add_enemy(EN_WOLF, 192.0f, 214.0f, 0);
+    add_enemy(EN_WOLF, 213.0f, 198.0f, 0);
+    add_enemy(EN_WOLF, 218.0f, 191.0f, 1);   /* lobo branco, chefe da matilha */
     add_enemy(EN_DRAUGR, RUIN_X - 6.0f, RUIN_Z + 7.0f, 0);
     add_enemy(EN_DRAUGR, RUIN_X + 6.0f, RUIN_Z - 6.0f, 0);
     add_enemy(EN_DRAUGR, RUIN_X + 4.0f, RUIN_Z + 7.0f, 0);
     add_enemy(EN_DRAUGR, RUIN_X - 1.0f, RUIN_Z + 1.0f, 1);
     /* matilhas e mortos-vivos pelo mapa maior */
-    add_enemy(EN_WOLF, 60.0f, 70.0f, 0);    /* noroeste */
-    add_enemy(EN_WOLF, 68.0f, 62.0f, 0);
-    add_enemy(EN_WOLF, 55.0f, 80.0f, 0);
-    add_enemy(EN_WOLF, 190.0f, 180.0f, 0);  /* sudeste, alem do lago */
-    add_enemy(EN_WOLF, 198.0f, 172.0f, 0);
-    add_enemy(EN_WOLF, 185.0f, 190.0f, 0);
-    add_enemy(EN_WOLF, 70.0f, 200.0f, 0);   /* sudoeste */
-    add_enemy(EN_WOLF, 78.0f, 208.0f, 0);
-    add_enemy(EN_DRAUGR, 200.0f, 70.0f, 0); /* nordeste */
-    add_enemy(EN_DRAUGR, 208.0f, 78.0f, 0);
-    add_enemy(EN_DRAUGR, 60.0f, 150.0f, 0); /* oeste */
-    add_enemy(EN_DRAUGR, 52.0f, 160.0f, 0);
-    add_enemy(EN_DRAUGR, 150.0f, 205.0f, 0); /* sul */
-    add_enemy(EN_DRAUGR, 160.0f, 198.0f, 0);
+    add_enemy(EN_WOLF, 124.0f, 134.0f, 0);    /* noroeste */
+    add_enemy(EN_WOLF, 132.0f, 126.0f, 0);
+    add_enemy(EN_WOLF, 119.0f, 144.0f, 0);
+    add_enemy(EN_WOLF, 254.0f, 244.0f, 0);  /* sudeste, alem do lago */
+    add_enemy(EN_WOLF, 262.0f, 236.0f, 0);
+    add_enemy(EN_WOLF, 249.0f, 254.0f, 0);
+    add_enemy(EN_WOLF, 134.0f, 264.0f, 0);   /* sudoeste */
+    add_enemy(EN_WOLF, 142.0f, 272.0f, 0);
+    add_enemy(EN_DRAUGR, 264.0f, 134.0f, 0); /* nordeste */
+    add_enemy(EN_DRAUGR, 272.0f, 142.0f, 0);
+    add_enemy(EN_DRAUGR, 124.0f, 214.0f, 0); /* oeste */
+    add_enemy(EN_DRAUGR, 116.0f, 224.0f, 0);
+    add_enemy(EN_DRAUGR, 214.0f, 269.0f, 0); /* sul */
+    add_enemy(EN_DRAUGR, 224.0f, 262.0f, 0);
+    /* terras novas do mapa 384 */
+    add_enemy(EN_WOLF, 70.0f, 90.0f, 0);
+    add_enemy(EN_WOLF, 80.0f, 82.0f, 0);
+    add_enemy(EN_WOLF, 300.0f, 290.0f, 0);
+    add_enemy(EN_WOLF, 310.0f, 300.0f, 0);
+    add_enemy(EN_WOLF, 90.0f, 300.0f, 0);
+    add_enemy(EN_WOLF, 100.0f, 310.0f, 0);
+    add_enemy(EN_DRAUGR, 300.0f, 90.0f, 0);
+    add_enemy(EN_DRAUGR, 310.0f, 100.0f, 0);
+    add_enemy(EN_DRAUGR, 80.0f, 200.0f, 0);
+    add_enemy(EN_DRAUGR, 290.0f, 200.0f, 0);
+    add_enemy(EN_DRAUGR, 200.0f, 310.0f, 0);
+    add_enemy(EN_WOLF, 200.0f, 80.0f, 0);
 
     chests[0].x = RUIN_X - 2.5f; chests[0].z = RUIN_Z + 2.5f; chests[0].yaw = 2.36f;
     chests[0].quest = 1;
-    chests[1].x = 136.0f; chests[1].z = 164.0f; chests[1].yaw = 1.0f;
+    chests[1].x = 200.0f; chests[1].z = 228.0f; chests[1].yaw = 1.0f;
     chests[0].y = world_height(chests[0].x, chests[0].z);
     chests[1].y = world_height(chests[1].x, chests[1].z);
 
