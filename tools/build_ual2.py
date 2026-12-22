@@ -150,7 +150,10 @@ def main():
         f.write("\n".join(out))
 
     decls = "".join("extern const short %s[];\n" % n for n in CLIPS)
-    for fname in ("skin_data.c", "wolf_data.c"):
+    import glob
+    files = sorted(os.path.basename(p) for p in
+                   glob.glob(os.path.join(src_dir, "skin_data*.c")))
+    for fname in files + ["wolf_data.c"]:
         path = os.path.join(src_dir, fname)
         src = open(path).read()
         if "ual2_sword_a" not in src.split("static const", 1)[0]:
@@ -161,7 +164,10 @@ def main():
             if table in src:
                 src = patch_table(src, table, mapping, baked)
         # remove matrizes anim_N que nenhum slot usa mais (clipes trocados)
-        used = set(re.findall(r", (anim_\d+) \}", src))
+        used = set()
+        for other in files + ["wolf_data.c"]:
+            used |= set(re.findall(r", (anim_\d+) \}",
+                                   open(os.path.join(src_dir, other)).read()))
         def drop(m):
             return m.group(0) if m.group(1) in used else ""
         src = re.sub(r"/\* [^\n]* \*/\nstatic const short (anim_\d+)\[\d+\] = \{.*?\n\};\n",

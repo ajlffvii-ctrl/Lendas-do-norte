@@ -59,7 +59,10 @@ typedef enum { CLIP_IDLE, CLIP_WALK, CLIP_RUN, CLIP_ATTACK, CLIP_DEATH, CLIP_HIT
                CLIP_LAND, CLIP_POWER, CLIP_UIDLE, CLIP_UATK1, CLIP_UATK2, CLIP_UATK3, CLIP_UPOWER,
                CLIP_SBACK, CLIP_SLEFT, CLIP_SRIGHT, CLIP_SFWD, CLIP_BLOCK, CLIP_RIDLE, CLIP_DRAW,
                CLIP_SHEATHE, CLIP_DRAW_S, CLIP_SHEATHE_S,
-               CLIP_GREET, CLIP_CHAT } SkinClipId;   /* aceno; conversa com gestos */
+               CLIP_GREET, CLIP_CHAT,   /* aceno; conversa com gestos */
+               /* Universal Animation Library 2 (tools/build_ual2.py) */
+               CLIP_BASH, CLIP_CHEST, CLIP_CONSUME, CLIP_FARM, CLIP_CHOP,
+               CLIP_FOLD, CLIP_CARRY, CLIP_YES, CLIP_WATER } SkinClipId;
 
 /* estado de animacao de uma instancia, com transicao suave entre clipes */
 typedef struct SkinAnim_ {

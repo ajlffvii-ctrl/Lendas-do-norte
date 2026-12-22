@@ -22,7 +22,7 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 | Analógico direito | Câmera |
 | Quadrado | Sacar / guardar a arma (o herói começa com a espada na bainha e o escudo nas costas; com a arma guardada anda e corre normalmente). R1 ou L1 com a arma guardada também sacam |
 | R1 | Espada: toque para golpes leves em sequência (não gastam vigor); segure para o golpe forte (gasta vigor). Dá para golpear andando |
-| L1 | Defender com o escudo (se houver escudo equipado): segura golpes de frente gastando vigor; sem vigor, a defesa cede |
+| L1 | Defender com o escudo (se houver escudo equipado): segura golpes de frente gastando vigor; sem vigor, a defesa cede. Defendendo, **R1** dá uma **escudada** que empurra o inimigo (gasta vigor) |
 | L2 | Bola de fogo (20 de magia) |
 | R2 (segurar) | Correr |
 | Direcional | Poções: cima = cura (+50 vida), baixo = magia (+50 magia), esquerda = vigor (+80 vigor) |
@@ -54,12 +54,19 @@ gerado por código. Os **lobos** são o modelo do pacote **Ultimate Animated Ani
 [Quaternius](https://quaternius.com/packs/ultimateanimatedanimals.html) (CC0), convertido por
 `tools/build_wolf.py` para o formato de skin do jogo (1.399 triângulos de perto, 550 de longe,
 46 ossos; clipes de parado, andar, galopar, morder, levar dano e morrer), com a pelagem
-clareada, olhos âmbar e o pelo mais escuro quando o lobo está bravo.
+clareada, olhos âmbar e o pelo mais escuro quando o lobo está bravo. No fundo da mata a
+leste vive o **lobo branco**, chefe da matilha: maior, de pelagem clara, com barra de chefe,
+mais vida e mordida mais forte.
 
 As roupas dos moradores (camponês/camponesa em duas cores e patrulheiro) vêm do **Modular Character Outfits -
 Fantasy** de [Quaternius](https://quaternius.com/packs/modularcharacteroutfitsfantasy.html) (CC0), vestidas no
 mesmo esqueleto por `tools/outfits.py`. O aceno de cumprimento é montado por código em cima do `Idle_Loop` e a
-conversa usa o `Idle_Talking_Loop` da Universal Animation Library.
+conversa usa o `Idle_Talking_Loop` da Universal Animation Library. O **Universal Animation
+Library 2** (Quaternius, CC0), convertido por `tools/build_ual2.py`, trouxe o combo de espada
+(`Sword_Regular_A/B/C` e o golpe forte do `Sword_Heavy_Combo`), a defesa com escudo, a
+**escudada** (L1 + R1), o gancho desarmado, abrir baú e beber poção com animação, os draugr
+andando e arranhando como mortos-vivos (`Zombie_*`) e moradores trabalhando: Sven colhendo e
+regando, Ulf martelando na bigorna, Helga carregando bandeja e gente esperando de braços cruzados.
 
 Equipamento do herói: as **roupas de viajante** são a roupa de camponês e a **armadura de couro** é a do
 patrulheiro (mesmo pacote de roupas). As **espadas** (ferro e aço longa), o **machado** e os **escudos** (madeira e
@@ -152,7 +159,7 @@ Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
 - **Moradores com rotina e falas**: Ulf (ferreiro, martela na bigorna), Ingrid (armazém, atrás da banca),
   Helga (taverna, anda entre a porta, as mesas e os barris), Sven (pastor) e Astrid (moradora), que se
   encontram no poço, acenam um para o outro e conversam com gestos, e Torvald (guarda), que faz a ronda e
-  **defende a vila**: quando um lobo chega perto, ele saca espada e escudo, corre até o lobo e ataca, e
+  **defende a vila**: quando um lobo entra na vila, ele saca espada e escudo, corre até o lobo e ataca, e
   depois guarda as armas e volta à ronda. As falas mudam com a missão e a cada conversa; o morador acena
   quando o jogador chega, vira para ele, conversa com gestos e a câmera faz o close no rosto.
 - **Lojas** (X para falar, depois CIMA/BAIXO e X para comprar, BOLA para sair):

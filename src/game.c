@@ -40,6 +40,8 @@ typedef struct {
     float hp, maxhp, mp, maxmp, sp, maxsp;
     int level, xp, gold, potions, mpots, spots;   /* pocoes de cura, magia e vigor */
     float atk_t, cast_t, hurt, anim, move;
+    float act_t;                  /* acao com animacao propria: abrir bau, beber pocao */
+    int bash;                     /* golpe atual e escudada (L1 + R1) */
     int hit_done, sprinting, winded;   /* winded: vigor acabou correndo (so volta a disparar soltando R2 ou com vigor) */
     int combo, combo_queued;      /* golpe atual (0..2 leves, 3 forte) e proximo pedido (0 nada, 1 leve, 2 forte) */
     int atk_pending;              /* Quadrado apertado: ainda decidindo se e toque (leve) ou segurar (forte) */
@@ -496,7 +498,7 @@ static void add_enemy(int type, float x, float z, int boss)
     e->z = e->homez = e->wz = z;
     e->y = world_height(x, z);
     e->yaw = rnd() * 6.28f;
-    if (type == EN_WOLF) e->maxhp = 34.0f;
+    if (type == EN_WOLF) e->maxhp = boss ? 120.0f : 34.0f;
     else e->maxhp = boss ? 160.0f : 62.0f;
     e->hp = e->maxhp;
     e->wander_t = rnd() * 3.0f;
@@ -564,6 +566,7 @@ void game_init(void)
     add_enemy(EN_WOLF, 79.0f, 58.0f, 0);
     add_enemy(EN_WOLF, 64.0f, 86.0f, 0);
     add_enemy(EN_WOLF, 85.0f, 70.0f, 0);
+    add_enemy(EN_WOLF, 90.0f, 63.0f, 1);   /* lobo branco, chefe da matilha */
     add_enemy(EN_DRAUGR, RUIN_X - 6.0f, RUIN_Z + 7.0f, 0);
     add_enemy(EN_DRAUGR, RUIN_X + 6.0f, RUIN_Z - 6.0f, 0);
     add_enemy(EN_DRAUGR, RUIN_X + 4.0f, RUIN_Z + 7.0f, 0);
@@ -750,21 +753,23 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
     skin_play(&e->sa, CLIP_DEATH, 1, 1.0f);
     e->dead_t = 0.0f;
     if (e->type == EN_WOLF) {
-        int g = 5 + (int)(rnd() * 8.0f);
+        int g = e->boss ? 40 : 5 + (int)(rnd() * 8.0f);
         if (dmg_by_guard) { msg_push("TORVALD ABATEU UM LOBO"); g = 0; }
         else {
             pl.gold += g;
-            sprintf(buf, "LOBO ABATIDO  +%d OURO", g);
+            sprintf(buf, "%s  +%d OURO", e->boss ? "LOBO BRANCO ABATIDO" : "LOBO ABATIDO", g);
             msg_push(buf);
+            if (e->boss) notice_show("O LOBO BRANCO CAIU!");
+            /* a missao so conta lobo morto pelo jogador, nao pelo guarda */
+            if (quest == 1) {
+                wolves_killed++;
+                if (wolves_killed >= 3) { quest = 2; notice_show("LOBOS ABATIDOS! VOLTE A BJORN"); }
+            } else if (quest == 0) {
+                wolves_killed++;
+                if (wolves_killed > 3) wolves_killed = 3;
+            }
+            gain_xp(e->boss ? 60 : 20);
         }
-        if (quest == 1) {
-            wolves_killed++;
-            if (wolves_killed >= 3) { quest = 2; notice_show("LOBOS ABATIDOS! VOLTE A BJORN"); }
-        } else if (quest == 0) {
-            wolves_killed++;
-            if (wolves_killed > 3) wolves_killed = 3;
-        }
-        if (!dmg_by_guard) gain_xp(20);
     } else if (e->boss) {
         boss_dead = 1;
         notice_show("SENHOR DRAUGR DERROTADO!");
@@ -826,6 +831,37 @@ static void sword_hit(void)
     }
 }
 
+/* escudada (defendendo com L1, apertar R1): empurra e atordoa, gasta vigor */
+static void bash_hit(void)
+{
+    int i;
+    float fx = sinf(pl.yaw), fz = cosf(pl.yaw);
+    for (i = 0; i < n_en; i++) {
+        Enemy *e = &en[i];
+        float dx = e->x - pl.x, dz = e->z - pl.z, d = sqrtf(dx * dx + dz * dz);
+        if (!e->alive || d > 2.3f) continue;
+        if (d > 0.3f && (dx * fx + dz * fz) / d < 0.2f) continue;
+        enemy_damage(e, 8.0f + (float)pl.level, fx * 2.4f, fz * 2.4f);
+        fx_sparks(v3(e->x, e->y + 1.0f, e->z), 6, col(255, 230, 170));
+    }
+}
+
+static void start_bash(void)
+{
+    if (pl.sp < 18.0f) { msg_push("SEM VIGOR PARA ESCUDADA"); return; }
+    pl.sp -= 18.0f;
+    pl.bash = 1;
+    pl.combo = 0;
+    pl.combo_queued = 0;
+    pl.atk_len = pl.atk_t = 0.62f;
+    pl.atk_hit = 0.30f;
+    pl.atk_chain = 9.0f;
+    pl.hit_done = 0;
+    skin_play(&pl_sa, CLIP_BASH, 1, 0.83f / 0.62f);
+    if (lock_t >= 0 && en[lock_t].alive)
+        pl.yaw = atan2f(en[lock_t].x - pl.x, en[lock_t].z - pl.z);
+}
+
 /* sequencia de 3 golpes: direita->esquerda, revés esquerda->direita e corte pesado na diagonal */
 /* golpes: 0..2 = sequencia leve (direita->esquerda, reves, diagonal), 3 = golpe forte.
    Os leves nao gastam vigor; o forte gasta. */
@@ -833,10 +869,10 @@ static void start_attack(int k)
 {
     static const int clips[2][4] = { { CLIP_ATTACK, CLIP_ATTACK2, CLIP_ATTACK3, CLIP_POWER },
                                      { CLIP_UATK1, CLIP_UATK2, CLIP_UATK3, CLIP_UPOWER } };   /* espada / socos */
-    static const float lens[2][4] = { { 0.80f, 0.78f, 0.95f, 1.25f }, { 0.58f, 0.66f, 0.60f, 1.05f } };
-    static const float srcs[2][4] = { { 0.86f, 0.84f, 1.02f, 1.40f }, { 0.87f, 1.00f, 0.75f, 1.10f } };
-    static const float hits[2][4] = { { 0.27f, 0.23f, 0.31f, 0.45f }, { 0.17f, 0.22f, 0.22f, 0.44f } };
-    static const float chains[2][4] = { { 0.43f, 0.41f, 0.52f, 9.0f }, { 0.28f, 0.36f, 0.32f, 9.0f } };
+    static const float lens[2][4] = { { 0.58f, 0.66f, 1.05f, 1.55f }, { 0.58f, 0.66f, 0.60f, 1.05f } };
+    static const float srcs[2][4] = { { 0.43f, 0.53f, 0.95f, 1.40f }, { 0.87f, 1.00f, 0.47f, 1.10f } };
+    static const float hits[2][4] = { { 0.24f, 0.30f, 0.50f, 0.72f }, { 0.17f, 0.22f, 0.25f, 0.44f } };
+    static const float chains[2][4] = { { 0.40f, 0.46f, 0.72f, 9.0f }, { 0.28f, 0.36f, 0.40f, 9.0f } };
     const int u = unarmed();
     const int *clip = clips[u];
     const float *len = lens[u], *src = srcs[u], *hit = hits[u], *chain = chains[u];
@@ -848,6 +884,7 @@ static void start_attack(int k)
     {
         float sp = weapon_speed();
         pl.combo = k;
+        pl.bash = 0;
         pl.atk_len = pl.atk_t = len[k] / sp;
         pl.atk_hit = hit[k] / sp;
         pl.atk_chain = chain[k] / sp;
@@ -922,7 +959,7 @@ static void cast_fireball(void)
 
 static float target_height(const Enemy *e)
 {
-    return e->type == EN_WOLF ? 0.65f : (e->boss ? 1.65f : 1.25f);
+    return e->type == EN_WOLF ? (e->boss ? 0.9f : 0.65f) : (e->boss ? 1.65f : 1.25f);
 }
 
 /* escolhe alvo: dir 0 = melhor a frente; +1/-1 = proximo a direita/esquerda do atual */
@@ -1030,6 +1067,7 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     if (lock_t >= 0 && !pl.sprinting)                                 /* alvo fixado: anda em guarda */
         speed = pl.mfwd < -0.5f ? 2.0f : (pl.mfwd < 0.6f ? 2.4f : 2.6f);
     if (pl.atk_t > 0.0f || pl.cast_t > 0.0f || pl.draw_t > 0.0f) speed = 2.3f;   /* golpeando andando */
+    if (pl.act_t > 0.0f) { pl.act_t -= dt; speed = 1.2f; }
     if (pl.blocking) speed = 1.6f;
     if (pl.y < W_WATER - 0.2f) speed *= 0.6f;
 
@@ -1073,7 +1111,8 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     pl.hp = clampf(pl.hp, 0.0f, pl.maxhp);
 
     /* espada */
-    if ((pressed & BTN_R1) && pl.drawn && pl.draw_t <= 0.0f) { pl.atk_pending = 1; pl.hold_t = 0.0f; }
+    if ((pressed & BTN_R1) && pl.blocking && pl.atk_t <= 0.0f) start_bash();
+    else if ((pressed & BTN_R1) && pl.drawn && pl.draw_t <= 0.0f) { pl.atk_pending = 1; pl.hold_t = 0.0f; }
     if (pl.atk_pending) {
         if (in->buttons & BTN_R1) {
             pl.hold_t += dt;
@@ -1084,10 +1123,10 @@ static void update_player(const Input *in, unsigned pressed, float dt)
         float el;
         pl.atk_t -= dt;
         el = pl.atk_len - pl.atk_t;
-        if (!pl.hit_done && el >= pl.atk_hit) { pl.hit_done = 1; sword_hit(); }
+        if (!pl.hit_done && el >= pl.atk_hit) { pl.hit_done = 1; if (pl.bash) bash_hit(); else sword_hit(); }
         if (pl.combo_queued && el >= pl.atk_chain)
             start_attack(pl.combo_queued == 2 ? ATK_POWER : (pl.combo + 1) % 3);
-        if (pl.atk_t <= 0.0f) { pl.combo = 0; pl.combo_queued = 0; }
+        if (pl.atk_t <= 0.0f) { pl.combo = 0; pl.combo_queued = 0; pl.bash = 0; }
     }
 
     /* magia */
@@ -1107,6 +1146,7 @@ static void update_player(const Input *in, unsigned pressed, float dt)
             pl.potions--;
             pl.hp = clampf(pl.hp + 50.0f, 0.0f, pl.maxhp);
             msg_push("POÇÃO DE CURA: +50 VIDA");
+            if (pl.atk_t <= 0.0f) { skin_play(&pl_sa, CLIP_CONSUME, 1, 1.15f); pl.act_t = 1.0f; }
             spawn_particles(v3(pl.x, pl.y + 1.2f, pl.z), 8, col(240, 80, 90), 2.5f);
         } else if (pl.potions == 0) msg_push("SEM POÇÕES DE CURA");
     }
@@ -1115,6 +1155,7 @@ static void update_player(const Input *in, unsigned pressed, float dt)
             pl.mpots--;
             pl.mp = clampf(pl.mp + 50.0f, 0.0f, pl.maxmp);
             msg_push("POÇÃO DE MAGIA: +50 MAGIA");
+            if (pl.atk_t <= 0.0f) { skin_play(&pl_sa, CLIP_CONSUME, 1, 1.15f); pl.act_t = 1.0f; }
             spawn_particles(v3(pl.x, pl.y + 1.2f, pl.z), 8, col(90, 130, 250), 2.5f);
         } else if (pl.mpots == 0) msg_push("SEM POÇÕES DE MAGIA");
     }
@@ -1123,6 +1164,7 @@ static void update_player(const Input *in, unsigned pressed, float dt)
             pl.spots--;
             pl.sp = clampf(pl.sp + 80.0f, 0.0f, pl.maxsp);
             msg_push("POÇÃO DE VIGOR: +80 VIGOR");
+            if (pl.atk_t <= 0.0f) { skin_play(&pl_sa, CLIP_CONSUME, 1, 1.15f); pl.act_t = 1.0f; }
             spawn_particles(v3(pl.x, pl.y + 1.2f, pl.z), 8, col(90, 210, 100), 2.5f);
         } else if (pl.spots == 0) msg_push("SEM POÇÕES DE VIGOR");
     }
@@ -1164,11 +1206,11 @@ static void update_enemies(float dt)
         if (e->foe) { dx = guard_x - e->x; dz = guard_z - e->z; }   /* briga com o guarda */
         else { dx = pl.x - e->x; dz = pl.z - e->z; }
         d = sqrtf(dx * dx + dz * dz);
-        spd = wolf ? 6.4f : (e->boss ? 3.1f : 3.4f);
-        range = wolf ? 1.7f : (e->boss ? 2.4f : 2.0f);
-        aggro_r = wolf ? 15.0f : 12.0f;
-        dmg = wolf ? 7.0f : (e->boss ? 18.0f : 11.0f);
-        cd = wolf ? 1.1f : (e->boss ? 1.7f : 1.4f);
+        spd = wolf ? (e->boss ? 6.8f : 6.4f) : (e->boss ? 3.1f : 3.4f);
+        range = wolf ? (e->boss ? 2.1f : 1.7f) : (e->boss ? 2.4f : 2.0f);
+        aggro_r = wolf ? (e->boss ? 17.0f : 15.0f) : 12.0f;
+        dmg = wolf ? (e->boss ? 14.0f : 7.0f) : (e->boss ? 18.0f : 11.0f);
+        cd = wolf ? (e->boss ? 1.3f : 1.1f) : (e->boss ? 1.7f : 1.4f);
 
         if (state == ST_PLAY && d < aggro_r) e->aggro = 1;
         if (e->foe) e->aggro = 1;
@@ -1331,6 +1373,9 @@ static void open_chest(int i)
         give_item(IT_CAPE_BLUE);
     }
     spawn_particles(v3(c->x, c->y + 0.8f, c->z), 10, col(255, 220, 90), 3.0f);
+    pl.yaw = atan2f(c->x - pl.x, c->z - pl.z);
+    skin_play(&pl_sa, CLIP_CHEST, 1, 1.1f);
+    pl.act_t = 1.15f;
 }
 
 static void panel(float x, float y, float w, float h, unsigned char r, unsigned char g, unsigned char b);
@@ -1363,6 +1408,7 @@ typedef struct {
     float greet_t, greet_cd;     /* aceno em andamento; espera ate acenar de novo */
     int cur, arrived, variant, talks, was_near, met;
     int guard, armed, variant_armed, target, atk_i, hit_pending;   /* guarda: lutando com um lobo */
+    int carry;                     /* anda carregando (Helga com a bandeja) */
     float fight_t, atk_t, swap_t, calm_t, spark_t;
     float blink_t;               /* tempo ate a proxima piscada (negativo: piscando) */
     float talk_t, mouth_t;       /* falando ainda por talk_t s; troca da boca (aberta/fechada) */
@@ -1452,24 +1498,25 @@ static void villagers_init(void)
     v = add_vil("ULF", "FERREIRO", 0, SHOP_SMITH);
     v->hair = 3; v->hcol = 3; v->beard = 1; v->skin = skin_vals[1]; v->pal = pal_ulf;
     v->extra = 1u << HP_WPN_MACE; v->outfit = HP_OF_P1;
-    v->stops[0] = mk_stop(world_house_point(1, 6.8f, 2.15f), 9.0f, CLIP_ATTACK, ys + PI_F);
+    v->stops[0] = mk_stop(world_house_point(1, 6.8f, 2.15f), 9.0f, CLIP_CHOP, ys + PI_F);
     v->stops[1] = mk_stop(world_house_point(1, 5.3f, 2.05f), 4.0f, CLIP_RIDLE, ys + PI_F);
     v->stops[2] = mk_stop(world_house_point(1, 3.7f, 2.05f), 3.5f, CLIP_RIDLE, ys + PI_F);
-    v->stops[3] = mk_stop(world_house_point(1, 6.8f, 2.15f), 7.0f, CLIP_ATTACK, ys + PI_F);
+    v->stops[3] = mk_stop(world_house_point(1, 6.8f, 2.15f), 7.0f, CLIP_CHOP, ys + PI_F);
     v->stops[4] = mk_stop(world_house_point(1, 0.0f, 3.4f), 3.0f, CLIP_RIDLE, ys);
     v->nstops = 5;
 
     /* Ingrid, a comerciante: atras da banca, confere as caixas e passa em casa */
     v = add_vil("INGRID", "ARMAZÉM", 1, SHOP_STORE);
     v->hair = 1; v->hcol = 1; v->pal = pal_ingrid; v->outfit = HP_OF_P1;
-    v->stops[0] = mk_stop(world_house_point(2, 1.9f, 3.6f), 10.0f, CLIP_RIDLE, yh);
+    v->stops[0] = mk_stop(world_house_point(2, 1.9f, 3.6f), 10.0f, CLIP_FOLD, yh);
     v->stops[1] = mk_stop(world_house_point(2, -0.6f, 3.6f), 3.5f, CLIP_RIDLE, yh + 2.2f);
-    v->stops[2] = mk_stop(world_house_point(2, 1.9f, 3.6f), 8.0f, CLIP_RIDLE, yh);
+    v->stops[2] = mk_stop(world_house_point(2, 1.9f, 3.6f), 8.0f, CLIP_FOLD, yh);
     v->stops[3] = mk_stop(world_house_point(2, 0.0f, 3.05f), 2.5f, CLIP_RIDLE, yh + PI_F);
     v->nstops = 4;
 
     /* Helga, a taverneira: porta, mesas e barris */
     v = add_vil("HELGA", "TAVERNA", 1, SHOP_TAVERN);
+    v->carry = 1;
     v->hair = 3; v->hcol = 2; v->skin = skin_vals[1]; v->pal = pal_helga; v->outfit = HP_OF_P2;
     v->stops[0] = mk_stop(wp(TAVERN_X, TAVERN_Z - 4.2f), 7.0f, CLIP_RIDLE, PI_F);
     v->stops[1] = mk_stop(wp(TAVERN_X - 3.4f, TAVERN_Z - 4.0f), 0.0f, CLIP_RIDLE, FACE_KEEP);
@@ -1483,18 +1530,18 @@ static void villagers_init(void)
     /* Sven, o pastor: cerca, conversa com Astrid no poco, caixotes */
     v = add_vil("SVEN", "PASTOR", 0, SHOP_NONE);
     v->hair = 1; v->hcol = 0; v->beard = 1; v->pal = pal_sven; v->outfit = HP_OF_P2;
-    v->stops[0] = mk_stop(wp(VILLAGE_X - 10.8f, VILLAGE_Z + 2.0f), 6.0f, CLIP_RIDLE, -PI_F * 0.5f);
+    v->stops[0] = mk_stop(wp(VILLAGE_X - 10.8f, VILLAGE_Z + 2.0f), 6.0f, CLIP_FARM, -PI_F * 0.5f);
     v->stops[1] = mk_stop(wp(VILLAGE_X - 6.0f, VILLAGE_Z - 1.6f), 0.0f, CLIP_RIDLE, FACE_KEEP);
     v->stops[2] = mk_stop(wp(VILLAGE_X + 1.9f, VILLAGE_Z - 3.4f), 8.0f, CLIP_TALK, -PI_F * 0.5f);
     v->stops[2].meet = 4;
-    v->stops[3] = mk_stop(wp(VILLAGE_X - 2.4f, VILLAGE_Z - 9.0f), 4.0f, CLIP_RIDLE, 1.2f);
+    v->stops[3] = mk_stop(wp(VILLAGE_X - 2.4f, VILLAGE_Z - 9.0f), 4.0f, CLIP_WATER, 1.2f);
     v->stops[4] = mk_stop(wp(VILLAGE_X - 6.0f, VILLAGE_Z - 1.6f), 0.0f, CLIP_RIDLE, FACE_KEEP);
     v->nstops = 5;
 
     /* Astrid: vai a banca da Ingrid, conversa com Sven e volta para casa */
     v = add_vil("ASTRID", "MORADORA", 1, SHOP_NONE);
     v->hair = 0; v->hcol = 5; v->skin = skin_vals[0]; v->pal = pal_astrid; v->outfit = HP_OF_R;
-    v->stops[0] = mk_stop(world_house_point(3, 0.0f, 3.2f), 5.0f, CLIP_RIDLE, y3);
+    v->stops[0] = mk_stop(world_house_point(3, 0.0f, 3.2f), 5.0f, CLIP_FOLD, y3);
     v->stops[1] = mk_stop(wp(VILLAGE_X + 0.5f, VILLAGE_Z - 3.4f), 8.0f, CLIP_TALK, PI_F * 0.5f);
     v->stops[1].meet = 3;
     v->stops[2] = mk_stop(world_house_point(2, 1.9f, 5.55f), 6.0f, CLIP_TALK, yh + PI_F);
@@ -1507,10 +1554,10 @@ static void villagers_init(void)
     v->extra = (1u << HP_SHE_IRON) | (1u << HP_SCAB_IRON) | (1u << HP_SHB_WOOD);
     v->outfit = HP_OF_R;
     v->guard = 1;
-    v->stops[0] = mk_stop(wp(VILLAGE_X, VILLAGE_Z - 13.5f), 5.0f, CLIP_RIDLE, PI_F);
+    v->stops[0] = mk_stop(wp(VILLAGE_X, VILLAGE_Z - 13.5f), 5.0f, CLIP_FOLD, PI_F);
     v->stops[1] = mk_stop(wp(VILLAGE_X + 12.5f, VILLAGE_Z - 9.0f), 0.0f, CLIP_RIDLE, FACE_KEEP);
-    v->stops[2] = mk_stop(wp(VILLAGE_X + 15.0f, VILLAGE_Z + 2.0f), 4.0f, CLIP_RIDLE, PI_F * 0.5f);
-    v->stops[3] = mk_stop(wp(VILLAGE_X + 10.0f, VILLAGE_Z + 12.0f), 4.0f, CLIP_RIDLE, 0.0f);
+    v->stops[2] = mk_stop(wp(VILLAGE_X + 15.0f, VILLAGE_Z + 2.0f), 4.0f, CLIP_FOLD, PI_F * 0.5f);
+    v->stops[3] = mk_stop(wp(VILLAGE_X + 10.0f, VILLAGE_Z + 12.0f), 4.0f, CLIP_FOLD, 0.0f);
     v->stops[4] = mk_stop(wp(VILLAGE_X + 15.0f, VILLAGE_Z + 2.0f), 0.0f, CLIP_RIDLE, FACE_KEEP);
     v->stops[5] = mk_stop(wp(VILLAGE_X + 12.5f, VILLAGE_Z - 9.0f), 0.0f, CLIP_RIDLE, FACE_KEEP);
     v->nstops = 6;
@@ -1556,7 +1603,7 @@ static int vil_at_meet(int who, int partner)
     return p->arrived && s->meet >= 0;
 }
 
-#define GUARD_R 32.0f     /* o guarda defende ate esta distancia do centro da vila */
+#define GUARD_R 15.0f     /* so ataca lobo que entrou na vila (terra batida tem ~13m de raio) */
 
 /* Torvald: ve um lobo perto da vila, saca a espada, corre ate ele e ataca; depois guarda e volta */
 static int guard_update(Villager *v, const SkinModel *m, float dt)
@@ -1629,7 +1676,9 @@ static int guard_update(Villager *v, const SkinModel *m, float dt)
             skin_play_sync(&v->sa, m, CLIP_RUN, 1.0f);
         } else {
             static const int seq[3] = { CLIP_ATTACK, CLIP_ATTACK2, CLIP_ATTACK3 };
-            skin_play(&v->sa, seq[v->atk_i++ % 3], 1, 1.0f);
+            static const float sdur[3] = { 0.43f, 0.53f, 0.95f };
+            int si = v->atk_i++ % 3;
+            skin_play(&v->sa, seq[si], 1, sdur[si] / 0.85f);
             v->atk_t = 0.85f;
             v->hit_pending = 1;
         }
@@ -1690,7 +1739,7 @@ static void villagers_update(float dt)
                 float sp = 1.25f, ox = v->x, oz = v->z;
                 v->yaw = turn_to(v->yaw, atan2f(dx, dz), 5.0f * dt);
                 move_body(&v->x, &v->z, sinf(v->yaw) * sp * dt, cosf(v->yaw) * sp * dt, 0.3f);
-                skin_play_sync(&v->sa, m, CLIP_WALK, 0.95f);
+                skin_play_sync(&v->sa, m, v->carry ? CLIP_CARRY : CLIP_WALK, v->carry ? 0.75f : 0.95f);
                 /* preso num canto: desiste deste ponto */
                 if (d < v->best_d - 0.05f) { v->best_d = d; v->stuck_t = 0.0f; }
                 else v->stuck_t += dt;
@@ -1704,18 +1753,16 @@ static void villagers_update(float dt)
             int waiting_partner = s->meet >= 0 && !vil_at_meet(i, s->meet) && v->meet_t < 15.0f;
             if (near_pl) face = atan2f(pl.x - v->x, pl.z - v->z);
             v->yaw = turn_to(v->yaw, face, 3.0f * dt);
-            if (s->clip == CLIP_ATTACK && !near_pl) {
-                /* martelar: golpe, pausa curta e outro golpe */
-                if (v->sa.clip != CLIP_ATTACK || skin_finished(&v->sa, m)) {
-                    if (v->busy_t <= 0.0f) { skin_play(&v->sa, CLIP_ATTACK, 1, 0.75f); v->busy_t = 2.2f; v->spark_t = 0.62f; }
-                    else skin_play(&v->sa, CLIP_RIDLE, 0, 1.0f);
-                }
+            if (s->clip == CLIP_CHOP && !near_pl) {
+                /* martelar na bigorna: machadada em ciclo, faisca a cada golpe */
+                skin_play(&v->sa, CLIP_CHOP, 0, 0.9f);
+                if (v->busy_t <= 0.0f) { v->busy_t = 0.97f / 0.9f; v->spark_t = 0.55f; }
             } else if (s->clip == CLIP_TALK && (waiting_partner || near_pl)) skin_play(&v->sa, CLIP_RIDLE, 0, 1.0f);
             else if (s->clip == CLIP_TALK) {
                 /* encontro: os dois se cumprimentam e depois conversam com gestos */
                 if (s->meet >= 0 && !v->met) { v->met = 1; vil_greet(v); v->greet_cd = 0.0f; }
                 else skin_play(&v->sa, CLIP_CHAT, 0, 1.0f);
-            } else skin_play(&v->sa, s->clip == CLIP_ATTACK ? CLIP_RIDLE : s->clip, 0, 1.0f);
+            } else skin_play(&v->sa, s->clip == CLIP_CHOP ? CLIP_RIDLE : s->clip, 0, 1.0f);
             if (waiting_partner) v->meet_t += dt;
             else if (!near_pl || s->wait == 0.0f) v->wait_t -= dt;
             if (v->wait_t <= 0.0f) {
@@ -1730,7 +1777,7 @@ static void villagers_update(float dt)
         if (v->spark_t > 0.0f) {
             /* martelada na bigorna: faiscas */
             v->spark_t -= dt;
-            if (v->spark_t <= 0.0f && v->sa.clip == CLIP_ATTACK)
+            if (v->spark_t <= 0.0f && v->sa.clip == CLIP_CHOP)
                 fx_sparks(v3(v->x + sinf(v->yaw) * 0.85f, world_height(v->x, v->z) + 0.92f, v->z + cosf(v->yaw) * 0.85f), 14,
                           col(255, 210, 120));
         }
@@ -1792,7 +1839,7 @@ static void draw_shadows(void)
         if (vil[i].variant >= 0) draw_shadow(vil[i].x, vil[i].z, 0.5f, 100);
     draw_shadow(npc_x, npc_z, 0.5f, 100);
     for (i = 0; i < MAX_EN; i++)
-        if (en[i].alive) draw_shadow(en[i].x, en[i].z, en[i].type == EN_WOLF ? 0.85f : 0.55f, 100);
+        if (en[i].alive) draw_shadow(en[i].x, en[i].z, en[i].type == EN_WOLF ? (en[i].boss ? 1.15f : 0.85f) : 0.55f, 100);
 }
 
 static void draw_villagers(void)
@@ -2048,7 +2095,7 @@ static void animate(float dt)
     /* heroi */
     if (state == ST_DEAD) {
         if (pl_sa.clip != CLIP_DEATH) skin_play(&pl_sa, CLIP_DEATH, 1, 1.0f);
-    } else if (pl.atk_t > 0.0f || pl.cast_t > 0.0f || pl.draw_t > 0.0f) {
+    } else if (pl.atk_t > 0.0f || pl.cast_t > 0.0f || pl.draw_t > 0.0f || pl.act_t > 0.0f) {
         /* clipe ja iniciado no golpe / ao sacar ou guardar */
     } else if (pl.blocking) {
         skin_play(&pl_sa, CLIP_BLOCK, 0, 1.0f);
@@ -2068,7 +2115,7 @@ static void animate(float dt)
     {
         int walking = state == ST_PLAY && pl.onground && pl.move > 0.15f && pl.spd > 0.05f && !pl.sprinting &&
                       pl.land_t <= 0.0f;
-        int busy = pl.atk_t > 0.0f || pl.cast_t > 0.0f || pl.blocking || pl.draw_t > 0.0f;
+        int busy = pl.atk_t > 0.0f || pl.cast_t > 0.0f || pl.blocking || pl.draw_t > 0.0f || pl.act_t > 0.0f;
         int locked = lock_t >= 0 && en[lock_t].alive;
         float want = 0.0f;
         if (walking && state != ST_DEAD && (busy || locked)) {
@@ -2098,7 +2145,7 @@ static void animate(float dt)
         }
         npc_near = near_now;
         if (npc_greet_t > 0.0f) npc_greet_t -= dt;
-        else skin_play(&npc_sa, state == ST_DIALOG && dlg_who < 0 ? CLIP_CHAT : CLIP_IDLE, 0, 1.0f);
+        else skin_play(&npc_sa, state == ST_DIALOG && dlg_who < 0 ? CLIP_CHAT : CLIP_FOLD, 0, 1.0f);
     }
     skin_update(&npc_sa, &skin_elder, dt);
     mouth_step(&npc_talk_t, &npc_mouth_t, &npc_mouth_open, 0, dt);
@@ -2118,11 +2165,11 @@ static void animate(float dt)
                 if (e->sa.clip != CLIP_ATTACK && e->sa.clip != CLIP_ATTACK2)
                 {
                     int alt = (i & 1) ^ ((int)(e->x * 2.0f) & 1);
-                    skin_play(&e->sa, alt ? CLIP_ATTACK2 : CLIP_ATTACK, 1, (alt ? 0.78f : 1.53f) / 0.9f);
+                    skin_play(&e->sa, alt ? CLIP_ATTACK2 : CLIP_ATTACK, 1, 1.15f / 0.9f);
                 }
             } else if (e->sa.clip == CLIP_HIT && !skin_finished(&e->sa, em)) {
-            } else if (e->move > 0.5f) skin_play(&e->sa, CLIP_WALK, 0, e->boss ? 0.95f : 1.05f);
-            else if (e->move > 0.05f) skin_play(&e->sa, CLIP_WALK, 0, 0.7f);
+            } else if (e->move > 0.5f) skin_play(&e->sa, CLIP_WALK, 0, e->boss ? 1.35f : 1.55f);
+            else if (e->move > 0.05f) skin_play(&e->sa, CLIP_WALK, 0, 0.9f);
             else skin_play(&e->sa, CLIP_IDLE, 0, 1.0f);
         }
         skin_update(&e->sa, em, dt);
@@ -2406,9 +2453,11 @@ static void draw_enemies(void)
         }
         if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), e->boss ? 2.2f : 1.5f)) continue;
         if (e->type == EN_WOLF) {
-            if (e->hurt > 0.0f) skin_draw(&skin_wolf, &e->sa, o, e->yaw, 1.0f, col(255, 60, 50), 0.5f, SKIN_ALL_PARTS, 0);
-            else if (e->aggro && e->alive) skin_draw(&skin_wolf, &e->sa, o, e->yaw, 1.0f, col(58, 54, 50), 0.25f, SKIN_ALL_PARTS, 0);
-            else skin_draw(&skin_wolf, &e->sa, o, e->yaw, 1.0f, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
+            float wsc = e->boss ? 1.35f : 1.0f;   /* o lobo branco e bem maior */
+            if (e->hurt > 0.0f) skin_draw(&skin_wolf, &e->sa, o, e->yaw, wsc, col(255, 60, 50), 0.5f, SKIN_ALL_PARTS, 0);
+            else if (e->boss) skin_draw(&skin_wolf, &e->sa, o, e->yaw, wsc, col(233, 231, 224), 0.78f, SKIN_ALL_PARTS, 0);
+            else if (e->aggro && e->alive) skin_draw(&skin_wolf, &e->sa, o, e->yaw, wsc, col(58, 54, 50), 0.25f, SKIN_ALL_PARTS, 0);
+            else skin_draw(&skin_wolf, &e->sa, o, e->yaw, wsc, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
             continue;
         }
         if (e->hurt > 0.0f) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(255, 60, 50), 0.5f, SKIN_ALL_PARTS, 0);
@@ -2636,7 +2685,7 @@ static void draw_lock_hud(void)
         const Enemy *e = &en[i];
         if (!e->boss || !e->alive || !e->aggro) continue;
         if (dist2d(pl.x, pl.z, e->x, e->z) > 30.0f) continue;
-        font_draw(W * 0.5f - 200, H - 104, 2, "SENHOR DRAUGR", 236, 226, 196);
+        font_draw(W * 0.5f - 200, H - 104, 2, e->type == EN_WOLF ? "LOBO BRANCO" : "SENHOR DRAUGR", 236, 226, 196);
         plat_rect(W * 0.5f - 202, H - 84, 404, 12, 20, 18, 16);
         plat_rect(W * 0.5f - 200, H - 82, 400.0f * clampf(e->hp / e->maxhp, 0, 1), 8, 170, 30, 26);
     }
@@ -2765,7 +2814,7 @@ static void draw_pause(void)
     }
     {
         static const char *c1[7] = { "QUADRADO: SACAR / GUARDAR ARMA", "ANALÓGICO DIR.: CÂMERA", "R1: ATACAR (SEGURE: FORTE)",
-                                     "L1: DEFENDER COM ESCUDO", "L2: BOLA DE FOGO", "R2 (SEGURE): CORRER",
+                                     "L1: DEFENDER   L1+R1: ESCUDADA", "L2: BOLA DE FOGO", "R2 (SEGURE): CORRER",
                                      "X: FALAR / ABRIR" };
         static const char *c2[7] = { "TRIÂNGULO: PULAR", "BOLA: INVENTÁRIO", "CIMA: POÇÃO DE CURA",
                                      "BAIXO: POÇÃO DE MAGIA", "ESQUERDA: POÇÃO DE VIGOR",
@@ -2842,18 +2891,46 @@ void game_render(void)
             dist = cam_mode ? cam_dist : 1.85f;
             target = v3(pl.x - cosf(cam.yaw) * sh, pl.y + ht, pl.z + sinf(cam.yaw) * sh);
         }
-        /* aproxima a camera se houver arvore ou casa entre ela e o jogador */
-        for (i = 0; i < w_nobjs; i++) {
-            const Obj *o = &w_objs[i];
-            float dx = -sinf(cam.yaw), dz = -cosf(cam.yaw), ox, oz, t, px, pz, r;
-            if (o->type != OB_PINE && o->type != OB_HOUSE && o->type != OB_TAVERN && o->type != OB_PILLAR &&
-                o->type != OB_ARCH) continue;
-            ox = o->x - target.x; oz = o->z - target.z;
+        /* aproxima a camera se houver algo solido entre ela e o jogador:
+           arvores e casas, mas tambem poco, barraca, forja, altar, pedras
+           grandes e os baus. Objeto baixo so conta se o braco da camera
+           passar na altura dele (senao barril e caixa puxariam a camera
+           a toa quando ela esta por cima deles). */
+        for (i = 0; i < w_nobjs + 2; i++) {
+            float dx = -sinf(cam.yaw), dz = -cosf(cam.yaw), ox, oz, t, px, pz;
+            float r, top, bx, by, bz;
+            if (i < w_nobjs) {
+                const Obj *o = &w_objs[i];
+                bx = o->x; by = o->y; bz = o->z;
+                switch (o->type) {
+                case OB_PINE:          r = 1.5f * o->s;  top = 7.0f * o->s;  break;
+                case OB_ROCK:          r = 0.95f * o->s; top = 1.15f * o->s; break;
+                case OB_HOUSE:         r = 3.2f;         top = 5.2f;         break;
+                case OB_TAVERN:        r = 5.0f;         top = 6.5f;         break;
+                case OB_WELL:          r = 1.35f;        top = 2.5f;         break;
+                case OB_PILLAR:        r = 0.9f;         top = 4.2f;         break;
+                case OB_PILLAR_BROKEN: r = 0.85f;        top = 1.9f;         break;
+                case OB_ARCH:          r = 0.9f;         top = 3.4f;         break;
+                case OB_ALTAR:         r = 1.6f;         top = 1.15f;        break;
+                case OB_STALL:         r = 1.7f;         top = 2.5f;         break;
+                case OB_FORGE:         r = 1.9f;         top = 2.7f;         break;
+                case OB_TABLE:         r = 1.25f;        top = 1.05f;        break;
+                case OB_CRATE:         r = 0.72f * o->s; top = 0.95f * o->s; break;
+                case OB_BARREL:        r = 0.58f;        top = 0.95f;        break;
+                case OB_STUMP:         r = 0.6f;         top = 0.75f;        break;
+                default: continue;   /* moita, cerca e fogueira nao seguram a camera */
+                }
+            } else {
+                const Chest *c = &chests[i - w_nobjs];
+                bx = c->x; by = c->y; bz = c->z;
+                r = 0.78f; top = c->opened ? 1.35f : 0.88f;
+            }
+            ox = bx - target.x; oz = bz - target.z;
             if (fabsf(ox) > 10.0f || fabsf(oz) > 10.0f) continue;
             t = ox * dx + oz * dz;                       /* distancia ao longo do braco da camera */
             if (t < 0.5f || t > dist * cosf(cam.pitch) + 1.5f) continue;
+            if (target.y + tanf(cam.pitch) * t > by + top + 0.25f) continue;
             px = ox - dx * t; pz = oz - dz * t;
-            r = o->type == OB_PINE ? 1.5f * o->s : (o->type == OB_HOUSE ? 3.2f : o->type == OB_TAVERN ? 5.0f : 0.9f);
             if (px * px + pz * pz < r * r) {
                 float nd = (t - r * 0.8f) / cosf(cam.pitch);
                 if (nd < 0.9f) nd = 0.9f;
