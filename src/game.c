@@ -542,6 +542,7 @@ void game_init(void)
         skin_vu_prepare_lazy(&skin_hero_f, &l0);
         skin_vu_prepare(&skin_elder, 0);
         skin_vu_prepare(&skin_draugr, 0);
+        skin_vu_prepare(&skin_wolf, 0);
     }
 
     memset(&pl, 0, sizeof(pl));

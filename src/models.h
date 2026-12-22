@@ -16,7 +16,6 @@ typedef struct {
 void mdl_player(V3 pos, float yaw, const Pose *p);
 void mdl_npc(V3 pos, float yaw, const Pose *p);
 void mdl_draugr(V3 pos, float yaw, const Pose *p, int boss);
-void mdl_wolf(V3 pos, float yaw, const Pose *p, int aggro, float lunge);
 void mdl_chest(V3 pos, float yaw, int opened);
 
 #endif
