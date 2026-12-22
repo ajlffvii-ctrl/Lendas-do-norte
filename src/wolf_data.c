@@ -15,12 +15,8 @@ extern const short ual2_consume[];
 extern const short ual2_farm[];
 extern const short ual2_water[];
 extern const short ual2_chop[];
-extern const short ual2_fold[];
 extern const short ual2_carry[];
 extern const short ual2_yes[];
-extern const short ual2_zidle[];
-extern const short ual2_zwalk[];
-extern const short ual2_zscratch[];
 
 static const float wolf_l0_pos[2625] = {
     -0.20075f, 0.50185f, 0.40658f, -0.19958f, 0.50525f, 0.34996f, -0.19826f, 0.55982f, 0.35747f, -0.19734f, 0.57289f, 0.4175f,
