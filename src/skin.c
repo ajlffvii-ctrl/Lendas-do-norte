@@ -84,6 +84,7 @@ int skin_finished(const SkinAnim *a, const SkinModel *m)
     return !c->loop && a->t >= clip_len(c) - 0.001f;
 }
 
+
 /* amostra o clipe no tempo t e mistura em bm com peso w (w=1 substitui) */
 static void sample(const SkinModel *m, int clip, float t, float w)
 {
@@ -697,6 +698,12 @@ void skin_draw_variant(int v, const SkinAnim *a, V3 pos, float yaw, float scale)
 {
     const Variant *var = &variants[v];
     draw_common(var->m, a, pos, yaw, scale, col(0, 0, 0), 0.0f, var->parts, &var->look, var);
+}
+
+void skin_draw_variant_tint(int v, const SkinAnim *a, V3 pos, float yaw, float scale, Col tint, float amt)
+{
+    const Variant *var = &variants[v];
+    draw_common(var->m, a, pos, yaw, scale, tint, amt, var->parts, &var->look, var);
 }
 
 V3 skin_anchor(const SkinModel *m, const SkinAnim *a, int idx, V3 pos, float yaw, float scale)

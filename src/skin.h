@@ -59,7 +59,10 @@ typedef enum { CLIP_IDLE, CLIP_WALK, CLIP_RUN, CLIP_ATTACK, CLIP_DEATH, CLIP_HIT
                CLIP_LAND, CLIP_POWER, CLIP_UIDLE, CLIP_UATK1, CLIP_UATK2, CLIP_UATK3, CLIP_UPOWER,
                CLIP_SBACK, CLIP_SLEFT, CLIP_SRIGHT, CLIP_SFWD, CLIP_BLOCK, CLIP_RIDLE, CLIP_DRAW,
                CLIP_SHEATHE, CLIP_DRAW_S, CLIP_SHEATHE_S,
-               CLIP_GREET, CLIP_CHAT } SkinClipId;   /* aceno; conversa com gestos */
+               CLIP_GREET, CLIP_CHAT,   /* aceno; conversa com gestos */
+               /* Universal Animation Library 2 (tools/build_ual2.py) */
+               CLIP_BASH, CLIP_CHEST, CLIP_CONSUME, CLIP_FARM, CLIP_CHOP,
+               CLIP_FOLD, CLIP_CARRY, CLIP_YES, CLIP_WATER } SkinClipId;
 
 /* estado de animacao de uma instancia, com transicao suave entre clipes */
 typedef struct SkinAnim_ {
@@ -95,7 +98,7 @@ int skin_stat_ee(void);
 int skin_stat_full(void);
 int skin_stat_part(void);    /* indice da ultima parte desenhada pelo EE */
 
-extern const SkinModel skin_hero_m, skin_hero_f, skin_elder, skin_draugr;
+extern const SkinModel skin_hero_m, skin_hero_f, skin_elder, skin_draugr, skin_wolf;
 #define SKIN_ALL_PARTS 0xFFFFFFFFu
 
 void skin_init(SkinAnim *a, int clip);
@@ -119,6 +122,7 @@ void skin_vu_prepare_lazy(const SkinModel *m, const SkinLook *look);
 int  skin_variant(const SkinModel *m, const SkinLook *look, unsigned parts);
 const SkinModel *skin_variant_model(int v);
 void skin_draw_variant(int v, const SkinAnim *a, V3 pos, float yaw, float scale);
+void skin_draw_variant_tint(int v, const SkinAnim *a, V3 pos, float yaw, float scale, Col tint, float amt);
 /* como skin_draw_variant, sem as partes em hide (ex.: palpebras fora da piscada) */
 void skin_draw_variant_hide(int v, const SkinAnim *a, V3 pos, float yaw, float scale, unsigned hide);
 void skin_anchors(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale, V3 out[ANC_COUNT]);

@@ -15,9 +15,9 @@
 #define CHUNK 8
 #define NCH (W_CELLS / CHUNK)
 
-static float hgt[NV][NV];
-static Col   vcol[NV][NV];
-static float tuv[NV][NV][2];   /* coordenadas de textura do solo (esticadas nas encostas) */
+static short hgt[NV][NV];   /* altura x16 */
+#define HGT(i,j) ((float)hgt[i][j] * 0.0625f)
+static unsigned char vcol[NV][NV][3];
 static unsigned char vtex[NV][NV];          /* tipo de solo de cada vertice */
 static unsigned char ttex[W_CELLS][W_CELLS][2];   /* textura de cada triangulo do solo */
 static unsigned char clutter[W_CELLS][W_CELLS];   /* capim/flores da celula: 0 = nada; 1..4 modelo, bits 4-5 giro */
@@ -81,7 +81,7 @@ static float raw_height(float x, float z)
 {
     float h = 3.2f + fbm(x * 0.035f, z * 0.035f) * 6.5f;
     float d = dist2d(x, z, 64.0f, 64.0f), dl, dv, dr;
-    h += smooth(44.0f, 64.0f, d) * (16.0f + fbm(x * 0.09f, z * 0.09f) * 16.0f);
+    h += smooth(40.0f, 62.0f, d) * (16.0f + fbm(x * 0.09f, z * 0.09f) * 16.0f);
     dl = dist2d(x, z, LAKE_X, LAKE_Z);
     h -= smooth(17.0f, 5.0f, dl) * 7.5f;
     dv = dist2d(x, z, VILLAGE_X, VILLAGE_Z);
@@ -103,8 +103,8 @@ float world_height(float x, float z)
     i = (int)gx; j = (int)gz;
     fx = gx - (float)i; fz = gz - (float)j;
     if (fx >= fz)
-        return hgt[i][j] + (hgt[i + 1][j] - hgt[i][j]) * fx + (hgt[i + 1][j + 1] - hgt[i + 1][j]) * fz;
-    return hgt[i][j] + (hgt[i][j + 1] - hgt[i][j]) * fz + (hgt[i + 1][j + 1] - hgt[i][j + 1]) * fx;
+        return HGT(i,j) + (HGT(i + 1,j) - HGT(i,j)) * fx + (HGT(i + 1,j + 1) - HGT(i + 1,j)) * fz;
+    return HGT(i,j) + (HGT(i,j + 1) - HGT(i,j)) * fz + (HGT(i + 1,j + 1) - HGT(i,j + 1)) * fx;
 }
 
 V3 world_normal(float x, float z)
@@ -166,7 +166,7 @@ static int steep_uv(int x0, int z0, int t, float uv[3][2])
     int k;
     for (k = 0; k < 3; k++) {
         int xi = x0 + ter_tri[t * 3 + k][0], zi = z0 + ter_tri[t * 3 + k][1];
-        p[k] = v3((float)xi * W_CELL, hgt[xi][zi], (float)zi * W_CELL);
+        p[k] = v3((float)xi * W_CELL, HGT(xi,zi), (float)zi * W_CELL);
     }
     n = v3norm(v3cross(v3sub(p[1], p[0]), v3sub(p[2], p[0])));
     if (fabsf(n.y) >= 0.72f) return 0;
@@ -177,31 +177,32 @@ static int steep_uv(int x0, int z0, int t, float uv[3][2])
     return 1;
 }
 
-/* pedacos de terreno prontos para a VU1 (depois das sombras assadas nas cores) */
+/* pedacos de terreno para a VU1 em streaming: so os perto da camera ficam
+   na memoria (mapa grande sem estourar a RAM); longe desenha pelo EE */
+static int build_chunk(int i, int j)
+{
+    int a, b, t;
+    if (!vu1_ready() || !vu1_mesh_begin(CHUNK * CHUNK * 6)) return -1;
+    for (a = 0; a < CHUNK; a++)
+        for (b = 0; b < CHUNK; b++) {
+            int x0 = i * CHUNK + a, z0 = j * CHUNK + b, st = 0;
+            float suv[3][2];
+            for (t = 0; t < 6; t++) {
+                int xi = x0 + ter_tri[t][0], zi = z0 + ter_tri[t][1];
+                Col c = col(vcol[xi][zi][0], vcol[xi][zi][1], vcol[xi][zi][2]);
+                float wx = (float)xi * W_CELL, wz = (float)zi * W_CELL, u = wx * T_UV, v = wz * T_UV;
+                if (t % 3 == 0) st = steep_uv(x0, z0, t / 3, suv);
+                if (st) { u = suv[t % 3][0]; v = suv[t % 3][1]; }
+                vu1_mesh_vertex_tex(wx, HGT(xi,zi), wz, c.r, c.g, c.b, u, v, ttex[x0][z0][t / 3]);
+            }
+        }
+    return vu1_mesh_end();
+}
 static void build_chunks(void)
 {
     int i, j;
     for (i = 0; i < NCH; i++)
-        for (j = 0; j < NCH; j++) {
-            int a, b, t;
-            ch_vu[i][j] = -1;
-            if (!vu1_ready() || !vu1_mesh_begin(CHUNK * CHUNK * 6)) continue;
-            for (a = 0; a < CHUNK; a++)
-                for (b = 0; b < CHUNK; b++) {
-                    int x0 = i * CHUNK + a, z0 = j * CHUNK + b, st = 0;
-                    float suv[3][2];
-                    for (t = 0; t < 6; t++) {
-                        int xi = x0 + ter_tri[t][0], zi = z0 + ter_tri[t][1];
-                        Col c = vcol[xi][zi];
-                        float wx = (float)xi * W_CELL, wz = (float)zi * W_CELL, u = tuv[xi][zi][0], v = tuv[xi][zi][1];
-                        if (t % 3 == 0) st = steep_uv(x0, z0, t / 3, suv);
-                        if (st) { u = suv[t % 3][0]; v = suv[t % 3][1]; }
-                        vu1_mesh_vertex_tex(wx, hgt[xi][zi], wz, c.r, c.g, c.b, u, v, ttex[x0][z0][t / 3]);
-                    }
-                }
-            ch_vu[i][j] = vu1_mesh_end();
-        }
-
+        for (j = 0; j < NCH; j++) ch_vu[i][j] = -1;
 }
 
 /* sombra assada no chao: debaixo das copas, dos arbustos e rente as paredes das casas */
@@ -222,7 +223,7 @@ static void bake_ground_shade(void)
                 a *= 1.0f - smooth(0.45f * r, r, d);
                 if (a > sh) sh = sh + (a - sh) * 0.7f;
             }
-            if (sh > 0.0f) vcol[i][j] = colscale(vcol[i][j], 1.0f - sh);
+            if (sh > 0.0f) { vcol[i][j][0] = (unsigned char)(vcol[i][j][0] * (1.0f - sh)); vcol[i][j][1] = (unsigned char)(vcol[i][j][1] * (1.0f - sh)); vcol[i][j][2] = (unsigned char)(vcol[i][j][2] * (1.0f - sh)); }
         }
 }
 
@@ -230,15 +231,15 @@ static void bake_ground_shade(void)
 static int wvu[NCH][NCH];
 static Col water_col(int xi, int zi)
 {
-    return colmix(col(104, 150, 140), col(34, 66, 100), smooth(0.1f, 1.8f, W_WATER - hgt[xi][zi]));
+    return colmix(col(104, 150, 140), col(34, 66, 100), smooth(0.1f, 1.8f, W_WATER - HGT(xi,zi)));
 }
 static int water_cell(int i, int j)   /* quadrado 2 x 2 celulas com agua */
 {
-    float m = hgt[i][j];
-    if (hgt[i + 2][j] < m) m = hgt[i + 2][j];
-    if (hgt[i][j + 2] < m) m = hgt[i][j + 2];
-    if (hgt[i + 2][j + 2] < m) m = hgt[i + 2][j + 2];
-    if (hgt[i + 1][j + 1] < m) m = hgt[i + 1][j + 1];
+    float m = HGT(i,j);
+    if (HGT(i + 2,j) < m) m = HGT(i + 2,j);
+    if (HGT(i,j + 2) < m) m = HGT(i,j + 2);
+    if (HGT(i + 2,j + 2) < m) m = HGT(i + 2,j + 2);
+    if (HGT(i + 1,j + 1) < m) m = HGT(i + 1,j + 1);
     return m < W_WATER;
 }
 static const int wq[6][2] = { {0,0}, {0,2}, {2,2}, {0,0}, {2,2}, {2,0} };
@@ -344,12 +345,12 @@ void world_init(void)
 
     for (i = 0; i < NV; i++)
         for (j = 0; j < NV; j++)
-            hgt[i][j] = raw_height((float)i * W_CELL, (float)j * W_CELL);
+            hgt[i][j] = (short)(raw_height((float)i * W_CELL, (float)j * W_CELL) * 16.0f);
 
     /* cores por vertice com luz pre-calculada */
     for (i = 0; i < NV; i++)
         for (j = 0; j < NV; j++) {
-            float x = (float)i * W_CELL, z = (float)j * W_CELL, h = hgt[i][j];
+            float x = (float)i * W_CELL, z = (float)j * W_CELL, h = HGT(i,j);
             float nz = fbm(x * 0.15f + 100.0f, z * 0.15f), d;
             V3 sun = v3norm(v3(0.45f, 0.8f, -0.35f));
             Col c = colmix(col(72, 104, 48), col(112, 118, 60), nz);   /* grama de tundra */
@@ -388,11 +389,9 @@ void world_init(void)
             if (dist2d(x, z, RUIN_X, RUIN_Z) < 11.0f) { c = colmix(c, col(110, 106, 96), 0.55f); tx = TX_DIRT; }
             vtex[i][j] = (unsigned char)tx;
             /* nas encostas a textura anda junto com a altura (sem esticar a pedra nos paredoes) */
-            tuv[i][j][0] = (x - h * n.x / (1.0f + n.y)) * T_UV;
-            tuv[i][j][1] = (z - h * n.z / (1.0f + n.y)) * T_UV;
             d = v3dot(n, sun);
             if (d < 0) d = 0;
-            vcol[i][j] = colscale(c, 0.5f + 0.6f * d);
+            { Col cc = colscale(c, 0.5f + 0.6f * d); vcol[i][j][0] = (unsigned char)cc.r; vcol[i][j][1] = (unsigned char)cc.g; vcol[i][j][2] = (unsigned char)cc.b; }
         }
 
     /* textura de cada triangulo: a da maioria dos vertices (empate: a mais "forte") */
@@ -422,7 +421,7 @@ void world_init(void)
             int a, b;
             for (a = 0; a <= CHUNK; a++)
                 for (b = 0; b <= CHUNK; b++) {
-                    float h = hgt[i * CHUNK + a][j * CHUNK + b];
+                    float h = HGT(i * CHUNK + a,j * CHUNK + b);
                     if (h < mn) mn = h;
                     if (h > mx) mx = h;
                 }
@@ -502,7 +501,7 @@ void world_init(void)
 
     /* pedras */
     rng_state = 777u;
-    for (k = 0; k < 400 && w_nobjs < 70; k++) {
+    for (k = 0; k < 3200 && w_nobjs < 60; k++) {
         float x = 8.0f + frand() * 112.0f, z = 8.0f + frand() * 112.0f, s = 0.6f + frand() * 1.0f;
         float h = world_height(x, z);
         if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 16.0f) continue;
@@ -514,13 +513,13 @@ void world_init(void)
     }
 
     /* arvores de copa (carvalhos), em manchas de floresta; os pinheiros sairam */
-    for (k = 0; k < 3000 && w_nobjs < 300; k++) {
+    for (k = 0; k < 28000 && w_nobjs < 250; k++) {
         float x = 6.0f + frand() * 116.0f, z = 6.0f + frand() * 116.0f, s = 0.8f + frand() * 0.5f;
         float h = world_height(x, z), forest = fbm(x * 0.05f + 50.0f, z * 0.05f + 30.0f);
         if (forest < 0.48f && frand() > 0.08f) continue;
         if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 16.0f) continue;
         if (dist2d(x, z, RUIN_X, RUIN_Z) < 13.0f) continue;
-        if (dist2d(x, z, 72.0f, 100.0f) < 4.0f) continue;   /* bau escondido */
+        if (dist2d(x, z, 264.0f, 292.0f) < 4.0f) continue;   /* bau escondido */
         if (path_dist(x, z) < 3.6f || h < W_WATER + 0.7f || h > 12.0f) continue;
         if (world_normal(x, z).y < 0.78f) continue;
         if (!spot_free(x, z, 1.9f)) continue;
@@ -534,13 +533,13 @@ void world_init(void)
     }
 
     /* arbustos: na beira das florestas e nos campos (sem colisao) */
-    for (k = 0; k < 2000 && w_nobjs < 370; k++) {
+    for (k = 0; k < 20000 && w_nobjs < 310; k++) {
         float x = 6.0f + frand() * 116.0f, z = 6.0f + frand() * 116.0f, s = 0.8f + frand() * 0.6f;
         float h = world_height(x, z), forest = fbm(x * 0.05f + 50.0f, z * 0.05f + 30.0f);
         if (forest < 0.4f && frand() > 0.15f) continue;
         if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 12.0f) continue;
         if (dist2d(x, z, RUIN_X, RUIN_Z) < 11.0f) continue;
-        if (dist2d(x, z, 72.0f, 100.0f) < 3.0f) continue;
+        if (dist2d(x, z, 264.0f, 292.0f) < 3.0f) continue;
         if (path_dist(x, z) < 2.6f || h < W_WATER + 0.6f || h > 13.0f) continue;
         if (world_normal(x, z).y < 0.8f) continue;
         if (!spot_free(x, z, 0.6f)) continue;
@@ -604,13 +603,13 @@ void world_draw_clutter(void)
             float M[12], MV[12];
             const TreeLod *t;
             if (!cl || dist2d(bx, bz, cp.x, cp.z) > CLUTTER_R) continue;
-            by = (hgt[i][j] + hgt[i + 1][j] + hgt[i][j + 1] + hgt[i + 1][j + 1]) * 0.25f;
+            by = (HGT(i,j) + HGT(i + 1,j) + HGT(i,j + 1) + HGT(i + 1,j + 1)) * 0.25f;
             if (!r_sphere_visible(v3(bx, by + 0.3f, bz), 1.6f)) continue;
             idx = (TM_GRASS1 + (cl & 15) - 1) * 2;
             t = &tree_lods[idx];
             vu = tree_vu[idx];
-            sx = (hgt[i + 1][j] + hgt[i + 1][j + 1] - hgt[i][j] - hgt[i][j + 1]) / (2.0f * W_CELL);
-            sz = (hgt[i][j + 1] + hgt[i + 1][j + 1] - hgt[i][j] - hgt[i + 1][j]) / (2.0f * W_CELL);
+            sx = (HGT(i + 1,j) + HGT(i + 1,j + 1) - HGT(i,j) - HGT(i,j + 1)) / (2.0f * W_CELL);
+            sz = (HGT(i,j + 1) + HGT(i + 1,j + 1) - HGT(i,j) - HGT(i + 1,j)) / (2.0f * W_CELL);
             rot = cl >> 4;
             c = rot == 0 ? 1.0f : rot == 2 ? -1.0f : 0.0f;
             sn = rot == 1 ? 1.0f : rot == 3 ? -1.0f : 0.0f;
@@ -733,13 +732,19 @@ int world_collide(float *x, float *z, float r)
 void world_draw_terrain(void)
 {
     static VV vv[CHUNK + 1][CHUNK + 1];
-    int ci, cj, a, b;
+    int ci, cj, a, b, budget = 1;
+    V3 cp0 = r_cam_pos();
     for (ci = 0; ci < NCH; ci++)
         for (cj = 0; cj < NCH; cj++) {
             float mn = ch_minh[ci][cj], mx = ch_maxh[ci][cj];
             V3 c = v3(((float)(ci * CHUNK) + CHUNK * 0.5f) * W_CELL, (mn + mx) * 0.5f,
                       ((float)(cj * CHUNK) + CHUNK * 0.5f) * W_CELL);
             float rad = 11.4f + (mx - mn) * 0.5f;
+            {   /* streaming: monta perto, libera longe */
+                float dc = dist2d(cp0.x, cp0.z, c.x, c.z);
+                if (dc < 30.0f && ch_vu[ci][cj] < 0 && budget > 0) { ch_vu[ci][cj] = build_chunk(ci, cj); budget--; }
+                else if (dc > 44.0f && ch_vu[ci][cj] >= 0) { vu1_mesh_free(ch_vu[ci][cj]); ch_vu[ci][cj] = -1; }
+            }
             if (!r_sphere_visible(c, rad)) continue;
 
             if (vu1_active() && ch_vu[ci][cj] >= 0) {
@@ -754,12 +759,12 @@ void world_draw_terrain(void)
             for (a = 0; a <= CHUNK; a++)
                 for (b = 0; b <= CHUNK; b++) {
                     int i = ci * CHUNK + a, j = cj * CHUNK + b;
-                    V3 p = r_to_view(v3((float)i * W_CELL, hgt[i][j], (float)j * W_CELL));
+                    V3 p = r_to_view(v3((float)i * W_CELL, HGT(i,j), (float)j * W_CELL));
                     VV *v = &vv[a][b];
                     v->x = p.x; v->y = p.y; v->z = p.z;
                     /* com textura a neblina e do GS: cor sem neblina */
-                    v->r = vcol[i][j].r; v->g = vcol[i][j].g; v->b = vcol[i][j].b;
-                    v->u = tuv[i][j][0]; v->v = tuv[i][j][1];
+                    v->r = vcol[i][j][0]; v->g = vcol[i][j][1]; v->b = vcol[i][j][2];
+                    v->u = (float)i * W_CELL * T_UV; v->v = (float)j * W_CELL * T_UV;
                     r_vv_prep(v);
                 }
             for (a = 0; a < CHUNK; a++)
@@ -1136,8 +1141,10 @@ int world_chimneys(float px, float pz, float range, V3 *pos, int max)
 void world_draw_objects(float time)
 {
     int i;
+    V3 cp = r_cam_pos();
     for (i = 0; i < w_nobjs; i++) {
         const Obj *o = &w_objs[i];
+        if (fabsf(o->x - cp.x) > 95.0f || fabsf(o->z - cp.z) > 95.0f) continue;
         float bound = obj_bound(o->type) * (o->s > 1.0f ? o->s : 1.0f);
         V3 c = v3(o->x, o->y + bound * 0.6f, o->z);
         if (!r_sphere_visible(c, bound)) continue;
