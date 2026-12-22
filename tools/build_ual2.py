@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Assa clipes do Universal Animation Library 2 (Quaternius, CC0) no formato
+de skin do jogo e liga os clipes nas tabelas de src/skin_data.c e
+src/wolf_data.c.
+
+O UAL2 usa o mesmo esqueleto de 65 ossos dos Universal Base Characters
+(mesma ordem de juntas), entao a matriz de pele G(t) @ inverseBind de cada
+osso serve direto para heroi, Bjorn e draugr, sem redirecionar.
+
+Uso:  python3 build_ual2.py <UAL2_Standard.glb> [dir_src]
+Gera: src/ual2_data.c (matrizes assadas) e ajusta as tabelas *_clips
+      (slots novos no fim da lista; ver SkinClipId em src/skin.h).
+Rodar de novo e seguro: regenera ual2_data.c e reaplica as tabelas.
+"""
+import os
+import re
+import sys
+
+import numpy as np
+
+import gltf
+
+FPS = 15.0
+
+# nome no C -> (clipe no GLB, t0, t1 ou None = fim, loop)
+CLIPS = {
+    "ual2_sword_a":    ("Sword_Regular_A", 0.0, None, 0),
+    "ual2_sword_b":    ("Sword_Regular_B", 0.0, None, 0),
+    "ual2_sword_c":    ("Sword_Regular_C", 0.0, 0.95, 0),
+    "ual2_sword_heavy": ("Sword_Heavy_Combo", 0.55, 1.95, 0),
+    "ual2_block":      ("Sword_Block", 0.30, 1.20, 1),
+    "ual2_hit":        ("Hit_Knockback", 0.0, None, 0),
+    "ual2_hook":       ("Melee_Hook", 0.0, None, 0),
+    "ual2_bash":       ("Shield_OneShot", 0.0, None, 0),
+    "ual2_chest":      ("Chest_Open", 0.0, None, 0),
+    "ual2_consume":    ("Consume", 0.0, None, 0),
+    "ual2_farm":       ("Farm_Harvest", 0.0, None, 1),
+    "ual2_water":      ("Farm_Watering", 0.0, None, 1),
+    "ual2_chop":       ("TreeChopping_Loop", 0.0, None, 1),
+    "ual2_fold":       ("Idle_FoldArms_Loop", 0.0, None, 1),
+    "ual2_carry":      ("Walk_Carry_Loop", 0.0, None, 1),
+    "ual2_yes":        ("Yes", 0.0, None, 0),
+    "ual2_zidle":      ("Zombie_Idle_Loop", 0.0, None, 1),
+    "ual2_zwalk":      ("Zombie_Walk_Fwd_Loop", 0.0, None, 1),
+    "ual2_zscratch":   ("Zombie_Scratch", 0.0, 1.15, 0),
+}
+
+# indices dos slots (ordem de SkinClipId em src/skin.h)
+SLOT = dict(IDLE=0, WALK=1, RUN=2, ATTACK=3, DEATH=4, HIT=5, CAST=6, SPRINT=7,
+            TALK=8, ATTACK2=9, ATTACK3=10, JUMP=11, FALL=12, LAND=13, POWER=14,
+            UIDLE=15, UATK1=16, UATK2=17, UATK3=18, UPOWER=19, SBACK=20,
+            SLEFT=21, SRIGHT=22, SFWD=23, BLOCK=24, RIDLE=25, DRAW=26,
+            SHEATHE=27, DRAW_S=28, SHEATHE_S=29, GREET=30, CHAT=31,
+            BASH=32, CHEST=33, CONSUME=34, FARM=35, CHOP=36, FOLD=37,
+            CARRY=38, YES=39, WATER=40)
+NSLOTS = 41
+
+HERO = dict(ATTACK="ual2_sword_a", ATTACK2="ual2_sword_b", ATTACK3="ual2_sword_c",
+            POWER="ual2_sword_heavy", BLOCK="ual2_block", HIT="ual2_hit",
+            UATK3="ual2_hook", BASH="ual2_bash", CHEST="ual2_chest",
+            CONSUME="ual2_consume", FARM="ual2_farm", CHOP="ual2_chop",
+            FOLD="ual2_fold", CARRY="ual2_carry", YES="ual2_yes",
+            WATER="ual2_water")
+# modelo -> {slot: clipe}; slot novo sem clipe = repete o IDLE do modelo
+TABLES = {
+    "hero_m_clips": HERO,
+    "hero_f_clips": HERO,
+    "elder_clips": dict(FOLD="ual2_fold", YES="ual2_yes"),
+    "draugr_clips": dict(IDLE="ual2_zidle", WALK="ual2_zwalk", RUN="ual2_zwalk",
+                         ATTACK="ual2_zscratch", ATTACK2="ual2_zscratch",
+                         ATTACK3="ual2_zscratch", POWER="ual2_zscratch",
+                         TALK="ual2_zidle", RIDLE="ual2_zidle"),
+    "wolf_clips": {},
+}
+
+
+def bake(g, an, clip, t0, t1, loop):
+    dur, chans = an[clip]
+    if t1 is None:
+        t1 = dur
+    span = t1 - t0
+    n = max(2, int(round(span * FPS)))
+    sk = g.j["skins"][0]
+    joints = sk["joints"]
+    ibm = g.acc(sk["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1)
+    vals = []
+    for i in range(n):
+        t = t0 + (i * span / n if loop else i * span / (n - 1))
+        loc = {}
+        for node in range(len(g.nodes)):
+            tt, qq, ss = g.rest_trs(node)
+            c = chans.get(node)
+            if c:
+                if "translation" in c:
+                    tt = gltf.sample_channel(*c["translation"], t, "translation")
+                if "rotation" in c:
+                    qq = gltf.sample_channel(*c["rotation"], t, "rotation")
+                if "scale" in c:
+                    ss = gltf.sample_channel(*c["scale"], t, "scale")
+            loc[node] = (np.asarray(tt, float), np.asarray(qq, float),
+                         np.asarray(ss, float))
+        G = g.globals(loc)
+        mats = np.array([G[j] @ ibm[k] for k, j in enumerate(joints)])
+        vals.extend(mats[:, :3, :4].ravel())
+    q = [int(round(np.clip(x * (8192.0 if i % 4 == 3 else 32767.0),
+                           -32767, 32767))) for i, x in enumerate(vals)]
+    fps = n / span if loop else (n - 1) / span
+    return q, n, fps
+
+
+def carr(name, q):
+    lines = [", ".join(str(x) for x in q[i:i + 16]) for i in range(0, len(q), 16)]
+    return "const short %s[%d] = {\n    %s\n};\n" % (name, len(q), ",\n    ".join(lines))
+
+
+def patch_table(src, table, mapping, baked):
+    """Reescreve a tabela *_clips: slots do mapping apontam para os clipes
+    do UAL2; slots novos sem mapeamento repetem a entrada do IDLE."""
+    m = re.search(r"static const SkinClip %s\[(\d+)\] = \{\n(.*?)\n\};" % table,
+                  src, re.S)
+    if not m:
+        raise SystemExit("tabela %s nao encontrada" % table)
+    entries = re.findall(r"\{[^}]+\}", m.group(2))
+    if len(entries) < 32:
+        raise SystemExit("%s tem %d entradas" % (table, len(entries)))
+    entries = entries[:32] + [entries[SLOT["IDLE"]]] * (NSLOTS - 32)
+    for slot, clip in mapping.items():
+        _, n, fps = baked[clip]
+        entries[SLOT[slot]] = "{ %d, %.3ff, %d, %s }" % (n, fps, CLIPS[clip][3], clip)
+    body = ",\n    ".join(entries)
+    new = "static const SkinClip %s[%d] = {\n    %s\n};" % (table, NSLOTS, body)
+    return src[:m.start()] + new + src[m.end():]
+
+
+def main():
+    glb = sys.argv[1]
+    src_dir = sys.argv[2] if len(sys.argv) > 2 else "../src"
+    g = gltf.GLTF(glb)
+    an = g.animations()
+    baked = {}
+    out = ["/* GERADO por tools/build_ual2.py a partir do Universal Animation\n"
+           "   Library 2 (Quaternius, CC0). Nao editar a mao. */\n"
+           "#include \"skin.h\"\n"]
+    for name, (clip, t0, t1, loop) in CLIPS.items():
+        q, n, fps = bake(g, an, clip, t0, t1, loop)
+        baked[name] = (q, n, fps)
+        out.append("/* %s */\n%s" % (clip, carr(name, q)))
+        print("%-18s %-22s %2d quadros  %.2fs" % (name, clip, n, n / fps))
+    with open(os.path.join(src_dir, "ual2_data.c"), "w") as f:
+        f.write("\n".join(out))
+
+    decls = "".join("extern const short %s[];\n" % n for n in CLIPS)
+    for fname in ("skin_data.c", "wolf_data.c"):
+        path = os.path.join(src_dir, fname)
+        src = open(path).read()
+        if "ual2_sword_a" not in src.split("static const", 1)[0]:
+            src = src.replace('#include "skin.h"\n',
+                              '#include "skin.h"\n\n/* clipes do UAL2 (tools/build_ual2.py) */\n'
+                              + decls, 1)
+        for table, mapping in TABLES.items():
+            if table in src:
+                src = patch_table(src, table, mapping, baked)
+        # remove matrizes anim_N que nenhum slot usa mais (clipes trocados)
+        used = set(re.findall(r", (anim_\d+) \}", src))
+        def drop(m):
+            return m.group(0) if m.group(1) in used else ""
+        src = re.sub(r"/\* [^\n]* \*/\nstatic const short (anim_\d+)\[\d+\] = \{.*?\n\};\n",
+                     drop, src, flags=re.S)
+        open(path, "w").write(src)
+        print("tabelas ajustadas em", fname)
+
+
+if __name__ == "__main__":
+    main()
