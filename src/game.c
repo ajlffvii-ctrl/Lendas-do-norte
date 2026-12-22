@@ -869,8 +869,8 @@ static void start_attack(int k)
 {
     static const int clips[2][4] = { { CLIP_ATTACK, CLIP_ATTACK2, CLIP_ATTACK3, CLIP_POWER },
                                      { CLIP_UATK1, CLIP_UATK2, CLIP_UATK3, CLIP_UPOWER } };   /* espada / socos */
-    static const float lens[2][4] = { { 0.82f, 0.90f, 1.05f, 1.55f }, { 0.58f, 0.66f, 0.60f, 1.05f } };
-    static const float srcs[2][4] = { { 0.83f, 0.93f, 0.95f, 1.40f }, { 0.87f, 1.00f, 0.47f, 1.10f } };
+    static const float lens[2][4] = { { 0.88f, 0.98f, 1.05f, 1.55f }, { 0.58f, 0.66f, 0.60f, 1.05f } };
+    static const float srcs[2][4] = { { 0.93f, 1.03f, 0.95f, 1.40f }, { 0.87f, 1.00f, 0.47f, 1.10f } };
     static const float hits[2][4] = { { 0.24f, 0.30f, 0.50f, 0.72f }, { 0.17f, 0.22f, 0.25f, 0.44f } };
     static const float chains[2][4] = { { 0.40f, 0.46f, 0.72f, 9.0f }, { 0.28f, 0.36f, 0.40f, 9.0f } };
     const int u = unarmed();
@@ -1669,7 +1669,7 @@ static int guard_update(Villager *v, const SkinModel *m, float dt)
             skin_play_sync(&v->sa, m, CLIP_RUN, 1.0f);
         } else {
             static const int seq[2] = { CLIP_ATTACK, CLIP_ATTACK2 };
-            static const float sdur[2] = { 0.83f, 0.93f };
+            static const float sdur[2] = { 0.93f, 1.03f };
             int si = v->atk_i++ % 2;
             skin_play(&v->sa, seq[si], 1, sdur[si] / 0.85f);
             v->atk_t = 0.85f;

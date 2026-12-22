@@ -73,7 +73,7 @@ void skin_update(SkinAnim *a, const SkinModel *m, float dt)
     if (c->loop) { while (a->t >= len) a->t -= len; }
     else if (a->t > len) a->t = len;
     if (a->blend < 1.0f) {
-        a->blend += dt * 4.5f;
+        a->blend += dt * 7.0f;
         if (a->blend > 1.0f) a->blend = 1.0f;
     }
 }
@@ -84,8 +84,8 @@ int skin_finished(const SkinAnim *a, const SkinModel *m)
     return !c->loop && a->t >= clip_len(c) - 0.001f;
 }
 
-/* amostra o clipe no tempo t para out (matrizes 3x4 por osso) */
-static void sample_to(const SkinModel *m, int clip, float t, float (*out)[12])
+/* amostra o clipe no tempo t e mistura em bm com peso w (w=1 substitui) */
+static void sample(const SkinModel *m, int clip, float t, float w)
 {
     const SkinClip *c = &m->clips[clip];
     float f = t * c->fps, k;
@@ -105,60 +105,9 @@ static void sample_to(const SkinModel *m, int clip, float t, float (*out)[12])
     B = c->mats + f1 * m->nbones * 12;
     for (b = 0; b < m->nbones; b++)
         for (i = 0; i < 12; i++) {
-            float a = (float)A[b * 12 + i];
-            out[b][i] = (a + ((float)B[b * 12 + i] - a) * k) * qs[i];
+            float a = (float)A[b * 12 + i], v = (a + ((float)B[b * 12 + i] - a) * k) * qs[i];
+            bm[b][i] = w >= 1.0f ? v : bm[b][i] + (v - bm[b][i]) * w;
         }
-}
-
-static void mat_quat(const float *m, float *q)
-{
-    float tr = m[0] + m[5] + m[10];
-    if (tr > 0.0f) {
-        float s = sqrtf(tr + 1.0f) * 2.0f;
-        q[0] = 0.25f * s; q[1] = (m[9] - m[6]) / s;
-        q[2] = (m[2] - m[8]) / s; q[3] = (m[4] - m[1]) / s;
-    } else if (m[0] > m[5] && m[0] > m[10]) {
-        float s = sqrtf(1.0f + m[0] - m[5] - m[10]) * 2.0f;
-        q[0] = (m[9] - m[6]) / s; q[1] = 0.25f * s;
-        q[2] = (m[1] + m[4]) / s; q[3] = (m[2] + m[8]) / s;
-    } else if (m[5] > m[10]) {
-        float s = sqrtf(1.0f + m[5] - m[0] - m[10]) * 2.0f;
-        q[0] = (m[2] - m[8]) / s; q[1] = (m[1] + m[4]) / s;
-        q[2] = 0.25f * s; q[3] = (m[6] + m[9]) / s;
-    } else {
-        float s = sqrtf(1.0f + m[10] - m[0] - m[5]) * 2.0f;
-        q[0] = (m[4] - m[1]) / s; q[1] = (m[2] + m[8]) / s;
-        q[2] = (m[6] + m[9]) / s; q[3] = 0.25f * s;
-    }
-}
-
-/* mistura duas poses com slerp da rotacao de cada osso: interpolar as
-   matrizes direto encolhe/achata o personagem no meio da transicao */
-static float blend_a[MAX_BONES][12], blend_b[MAX_BONES][12];
-static void sample_blend(const SkinModel *m, int prev, float prev_t,
-                         int clip, float t, float w)
-{
-    int b, i;
-    sample_to(m, prev, prev_t, blend_a);
-    sample_to(m, clip, t, blend_b);
-    for (b = 0; b < m->nbones; b++) {
-        float qa[4], qb[4], q[4], d, n, x, y, z, ww;
-        mat_quat(blend_a[b], qa);
-        mat_quat(blend_b[b], qb);
-        d = qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3];
-        if (d < 0.0f) { for (i = 0; i < 4; i++) qb[i] = -qb[i]; }
-        for (i = 0; i < 4; i++) q[i] = qa[i] + (qb[i] - qa[i]) * w;
-        n = 1.0f / sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
-        ww = q[0] * n; x = q[1] * n; y = q[2] * n; z = q[3] * n;
-        bm[b][0] = 1 - 2 * (y * y + z * z); bm[b][1] = 2 * (x * y - z * ww);
-        bm[b][2] = 2 * (x * z + y * ww);
-        bm[b][4] = 2 * (x * y + z * ww); bm[b][5] = 1 - 2 * (x * x + z * z);
-        bm[b][6] = 2 * (y * z - x * ww);
-        bm[b][8] = 2 * (x * z - y * ww); bm[b][9] = 2 * (y * z + x * ww);
-        bm[b][10] = 1 - 2 * (x * x + y * y);
-        for (i = 3; i < 12; i += 4)
-            bm[b][i] = blend_a[b][i] + (blend_b[b][i] - blend_a[b][i]) * w;
-    }
 }
 
 static float legs_m[MAX_BONES][12];
@@ -172,9 +121,9 @@ static void apply_legs(const SkinModel *m, const SkinAnim *a)
     int pb = m->anchors[ANC_PELVIS].bone, b, i;
     bm = legs_m;
     if (L->blend < 1.0f) {
-        float w = L->blend * L->blend * (3.0f - 2.0f * L->blend);
-        sample_blend(m, L->prev, L->prev_t, L->clip, L->t, w);
-    } else sample_to(m, L->clip, L->t, bm);
+        sample(m, L->prev, L->prev_t, 1.0f);
+        sample(m, L->clip, L->t, L->blend);
+    } else sample(m, L->clip, L->t, 1.0f);
     bm = keep;
     /* quanto o quadril das pernas esta deslocado do quadril do tronco */
     for (i = 0; i < 3; i++) {
@@ -182,24 +131,8 @@ static void apply_legs(const SkinModel *m, const SkinAnim *a)
         d[i] = (B[0] - A[0]) * pp[0] + (B[1] - A[1]) * pp[1] + (B[2] - A[2]) * pp[2] + (B[3] - A[3]);
     }
     for (b = 0; b < m->nbones; b++) {
-        if (m->lower[b] && w < 1.0f) {
-            float qa[4], qb[4], q[4], d, n, x, y, z, ww;
-            mat_quat(bm[b], qa);
-            mat_quat(legs_m[b], qb);
-            d = qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3];
-            if (d < 0.0f) { for (i = 0; i < 4; i++) qb[i] = -qb[i]; }
-            for (i = 0; i < 4; i++) q[i] = qa[i] + (qb[i] - qa[i]) * w;
-            n = 1.0f / sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
-            ww = q[0] * n; x = q[1] * n; y = q[2] * n; z = q[3] * n;
-            bm[b][0] = 1 - 2 * (y * y + z * z); bm[b][1] = 2 * (x * y - z * ww);
-            bm[b][2] = 2 * (x * z + y * ww);
-            bm[b][4] = 2 * (x * y + z * ww); bm[b][5] = 1 - 2 * (x * x + z * z);
-            bm[b][6] = 2 * (y * z - x * ww);
-            bm[b][8] = 2 * (x * z - y * ww); bm[b][9] = 2 * (y * z + x * ww);
-            bm[b][10] = 1 - 2 * (x * x + y * y);
-            for (i = 3; i < 12; i += 4) bm[b][i] += (legs_m[b][i] - bm[b][i]) * w;
-        } else if (m->lower[b]) {
-            for (i = 0; i < 12; i++) bm[b][i] = legs_m[b][i];
+        if (m->lower[b]) {
+            for (i = 0; i < 12; i++) bm[b][i] += (legs_m[b][i] - bm[b][i]) * w;
         } else {
             bm[b][3] += d[0] * w; bm[b][7] += d[1] * w; bm[b][11] += d[2] * w;
         }
@@ -232,9 +165,9 @@ static void pose(const SkinModel *m, const SkinAnim *a)
     sl = &pose_cache[best];
     bm = sl->mats;
     if (a->blend < 1.0f) {
-        float w = a->blend * a->blend * (3.0f - 2.0f * a->blend);   /* ease */
-        sample_blend(m, a->prev, a->prev_t, a->clip, a->t, w);
-    } else sample_to(m, a->clip, a->t, bm);
+        sample(m, a->prev, a->prev_t, 1.0f);
+        sample(m, a->clip, a->t, a->blend);
+    } else sample(m, a->clip, a->t, 1.0f);
     if (lg) apply_legs(m, a);
     sl->m = m; sl->a = a; sl->clip = a->clip; sl->prev = a->prev; sl->t = a->t;
     sl->prev_t = a->prev_t; sl->blend = a->blend; sl->stamp = pose_clock;
