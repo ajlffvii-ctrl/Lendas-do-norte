@@ -1152,8 +1152,10 @@ int world_chimneys(float px, float pz, float range, V3 *pos, int max)
 void world_draw_objects(float time)
 {
     int i;
+    V3 cp = r_cam_pos();
     for (i = 0; i < w_nobjs; i++) {
         const Obj *o = &w_objs[i];
+        if (fabsf(o->x - cp.x) > 95.0f || fabsf(o->z - cp.z) > 95.0f) continue;
         float bound = obj_bound(o->type) * (o->s > 1.0f ? o->s : 1.0f);
         V3 c = v3(o->x, o->y + bound * 0.6f, o->z);
         if (!r_sphere_visible(c, bound)) continue;

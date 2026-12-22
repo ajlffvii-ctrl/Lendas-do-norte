@@ -1851,7 +1851,7 @@ static void villagers_update(float dt)
                 fx_sparks(v3(v->x + sinf(v->yaw) * 0.85f, world_height(v->x, v->z) + 0.92f, v->z + cosf(v->yaw) * 0.85f), 14,
                           col(255, 210, 120));
         }
-        skin_update(&v->sa, m, dt);
+        if (dp < 70.0f) skin_update(&v->sa, m, dt);
         v->blink_t -= dt;                 /* piscar: 0,13 s a cada 2,5 a 6 s */
         if (v->blink_t < -0.13f) v->blink_t = 2.5f + fxr() * 3.5f;
         /* conversa com gestos com outro morador: fala em trechos, um de cada vez */
@@ -2530,6 +2530,7 @@ static void draw_enemies(void)
             if (e->dead_t > 3.5f) continue;
             if (e->dead_t > 2.0f) o.y -= (e->dead_t - 2.0f) * 0.8f;
         }
+        if (dist2d(pl.x, pl.z, e->x, e->z) > 70.0f) continue;
         if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), e->boss ? 2.2f : 1.5f)) continue;
         if (e->type == EN_WOLF) {
             float wsc = e->boss ? 1.35f : 1.0f;   /* o lobo branco e bem maior */
