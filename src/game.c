@@ -2440,7 +2440,7 @@ static void draw_npc(void)
 
 static void draw_enemies(void)
 {
-    int i, k;
+    int i;
     for (i = 0; i < n_en; i++) {
         const Enemy *e = &en[i];
         V3 o = v3(e->x, e->y, e->z);
