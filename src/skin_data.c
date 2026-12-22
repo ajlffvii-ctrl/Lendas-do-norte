@@ -419,13 +419,6 @@ extern const unsigned char hero_m_e26_wb[];
 extern const unsigned char hero_m_e26_ww[];
 
 /* clipes do UAL2 (tools/build_ual2.py) */
-extern const short ual2_sword_a[];
-extern const short ual2_sword_b[];
-extern const short ual2_sword_c[];
-extern const short ual2_sword_heavy[];
-extern const short ual2_block[];
-extern const short ual2_hit[];
-extern const short ual2_hook[];
 extern const short ual2_bash[];
 extern const short ual2_chest[];
 extern const short ual2_consume[];
@@ -438,6 +431,7 @@ extern const short ual2_yes[];
 extern const short ual2_zidle[];
 extern const short ual2_zwalk[];
 extern const short ual2_zscratch[];
+extern const short ual2_bash[];
 
 
 /* ---- hero_m ---- */
