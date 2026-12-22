@@ -674,11 +674,7 @@ extern const short ual2_block[];
 extern const short ual2_hit[];
 extern const short ual2_hook[];
 extern const short ual2_chest[];
-extern const short ual2_farm[];
-extern const short ual2_water[];
-extern const short ual2_chop[];
 extern const short ual2_fold[];
-extern const short ual2_yes[];
 extern const short ual2_zidle[];
 extern const short ual2_zwalk[];
 extern const short ual2_zscratch[];
@@ -3427,7 +3423,7 @@ const SkinClip elder_clips[41] = {
     { 38, 15.2f, 1, anim_25 },
     { 38, 15.200f, 1, ual2_fold },
     { 38, 15.2f, 1, anim_25 },
-    { 38, 14.800f, 0, ual2_yes },
+    { 1, 15.000f, 1, ual2_fold },
     { 38, 15.2f, 1, anim_25 }
 };
 
