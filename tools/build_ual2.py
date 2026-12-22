@@ -159,6 +159,31 @@ def main():
         out.append("/* %s + %s (recuperacao) */\n%s"
                    % (CLIPS[name][0], rec, carr(name, q)))
         print("%-18s + %s   %2d quadros" % (name, rec, n + rn - 1))
+    # dedos congelados na pose da guarda: nos clipes do UAL2 os dedos
+    # dobram de repente e esticam a pele da mao (rastro perto das maos)
+    guard = None
+    for fn in sorted(os.listdir(src_dir)):
+        if fn.startswith("skin_data") and fn.endswith(".c"):
+            txt = open(os.path.join(src_dir, fn)).read()
+            mg = re.search(r"const short anim_0\[\d+\] = \{(.*?)\n\};", txt, re.S)
+            if mg:
+                guard = [int(x) for x in re.findall(r"-?\d+", mg.group(1))][:65 * 12]
+                break
+    if guard:
+        names = [g.nodes[j]["name"] for j in g.j["skins"][0]["joints"]]
+        fingers = [i for i, nm in enumerate(names)
+                   if nm.startswith(("index_", "thumb_"))]
+        for name in list(baked):
+            q, n, fps = baked[name]
+            for f in range(n):
+                for b in fingers:
+                    q[f * 65 * 12 + b * 12:(f * 65 + b + 1) * 12] = \
+                        guard[b * 12:(b + 1) * 12]
+            baked[name] = (q, n, fps)
+        # reescreve os arrays ja montados com os dedos congelados
+        out = [out[0]] + ["/* %s */\n%s" % (CLIPS[name][0], carr(name, baked[name][0]))
+                          for name in CLIPS]
+        print("dedos congelados na pose da guarda em todos os clipes")
     # escudada: empurrao partindo da pose da defesa antiga (anim_24 em
     # ual2_data.c, restaurada do skin_data original): recua um pouco,
     # avanca o tronco e o braco do escudo e volta para a guarda
