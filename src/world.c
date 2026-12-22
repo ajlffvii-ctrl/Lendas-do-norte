@@ -501,7 +501,7 @@ void world_init(void)
 
     /* pedras */
     rng_state = 777u;
-    for (k = 0; k < 3200 && w_nobjs < 240; k++) {
+    for (k = 0; k < 3200 && w_nobjs < 160; k++) {
         float x = 8.0f + frand() * 496.0f, z = 8.0f + frand() * 496.0f, s = 0.6f + frand() * 1.0f;
         float h = world_height(x, z);
         if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 16.0f) continue;
@@ -513,7 +513,7 @@ void world_init(void)
     }
 
     /* arvores de copa (carvalhos), em manchas de floresta; os pinheiros sairam */
-    for (k = 0; k < 28000 && w_nobjs < 1000; k++) {
+    for (k = 0; k < 28000 && w_nobjs < 650; k++) {
         float x = 6.0f + frand() * 500.0f, z = 6.0f + frand() * 500.0f, s = 0.8f + frand() * 0.5f;
         float h = world_height(x, z), forest = fbm(x * 0.05f + 50.0f, z * 0.05f + 30.0f);
         if (forest < 0.48f && frand() > 0.08f) continue;
@@ -533,7 +533,7 @@ void world_init(void)
     }
 
     /* arbustos: na beira das florestas e nos campos (sem colisao) */
-    for (k = 0; k < 20000 && w_nobjs < 1240; k++) {
+    for (k = 0; k < 20000 && w_nobjs < 820; k++) {
         float x = 6.0f + frand() * 500.0f, z = 6.0f + frand() * 500.0f, s = 0.8f + frand() * 0.6f;
         float h = world_height(x, z), forest = fbm(x * 0.05f + 50.0f, z * 0.05f + 30.0f);
         if (forest < 0.4f && frand() > 0.15f) continue;
@@ -754,8 +754,8 @@ void world_draw_terrain(void)
             float rad = 11.4f + (mx - mn) * 0.5f;
             {   /* streaming: monta perto, libera longe */
                 float dc = dist2d(cp0.x, cp0.z, c.x, c.z);
-                if (dc < 36.0f && ch_vu[ci][cj] < 0 && budget > 0) { ch_vu[ci][cj] = build_chunk(ci, cj); budget--; }
-                else if (dc > 52.0f && ch_vu[ci][cj] >= 0) { vu1_mesh_free(ch_vu[ci][cj]); ch_vu[ci][cj] = -1; }
+                if (dc < 30.0f && ch_vu[ci][cj] < 0 && budget > 0) { ch_vu[ci][cj] = build_chunk(ci, cj); budget--; }
+                else if (dc > 44.0f && ch_vu[ci][cj] >= 0) { vu1_mesh_free(ch_vu[ci][cj]); ch_vu[ci][cj] = -1; }
             }
             if (!r_sphere_visible(c, rad)) continue;
 
