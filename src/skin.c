@@ -160,8 +160,34 @@ static void sample(const SkinModel *m, int clip, float t, float w)
         quat_mat(q, v);
         for (i = 0; i < 3; i++)
             v[i * 4 + 3] = ma[i * 4 + 3] + (mb[i * 4 + 3] - ma[i * 4 + 3]) * k;
-        for (i = 0; i < 12; i++)
-            bm[b][i] = w >= 1.0f ? v[i] : bm[b][i] + (v[i] - bm[b][i]) * w;
+        if (w >= 1.0f) {
+            for (i = 0; i < 12; i++) bm[b][i] = v[i];
+        } else {
+            /* mistura entre clipes tambem por slerp: linear esmaga o
+               membro (sacar/guardar a espada ficava deformado) */
+            float qc[4], qd[4];
+            mat_quat(bm[b], qc);
+            mat_quat(v, qd);
+            d = qc[0] * qd[0] + qc[1] * qd[1] + qc[2] * qd[2] + qc[3] * qd[3];
+            if (d < 0.0f) { d = -d; for (i = 0; i < 4; i++) qd[i] = -qd[i]; }
+            if (d > 0.9995f) {
+                for (i = 0; i < 4; i++) q[i] = qc[i] + (qd[i] - qc[i]) * w;
+                d = 1.0f / (sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]) + 1e-9f);
+                for (i = 0; i < 4; i++) q[i] *= d;
+            } else {
+                th = acosf(d);
+                s0 = sinf((1.0f - w) * th) / sinf(th);
+                s1 = sinf(w * th) / sinf(th);
+                for (i = 0; i < 4; i++) q[i] = qc[i] * s0 + qd[i] * s1;
+            }
+            {
+                float tr[3];
+                for (i = 0; i < 3; i++)
+                    tr[i] = bm[b][i * 4 + 3] + (v[i * 4 + 3] - bm[b][i * 4 + 3]) * w;
+                quat_mat(q, bm[b]);
+                for (i = 0; i < 3; i++) bm[b][i * 4 + 3] = tr[i];
+            }
+        }
     }
 }
 
