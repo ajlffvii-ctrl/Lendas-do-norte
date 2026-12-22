@@ -675,6 +675,14 @@ extern const unsigned char hero_m_p4_l1_wb[];
 extern const unsigned char hero_m_p4_l1_ww[];
 
 /* clipes do UAL2 (tools/build_ual2.py) */
+extern const short orig_m_3[]; extern const short orig_m_5[]; extern const short orig_m_9[];
+extern const short orig_m_10[]; extern const short orig_m_14[]; extern const short orig_m_18[];
+extern const short orig_m_24[]; extern const short orig_m_26[]; extern const short orig_m_27[];
+extern const short orig_m_28[]; extern const short orig_m_29[];
+extern const short orig_f_3[]; extern const short orig_f_5[]; extern const short orig_f_9[];
+extern const short orig_f_10[]; extern const short orig_f_14[]; extern const short orig_f_18[];
+extern const short orig_f_24[]; extern const short orig_f_26[]; extern const short orig_f_27[];
+extern const short orig_f_28[]; extern const short orig_f_29[];
 extern const short ual2_sword_a[];
 extern const short ual2_sword_b[];
 extern const short ual2_sword_c[];
@@ -26275,33 +26283,33 @@ const SkinClip hero_m_clips[41] = {
     { 38, 15.2f, 1, anim_0 },
     { 20, 15.0f, 1, anim_1 },
     { 14, 15.0f, 1, anim_2 },
-    { 26, 27.692f, 0, ual2_sword_a },
+    { 13, 13.953f, 0, orig_m_3 },
     { 36, 14.583f, 0, anim_4 },
-    { 12, 13.200f, 0, ual2_hit },
+    { 5, 12.000f, 0, orig_m_5 },
     { 8, 14.0f, 0, anim_6 },
     { 10, 15.0f, 1, anim_7 },
     { 25, 15.0f, 1, anim_8 },
-    { 29, 28.125f, 0, ual2_sword_b },
-    { 28, 28.421f, 0, ual2_sword_c },
+    { 13, 14.286f, 0, orig_m_9 },
+    { 15, 13.725f, 0, orig_m_10 },
     { 6, 12.195f, 0, anim_11 },
     { 15, 15.0f, 1, anim_12 },
     { 12, 13.75f, 0, anim_13 },
-    { 42, 29.286f, 0, ual2_sword_heavy },
+    { 21, 14.286f, 0, orig_m_14 },
     { 30, 15.0f, 1, anim_15 },
     { 13, 13.846f, 0, anim_16 },
     { 15, 14.0f, 0, anim_17 },
-    { 14, 27.857f, 0, ual2_hook },
+    { 11, 13.333f, 0, orig_m_18 },
     { 16, 13.636f, 0, anim_19 },
     { 20, 15.0f, 1, anim_20 },
     { 8, 16.0f, 1, anim_21 },
     { 8, 16.0f, 1, anim_22 },
     { 20, 15.0f, 1, anim_23 },
-    { 38, 15.2f, 1, anim_24 },
+    { 38, 15.200f, 1, orig_m_24 },
     { 38, 15.2f, 1, anim_25 },
-    { 11, 15.000f, 0, ual2_draw },
-    { 11, 15.000f, 0, ual2_sheathe },
-    { 11, 15.000f, 0, ual2_draw },
-    { 11, 15.000f, 0, ual2_sheathe },
+    { 12, 13.415f, 0, orig_m_26 },
+    { 13, 13.953f, 0, orig_m_27 },
+    { 13, 14.286f, 0, orig_m_28 },
+    { 13, 13.636f, 0, orig_m_29 },
     { 34, 14.348f, 0, anim_30 },
     { 44, 15.0f, 1, anim_31 },
     { 10, 15.000f, 0, ual2_bash },
