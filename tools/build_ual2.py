@@ -59,6 +59,8 @@ HERO = dict(ATTACK="ual2_sword_a", ATTACK2="ual2_sword_b", ATTACK3="ual2_sword_c
             POWER="ual2_sword_heavy", HIT="ual2_hit",  # BLOCK fica o antigo (anim_24/56)
             UATK3="ual2_hook", BASH="ual2_bash", CHEST="ual2_chest",
             CONSUME="ual2_consume", FARM="ual2_farm", CHOP="ual2_chop",
+            DRAW="ual2_draw", SHEATHE="ual2_sheathe",
+            DRAW_S="ual2_draw", SHEATHE_S="ual2_sheathe",
             FOLD="ual2_fold", CARRY="ual2_carry", YES="ual2_yes",
             WATER="ual2_water")
 # modelo -> {slot: clipe}; slot novo sem clipe = repete o IDLE do modelo
@@ -126,7 +128,7 @@ def patch_table(src, table, mapping, baked):
     entries = entries[:32] + [entries[SLOT["IDLE"]]] * (NSLOTS - 32)
     for slot, clip in mapping.items():
         _, n, fps = baked[clip]
-        entries[SLOT[slot]] = "{ %d, %.3ff, %d, %s }" % (n, fps, CLIPS[clip][3], clip)
+        entries[SLOT[slot]] = "{ %d, %.3ff, %d, %s }" % (n, fps, CLIPS[clip][3] if clip in CLIPS else 0, clip)
     body = ",\n    ".join(entries)
     new = "const SkinClip %s[%d] = {\n    %s\n};" % (table, NSLOTS, body)
     return src[:m.start()] + new + src[m.end():]
@@ -205,6 +207,77 @@ def main():
         out = [out[0]] + ["/* %s */\n%s" % (CLIPS[name][0], carr(name, baked[name][0]))
                           for name in CLIPS]
         print("dedos fixos relativos a mao em todos os clipes")
+    # sacar/guardar novos: transicao suave (slerp) entre repouso (anim_25)
+    # e guarda (anim_0); os clipes antigos esticavam o braco ate o quadril
+    def pose_of(anim):
+        for fn in sorted(os.listdir(src_dir)):
+            if fn.startswith("skin_data") and fn.endswith(".c"):
+                txt = open(os.path.join(src_dir, fn)).read()
+                mg = re.search(r"const short %s\[\d+\] = \{(.*?)\n\};" % anim,
+                               txt, re.S)
+                if mg:
+                    return [int(x) for x in re.findall(r"-?\d+", mg.group(1))][:65 * 12]
+        return None
+
+    def to_mat(q, b):
+        v = np.array(q[b * 12:(b + 1) * 12], float)
+        v = v * np.array([1 / 32767.0] * 3 + [1 / 8192.0] +
+                         [1 / 32767.0] * 3 + [1 / 8192.0] +
+                         [1 / 32767.0] * 3 + [1 / 8192.0])
+        M = np.eye(4); M[:3, :] = v.reshape(3, 4); return M
+
+    def to_q(M):
+        v = M[:3, :].ravel()
+        return [int(round(np.clip(x * (8192.0 if i % 4 == 3 else 32767.0),
+                                  -32767, 32767))) for i, x in enumerate(v)]
+
+    def mat_quat(M):
+        R = M[:3, :3]; tr = np.trace(R)
+        if tr > 0:
+            s = np.sqrt(tr + 1) * 2
+            return np.array([(R[2, 1] - R[1, 2]) / s, (R[0, 2] - R[2, 0]) / s,
+                             (R[1, 0] - R[0, 1]) / s, 0.25 * s])
+        i = int(np.argmax(np.diag(R))); j = (i + 1) % 3; k = (i + 2) % 3
+        s = np.sqrt(1 + R[i, i] - R[j, j] - R[k, k]) * 2
+        q = np.zeros(4); q[i] = 0.25 * s
+        q[j] = (R[i, j] + R[j, i]) / s; q[k] = (R[i, k] + R[k, i]) / s
+        q[3] = (R[k, j] - R[j, k]) / s
+        return q
+
+    def quat_mat(q):
+        x, y, z, w = q
+        return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                         [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                         [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+
+    rest, guardp = pose_of("anim_25"), pose_of("anim_0")
+    if rest and guardp:
+        for name, a, b in (("ual2_draw", rest, guardp),
+                           ("ual2_sheathe", guardp, rest)):
+            frames = []
+            N = 11
+            for fi in range(N):
+                u = fi / (N - 1); u = u * u * (3 - 2 * u)
+                frame = []
+                for bone in range(65):
+                    Ma, Mb = to_mat(a, bone), to_mat(b, bone)
+                    qa, qb = mat_quat(Ma), mat_quat(Mb)
+                    d = float(qa @ qb)
+                    if d < 0:
+                        qb, d = -qb, -d
+                    if d > 0.9995:
+                        q = qa + (qb - qa) * u; q = q / np.linalg.norm(q)
+                    else:
+                        th = np.arccos(np.clip(d, -1, 1))
+                        q = (qa * np.sin((1 - u) * th) + qb * np.sin(u * th)) / np.sin(th)
+                    M = np.eye(4); M[:3, :3] = quat_mat(q)
+                    M[:3, 3] = Ma[:3, 3] + (Mb[:3, 3] - Ma[:3, 3]) * u
+                    frame += to_q(M)
+                frames += frame
+            baked[name] = (frames, N, 15.0)
+            out.append("/* %s: repouso <-> guarda (slerp) */\n%s"
+                       % (name, carr(name, frames)))
+        print("sacar/guardar novos: repouso <-> guarda")
     # escudada: empurrao partindo da pose da defesa antiga (anim_24 em
     # ual2_data.c, restaurada do skin_data original): recua um pouco,
     # avanca o tronco e o braco do escudo e volta para a guarda
@@ -251,7 +324,8 @@ def main():
     with open(os.path.join(src_dir, "ual2_data.c"), "w") as f:
         f.write("\n".join(out))
 
-    decls = "".join("extern const short %s[];\n" % n for n in CLIPS)
+    decls = "".join("extern const short %s[];\n" % n
+                    for n in list(CLIPS) + ["ual2_bash", "ual2_draw", "ual2_sheathe"])
     import glob
     files = sorted(os.path.basename(p) for p in
                    glob.glob(os.path.join(src_dir, "skin_data*.c")))
@@ -262,6 +336,9 @@ def main():
             src = src.replace('#include "skin.h"\n',
                               '#include "skin.h"\n\n/* clipes do UAL2 (tools/build_ual2.py) */\n'
                               + decls, 1)
+        else:
+            src = re.sub(r"(/\* clipes do UAL2[^*]*\*/\n)(?:extern const short \w+\[\];\n)+",
+                         r"\g<1>" + decls, src, count=1)
         for table, mapping in TABLES.items():
             if re.search(r"(?<!extern )const SkinClip %s\[\d+\] =" % table, src):
                 src = patch_table(src, table, mapping, baked)

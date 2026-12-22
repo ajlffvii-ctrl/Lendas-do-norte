@@ -903,13 +903,13 @@ static void start_draw(int to)
     if (unarmed() && !sh) { pl.drawn = to; return; }          /* so os punhos */
     pl.draw_to = to;
     if (sh) {   /* com escudo: a mao esquerda busca/guarda o escudo nas costas */
-        pl.draw_len = pl.draw_t = to ? 0.84f : 0.88f;
-        pl.draw_swap = to ? 0.30f : 0.58f;
-        pl.shield_swap = to ? 0.28f : 0.45f;
+        pl.draw_len = pl.draw_t = 0.70f;
+        pl.draw_swap = 0.35f;
+        pl.shield_swap = 0.35f;
         skin_play(&pl_sa, to ? CLIP_DRAW_S : CLIP_SHEATHE_S, 1, 1.0f);
     } else {
-        pl.draw_len = pl.draw_t = to ? 0.82f : 0.86f;
-        pl.draw_swap = to ? 0.27f : 0.56f;
+        pl.draw_len = pl.draw_t = 0.70f;
+        pl.draw_swap = 0.35f;
         pl.shield_swap = pl.draw_swap;
         skin_play(&pl_sa, to ? CLIP_DRAW : CLIP_SHEATHE, 1, 1.0f);
     }
