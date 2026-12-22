@@ -542,7 +542,7 @@ void game_init(void)
         skin_vu_prepare_lazy(&skin_hero_m, &l0);
         skin_vu_prepare_lazy(&skin_hero_f, &l0);
         skin_vu_prepare(&skin_elder, 0);
-        skin_vu_prepare(&skin_zombie, 0);
+        skin_vu_prepare(&skin_draugr, 0);
         skin_vu_prepare(&skin_wolf, 0);
     }
 
@@ -2082,7 +2082,7 @@ static void update_cloth(float dt)
         float sc = e->boss ? 1.3f : 1.0f;
         if (e->type != EN_DRAUGR) continue;
         if ((!e->alive && e->dead_t > 3.5f) || dist2d(pl.x, pl.z, e->x, e->z) > 40.0f) { cloth_reset(&e->cloth); continue; }
-        skin_anchors(&skin_zombie, &e->sa, v3(e->x, e->y, e->z), e->yaw, sc, anc);
+        skin_anchors(&skin_draugr, &e->sa, v3(e->x, e->y, e->z), e->yaw, sc, anc);
         cloth_update(&e->cloth, anc, e->yaw, sc, dt, gtime + (float)i);
     }
 }
@@ -2150,7 +2150,7 @@ static void animate(float dt)
 
     for (i = 0; i < n_en; i++) {
         Enemy *e = &en[i];
-        const SkinModel *em = e->type == EN_WOLF ? &skin_wolf : &skin_zombie;
+        const SkinModel *em = e->type == EN_WOLF ? &skin_wolf : &skin_draugr;
         if (e->alive) {
             if (e->type == EN_WOLF) {
                 if (e->atk_anim > 0.0f) {
@@ -2457,8 +2457,8 @@ static void draw_enemies(void)
             else skin_draw(&skin_wolf, &e->sa, o, e->yaw, wsc, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
             continue;
         }
-        if (e->boss) skin_draw(&skin_zombie, &e->sa, o, e->yaw, sc, col(70, 40, 60), 0.35f, SKIN_ALL_PARTS, 0);
-        else skin_draw(&skin_zombie, &e->sa, o, e->yaw, sc, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
+        if (e->boss) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(70, 40, 60), 0.35f, SKIN_ALL_PARTS, 0);
+        else skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
         if (CAPES) cloth_draw(&e->cloth, col(0, 0, 0), 0.0f);
     }
 }
