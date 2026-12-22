@@ -687,7 +687,6 @@ extern const short orig_f_3[]; extern const short orig_f_5[]; extern const short
 extern const short orig_f_10[]; extern const short orig_f_14[]; extern const short orig_f_18[];
 extern const short orig_f_24[]; extern const short orig_f_26[]; extern const short orig_f_27[];
 extern const short orig_f_28[]; extern const short orig_f_29[];
-extern const short ual2_chest[];
 extern const short ual2_fold[];
 
 extern const short anim_33[];
@@ -26295,7 +26294,7 @@ const SkinClip hero_m_clips[41] = {
     { 34, 14.348f, 0, anim_30 },
     { 44, 15.0f, 1, anim_31 },
     { 1, 15.000f, 1, ual2_fold },
-    { 21, 14.634f, 0, ual2_chest },
+    { 1, 15.000f, 1, ual2_fold },
     { 1, 15.000f, 1, ual2_fold },
     { 1, 15.000f, 1, ual2_fold },
     { 1, 15.000f, 1, ual2_fold },
