@@ -98,6 +98,29 @@ static int guard_on;              /* lutando */
 static float guard_x, guard_z, guard_bite;
 static int dmg_by_guard;          /* o golpe que esta sendo aplicado veio do guarda */
 static int n_en;
+static RArt wolf_art[2] = { { -1, 0 }, { -1, 0 } };   /* lobo montado para a VU1 (calmo / bravo) */
+
+#ifdef HOST_BUILD
+static void art_test_draw(float t)
+{
+    /* montagem (t = 0) e uma pose qualquer (t = 1): andando, virado, mordendo, em outro lugar */
+    Pose p;
+    p.walk = t * 2.3f; p.move = t; p.hurt = 0; p.time = t * 5.0f; p.cast = 0; p.atk = -1;
+    mdl_wolf(v3(t * 10.0f, t * 2.0f, -t * 4.0f), t * 1.1f, &p, 1, t > 0.5f ? 0.7f : 1.0f);
+}
+#endif
+
+static void wolf_art_build(void)
+{
+    int k;
+    for (k = 0; k < 2; k++) {
+        Pose p;
+        p.walk = 0; p.move = 0; p.hurt = 0; p.time = 0; p.cast = 0; p.atk = -1;
+        r_art_build_begin();
+        mdl_wolf(v3(0, 0, 0), 0.0f, &p, k, 1.0f);
+        r_art_build_end(&wolf_art[k]);
+    }
+}
 #define NCHEST 2
 static Chest chests[NCHEST];
 static Fireball fb[MAX_FB];
@@ -542,7 +565,7 @@ void game_init(void)
         skin_vu_prepare_lazy(&skin_hero_f, &l0);
         skin_vu_prepare(&skin_elder, 0);
         skin_vu_prepare(&skin_draugr, 0);
-        skin_vu_prepare(&skin_wolf, 0);
+        wolf_art_build();
     }
 
     memset(&pl, 0, sizeof(pl));
@@ -2402,8 +2425,17 @@ static void draw_enemies(void)
         if (dist2d(pl.x, pl.z, e->x, e->z) > 70.0f) continue;
         if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), e->boss ? 2.2f : 1.5f)) continue;
         if (e->type == EN_WOLF) {
-            if (e->aggro && e->alive) skin_draw(&skin_wolf, &e->sa, o, e->yaw, 1.0f, col(58, 54, 50), 0.25f, SKIN_ALL_PARTS, 0);
-            else skin_draw(&skin_wolf, &e->sa, o, e->yaw, 1.0f, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
+            Pose p;
+            p.walk = e->anim; p.move = e->move; p.hurt = e->hurt; p.time = gtime + (float)i;
+            p.cast = 0;
+            p.atk = e->atk_anim > 0.0f ? 1.0f - e->atk_anim / 0.35f : -1.0f;
+            if (!e->alive) { o.y -= e->dead_t * 0.5f; if (e->dead_t > 2.5f) continue; }
+            if (vu1_active() && wolf_art[e->aggro ? 1 : 0].vu >= 0 && r_view_dist(o) > 1.2f) {
+                r_art_pose_begin();
+                mdl_wolf(o, e->yaw, &p, e->aggro, p.atk >= 0.0f ? sinf(p.atk * PI_F) : 0.0f);
+                r_art_pose_draw(&wolf_art[e->aggro ? 1 : 0], col(0, 0, 0), 0.0f);
+            } else
+                mdl_wolf(o, e->yaw, &p, e->aggro, p.atk >= 0.0f ? sinf(p.atk * PI_F) : 0.0f);
             continue;
         }
         if (e->boss) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(70, 40, 60), 0.35f, SKIN_ALL_PARTS, 0);
