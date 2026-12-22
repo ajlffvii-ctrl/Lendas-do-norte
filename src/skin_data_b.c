@@ -1,6 +1,5 @@
 /* GERADO: continuacao de skin_data.c (tools/split_skin_data.py). */
 #include "skin.h"
-extern const short anim_24[];
 extern const unsigned char draugr_lower[];
 extern const unsigned char draugr_p0_l0_col[];
 extern const unsigned char draugr_p0_l0_flg[];
@@ -683,13 +682,6 @@ extern const short orig_f_3[]; extern const short orig_f_5[]; extern const short
 extern const short orig_f_10[]; extern const short orig_f_14[]; extern const short orig_f_18[];
 extern const short orig_f_24[]; extern const short orig_f_26[]; extern const short orig_f_27[];
 extern const short orig_f_28[]; extern const short orig_f_29[];
-extern const short ual2_sword_a[];
-extern const short ual2_sword_b[];
-extern const short ual2_sword_c[];
-extern const short ual2_sword_heavy[];
-extern const short ual2_block[];
-extern const short ual2_hit[];
-extern const short ual2_hook[];
 extern const short ual2_bash[];
 extern const short ual2_chest[];
 extern const short ual2_consume[];
@@ -699,12 +691,7 @@ extern const short ual2_chop[];
 extern const short ual2_fold[];
 extern const short ual2_carry[];
 extern const short ual2_yes[];
-extern const short ual2_zidle[];
-extern const short ual2_zwalk[];
-extern const short ual2_zscratch[];
 extern const short ual2_bash[];
-extern const short ual2_draw[];
-extern const short ual2_sheathe[];
 
 extern const short anim_33[];
 extern const short anim_34[];
@@ -733,7 +720,6 @@ extern const short anim_63[];
 extern const short anim_66[];
 extern const short anim_67[];
 extern const SkinAnchor draugr_anchors[];
-extern const SkinClip draugr_clips[];
 extern const unsigned char draugr_lower[];
 extern const SkinMesh draugr_p0_l0;
 extern const unsigned char draugr_p0_l0_col[];
@@ -1534,7 +1520,6 @@ extern const signed char hero_m_p4_l1_nrm[];
 extern const unsigned short hero_m_p4_l1_tri[];
 extern const unsigned char hero_m_p4_l1_wb[];
 extern const unsigned char hero_m_p4_l1_ww[];
-extern const SkinModel skin_draugr;
 
 const unsigned char hero_m_e24_l0_col[5754] = {
     174, 130, 89, 172, 129, 88, 174, 131, 89, 175, 131, 90, 172, 128, 88, 174, 132, 91, 174, 131, 90, 174, 132, 90,
