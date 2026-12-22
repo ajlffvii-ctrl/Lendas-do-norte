@@ -853,11 +853,11 @@ static void start_bash(void)
     pl.bash = 1;
     pl.combo = 0;
     pl.combo_queued = 0;
-    pl.atk_len = pl.atk_t = 0.62f;
-    pl.atk_hit = 0.30f;
+    pl.atk_len = pl.atk_t = 0.55f;
+    pl.atk_hit = 0.28f;
     pl.atk_chain = 9.0f;
     pl.hit_done = 0;
-    skin_play(&pl_sa, CLIP_BASH, 1, 0.83f / 0.62f);
+    skin_play(&pl_sa, CLIP_BASH, 1, 0.67f / 0.55f);
     if (lock_t >= 0 && en[lock_t].alive)
         pl.yaw = atan2f(en[lock_t].x - pl.x, en[lock_t].z - pl.z);
 }
@@ -923,7 +923,7 @@ static void attack_request(int power)
     if (pl.atk_t <= 0.0f) { start_attack(power ? ATK_POWER : 0); return; }
     if (pl.combo != ATK_POWER && el < pl.atk_chain + 0.28f) {
         pl.combo_queued = power ? 2 : 1;
-        if (el >= pl.atk_chain) start_attack(power ? ATK_POWER : (pl.combo + 1) % 3);
+        if (el >= pl.atk_chain) start_attack(power ? ATK_POWER : (pl.combo + 1) % (unarmed() ? 3 : 2));
     } else if (el > pl.atk_len * 0.7f) start_attack(power ? ATK_POWER : 0);
 }
 
@@ -1125,7 +1125,7 @@ static void update_player(const Input *in, unsigned pressed, float dt)
         el = pl.atk_len - pl.atk_t;
         if (!pl.hit_done && el >= pl.atk_hit) { pl.hit_done = 1; if (pl.bash) bash_hit(); else sword_hit(); }
         if (pl.combo_queued && el >= pl.atk_chain)
-            start_attack(pl.combo_queued == 2 ? ATK_POWER : (pl.combo + 1) % 3);
+            start_attack(pl.combo_queued == 2 ? ATK_POWER : (pl.combo + 1) % (unarmed() ? 3 : 2));
         if (pl.atk_t <= 0.0f) { pl.combo = 0; pl.combo_queued = 0; pl.bash = 0; }
     }
 
@@ -1516,7 +1516,6 @@ static void villagers_init(void)
 
     /* Helga, a taverneira: porta, mesas e barris */
     v = add_vil("HELGA", "TAVERNA", 1, SHOP_TAVERN);
-    v->carry = 1;
     v->hair = 3; v->hcol = 2; v->skin = skin_vals[1]; v->pal = pal_helga; v->outfit = HP_OF_P2;
     v->stops[0] = mk_stop(wp(TAVERN_X, TAVERN_Z - 4.2f), 7.0f, CLIP_RIDLE, PI_F);
     v->stops[1] = mk_stop(wp(TAVERN_X - 3.4f, TAVERN_Z - 4.0f), 0.0f, CLIP_RIDLE, FACE_KEEP);
@@ -1675,9 +1674,9 @@ static int guard_update(Villager *v, const SkinModel *m, float dt)
             move_body(&v->x, &v->z, dx / d * 4.6f * dt, dz / d * 4.6f * dt, 0.3f);
             skin_play_sync(&v->sa, m, CLIP_RUN, 1.0f);
         } else {
-            static const int seq[3] = { CLIP_ATTACK, CLIP_ATTACK2, CLIP_ATTACK3 };
-            static const float sdur[3] = { 0.43f, 0.53f, 0.95f };
-            int si = v->atk_i++ % 3;
+            static const int seq[2] = { CLIP_ATTACK, CLIP_ATTACK2 };
+            static const float sdur[2] = { 0.43f, 0.53f };
+            int si = v->atk_i++ % 2;
             skin_play(&v->sa, seq[si], 1, sdur[si] / 0.85f);
             v->atk_t = 0.85f;
             v->hit_pending = 1;

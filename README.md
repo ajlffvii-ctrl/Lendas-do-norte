@@ -62,11 +62,12 @@ As roupas dos moradores (camponês/camponesa em duas cores e patrulheiro) vêm d
 Fantasy** de [Quaternius](https://quaternius.com/packs/modularcharacteroutfitsfantasy.html) (CC0), vestidas no
 mesmo esqueleto por `tools/outfits.py`. O aceno de cumprimento é montado por código em cima do `Idle_Loop` e a
 conversa usa o `Idle_Talking_Loop` da Universal Animation Library. O **Universal Animation
-Library 2** (Quaternius, CC0), convertido por `tools/build_ual2.py`, trouxe o combo de espada
-(`Sword_Regular_A/B/C` e o golpe forte do `Sword_Heavy_Combo`), a defesa com escudo, a
-**escudada** (L1 + R1), o gancho desarmado, abrir baú e beber poção com animação, os draugr
-andando e arranhando como mortos-vivos (`Zombie_*`) e moradores trabalhando: Sven colhendo e
-regando, Ulf martelando na bigorna, Helga carregando bandeja e gente esperando de braços cruzados.
+Library 2** (Quaternius, CC0), convertido por `tools/build_ual2.py`, trouxe os dois golpes do
+combo de espada (`Sword_Regular_A/B`, repetindo) e o golpe forte do `Sword_Heavy_Combo`, a
+**escudada** (L1 + R1, empurrão partindo da pose da defesa), o gancho desarmado, abrir baú e
+beber poção com animação, os draugr andando e arranhando como mortos-vivos (`Zombie_*`, sem
+arma) e moradores trabalhando: Sven colhendo e regando, Ulf martelando na bigorna e gente
+esperando de braços cruzados.
 
 Equipamento do herói: as **roupas de viajante** são a roupa de camponês e a **armadura de couro** é a do
 patrulheiro (mesmo pacote de roupas). As **espadas** (ferro e aço longa), o **machado** e os **escudos** (madeira e

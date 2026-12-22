@@ -56,7 +56,7 @@ SLOT = dict(IDLE=0, WALK=1, RUN=2, ATTACK=3, DEATH=4, HIT=5, CAST=6, SPRINT=7,
 NSLOTS = 41
 
 HERO = dict(ATTACK="ual2_sword_a", ATTACK2="ual2_sword_b", ATTACK3="ual2_sword_c",
-            POWER="ual2_sword_heavy", BLOCK="ual2_block", HIT="ual2_hit",
+            POWER="ual2_sword_heavy", HIT="ual2_hit",  # BLOCK fica o antigo (anim_24/56)
             UATK3="ual2_hook", BASH="ual2_bash", CHEST="ual2_chest",
             CONSUME="ual2_consume", FARM="ual2_farm", CHOP="ual2_chop",
             FOLD="ual2_fold", CARRY="ual2_carry", YES="ual2_yes",
@@ -116,7 +116,7 @@ def carr(name, q):
 def patch_table(src, table, mapping, baked):
     """Reescreve a tabela *_clips: slots do mapping apontam para os clipes
     do UAL2; slots novos sem mapeamento repetem a entrada do IDLE."""
-    m = re.search(r"static const SkinClip %s\[(\d+)\] = \{\n(.*?)\n\};" % table,
+    m = re.search(r"(?:static )?const SkinClip %s\[(\d+)\] = \{\n(.*?)\n\};" % table,
                   src, re.S)
     if not m:
         raise SystemExit("tabela %s nao encontrada" % table)
@@ -128,7 +128,7 @@ def patch_table(src, table, mapping, baked):
         _, n, fps = baked[clip]
         entries[SLOT[slot]] = "{ %d, %.3ff, %d, %s }" % (n, fps, CLIPS[clip][3], clip)
     body = ",\n    ".join(entries)
-    new = "static const SkinClip %s[%d] = {\n    %s\n};" % (table, NSLOTS, body)
+    new = "const SkinClip %s[%d] = {\n    %s\n};" % (table, NSLOTS, body)
     return src[:m.start()] + new + src[m.end():]
 
 
@@ -146,6 +146,49 @@ def main():
         baked[name] = (q, n, fps)
         out.append("/* %s */\n%s" % (clip, carr(name, q)))
         print("%-18s %-22s %2d quadros  %.2fs" % (name, clip, n, n / fps))
+    # escudada: empurrao partindo da pose da defesa antiga (anim_24 em
+    # ual2_data.c, restaurada do skin_data original): recua um pouco,
+    # avanca o tronco e o braco do escudo e volta para a guarda
+    prev = ""
+    p24 = os.path.join(src_dir, "ual2_data.c")
+    if os.path.exists(p24):
+        prev = open(p24).read()
+    m24 = re.search(r"const short anim_24\[\d+\] = \{(.*?)\n\};", prev, re.S)
+    m56 = re.search(r"const short anim_56\[\d+\] = \{(.*?)\n\};", prev, re.S)
+    if m24:
+        base = [int(x) for x in re.findall(r"-?\d+", m24.group(1))][:65 * 12]
+        names = [g.nodes[j]["name"] for j in g.j["skins"][0]["joints"]]
+        push = [0.0, -0.03, -0.06, 0.10, 0.23, 0.25, 0.17, 0.07, 0.02, 0.0]
+        q = []
+        for pz in push:
+            frame = list(base)
+            for bi, nm in enumerate(names):
+                if nm.startswith(("clavicle_l", "upperarm_l", "lowerarm_l",
+                                  "hand_l", "index_l", "middle_l", "ring_l",
+                                  "pinky_l", "thumb_l")):
+                    k = 1.35
+                elif nm.startswith(("spine", "neck", "Head", "clavicle_r",
+                                    "upperarm_r", "lowerarm_r", "hand_r")):
+                    k = 0.8
+                elif nm == "pelvis":
+                    k = 0.45
+                else:
+                    continue
+                frame[bi * 12 + 11] += int(round(pz * k * 8192))
+                frame[bi * 12 + 7] += int(round(-abs(pz) * 0.18 * k * 8192))
+            q.extend(frame)
+        baked["ual2_bash"] = (q, len(push), 15.0)
+        out = [o for o in out if not o.startswith("/* Shield_OneShot */")]
+        out.append("/* escudada composta da base da defesa */\n" +
+                   carr("ual2_bash", q))
+        print("ual2_bash          (base da defesa)      %2d quadros" % len(push))
+    if m24:
+        out.append("/* defesa antiga (ShieldBlock feito a mao), restaurada */\n"
+                   "const short anim_24[%d] = {%s\n};\n"
+                   % (len(re.findall(r"-?\d+", m24.group(1))), m24.group(1)))
+    if m56:
+        out.append("const short anim_56[%d] = {%s\n};\n"
+                   % (len(re.findall(r"-?\d+", m56.group(1))), m56.group(1)))
     with open(os.path.join(src_dir, "ual2_data.c"), "w") as f:
         f.write("\n".join(out))
 
@@ -161,7 +204,7 @@ def main():
                               '#include "skin.h"\n\n/* clipes do UAL2 (tools/build_ual2.py) */\n'
                               + decls, 1)
         for table, mapping in TABLES.items():
-            if table in src:
+            if re.search(r"(?<!extern )const SkinClip %s\[\d+\] =" % table, src):
                 src = patch_table(src, table, mapping, baked)
         # remove matrizes anim_N que nenhum slot usa mais (clipes trocados)
         used = set()

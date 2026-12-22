@@ -927,11 +927,7 @@ def gear_draugr(ch):
     world_part(ch, "Head", xform(cyl(0.128, 0.122, 0.06, 10), t=Hd + [0, 0.11, -0.003]), iron)
     world_part(ch, "Head", xform(cyl(0.122, 0.05, 0.13, 10), t=Hd + [0, 0.17, -0.003]), iron)
     world_part(ch, "Head", box(-0.012, Hd[1] + 0.03, 0.09, 0.012, Hd[1] + 0.14, 0.115), iron)
-    H = J(ch, "hand_r")
-    world_part(ch, "hand_r", box(H[0] - 0.079, H[1] - 0.025, H[2] - 0.235, H[0] - 0.049, H[1] + 0.015, H[2] + 0.715), (78, 58, 38))
-    x = H[0] - 0.064
-    a = quad((x, H[1] + 0.015, H[2] + 0.515), (x, H[1] + 0.015, H[2] + 0.705), (x, H[1] + 0.225, H[2] + 0.735), (x, H[1] + 0.205, H[2] + 0.485))
-    world_part(ch, "hand_r", two_sided(a), (126, 126, 132))
+    # sem arma: morto-vivo ataca arranhando com as maos
 
 
 DRAUGR = dict(boots=(50, 44, 38), cuff=(50, 44, 38), pants=(62, 58, 52), belt=(46, 38, 30), torso=(72, 66, 58),
