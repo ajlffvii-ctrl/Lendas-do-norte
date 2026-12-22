@@ -1568,13 +1568,12 @@ static void villagers_init(void)
     /* Ulf, o ferreiro: martela na bigorna, cuida da forja e arruma as armas */
     v = add_vil("ULF", "FERREIRO", 0, SHOP_SMITH);
     v->hair = 3; v->hcol = 3; v->beard = 1; v->skin = skin_vals[1]; v->pal = pal_ulf;
-    v->extra = 1u << HP_WPN_MACE; v->outfit = HP_OF_P1;
-    v->stops[0] = mk_stop(world_house_point(1, 6.8f, 2.15f), 9.0f, CLIP_CHOP, ys + PI_F);
+    v->outfit = HP_OF_P1;
+    v->stops[0] = mk_stop(world_house_point(1, 6.8f, 2.15f), 9.0f, CLIP_FOLD, ys + PI_F);
     v->stops[1] = mk_stop(world_house_point(1, 5.3f, 2.05f), 4.0f, CLIP_RIDLE, ys + PI_F);
     v->stops[2] = mk_stop(world_house_point(1, 3.7f, 2.05f), 3.5f, CLIP_RIDLE, ys + PI_F);
-    v->stops[3] = mk_stop(world_house_point(1, 6.8f, 2.15f), 7.0f, CLIP_CHOP, ys + PI_F);
-    v->stops[4] = mk_stop(world_house_point(1, 0.0f, 3.4f), 3.0f, CLIP_RIDLE, ys);
-    v->nstops = 5;
+    v->stops[3] = mk_stop(world_house_point(1, 6.8f, 2.15f), 7.0f, CLIP_FOLD, ys + PI_F);
+    v->nstops = 1;
 
     /* Ingrid, a comerciante: atras da banca, confere as caixas e passa em casa */
     v = add_vil("INGRID", "ARMAZÉM", 1, SHOP_STORE);
@@ -1582,8 +1581,7 @@ static void villagers_init(void)
     v->stops[0] = mk_stop(world_house_point(2, 1.9f, 3.6f), 10.0f, CLIP_FOLD, yh);
     v->stops[1] = mk_stop(world_house_point(2, -0.6f, 3.6f), 3.5f, CLIP_RIDLE, yh + 2.2f);
     v->stops[2] = mk_stop(world_house_point(2, 1.9f, 3.6f), 8.0f, CLIP_FOLD, yh);
-    v->stops[3] = mk_stop(world_house_point(2, 0.0f, 3.05f), 2.5f, CLIP_RIDLE, yh + PI_F);
-    v->nstops = 4;
+    v->nstops = 1;
 
     /* Helga, a taverneira: porta, mesas e barris */
     v = add_vil("HELGA", "TAVERNA", 1, SHOP_TAVERN);
@@ -1594,17 +1592,17 @@ static void villagers_init(void)
     v->stops[3] = mk_stop(wp(TAVERN_X - 4.4f, TAVERN_Z - 2.6f), 3.0f, CLIP_RIDLE, -PI_F * 0.5f);
     v->stops[4] = mk_stop(wp(TAVERN_X, TAVERN_Z - 4.2f), 5.0f, CLIP_RIDLE, PI_F);
     v->stops[5] = mk_stop(wp(TAVERN_X + 3.2f, TAVERN_Z - 4.2f), 0.0f, CLIP_RIDLE, FACE_KEEP);
-    v->stops[6] = mk_stop(wp(TAVERN_X + 5.1f, TAVERN_Z - 5.9f), 4.0f, CLIP_TALK, -PI_F * 0.5f);
-    v->nstops = 7;
+    v->stops[0].clip = CLIP_FOLD;
+    v->nstops = 1;
 
     /* Sven, o pastor: cerca, conversa com Astrid no poco, caixotes */
     v = add_vil("SVEN", "PASTOR", 0, SHOP_NONE);
     v->hair = 1; v->hcol = 0; v->beard = 1; v->pal = pal_sven; v->outfit = HP_OF_P2;
-    v->stops[0] = mk_stop(wp(VILLAGE_X - 10.8f, VILLAGE_Z + 2.0f), 6.0f, CLIP_FARM, -PI_F * 0.5f);
+    v->stops[0] = mk_stop(wp(VILLAGE_X - 10.8f, VILLAGE_Z + 2.0f), 6.0f, CLIP_FOLD, -PI_F * 0.5f);
     v->stops[1] = mk_stop(wp(VILLAGE_X - 6.0f, VILLAGE_Z - 1.6f), 0.0f, CLIP_RIDLE, FACE_KEEP);
     v->stops[2] = mk_stop(wp(VILLAGE_X + 1.9f, VILLAGE_Z - 3.4f), 8.0f, CLIP_TALK, -PI_F * 0.5f);
     v->stops[2].meet = 4;
-    v->stops[3] = mk_stop(wp(VILLAGE_X - 2.4f, VILLAGE_Z - 9.0f), 4.0f, CLIP_WATER, 1.2f);
+    v->stops[3] = mk_stop(wp(VILLAGE_X - 2.4f, VILLAGE_Z - 9.0f), 4.0f, CLIP_FOLD, 1.2f);
     v->stops[4] = mk_stop(wp(VILLAGE_X - 6.0f, VILLAGE_Z - 1.6f), 0.0f, CLIP_RIDLE, FACE_KEEP);
     v->nstops = 5;
 
@@ -1823,16 +1821,16 @@ static void villagers_update(float dt)
             int waiting_partner = s->meet >= 0 && !vil_at_meet(i, s->meet) && v->meet_t < 15.0f;
             if (near_pl) face = atan2f(pl.x - v->x, pl.z - v->z);
             v->yaw = turn_to(v->yaw, face, 3.0f * dt);
-            if (s->clip == CLIP_CHOP && !near_pl) {
+            if (s->clip == CLIP_FOLD && !near_pl) {
                 /* martelar na bigorna: machadada em ciclo, faisca a cada golpe */
-                skin_play(&v->sa, CLIP_CHOP, 0, 0.9f);
+                skin_play(&v->sa, CLIP_FOLD, 0, 0.9f);
                 if (v->busy_t <= 0.0f) { v->busy_t = 0.97f / 0.9f; v->spark_t = 0.55f; }
             } else if (s->clip == CLIP_TALK && (waiting_partner || near_pl)) skin_play(&v->sa, CLIP_RIDLE, 0, 1.0f);
             else if (s->clip == CLIP_TALK) {
                 /* encontro: os dois se cumprimentam e depois conversam com gestos */
                 if (s->meet >= 0 && !v->met) { v->met = 1; vil_greet(v); v->greet_cd = 0.0f; }
                 else skin_play(&v->sa, CLIP_CHAT, 0, 1.0f);
-            } else skin_play(&v->sa, s->clip == CLIP_CHOP ? CLIP_RIDLE : s->clip, 0, 1.0f);
+            } else skin_play(&v->sa, s->clip == CLIP_FOLD ? CLIP_RIDLE : s->clip, 0, 1.0f);
             if (waiting_partner) v->meet_t += dt;
             else if (!near_pl || s->wait == 0.0f) v->wait_t -= dt;
             if (v->wait_t <= 0.0f) {
@@ -1847,7 +1845,7 @@ static void villagers_update(float dt)
         if (v->spark_t > 0.0f) {
             /* martelada na bigorna: faiscas */
             v->spark_t -= dt;
-            if (v->spark_t <= 0.0f && v->sa.clip == CLIP_CHOP)
+            if (v->spark_t <= 0.0f && v->sa.clip == CLIP_FOLD)
                 fx_sparks(v3(v->x + sinf(v->yaw) * 0.85f, world_height(v->x, v->z) + 0.92f, v->z + cosf(v->yaw) * 0.85f), 14,
                           col(255, 210, 120));
         }
