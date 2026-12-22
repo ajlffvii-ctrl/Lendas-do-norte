@@ -65,9 +65,11 @@ conversa usa o `Idle_Talking_Loop` da Universal Animation Library. O **Universal
 Library 2** (Quaternius, CC0), convertido por `tools/build_ual2.py`, trouxe os dois golpes do
 combo de espada (`Sword_Regular_A/B`, repetindo, com recuperação suave até a guarda), o
 gancho desarmado, abrir baú e
-beber poção com animação, os draugr andando e arranhando como mortos-vivos (`Zombie_*`, sem
-arma) e moradores trabalhando: Sven colhendo e regando, Ulf martelando na bigorna e gente
-esperando de braços cruzados.
+beber poção com animação, os moradores trabalhando (`Farm_*`, `TreeChopping`, `Idle_FoldArms`). Os
+mortos-vivos das ruínas são o modelo **Animated Zombie** de [Quaternius](https://quaternius.com)
+(CC-BY 3.0), convertido por `tools/build_zombie.py`, com a calça recolorida para marrom escuro;
+o Senhor Draugr é o mesmo modelo maior, com coroa dourada. Moradores trabalhando: Sven colhendo
+e regando, Ulf martelando na bigorna e gente esperando de braços cruzados.
 
 Equipamento do herói: as **roupas de viajante** são a roupa de camponês e a **armadura de couro** é a do
 patrulheiro (mesmo pacote de roupas). As **espadas** (ferro e aço longa), o **machado** e os **escudos** (madeira e

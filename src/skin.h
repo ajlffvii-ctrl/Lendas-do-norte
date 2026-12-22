@@ -98,7 +98,7 @@ int skin_stat_ee(void);
 int skin_stat_full(void);
 int skin_stat_part(void);    /* indice da ultima parte desenhada pelo EE */
 
-extern const SkinModel skin_hero_m, skin_hero_f, skin_elder, skin_draugr, skin_wolf;
+extern const SkinModel skin_hero_m, skin_hero_f, skin_elder, skin_zombie, skin_wolf;
 #define SKIN_ALL_PARTS 0xFFFFFFFFu
 
 void skin_init(SkinAnim *a, int clip);
