@@ -107,6 +107,7 @@ static Particle pt[MAX_PT];
 static int state;
 static float gtime;
 static float cam_yaw, cam_pitch, cam_dist, cam_dist_now = 3.4f;
+static float shake_t;   /* tremida leve da tela quando o jogador apanha */
 
 /* trava de mira */
 static int lock_t = -1;
@@ -801,6 +802,7 @@ static void player_damage(float dmg, float sx, float sz)
     }
     pl.hp -= dmg;
     pl.hurt = 0.35f;
+    shake_t = 0.28f;
     if (pl.move < 0.2f && pl.atk_t <= 0.0f && pl.cast_t <= 0.0f) skin_play(&pl_sa, CLIP_HIT, 1, 1.2f);
     {
         float ddx = pl.x - sx, ddz = pl.z - sz, dl = sqrtf(ddx * ddx + ddz * ddz) + 1e-4f;
@@ -1145,7 +1147,6 @@ static void update_player(const Input *in, unsigned pressed, float dt)
             pl.potions--;
             pl.hp = clampf(pl.hp + 50.0f, 0.0f, pl.maxhp);
             msg_push("POÇÃO DE CURA: +50 VIDA");
-            if (pl.atk_t <= 0.0f) { skin_play(&pl_sa, CLIP_CONSUME, 1, 1.15f); pl.act_t = 1.0f; }
             spawn_particles(v3(pl.x, pl.y + 1.2f, pl.z), 8, col(240, 80, 90), 2.5f);
         } else if (pl.potions == 0) msg_push("SEM POÇÕES DE CURA");
     }
@@ -1154,7 +1155,6 @@ static void update_player(const Input *in, unsigned pressed, float dt)
             pl.mpots--;
             pl.mp = clampf(pl.mp + 50.0f, 0.0f, pl.maxmp);
             msg_push("POÇÃO DE MAGIA: +50 MAGIA");
-            if (pl.atk_t <= 0.0f) { skin_play(&pl_sa, CLIP_CONSUME, 1, 1.15f); pl.act_t = 1.0f; }
             spawn_particles(v3(pl.x, pl.y + 1.2f, pl.z), 8, col(90, 130, 250), 2.5f);
         } else if (pl.mpots == 0) msg_push("SEM POÇÕES DE MAGIA");
     }
@@ -1163,12 +1163,12 @@ static void update_player(const Input *in, unsigned pressed, float dt)
             pl.spots--;
             pl.sp = clampf(pl.sp + 80.0f, 0.0f, pl.maxsp);
             msg_push("POÇÃO DE VIGOR: +80 VIGOR");
-            if (pl.atk_t <= 0.0f) { skin_play(&pl_sa, CLIP_CONSUME, 1, 1.15f); pl.act_t = 1.0f; }
             spawn_particles(v3(pl.x, pl.y + 1.2f, pl.z), 8, col(90, 210, 100), 2.5f);
         } else if (pl.spots == 0) msg_push("SEM POÇÕES DE VIGOR");
     }
 
     if (pl.hurt > 0.0f) pl.hurt -= dt;
+    if (shake_t > 0.0f) shake_t -= dt;
     /* parado com alvo travado: continua de frente para ele */
     if (lock_t >= 0 && len <= 0.05f)
         pl.yaw = turn_to(pl.yaw, atan2f(en[lock_t].x - pl.x, en[lock_t].z - pl.z), 10.0f * dt);
@@ -2415,10 +2415,10 @@ static void draw_player(void)
     SkinLook look;
     hero_vu_trim();
     look = hero_look();
-    skin_draw(hero_model(), &pl_sa, o, pl.yaw, 1.0f, col(255, 60, 50), pl.hurt > 0.0f ? 0.5f : 0.0f,
+    skin_draw(hero_model(), &pl_sa, o, pl.yaw, 1.0f, col(0, 0, 0), 0.0f,
               hero_parts() | (fmodf(gtime, 4.3f) < 0.13f ? 1u << HP_LIDS : 1u << HP_LASHES), &look);   /* pisca */
-    if (equipped[EQ_CAPE] >= 0) cloth_draw(&pl_cloth, col(255, 60, 50), pl.hurt > 0.0f ? 0.5f : 0.0f);
-    if (hero_flap()) flap_draw(&pl_flap, col(255, 60, 50), pl.hurt > 0.0f ? 0.5f : 0.0f);
+    if (equipped[EQ_CAPE] >= 0) cloth_draw(&pl_cloth, col(0, 0, 0), 0.0f);
+    if (hero_flap()) flap_draw(&pl_flap, col(0, 0, 0), 0.0f);
     if (pl.cast_t > 0.0f) {
         V3 h = skin_anchor(hero_model(), &pl_sa, 2, o, pl.yaw, 1.0f);
         /* bola de fogo se formando na mao */
@@ -2452,16 +2452,14 @@ static void draw_enemies(void)
         if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), e->boss ? 2.2f : 1.5f)) continue;
         if (e->type == EN_WOLF) {
             float wsc = e->boss ? 1.35f : 1.0f;   /* o lobo branco e bem maior */
-            if (e->hurt > 0.0f) skin_draw(&skin_wolf, &e->sa, o, e->yaw, wsc, col(255, 60, 50), 0.5f, SKIN_ALL_PARTS, 0);
-            else if (e->boss) skin_draw(&skin_wolf, &e->sa, o, e->yaw, wsc, col(233, 231, 224), 0.78f, SKIN_ALL_PARTS, 0);
+            if (e->boss) skin_draw(&skin_wolf, &e->sa, o, e->yaw, wsc, col(233, 231, 224), 0.78f, SKIN_ALL_PARTS, 0);
             else if (e->aggro && e->alive) skin_draw(&skin_wolf, &e->sa, o, e->yaw, wsc, col(58, 54, 50), 0.25f, SKIN_ALL_PARTS, 0);
             else skin_draw(&skin_wolf, &e->sa, o, e->yaw, wsc, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
             continue;
         }
-        if (e->hurt > 0.0f) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(255, 60, 50), 0.5f, SKIN_ALL_PARTS, 0);
-        else if (e->boss) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(70, 40, 60), 0.35f, SKIN_ALL_PARTS, 0);
+        if (e->boss) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(70, 40, 60), 0.35f, SKIN_ALL_PARTS, 0);
         else skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
-        if (CAPES) cloth_draw(&e->cloth, col(255, 60, 50), e->hurt > 0.0f ? 0.5f : 0.0f);
+        if (CAPES) cloth_draw(&e->cloth, col(0, 0, 0), 0.0f);
         if (e->alive && e->boss && r_view_dist(o) < 30.0f) {
             /* coroa do Senhor Draugr */
             V3 top = skin_anchor(&skin_draugr, &e->sa, 4, o, e->yaw, sc);
@@ -2759,12 +2757,6 @@ static void draw_hud(void)
         font_draw_centered(W * 0.5f, H * 0.62f, 2, buf, 255, 255, 255, 1);
     } else if (c >= 0) font_draw_centered(W * 0.5f, H * 0.62f, 2, "[X] ABRIR BAÚ", 255, 255, 255, 1);
 
-    if (pl.hurt > 0.15f) {
-        plat_rect(0, 0, W, 6, 200, 20, 20);
-        plat_rect(0, H - 6, W, 6, 200, 20, 20);
-        plat_rect(0, 0, 6, H, 200, 20, 20);
-        plat_rect(W - 6, 0, 6, H, 200, 20, 20);
-    }
 }
 
 static void draw_dialog(void)
@@ -2883,6 +2875,11 @@ void game_render(void)
         int i;
         cam.yaw = cam_yaw;
         cam.pitch = cam_pitch;
+        if (shake_t > 0.0f) {   /* tremida leve: some conforme shake_t acaba */
+            float k = shake_t / 0.28f;
+            cam.yaw += sinf(gtime * 71.0f) * 0.014f * k;
+            cam.pitch += cosf(gtime * 83.0f) * 0.011f * k;
+        }
         /* sobre o ombro direito */
         {
             float sh = cam_mode ? 0.55f : 0.62f, ht = cam_mode ? 1.55f : 1.64f;
