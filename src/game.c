@@ -100,7 +100,8 @@ static int guard_on;              /* lutando */
 static float guard_x, guard_z, guard_bite;
 static int dmg_by_guard;          /* o golpe que esta sendo aplicado veio do guarda */
 static int n_en;
-static Chest chests[2];
+#define NCHEST 8
+static Chest chests[NCHEST];
 static Fireball fb[MAX_FB];
 static Particle pt[MAX_PT];
 
@@ -617,8 +618,16 @@ void game_init(void)
     chests[0].x = RUIN_X - 2.5f; chests[0].z = RUIN_Z + 2.5f; chests[0].yaw = 2.36f;
     chests[0].quest = 1;
     chests[1].x = 264.0f; chests[1].z = 292.0f; chests[1].yaw = 1.0f;
-    chests[0].y = world_height(chests[0].x, chests[0].z);
-    chests[1].y = world_height(chests[1].x, chests[1].z);
+    {   /* baus dos acampamentos nas terras novas */
+        static const float cx[6] = { 95.0f, 415.0f, 115.0f, 415.0f, 105.0f, 405.0f };
+        static const float cz[6] = { 115.0f, 405.0f, 415.0f, 115.0f, 265.0f, 265.0f };
+        int ci;
+        for (ci = 0; ci < 6; ci++) {
+            chests[2 + ci].x = cx[ci]; chests[2 + ci].z = cz[ci];
+            chests[2 + ci].yaw = (float)ci * 1.1f;
+        }
+    }
+    { int ci; for (ci = 0; ci < NCHEST; ci++) chests[ci].y = world_height(chests[ci].x, chests[ci].z); }
 
     quest = 0;
     state = ST_TITLE;
@@ -1387,7 +1396,7 @@ static int near_npc(void) { return dist2d(pl.x, pl.z, npc_x, npc_z) < 2.8f; }
 static int near_chest(void)
 {
     int i;
-    for (i = 0; i < 2; i++)
+    for (i = 0; i < NCHEST; i++)
         if (!chests[i].opened && dist2d(pl.x, pl.z, chests[i].x, chests[i].z) < 2.4f) return i;
     return -1;
 }
@@ -1405,12 +1414,16 @@ static void open_chest(int i)
         give_item(IT_SHIELD_IRON);
         notice_show("AMULETO DE VALDRUN OBTIDO");
         if (quest == 3) quest = 4;
-    } else {
+    } else if (i == 1) {
         c->opened = 1;
         pl.gold += 60; pl.potions += 3; pl.spots += 2;
         msg_push("BAÚ ESCONDIDO: +60 OURO, +3 POÇÕES DE CURA, +2 DE VIGOR");
         give_item(IT_AXE);
         give_item(IT_CAPE_BLUE);
+    } else {
+        c->opened = 1;
+        pl.gold += 40 + i * 10; pl.potions += 2; pl.mpots += 1; pl.spots += 1;
+        msg_push("BAÚ DO ACAMPAMENTO: OURO E POÇÕES");
     }
     spawn_particles(v3(c->x, c->y + 0.8f, c->z), 10, col(255, 220, 90), 3.0f);
     pl.yaw = atan2f(c->x - pl.x, c->z - pl.z);
@@ -2507,7 +2520,7 @@ static void draw_enemies(void)
 static void draw_chests(void)
 {
     int i;
-    for (i = 0; i < 2; i++) {
+    for (i = 0; i < NCHEST; i++) {
         const Chest *c = &chests[i];
         V3 o = v3(c->x, c->y, c->z);
         if (!r_sphere_visible(v3(o.x, o.y + 0.4f, o.z), 1.0f)) continue;
