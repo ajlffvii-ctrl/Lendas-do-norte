@@ -146,6 +146,32 @@ def main():
         baked[name] = (q, n, fps)
         out.append("/* %s */\n%s" % (clip, carr(name, q)))
         print("%-18s %-22s %2d quadros  %.2fs" % (name, clip, n, n / fps))
+    # recuperacao dos golpes do combo: quadros extras voltando com
+    # smoothstep da pose final do golpe para a pose da guarda (anim_0),
+    # para nao "pular" de volta a base quando o golpe termina
+    guard = None
+    for fn in sorted(os.listdir(src_dir)):
+        if fn.startswith("skin_data") and fn.endswith(".c"):
+            txt = open(os.path.join(src_dir, fn)).read()
+            mg = re.search(r"const short anim_0\[\d+\] = \{(.*?)\n\};", txt, re.S)
+            if mg:
+                guard = [int(x) for x in re.findall(r"-?\d+", mg.group(1))][:65 * 12]
+                break
+    if guard:
+        for name in ("ual2_sword_a", "ual2_sword_b"):
+            q, n, fps = baked[name]
+            last = q[-65 * 12:]
+            extra = 6
+            for i in range(1, extra + 1):
+                u = i / extra
+                u = u * u * (3 - 2 * u)
+                q.extend(int(round(a + (b - a) * u)) for a, b in zip(last, guard))
+            baked[name] = (q, n + extra, fps)
+            out = [o for o in out if not o.startswith(
+                "/* Sword_Regular_%s */" % name[-1].upper())]
+            out.append("/* %s + recuperacao ate a guarda */\n%s"
+                       % (CLIPS[name][0], carr(name, q)))
+            print("%-18s + recuperacao suave    %2d quadros" % (name, n + extra))
     # escudada: empurrao partindo da pose da defesa antiga (anim_24 em
     # ual2_data.c, restaurada do skin_data original): recua um pouco,
     # avanca o tronco e o braco do escudo e volta para a guarda

@@ -846,7 +846,7 @@ static void bash_hit(void)
     }
 }
 
-static void start_bash(void)
+static void __attribute__((unused)) start_bash(void)   /* escudada desligada por enquanto */
 {
     if (pl.sp < 18.0f) { msg_push("SEM VIGOR PARA ESCUDADA"); return; }
     pl.sp -= 18.0f;
@@ -869,8 +869,8 @@ static void start_attack(int k)
 {
     static const int clips[2][4] = { { CLIP_ATTACK, CLIP_ATTACK2, CLIP_ATTACK3, CLIP_POWER },
                                      { CLIP_UATK1, CLIP_UATK2, CLIP_UATK3, CLIP_UPOWER } };   /* espada / socos */
-    static const float lens[2][4] = { { 0.58f, 0.66f, 1.05f, 1.55f }, { 0.58f, 0.66f, 0.60f, 1.05f } };
-    static const float srcs[2][4] = { { 0.43f, 0.53f, 0.95f, 1.40f }, { 0.87f, 1.00f, 0.47f, 1.10f } };
+    static const float lens[2][4] = { { 0.82f, 0.90f, 1.05f, 1.55f }, { 0.58f, 0.66f, 0.60f, 1.05f } };
+    static const float srcs[2][4] = { { 0.83f, 0.93f, 0.95f, 1.40f }, { 0.87f, 1.00f, 0.47f, 1.10f } };
     static const float hits[2][4] = { { 0.24f, 0.30f, 0.50f, 0.72f }, { 0.17f, 0.22f, 0.25f, 0.44f } };
     static const float chains[2][4] = { { 0.40f, 0.46f, 0.72f, 9.0f }, { 0.28f, 0.36f, 0.40f, 9.0f } };
     const int u = unarmed();
@@ -921,7 +921,7 @@ static void attack_request(int power)
     float el = pl.atk_len - pl.atk_t;
     if (pl.cast_t > 0.0f) return;
     if (pl.atk_t <= 0.0f) { start_attack(power ? ATK_POWER : 0); return; }
-    if (pl.combo != ATK_POWER && el < pl.atk_chain + 0.28f) {
+    if (pl.combo != ATK_POWER && el < pl.atk_len * 0.95f) {
         pl.combo_queued = power ? 2 : 1;
         if (el >= pl.atk_chain) start_attack(power ? ATK_POWER : (pl.combo + 1) % (unarmed() ? 3 : 2));
     } else if (el > pl.atk_len * 0.7f) start_attack(power ? ATK_POWER : 0);
@@ -1110,15 +1110,9 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     pl.mp = clampf(pl.mp, 0.0f, pl.maxmp);
     pl.hp = clampf(pl.hp, 0.0f, pl.maxhp);
 
-    /* espada */
-    if ((pressed & BTN_R1) && pl.blocking && pl.atk_t <= 0.0f) start_bash();
-    else if ((pressed & BTN_R1) && pl.drawn && pl.draw_t <= 0.0f) { pl.atk_pending = 1; pl.hold_t = 0.0f; }
-    if (pl.atk_pending) {
-        if (in->buttons & BTN_R1) {
-            pl.hold_t += dt;
-            if (pl.hold_t >= HOLD_POWER) { pl.atk_pending = 0; attack_request(1); }
-        } else { pl.atk_pending = 0; attack_request(0); }
-    }
+    /* espada: R1 golpeia (sem golpe forte nem escudada por enquanto) */
+    if ((pressed & BTN_R1) && pl.drawn && pl.draw_t <= 0.0f && !pl.blocking)
+        attack_request(0);
     if (pl.atk_t > 0.0f) {
         float el;
         pl.atk_t -= dt;
@@ -1675,7 +1669,7 @@ static int guard_update(Villager *v, const SkinModel *m, float dt)
             skin_play_sync(&v->sa, m, CLIP_RUN, 1.0f);
         } else {
             static const int seq[2] = { CLIP_ATTACK, CLIP_ATTACK2 };
-            static const float sdur[2] = { 0.43f, 0.53f };
+            static const float sdur[2] = { 0.83f, 0.93f };
             int si = v->atk_i++ % 2;
             skin_play(&v->sa, seq[si], 1, sdur[si] / 0.85f);
             v->atk_t = 0.85f;
@@ -2813,7 +2807,7 @@ static void draw_pause(void)
     }
     {
         static const char *c1[7] = { "QUADRADO: SACAR / GUARDAR ARMA", "ANALÓGICO DIR.: CÂMERA", "R1: ATACAR (SEGURE: FORTE)",
-                                     "L1: DEFENDER   L1+R1: ESCUDADA", "L2: BOLA DE FOGO", "R2 (SEGURE): CORRER",
+                                     "L1: DEFENDER COM ESCUDO", "L2: BOLA DE FOGO", "R2 (SEGURE): CORRER",
                                      "X: FALAR / ABRIR" };
         static const char *c2[7] = { "TRIÂNGULO: PULAR", "BOLA: INVENTÁRIO", "CIMA: POÇÃO DE CURA",
                                      "BAIXO: POÇÃO DE MAGIA", "ESQUERDA: POÇÃO DE VIGOR",

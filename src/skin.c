@@ -73,7 +73,7 @@ void skin_update(SkinAnim *a, const SkinModel *m, float dt)
     if (c->loop) { while (a->t >= len) a->t -= len; }
     else if (a->t > len) a->t = len;
     if (a->blend < 1.0f) {
-        a->blend += dt * 7.0f;
+        a->blend += dt * 4.5f;
         if (a->blend > 1.0f) a->blend = 1.0f;
     }
 }
@@ -165,8 +165,9 @@ static void pose(const SkinModel *m, const SkinAnim *a)
     sl = &pose_cache[best];
     bm = sl->mats;
     if (a->blend < 1.0f) {
+        float w = a->blend * a->blend * (3.0f - 2.0f * a->blend);   /* ease */
         sample(m, a->prev, a->prev_t, 1.0f);
-        sample(m, a->clip, a->t, a->blend);
+        sample(m, a->clip, a->t, w);
     } else sample(m, a->clip, a->t, 1.0f);
     if (lg) apply_legs(m, a);
     sl->m = m; sl->a = a; sl->clip = a->clip; sl->prev = a->prev; sl->t = a->t;

@@ -21,8 +21,8 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 | Analógico esquerdo | Andar |
 | Analógico direito | Câmera |
 | Quadrado | Sacar / guardar a arma (o herói começa com a espada na bainha e o escudo nas costas; com a arma guardada anda e corre normalmente). R1 ou L1 com a arma guardada também sacam |
-| R1 | Espada: toque para golpes leves em sequência (não gastam vigor); segure para o golpe forte (gasta vigor). Dá para golpear andando |
-| L1 | Defender com o escudo (se houver escudo equipado): segura golpes de frente gastando vigor; sem vigor, a defesa cede. Defendendo, **R1** dá uma **escudada** que empurra o inimigo (gasta vigor) |
+| R1 | Espada: golpes leves em sequência, alternando os dois cortes (não gastam vigor). Dá para golpear andando |
+| L1 | Defender com o escudo (se houver escudo equipado): segura golpes de frente gastando vigor; sem vigor, a defesa cede. |
 | L2 | Bola de fogo (20 de magia) |
 | R2 (segurar) | Correr |
 | Direcional | Poções: cima = cura (+50 vida), baixo = magia (+50 magia), esquerda = vigor (+80 vigor) |
@@ -63,8 +63,8 @@ Fantasy** de [Quaternius](https://quaternius.com/packs/modularcharacteroutfitsfa
 mesmo esqueleto por `tools/outfits.py`. O aceno de cumprimento é montado por código em cima do `Idle_Loop` e a
 conversa usa o `Idle_Talking_Loop` da Universal Animation Library. O **Universal Animation
 Library 2** (Quaternius, CC0), convertido por `tools/build_ual2.py`, trouxe os dois golpes do
-combo de espada (`Sword_Regular_A/B`, repetindo) e o golpe forte do `Sword_Heavy_Combo`, a
-**escudada** (L1 + R1, empurrão partindo da pose da defesa), o gancho desarmado, abrir baú e
+combo de espada (`Sword_Regular_A/B`, repetindo, com recuperação suave até a guarda), o
+gancho desarmado, abrir baú e
 beber poção com animação, os draugr andando e arranhando como mortos-vivos (`Zombie_*`, sem
 arma) e moradores trabalhando: Sven colhendo e regando, Ulf martelando na bigorna e gente
 esperando de braços cruzados.
