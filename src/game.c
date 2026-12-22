@@ -2402,10 +2402,8 @@ static void draw_enemies(void)
         if (dist2d(pl.x, pl.z, e->x, e->z) > 70.0f) continue;
         if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), e->boss ? 2.2f : 1.5f)) continue;
         if (e->type == EN_WOLF) {
-            float wsc = e->boss ? 1.35f : 1.0f;   /* o lobo branco e bem maior */
-            if (e->boss) skin_draw(&skin_wolf, &e->sa, o, e->yaw, wsc, col(233, 231, 224), 0.78f, SKIN_ALL_PARTS, 0);
-            else if (e->aggro && e->alive) skin_draw(&skin_wolf, &e->sa, o, e->yaw, wsc, col(58, 54, 50), 0.25f, SKIN_ALL_PARTS, 0);
-            else skin_draw(&skin_wolf, &e->sa, o, e->yaw, wsc, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
+            if (e->aggro && e->alive) skin_draw(&skin_wolf, &e->sa, o, e->yaw, 1.0f, col(58, 54, 50), 0.25f, SKIN_ALL_PARTS, 0);
+            else skin_draw(&skin_wolf, &e->sa, o, e->yaw, 1.0f, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
             continue;
         }
         if (e->boss) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(70, 40, 60), 0.35f, SKIN_ALL_PARTS, 0);
