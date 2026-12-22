@@ -12,7 +12,7 @@
 #define T_UV 0.42f     /* repeticoes da textura do solo por metro */
 
 #define NV (W_CELLS + 1)
-#define CHUNK 16
+#define CHUNK 8
 #define NCH (W_CELLS / CHUNK)
 
 static float hgt[NV][NV];
@@ -177,31 +177,32 @@ static int steep_uv(int x0, int z0, int t, float uv[3][2])
     return 1;
 }
 
-/* pedacos de terreno prontos para a VU1 (depois das sombras assadas nas cores) */
+/* pedacos de terreno para a VU1 em streaming: so os perto da camera ficam
+   na memoria (mapa grande sem estourar a RAM); longe desenha pelo EE */
+static int build_chunk(int i, int j)
+{
+    int a, b, t;
+    if (!vu1_ready() || !vu1_mesh_begin(CHUNK * CHUNK * 6)) return -1;
+    for (a = 0; a < CHUNK; a++)
+        for (b = 0; b < CHUNK; b++) {
+            int x0 = i * CHUNK + a, z0 = j * CHUNK + b, st = 0;
+            float suv[3][2];
+            for (t = 0; t < 6; t++) {
+                int xi = x0 + ter_tri[t][0], zi = z0 + ter_tri[t][1];
+                Col c = vcol[xi][zi];
+                float wx = (float)xi * W_CELL, wz = (float)zi * W_CELL, u = tuv[xi][zi][0], v = tuv[xi][zi][1];
+                if (t % 3 == 0) st = steep_uv(x0, z0, t / 3, suv);
+                if (st) { u = suv[t % 3][0]; v = suv[t % 3][1]; }
+                vu1_mesh_vertex_tex(wx, hgt[xi][zi], wz, c.r, c.g, c.b, u, v, ttex[x0][z0][t / 3]);
+            }
+        }
+    return vu1_mesh_end();
+}
 static void build_chunks(void)
 {
     int i, j;
     for (i = 0; i < NCH; i++)
-        for (j = 0; j < NCH; j++) {
-            int a, b, t;
-            ch_vu[i][j] = -1;
-            if (!vu1_ready() || !vu1_mesh_begin(CHUNK * CHUNK * 6)) continue;
-            for (a = 0; a < CHUNK; a++)
-                for (b = 0; b < CHUNK; b++) {
-                    int x0 = i * CHUNK + a, z0 = j * CHUNK + b, st = 0;
-                    float suv[3][2];
-                    for (t = 0; t < 6; t++) {
-                        int xi = x0 + ter_tri[t][0], zi = z0 + ter_tri[t][1];
-                        Col c = vcol[xi][zi];
-                        float wx = (float)xi * W_CELL, wz = (float)zi * W_CELL, u = tuv[xi][zi][0], v = tuv[xi][zi][1];
-                        if (t % 3 == 0) st = steep_uv(x0, z0, t / 3, suv);
-                        if (st) { u = suv[t % 3][0]; v = suv[t % 3][1]; }
-                        vu1_mesh_vertex_tex(wx, hgt[xi][zi], wz, c.r, c.g, c.b, u, v, ttex[x0][z0][t / 3]);
-                    }
-                }
-            ch_vu[i][j] = vu1_mesh_end();
-        }
-
+        for (j = 0; j < NCH; j++) ch_vu[i][j] = -1;
 }
 
 /* sombra assada no chao: debaixo das copas, dos arbustos e rente as paredes das casas */
@@ -733,13 +734,19 @@ int world_collide(float *x, float *z, float r)
 void world_draw_terrain(void)
 {
     static VV vv[CHUNK + 1][CHUNK + 1];
-    int ci, cj, a, b;
+    int ci, cj, a, b, budget = 3;
+    V3 cp0 = r_cam_pos();
     for (ci = 0; ci < NCH; ci++)
         for (cj = 0; cj < NCH; cj++) {
             float mn = ch_minh[ci][cj], mx = ch_maxh[ci][cj];
             V3 c = v3(((float)(ci * CHUNK) + CHUNK * 0.5f) * W_CELL, (mn + mx) * 0.5f,
                       ((float)(cj * CHUNK) + CHUNK * 0.5f) * W_CELL);
-            float rad = 22.8f + (mx - mn) * 0.5f;
+            float rad = 11.4f + (mx - mn) * 0.5f;
+            {   /* streaming: monta perto, libera longe */
+                float dc = dist2d(cp0.x, cp0.z, c.x, c.z);
+                if (dc < 56.0f && ch_vu[ci][cj] < 0 && budget > 0) { ch_vu[ci][cj] = build_chunk(ci, cj); budget--; }
+                else if (dc > 80.0f && ch_vu[ci][cj] >= 0) { vu1_mesh_free(ch_vu[ci][cj]); ch_vu[ci][cj] = -1; }
+            }
             if (!r_sphere_visible(c, rad)) continue;
 
             if (vu1_active() && ch_vu[ci][cj] >= 0) {
