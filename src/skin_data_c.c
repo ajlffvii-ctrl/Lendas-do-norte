@@ -426,7 +426,6 @@ extern const unsigned char hero_m_p4_l1_wb[];
 extern const unsigned char hero_m_p4_l1_ww[];
 
 /* clipes do UAL2 (tools/build_ual2.py) */
-extern const short ual2_chest[];
 extern const short ual2_fold[];
 
 extern const short anim_1[];
