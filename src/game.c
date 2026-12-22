@@ -40,8 +40,6 @@ typedef struct {
     float hp, maxhp, mp, maxmp, sp, maxsp;
     int level, xp, gold, potions, mpots, spots;   /* pocoes de cura, magia e vigor */
     float atk_t, cast_t, hurt, anim, move;
-    float act_t;                  /* acao com animacao propria: abrir bau, beber pocao */
-    int bash;                     /* golpe atual e escudada (L1 + R1) */
     int hit_done, sprinting, winded;   /* winded: vigor acabou correndo (so volta a disparar soltando R2 ou com vigor) */
     int combo, combo_queued;      /* golpe atual (0..2 leves, 3 forte) e proximo pedido (0 nada, 1 leve, 2 forte) */
     int atk_pending;              /* Quadrado apertado: ainda decidindo se e toque (leve) ou segurar (forte) */
@@ -853,7 +851,6 @@ static void start_attack(int k)
     {
         float sp = weapon_speed();
         pl.combo = k;
-        pl.bash = 0;
         pl.atk_len = pl.atk_t = len[k] / sp;
         pl.atk_hit = hit[k] / sp;
         pl.atk_chain = chain[k] / sp;
@@ -1036,7 +1033,6 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     if (lock_t >= 0 && !pl.sprinting)                                 /* alvo fixado: anda em guarda */
         speed = pl.mfwd < -0.5f ? 2.0f : (pl.mfwd < 0.6f ? 2.4f : 2.6f);
     if (pl.atk_t > 0.0f || pl.cast_t > 0.0f || pl.draw_t > 0.0f) speed = 2.3f;   /* golpeando andando */
-    if (pl.act_t > 0.0f) { pl.act_t -= dt; speed = 1.2f; }
     if (pl.blocking) speed = 1.6f;
     if (pl.y < W_WATER - 0.2f) speed *= 0.6f;
 
@@ -1094,7 +1090,7 @@ static void update_player(const Input *in, unsigned pressed, float dt)
         if (!pl.hit_done && el >= pl.atk_hit) { pl.hit_done = 1; sword_hit(); }
         if (pl.combo_queued && el >= pl.atk_chain)
             start_attack(pl.combo_queued == 2 ? ATK_POWER : (pl.combo + 1) % 3);
-        if (pl.atk_t <= 0.0f) { pl.combo = 0; pl.combo_queued = 0; pl.bash = 0; }
+        if (pl.atk_t <= 0.0f) { pl.combo = 0; pl.combo_queued = 0; }
     }
 
     /* magia */
@@ -1338,15 +1334,9 @@ static void open_chest(int i)
         msg_push("BAÚ ESCONDIDO: +60 OURO, +3 POÇÕES DE CURA, +2 DE VIGOR");
         give_item(IT_AXE);
         give_item(IT_CAPE_BLUE);
-    } else {
-        c->opened = 1;
-        pl.gold += 40 + i * 10; pl.potions += 2; pl.mpots += 1; pl.spots += 1;
-        msg_push("BAÚ DO ACAMPAMENTO: OURO E POÇÕES");
     }
     spawn_particles(v3(c->x, c->y + 0.8f, c->z), 10, col(255, 220, 90), 3.0f);
     pl.yaw = atan2f(c->x - pl.x, c->z - pl.z);
-    skin_play(&pl_sa, CLIP_CHEST, 1, 1.1f);
-    pl.act_t = 1.15f;
 }
 
 static void panel(float x, float y, float w, float h, unsigned char r, unsigned char g, unsigned char b);
@@ -1379,7 +1369,6 @@ typedef struct {
     float greet_t, greet_cd;     /* aceno em andamento; espera ate acenar de novo */
     int cur, arrived, variant, talks, was_near, met;
     int guard, armed, variant_armed, target, atk_i, hit_pending;   /* guarda: lutando com um lobo */
-    int carry;                     /* anda carregando (Helga com a bandeja) */
     float fight_t, atk_t, swap_t, calm_t, spark_t;
     float blink_t;               /* tempo ate a proxima piscada (negativo: piscando) */
     float talk_t, mouth_t;       /* falando ainda por talk_t s; troca da boca (aberta/fechada) */
@@ -1707,7 +1696,7 @@ static void villagers_update(float dt)
                 float sp = 1.25f, ox = v->x, oz = v->z;
                 v->yaw = turn_to(v->yaw, atan2f(dx, dz), 5.0f * dt);
                 move_body(&v->x, &v->z, sinf(v->yaw) * sp * dt, cosf(v->yaw) * sp * dt, 0.3f);
-                skin_play_sync(&v->sa, m, v->carry ? CLIP_CARRY : CLIP_WALK, v->carry ? 0.75f : 0.95f);
+                skin_play_sync(&v->sa, m, CLIP_WALK, 0.95f);
                 /* preso num canto: desiste deste ponto */
                 if (d < v->best_d - 0.05f) { v->best_d = d; v->stuck_t = 0.0f; }
                 else v->stuck_t += dt;
@@ -2053,7 +2042,7 @@ static void animate(float dt)
     /* heroi */
     if (state == ST_DEAD) {
         if (pl_sa.clip != CLIP_DEATH) skin_play(&pl_sa, CLIP_DEATH, 1, 1.0f);
-    } else if (pl.atk_t > 0.0f || pl.cast_t > 0.0f || pl.draw_t > 0.0f || pl.act_t > 0.0f) {
+    } else if (pl.atk_t > 0.0f || pl.cast_t > 0.0f || pl.draw_t > 0.0f) {
         /* clipe ja iniciado no golpe / ao sacar ou guardar */
     } else if (pl.blocking) {
         skin_play(&pl_sa, CLIP_BLOCK, 0, 1.0f);
@@ -2073,7 +2062,7 @@ static void animate(float dt)
     {
         int walking = state == ST_PLAY && pl.onground && pl.move > 0.15f && pl.spd > 0.05f && !pl.sprinting &&
                       pl.land_t <= 0.0f;
-        int busy = pl.atk_t > 0.0f || pl.cast_t > 0.0f || pl.blocking || pl.draw_t > 0.0f || pl.act_t > 0.0f;
+        int busy = pl.atk_t > 0.0f || pl.cast_t > 0.0f || pl.blocking || pl.draw_t > 0.0f;
         int locked = lock_t >= 0 && en[lock_t].alive;
         float want = 0.0f;
         if (walking && state != ST_DEAD && (busy || locked)) {

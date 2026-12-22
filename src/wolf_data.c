@@ -11,7 +11,6 @@ extern const short ual2_block[];
 extern const short ual2_hit[];
 extern const short ual2_hook[];
 extern const short ual2_bash[];
-extern const short ual2_chest[];
 extern const short ual2_consume[];
 extern const short ual2_farm[];
 extern const short ual2_water[];
