@@ -546,6 +546,13 @@ void game_init(void)
         skin_vu_prepare(&skin_elder, 0);
         skin_vu_prepare(&skin_draugr, 0);
         skin_vu_prepare(&skin_wolf, 0);
+        {
+            static const Col pal_bandit[7] = { {66,30,26}, {90,44,34}, {70,36,28}, {44,26,20}, {80,38,30}, {80,38,30}, {110,70,50} };
+            SkinLook lb; lb.skin = skin_vals[1]; lb.hair = col(40,30,24); lb.armor = pal_bandit; lb.under = col(90,60,44);
+            unsigned mask = (1u << 0) | (1u << 1) | (1u << 2) | (1u << HP_LASHES) |
+                            (1u << HP_WPN_IRON) | (1u << HP_HEAD) | (1u << HP_OF_R);
+            bandit_variant = skin_variant(&skin_hero_m, &lb, mask);
+        }
     }
 
     memset(&pl, 0, sizeof(pl));
@@ -1488,6 +1495,7 @@ typedef struct {
 } Villager;
 
 static Villager vil[MAX_VIL];
+static int bandit_variant = -1;
 static int n_vil;
 
 /* boca: enquanto fala, abre e fecha em tempos variados (silabas); calado fica fechada */
@@ -1821,11 +1829,8 @@ static void villagers_update(float dt)
             int waiting_partner = s->meet >= 0 && !vil_at_meet(i, s->meet) && v->meet_t < 15.0f;
             if (near_pl) face = atan2f(pl.x - v->x, pl.z - v->z);
             v->yaw = turn_to(v->yaw, face, 3.0f * dt);
-            if (s->clip == CLIP_FOLD && !near_pl) {
-                /* martelar na bigorna: machadada em ciclo, faisca a cada golpe */
-                skin_play(&v->sa, CLIP_FOLD, 0, 0.9f);
-                if (v->busy_t <= 0.0f) { v->busy_t = 0.97f / 0.9f; v->spark_t = 0.55f; }
-            } else if (s->clip == CLIP_TALK && (waiting_partner || near_pl)) skin_play(&v->sa, CLIP_RIDLE, 0, 1.0f);
+            if (s->clip == CLIP_FOLD) skin_play(&v->sa, CLIP_FOLD, 0, 1.0f);
+            else if (s->clip == CLIP_TALK && (waiting_partner || near_pl)) skin_play(&v->sa, CLIP_RIDLE, 0, 1.0f);
             else if (s->clip == CLIP_TALK) {
                 /* encontro: os dois se cumprimentam e depois conversam com gestos */
                 if (s->meet >= 0 && !v->met) { v->met = 1; vil_greet(v); v->greet_cd = 0.0f; }
@@ -1841,13 +1846,6 @@ static void villagers_update(float dt)
                 v->stuck_t = 0.0f;
             }
         }
-        }
-        if (v->spark_t > 0.0f) {
-            /* martelada na bigorna: faiscas */
-            v->spark_t -= dt;
-            if (v->spark_t <= 0.0f && v->sa.clip == CLIP_FOLD)
-                fx_sparks(v3(v->x + sinf(v->yaw) * 0.85f, world_height(v->x, v->z) + 0.92f, v->z + cosf(v->yaw) * 0.85f), 14,
-                          col(255, 210, 120));
         }
         if (dp < 70.0f) skin_update(&v->sa, m, dt);
         v->blink_t -= dt;                 /* piscar: 0,13 s a cada 2,5 a 6 s */
@@ -2538,9 +2536,7 @@ static void draw_enemies(void)
             continue;
         }
         if (e->type == EN_BANDIT) {
-            unsigned mask = (1u << 0) | (1u << 1) | (1u << 2) | (1u << HP_LASHES) |
-                            (1u << HP_WPN_IRON) | (1u << HP_HEAD) | (1u << HP_OF_R);
-            skin_draw(&skin_hero_m, &e->sa, o, e->yaw, 1.0f, col(66, 30, 26), 0.58f, mask, 0);
+            skin_draw(skin_variant_model(bandit_variant), &e->sa, o, e->yaw, 1.0f, col(66, 30, 26), 0.35f, SKIN_ALL_PARTS, 0);
             continue;
         }
         if (e->boss) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(70, 40, 60), 0.35f, SKIN_ALL_PARTS, 0);
