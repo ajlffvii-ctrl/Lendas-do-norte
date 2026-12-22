@@ -55,12 +55,11 @@ SLOT = dict(IDLE=0, WALK=1, RUN=2, ATTACK=3, DEATH=4, HIT=5, CAST=6, SPRINT=7,
             CARRY=38, YES=39, WATER=40)
 NSLOTS = 41
 
-HERO = dict(ATTACK="ual2_sword_a", ATTACK2="ual2_sword_b", ATTACK3="ual2_sword_c",
-            POWER="ual2_sword_heavy", HIT="ual2_hit",  # BLOCK fica o antigo (anim_24/56)
-            UATK3="ual2_hook", BASH="ual2_bash", CHEST="ual2_chest",
+# combate do heroi: clipes ORIGINAIS do jogo (orig_m_*/orig_f_* em
+# ual2_data.c, restaurados do skin_data pre-UAL2 a pedido do Antonio);
+# do pacote ficam so os de vila/interacao
+HERO = dict(CHEST="ual2_chest",
             CONSUME="ual2_consume", FARM="ual2_farm", CHOP="ual2_chop",
-            DRAW="ual2_draw", SHEATHE="ual2_sheathe",
-            DRAW_S="ual2_draw", SHEATHE_S="ual2_sheathe",
             FOLD="ual2_fold", CARRY="ual2_carry", YES="ual2_yes",
             WATER="ual2_water")
 # modelo -> {slot: clipe}; slot novo sem clipe = repete o IDLE do modelo
@@ -321,6 +320,10 @@ def main():
     if m56:
         out.append("const short anim_56[%d] = {%s\n};\n"
                    % (len(re.findall(r"-?\d+", m56.group(1))), m56.group(1)))
+    for mo in re.finditer(r"/\* orig_[mf]_\d+: clipe de combate original \*/\n"
+                          r"const short orig_[mf]_\d+\[\d+\] = \{.*?\n\};\n",
+                          prev, re.S):
+        out.append(mo.group(0))
     with open(os.path.join(src_dir, "ual2_data.c"), "w") as f:
         f.write("\n".join(out))
 

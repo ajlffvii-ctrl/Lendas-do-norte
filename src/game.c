@@ -869,10 +869,10 @@ static void start_attack(int k)
 {
     static const int clips[2][4] = { { CLIP_ATTACK, CLIP_ATTACK2, CLIP_ATTACK3, CLIP_POWER },
                                      { CLIP_UATK1, CLIP_UATK2, CLIP_UATK3, CLIP_UPOWER } };   /* espada / socos */
-    static const float lens[2][4] = { { 0.88f, 0.98f, 1.05f, 1.55f }, { 0.58f, 0.66f, 0.60f, 1.05f } };
-    static const float srcs[2][4] = { { 0.93f, 1.03f, 0.95f, 1.40f }, { 0.87f, 1.00f, 0.47f, 1.10f } };
-    static const float hits[2][4] = { { 0.24f, 0.30f, 0.50f, 0.72f }, { 0.17f, 0.22f, 0.25f, 0.44f } };
-    static const float chains[2][4] = { { 0.40f, 0.46f, 0.72f, 9.0f }, { 0.28f, 0.36f, 0.40f, 9.0f } };
+    static const float lens[2][4] = { { 0.80f, 0.78f, 0.95f, 1.25f }, { 0.58f, 0.66f, 0.60f, 1.05f } };
+    static const float srcs[2][4] = { { 0.86f, 0.84f, 1.02f, 1.40f }, { 0.87f, 1.00f, 0.75f, 1.10f } };
+    static const float hits[2][4] = { { 0.27f, 0.23f, 0.31f, 0.45f }, { 0.17f, 0.22f, 0.22f, 0.44f } };
+    static const float chains[2][4] = { { 0.43f, 0.41f, 0.52f, 9.0f }, { 0.28f, 0.36f, 0.32f, 9.0f } };
     const int u = unarmed();
     const int *clip = clips[u];
     const float *len = lens[u], *src = srcs[u], *hit = hits[u], *chain = chains[u];
@@ -903,13 +903,13 @@ static void start_draw(int to)
     if (unarmed() && !sh) { pl.drawn = to; return; }          /* so os punhos */
     pl.draw_to = to;
     if (sh) {   /* com escudo: a mao esquerda busca/guarda o escudo nas costas */
-        pl.draw_len = pl.draw_t = 0.70f;
-        pl.draw_swap = 0.35f;
-        pl.shield_swap = 0.35f;
+        pl.draw_len = pl.draw_t = to ? 0.84f : 0.88f;
+        pl.draw_swap = to ? 0.30f : 0.58f;
+        pl.shield_swap = to ? 0.28f : 0.45f;
         skin_play(&pl_sa, to ? CLIP_DRAW_S : CLIP_SHEATHE_S, 1, 1.0f);
     } else {
-        pl.draw_len = pl.draw_t = 0.70f;
-        pl.draw_swap = 0.35f;
+        pl.draw_len = pl.draw_t = to ? 0.82f : 0.86f;
+        pl.draw_swap = to ? 0.27f : 0.56f;
         pl.shield_swap = pl.draw_swap;
         skin_play(&pl_sa, to ? CLIP_DRAW : CLIP_SHEATHE, 1, 1.0f);
     }
@@ -921,9 +921,9 @@ static void attack_request(int power)
     float el = pl.atk_len - pl.atk_t;
     if (pl.cast_t > 0.0f) return;
     if (pl.atk_t <= 0.0f) { start_attack(power ? ATK_POWER : 0); return; }
-    if (pl.combo != ATK_POWER && el < pl.atk_len * 0.95f) {
+    if (pl.combo != ATK_POWER && el < pl.atk_chain + 0.28f) {
         pl.combo_queued = power ? 2 : 1;
-        if (el >= pl.atk_chain) start_attack(power ? ATK_POWER : (pl.combo + 1) % (unarmed() ? 3 : 2));
+        if (el >= pl.atk_chain) start_attack(power ? ATK_POWER : (pl.combo + 1) % 3);
     } else if (el > pl.atk_len * 0.7f) start_attack(power ? ATK_POWER : 0);
 }
 
@@ -1110,16 +1110,21 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     pl.mp = clampf(pl.mp, 0.0f, pl.maxmp);
     pl.hp = clampf(pl.hp, 0.0f, pl.maxhp);
 
-    /* espada: R1 golpeia (sem golpe forte nem escudada por enquanto) */
-    if ((pressed & BTN_R1) && pl.drawn && pl.draw_t <= 0.0f && !pl.blocking)
-        attack_request(0);
+    /* espada: toque no R1 = golpe leve, segurar = golpe forte */
+    if ((pressed & BTN_R1) && pl.drawn && pl.draw_t <= 0.0f) { pl.atk_pending = 1; pl.hold_t = 0.0f; }
+    if (pl.atk_pending) {
+        if (in->buttons & BTN_R1) {
+            pl.hold_t += dt;
+            if (pl.hold_t >= HOLD_POWER) { pl.atk_pending = 0; attack_request(1); }
+        } else { pl.atk_pending = 0; attack_request(0); }
+    }
     if (pl.atk_t > 0.0f) {
         float el;
         pl.atk_t -= dt;
         el = pl.atk_len - pl.atk_t;
         if (!pl.hit_done && el >= pl.atk_hit) { pl.hit_done = 1; if (pl.bash) bash_hit(); else sword_hit(); }
         if (pl.combo_queued && el >= pl.atk_chain)
-            start_attack(pl.combo_queued == 2 ? ATK_POWER : (pl.combo + 1) % (unarmed() ? 3 : 2));
+            start_attack(pl.combo_queued == 2 ? ATK_POWER : (pl.combo + 1) % 3);
         if (pl.atk_t <= 0.0f) { pl.combo = 0; pl.combo_queued = 0; pl.bash = 0; }
     }
 
@@ -1668,9 +1673,9 @@ static int guard_update(Villager *v, const SkinModel *m, float dt)
             move_body(&v->x, &v->z, dx / d * 4.6f * dt, dz / d * 4.6f * dt, 0.3f);
             skin_play_sync(&v->sa, m, CLIP_RUN, 1.0f);
         } else {
-            static const int seq[2] = { CLIP_ATTACK, CLIP_ATTACK2 };
-            static const float sdur[2] = { 0.93f, 1.03f };
-            int si = v->atk_i++ % 2;
+            static const int seq[3] = { CLIP_ATTACK, CLIP_ATTACK2, CLIP_ATTACK3 };
+            static const float sdur[3] = { 0.86f, 0.84f, 1.02f };
+            int si = v->atk_i++ % 3;
             skin_play(&v->sa, seq[si], 1, sdur[si] / 0.85f);
             v->atk_t = 0.85f;
             v->hit_pending = 1;

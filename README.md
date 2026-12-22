@@ -21,7 +21,7 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 | Analógico esquerdo | Andar |
 | Analógico direito | Câmera |
 | Quadrado | Sacar / guardar a arma (o herói começa com a espada na bainha e o escudo nas costas; com a arma guardada anda e corre normalmente). R1 ou L1 com a arma guardada também sacam |
-| R1 | Espada: golpes leves em sequência, alternando os dois cortes (não gastam vigor). Dá para golpear andando |
+| R1 | Espada: toque = golpes leves em sequência de três cortes (não gastam vigor); segurar = golpe forte (gasta vigor). Dá para golpear andando |
 | L1 | Defender com o escudo (se houver escudo equipado): segura golpes de frente gastando vigor; sem vigor, a defesa cede. |
 | L2 | Bola de fogo (20 de magia) |
 | R2 (segurar) | Correr |
