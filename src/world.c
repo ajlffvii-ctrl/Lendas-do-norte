@@ -12,7 +12,7 @@
 #define T_UV 0.42f     /* repeticoes da textura do solo por metro */
 
 #define NV (W_CELLS + 1)
-#define CHUNK 8
+#define CHUNK 16
 #define NCH (W_CELLS / CHUNK)
 
 static float hgt[NV][NV];
@@ -502,7 +502,7 @@ void world_init(void)
 
     /* pedras */
     rng_state = 777u;
-    for (k = 0; k < 1600 && w_nobjs < 150; k++) {
+    for (k = 0; k < 1600 && w_nobjs < 120; k++) {
         float x = 8.0f + frand() * 240.0f, z = 8.0f + frand() * 240.0f, s = 0.6f + frand() * 1.0f;
         float h = world_height(x, z);
         if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 16.0f) continue;
@@ -514,7 +514,7 @@ void world_init(void)
     }
 
     /* arvores de copa (carvalhos), em manchas de floresta; os pinheiros sairam */
-    for (k = 0; k < 12000 && w_nobjs < 700; k++) {
+    for (k = 0; k < 12000 && w_nobjs < 500; k++) {
         float x = 6.0f + frand() * 244.0f, z = 6.0f + frand() * 244.0f, s = 0.8f + frand() * 0.5f;
         float h = world_height(x, z), forest = fbm(x * 0.05f + 50.0f, z * 0.05f + 30.0f);
         if (forest < 0.48f && frand() > 0.08f) continue;
@@ -534,7 +534,7 @@ void world_init(void)
     }
 
     /* arbustos: na beira das florestas e nos campos (sem colisao) */
-    for (k = 0; k < 8000 && w_nobjs < 850; k++) {
+    for (k = 0; k < 8000 && w_nobjs < 620; k++) {
         float x = 6.0f + frand() * 244.0f, z = 6.0f + frand() * 244.0f, s = 0.8f + frand() * 0.6f;
         float h = world_height(x, z), forest = fbm(x * 0.05f + 50.0f, z * 0.05f + 30.0f);
         if (forest < 0.4f && frand() > 0.15f) continue;
@@ -739,7 +739,7 @@ void world_draw_terrain(void)
             float mn = ch_minh[ci][cj], mx = ch_maxh[ci][cj];
             V3 c = v3(((float)(ci * CHUNK) + CHUNK * 0.5f) * W_CELL, (mn + mx) * 0.5f,
                       ((float)(cj * CHUNK) + CHUNK * 0.5f) * W_CELL);
-            float rad = 11.4f + (mx - mn) * 0.5f;
+            float rad = 22.8f + (mx - mn) * 0.5f;
             if (!r_sphere_visible(c, rad)) continue;
 
             if (vu1_active() && ch_vu[ci][cj] >= 0) {

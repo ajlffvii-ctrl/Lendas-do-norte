@@ -34,7 +34,7 @@ typedef struct {
     int model;              /* modelo importado: TM_* (trees.h) ou PM_* (props.h) */
 } Obj;
 
-#define MAX_OBJS 900
+#define MAX_OBJS 650
 extern Obj  w_objs[MAX_OBJS];
 extern int  w_nobjs;
 
