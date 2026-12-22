@@ -649,11 +649,7 @@ extern const short orig_f_10[]; extern const short orig_f_14[]; extern const sho
 extern const short orig_f_24[]; extern const short orig_f_26[]; extern const short orig_f_27[];
 extern const short orig_f_28[]; extern const short orig_f_29[];
 extern const short ual2_chest[];
-extern const short ual2_farm[];
-extern const short ual2_water[];
-extern const short ual2_chop[];
 extern const short ual2_fold[];
-extern const short ual2_yes[];
 
 extern const short anim_1[];
 extern const short anim_11[];
@@ -25355,12 +25351,12 @@ const SkinClip hero_f_clips[41] = {
     { 1, 15.000f, 1, ual2_fold },
     { 21, 14.634f, 0, ual2_chest },
     { 1, 15.000f, 1, ual2_fold },
-    { 38, 15.200f, 1, ual2_farm },
-    { 14, 14.483f, 1, ual2_chop },
+    { 1, 15.000f, 1, ual2_fold },
+    { 1, 15.000f, 1, ual2_fold },
     { 38, 15.200f, 1, ual2_fold },
     { 1, 15.000f, 1, ual2_fold },
-    { 38, 14.800f, 0, ual2_yes },
-    { 57, 15.000f, 1, ual2_water }
+    { 1, 15.000f, 1, ual2_fold },
+    { 1, 15.000f, 1, ual2_fold }
 };
 
 const SkinAnchor hero_f_anchors[17] = { { 6, { -0.034546f, 1.6559f, 0.063148f } }, { 6, { 0.034546f, 1.6559f, 0.063148f } }, { 10, { 0.7211f, 1.4181f, -0.0316f } }, { 34, { -0.7211f, 1.4181f, -0.0316f } }, { 6, { 0.0f, 1.8996f, -0.0209f } }, { 4, { 0.13587f, 1.4406f, -0.16065f } }, { 4, { -0.13587f, 1.4406f, -0.16065f } }, { 3, { 0.0f, 1.1842f, -0.0123f } }, { 1, { 0.0f, 0.9118f, -0.0457f } }, { 55, { 0.1114f, 0.7394f, -0.04205f } }, { 60, { -0.1114f, 0.7394f, -0.04205f } }, { 56, { 0.1114f, 0.3027f, -0.0544f } }, { 61, { -0.1114f, 0.3027f, -0.0544f } }, { 1, { 0.085f, 0.9946f, 0.11015f } }, { 1, { -0.085f, 0.9946f, 0.11015f } }, { 56, { 0.1114f, 0.5347f, -0.0123f } }, { 61, { -0.1114f, 0.5347f, -0.0123f } } };
