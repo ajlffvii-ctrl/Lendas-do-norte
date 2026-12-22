@@ -29,6 +29,7 @@ static unsigned int prof_t;
 
 enum { ST_TITLE, ST_PLAY, ST_DIALOG, ST_PAUSE, ST_DEAD, ST_END, ST_CREATE, ST_EQUIP, ST_SHOP };
 enum { EN_WOLF, EN_DRAUGR, EN_BANDIT };
+static int bandit_variant = -1;
 
 #define ATK_POWER 3          /* indice do golpe forte */
 #define POWER_COST 25.0f     /* vigor do golpe forte (os leves nao gastam) */
@@ -1495,7 +1496,6 @@ typedef struct {
 } Villager;
 
 static Villager vil[MAX_VIL];
-static int bandit_variant = -1;
 static int n_vil;
 
 /* boca: enquanto fala, abre e fecha em tempos variados (silabas); calado fica fechada */
