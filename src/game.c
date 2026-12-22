@@ -547,6 +547,13 @@ void game_init(void)
         skin_vu_prepare(&skin_elder, 0);
         skin_vu_prepare(&skin_draugr, 0);
         skin_vu_prepare(&skin_wolf, 0);
+        {
+            static const Col pal_bandit[7] = { {66,30,26}, {90,44,34}, {70,36,28}, {44,26,20}, {80,38,30}, {80,38,30}, {110,70,50} };
+            SkinLook lb; lb.skin = skin_vals[1]; lb.hair = col(40,30,24); lb.armor = pal_bandit; lb.under = col(90,60,44);
+            unsigned mask = (1u << 0) | (1u << 1) | (1u << 2) |
+                            (1u << HP_WPN_IRON) | (1u << HP_HEAD) | (1u << HP_OF_R);
+            bandit_variant = skin_variant(&skin_hero_m, &lb, mask);
+        }
     }
 
     memset(&pl, 0, sizeof(pl));
@@ -2529,9 +2536,7 @@ static void draw_enemies(void)
             continue;
         }
         if (e->type == EN_BANDIT) {
-            unsigned mask = (1u << 0) | (1u << 1) | (1u << 2) | (1u << HP_LASHES) |
-                            (1u << HP_WPN_IRON) | (1u << HP_HEAD) | (1u << HP_OF_R);
-            skin_draw(&skin_hero_m, &e->sa, o, e->yaw, 1.0f, col(66, 30, 26), 0.58f, mask, 0);
+            skin_draw_variant(bandit_variant, &e->sa, o, e->yaw, 1.0f);
             continue;
         }
         if (e->boss) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(70, 40, 60), 0.35f, SKIN_ALL_PARTS, 0);
