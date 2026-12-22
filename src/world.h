@@ -3,20 +3,20 @@
 
 #include "mathx.h"
 
-#define W_CELLS   192
+#define W_CELLS   256
 #define W_CELL    2.0f
-#define W_SIZE    (W_CELLS * W_CELL)   /* 384 m */
+#define W_SIZE    (W_CELLS * W_CELL)   /* 512 m */
 #define W_WATER   2.0f
 
 /* locais importantes */
-#define VILLAGE_X 168.0f
-#define VILLAGE_Z 198.0f
-#define RUIN_X    218.0f
-#define RUIN_Z    162.0f
-#define TAVERN_X  168.0f
-#define TAVERN_Z  212.5f
-#define LAKE_X    214.0f
-#define LAKE_Z    220.0f
+#define VILLAGE_X 232.0f
+#define VILLAGE_Z 262.0f
+#define RUIN_X    282.0f
+#define RUIN_Z    226.0f
+#define TAVERN_X  232.0f
+#define TAVERN_Z  276.5f
+#define LAKE_X    278.0f
+#define LAKE_Z    284.0f
 
 enum {
     OB_PINE, OB_ROCK, OB_HOUSE, OB_WELL, OB_PILLAR, OB_PILLAR_BROKEN,
@@ -34,7 +34,7 @@ typedef struct {
     int model;              /* modelo importado: TM_* (trees.h) ou PM_* (props.h) */
 } Obj;
 
-#define MAX_OBJS 1000
+#define MAX_OBJS 1300
 extern Obj  w_objs[MAX_OBJS];
 extern int  w_nobjs;
 
