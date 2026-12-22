@@ -1,5 +1,10 @@
 /* GERADO: continuacao de skin_data.c (tools/split_skin_data.py). */
 #include "skin.h"
+extern const SkinClip draugr_clips[];
+extern const SkinModel skin_draugr;
+extern const short ual2_zidle[];
+extern const short ual2_zwalk[];
+extern const short ual2_zscratch[];
 extern const unsigned char draugr_lower[];
 extern const unsigned char draugr_p0_l0_col[];
 extern const unsigned char draugr_p0_l0_flg[];
