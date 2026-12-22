@@ -84,6 +84,38 @@ int skin_finished(const SkinAnim *a, const SkinModel *m)
     return !c->loop && a->t >= clip_len(c) - 0.001f;
 }
 
+
+/* quat (x,y,z,w) da parte de rotacao da matriz 3x4 (linhas) */
+static void mat_quat(const float *m, float *q)
+{
+    float tr = m[0] + m[5] + m[10], s;
+    if (tr > 0.0f) {
+        s = sqrtf(tr + 1.0f) * 2.0f;
+        q[3] = 0.25f * s; q[0] = (m[9] - m[6]) / s;
+        q[1] = (m[2] - m[8]) / s; q[2] = (m[4] - m[1]) / s;
+    } else if (m[0] > m[5] && m[0] > m[10]) {
+        s = sqrtf(1.0f + m[0] - m[5] - m[10]) * 2.0f;
+        q[3] = (m[9] - m[6]) / s; q[0] = 0.25f * s;
+        q[1] = (m[1] + m[4]) / s; q[2] = (m[2] + m[8]) / s;
+    } else if (m[5] > m[10]) {
+        s = sqrtf(1.0f + m[5] - m[0] - m[10]) * 2.0f;
+        q[3] = (m[2] - m[8]) / s; q[0] = (m[1] + m[4]) / s;
+        q[1] = 0.25f * s; q[2] = (m[6] + m[9]) / s;
+    } else {
+        s = sqrtf(1.0f + m[10] - m[0] - m[5]) * 2.0f;
+        q[3] = (m[4] - m[1]) / s; q[0] = (m[2] + m[8]) / s;
+        q[1] = (m[6] + m[9]) / s; q[2] = 0.25f * s;
+    }
+}
+
+static void quat_mat(const float *q, float *m)
+{
+    float x = q[0], y = q[1], z = q[2], w = q[3];
+    m[0] = 1 - 2 * (y * y + z * z); m[1] = 2 * (x * y - z * w);     m[2] = 2 * (x * z + y * w);
+    m[4] = 2 * (x * y + z * w);     m[5] = 1 - 2 * (x * x + z * z); m[6] = 2 * (y * z - x * w);
+    m[8] = 2 * (x * z - y * w);     m[9] = 2 * (y * z + x * w);     m[10] = 1 - 2 * (x * x + y * y);
+}
+
 /* amostra o clipe no tempo t e mistura em bm com peso w (w=1 substitui) */
 static void sample(const SkinModel *m, int clip, float t, float w)
 {
@@ -103,11 +135,34 @@ static void sample(const SkinModel *m, int clip, float t, float w)
     if (k > 1) k = 1;
     A = c->mats + f0 * m->nbones * 12;
     B = c->mats + f1 * m->nbones * 12;
-    for (b = 0; b < m->nbones; b++)
+    /* rotacao por slerp entre quadros: interpolar a matriz direto esmaga
+       o membro quando ele gira rapido (rastro perto das maos no golpe) */
+    for (b = 0; b < m->nbones; b++) {
+        float ma[12], mb[12], v[12], qa[4], qb[4], q[4], d, th, s0, s1;
         for (i = 0; i < 12; i++) {
-            float a = (float)A[b * 12 + i], v = (a + ((float)B[b * 12 + i] - a) * k) * qs[i];
-            bm[b][i] = w >= 1.0f ? v : bm[b][i] + (v - bm[b][i]) * w;
+            ma[i] = (float)A[b * 12 + i] * qs[i];
+            mb[i] = (float)B[b * 12 + i] * qs[i];
         }
+        mat_quat(ma, qa);
+        mat_quat(mb, qb);
+        d = qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3];
+        if (d < 0.0f) { d = -d; for (i = 0; i < 4; i++) qb[i] = -qb[i]; }
+        if (d > 0.9995f) {
+            for (i = 0; i < 4; i++) q[i] = qa[i] + (qb[i] - qa[i]) * k;
+            d = 1.0f / (sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]) + 1e-9f);
+            for (i = 0; i < 4; i++) q[i] *= d;
+        } else {
+            th = acosf(d);
+            s0 = sinf((1.0f - k) * th) / sinf(th);
+            s1 = sinf(k * th) / sinf(th);
+            for (i = 0; i < 4; i++) q[i] = qa[i] * s0 + qb[i] * s1;
+        }
+        quat_mat(q, v);
+        for (i = 0; i < 3; i++)
+            v[i * 4 + 3] = ma[i * 4 + 3] + (mb[i * 4 + 3] - ma[i * 4 + 3]) * k;
+        for (i = 0; i < 12; i++)
+            bm[b][i] = w >= 1.0f ? v[i] : bm[b][i] + (v[i] - bm[b][i]) * w;
+    }
 }
 
 static float legs_m[MAX_BONES][12];

@@ -74,12 +74,12 @@ TABLES = {
 }
 
 
-def bake(g, an, clip, t0, t1, loop):
+def bake(g, an, clip, t0, t1, loop, fps=FPS):
     dur, chans = an[clip]
     if t1 is None:
         t1 = dur
     span = t1 - t0
-    n = max(2, int(round(span * FPS)))
+    n = max(2, int(round(span * fps)))
     sk = g.j["skins"][0]
     joints = sk["joints"]
     ibm = g.acc(sk["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1)
@@ -141,8 +141,11 @@ def main():
     out = ["/* GERADO por tools/build_ual2.py a partir do Universal Animation\n"
            "   Library 2 (Quaternius, CC0). Nao editar a mao. */\n"
            "#include \"skin.h\"\n"]
+    FAST = {"ual2_sword_a", "ual2_sword_b", "ual2_sword_c",
+            "ual2_sword_heavy", "ual2_hook"}
     for name, (clip, t0, t1, loop) in CLIPS.items():
-        q, n, fps = bake(g, an, clip, t0, t1, loop)
+        q, n, fps = bake(g, an, clip, t0, t1, loop,
+                         30.0 if name in FAST else FPS)
         baked[name] = (q, n, fps)
         out.append("/* %s */\n%s" % (clip, carr(name, q)))
         print("%-18s %-22s %2d quadros  %.2fs" % (name, clip, n, n / fps))
@@ -151,7 +154,7 @@ def main():
     for name, rec in (("ual2_sword_a", "Sword_Regular_A_Rec"),
                       ("ual2_sword_b", "Sword_Regular_B_Rec")):
         q, n, fps = baked[name]
-        rq, rn, _ = bake(g, an, rec, 0.0, 0.50, 0)
+        rq, rn, _ = bake(g, an, rec, 0.0, 0.50, 0, fps)
         q = q + rq[65 * 12:]          # pula o 1o quadro (repete a pose final)
         baked[name] = (q, n + rn - 1, fps)
         out = [o for o in out if not o.startswith(
