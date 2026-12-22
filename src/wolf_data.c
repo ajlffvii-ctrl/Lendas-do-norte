@@ -2,27 +2,6 @@
    Animated Animals (Quaternius, CC0). Nao editar a mao. */
 #include "skin.h"
 
-/* clipes do UAL2 (tools/build_ual2.py) */
-extern const short ual2_sword_a[];
-extern const short ual2_sword_b[];
-extern const short ual2_sword_c[];
-extern const short ual2_sword_heavy[];
-extern const short ual2_block[];
-extern const short ual2_hit[];
-extern const short ual2_hook[];
-extern const short ual2_bash[];
-extern const short ual2_chest[];
-extern const short ual2_consume[];
-extern const short ual2_farm[];
-extern const short ual2_water[];
-extern const short ual2_chop[];
-extern const short ual2_fold[];
-extern const short ual2_carry[];
-extern const short ual2_yes[];
-extern const short ual2_zidle[];
-extern const short ual2_zwalk[];
-extern const short ual2_zscratch[];
-
 static const float wolf_l0_pos[2625] = {
     -0.20075f, 0.50185f, 0.40658f, -0.19958f, 0.50525f, 0.34996f, -0.19826f, 0.55982f, 0.35747f, -0.19734f, 0.57289f, 0.4175f,
     -0.19493f, 0.41701f, 0.37802f, -0.19298f, 0.43784f, 0.32161f, -0.19294f, 0.58451f, -0.17007f, -0.1837f, 0.67952f, -0.17913f,
@@ -5397,7 +5376,7 @@ static const short wolf_anim_idle_hitreact_left[5520] = {
     0, 0, 32767, 0, 32767, 0, 0, 0, 0, 32767, 0, 0, 0, 0, 32767, 0,
 };
 
-static const SkinClip wolf_clips[41] = {
+const SkinClip wolf_clips[41] = {
     { 50, 15.0f, 1, wolf_anim_idle },
     { 16, 15.36f, 1, wolf_anim_walk },
     { 8, 14.769f, 1, wolf_anim_gallop },
