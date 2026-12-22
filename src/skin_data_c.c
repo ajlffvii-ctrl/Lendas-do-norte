@@ -2,9 +2,6 @@
 #include "skin.h"
 extern const SkinClip draugr_clips[];
 extern const SkinModel skin_draugr;
-extern const short ual2_zidle[];
-extern const short ual2_zwalk[];
-extern const short ual2_zscratch[];
 extern const unsigned char draugr_lower[];
 extern const unsigned char draugr_p0_l0_col[];
 extern const unsigned char draugr_p0_l0_flg[];
@@ -426,7 +423,6 @@ extern const unsigned char hero_m_p4_l1_wb[];
 extern const unsigned char hero_m_p4_l1_ww[];
 
 /* clipes do UAL2 (tools/build_ual2.py) */
-extern const short ual2_fold[];
 
 extern const short anim_1[];
 extern const short anim_11[];
