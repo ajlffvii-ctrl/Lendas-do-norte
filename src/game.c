@@ -28,8 +28,7 @@ static unsigned int prof_t;
 /* ------------------------------------------------------------------ */
 
 enum { ST_TITLE, ST_PLAY, ST_DIALOG, ST_PAUSE, ST_DEAD, ST_END, ST_CREATE, ST_EQUIP, ST_SHOP };
-enum { EN_WOLF, EN_DRAUGR, EN_BANDIT };
-static int bandit_variant = -1;
+enum { EN_WOLF, EN_DRAUGR };
 
 #define ATK_POWER 3          /* indice do golpe forte */
 #define POWER_COST 25.0f     /* vigor do golpe forte (os leves nao gastam) */
@@ -78,7 +77,7 @@ typedef struct {
     unsigned char cell, add, a, kind;
 } Particle;
 
-#define MAX_EN 72
+#define MAX_EN 56
 #define MAX_FB 6
 #define MAX_PT 320
 #define MAX_MSG 4
@@ -101,7 +100,7 @@ static int guard_on;              /* lutando */
 static float guard_x, guard_z, guard_bite;
 static int dmg_by_guard;          /* o golpe que esta sendo aplicado veio do guarda */
 static int n_en;
-#define NCHEST 8
+#define NCHEST 2
 static Chest chests[NCHEST];
 static Fireball fb[MAX_FB];
 static Particle pt[MAX_PT];
@@ -502,7 +501,6 @@ static void add_enemy(int type, float x, float z, int boss)
     e->y = world_height(x, z);
     e->yaw = rnd() * 6.28f;
     if (type == EN_WOLF) e->maxhp = boss ? 120.0f : 34.0f;
-    else if (type == EN_BANDIT) e->maxhp = 55.0f;
     else e->maxhp = boss ? 160.0f : 62.0f;
     e->hp = e->maxhp;
     e->wander_t = rnd() * 3.0f;
@@ -547,13 +545,6 @@ void game_init(void)
         skin_vu_prepare(&skin_elder, 0);
         skin_vu_prepare(&skin_draugr, 0);
         skin_vu_prepare(&skin_wolf, 0);
-        {
-            static const Col pal_bandit[7] = { {66,30,26}, {90,44,34}, {70,36,28}, {44,26,20}, {80,38,30}, {80,38,30}, {110,70,50} };
-            SkinLook lb; lb.skin = skin_vals[1]; lb.hair = col(40,30,24); lb.armor = pal_bandit; lb.under = col(90,60,44);
-            unsigned mask = (1u << 0) | (1u << 1) | (1u << 2) |
-                            (1u << HP_WPN_IRON) | (1u << HP_HEAD) | (1u << HP_OF_R);
-            bandit_variant = skin_variant(&skin_hero_m, &lb, mask);
-        }
     }
 
     memset(&pl, 0, sizeof(pl));
@@ -623,29 +614,10 @@ void game_init(void)
     add_enemy(EN_DRAUGR, 400.0f, 260.0f, 0);
     add_enemy(EN_DRAUGR, 260.0f, 420.0f, 0);
     add_enemy(EN_WOLF, 260.0f, 100.0f, 0);
-    {   /* bandidos guardando os acampamentos */
-        static const float cx[6] = { 95.0f, 415.0f, 115.0f, 415.0f, 105.0f, 405.0f };
-        static const float cz[6] = { 115.0f, 405.0f, 415.0f, 115.0f, 265.0f, 265.0f };
-        int ci;
-        for (ci = 0; ci < 6; ci++) {
-            add_enemy(EN_BANDIT, cx[ci] + 3.5f, cz[ci] + 2.5f, 0);
-            add_enemy(EN_BANDIT, cx[ci] - 3.0f, cz[ci] + 3.5f, 0);
-            add_enemy(EN_BANDIT, cx[ci] + 1.0f, cz[ci] - 3.5f, 0);
-        }
-    }
 
     chests[0].x = RUIN_X - 2.5f; chests[0].z = RUIN_Z + 2.5f; chests[0].yaw = 2.36f;
     chests[0].quest = 1;
     chests[1].x = 264.0f; chests[1].z = 292.0f; chests[1].yaw = 1.0f;
-    {   /* baus dos acampamentos nas terras novas */
-        static const float cx[6] = { 95.0f, 415.0f, 115.0f, 415.0f, 105.0f, 405.0f };
-        static const float cz[6] = { 115.0f, 405.0f, 415.0f, 115.0f, 265.0f, 265.0f };
-        int ci;
-        for (ci = 0; ci < 6; ci++) {
-            chests[2 + ci].x = cx[ci]; chests[2 + ci].z = cz[ci];
-            chests[2 + ci].yaw = (float)ci * 1.1f;
-        }
-    }
     { int ci; for (ci = 0; ci < NCHEST; ci++) chests[ci].y = world_height(chests[ci].x, chests[ci].z); }
 
     quest = 0;
@@ -845,12 +817,6 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
         notice_show("SENHOR DRAUGR DERROTADO!");
         give_item(IT_CAPE_RED);
         gain_xp(90);
-    } else if (e->type == EN_BANDIT) {
-        int g = 12 + (int)(rnd() * 14.0f);
-        pl.gold += g;
-        sprintf(buf, "BANDIDO DERROTADO  +%d OURO", g);
-        msg_push(buf);
-        gain_xp(30);
     } else {
         msg_push("DRAUGR DESTRUÍDO");
         gain_xp(35);
@@ -1281,11 +1247,11 @@ static void update_enemies(float dt)
         if (e->foe) { dx = guard_x - e->x; dz = guard_z - e->z; }   /* briga com o guarda */
         else { dx = pl.x - e->x; dz = pl.z - e->z; }
         d = sqrtf(dx * dx + dz * dz);
-        spd = wolf ? (e->boss ? 6.8f : 6.4f) : e->type == EN_BANDIT ? 4.4f : (e->boss ? 3.1f : 3.4f);
+        spd = wolf ? (e->boss ? 6.8f : 6.4f) : (e->boss ? 3.1f : 3.4f);
         range = wolf ? (e->boss ? 2.1f : 1.7f) : (e->boss ? 2.4f : 2.0f);
-        aggro_r = wolf ? (e->boss ? 17.0f : 15.0f) : e->type == EN_BANDIT ? 14.0f : 12.0f;
-        dmg = wolf ? (e->boss ? 14.0f : 7.0f) : e->type == EN_BANDIT ? 9.0f : (e->boss ? 18.0f : 11.0f);
-        cd = wolf ? (e->boss ? 1.3f : 1.1f) : e->type == EN_BANDIT ? 1.2f : (e->boss ? 1.7f : 1.4f);
+        aggro_r = wolf ? (e->boss ? 17.0f : 15.0f) : 12.0f;
+        dmg = wolf ? (e->boss ? 14.0f : 7.0f) : (e->boss ? 18.0f : 11.0f);
+        cd = wolf ? (e->boss ? 1.3f : 1.1f) : (e->boss ? 1.7f : 1.4f);
 
         if (state == ST_PLAY && d < aggro_r) e->aggro = 1;
         if (e->foe) e->aggro = 1;
@@ -1302,7 +1268,7 @@ static void update_enemies(float dt)
                 e->move = 1.0f;
             } else if (e->atk_cd <= 0.0f) {
                 e->atk_cd = cd;
-                e->atk_anim = wolf ? 0.55f : e->type == EN_BANDIT ? 0.8f : 0.9f;
+                e->atk_anim = wolf ? 0.55f : 0.9f;
                 e->pending = 1;
             }
         } else {
@@ -2219,7 +2185,7 @@ static void animate(float dt)
     for (i = 0; i < n_en; i++) {
         Enemy *e = &en[i];
         if (dist2d(pl.x, pl.z, e->x, e->z) > 70.0f) continue;
-        const SkinModel *em = e->type == EN_WOLF ? &skin_wolf : e->type == EN_BANDIT ? &skin_hero_m : &skin_draugr;
+        const SkinModel *em = e->type == EN_WOLF ? &skin_wolf : &skin_draugr;
         if (e->alive) {
             if (e->type == EN_WOLF) {
                 if (e->atk_anim > 0.0f) {
@@ -2227,14 +2193,6 @@ static void animate(float dt)
                 } else if (e->sa.clip == CLIP_HIT && !skin_finished(&e->sa, em)) {
                 } else if (e->move > 0.5f) skin_play_sync(&e->sa, em, CLIP_RUN, 1.55f);   /* galope */
                 else if (e->move > 0.05f) skin_play_sync(&e->sa, em, CLIP_WALK, 1.45f);
-                else skin_play(&e->sa, CLIP_IDLE, 0, 1.0f);
-            } else if (e->type == EN_BANDIT) {
-                if (e->atk_anim > 0.0f) {
-                    if (e->sa.clip != CLIP_ATTACK && e->sa.clip != CLIP_ATTACK2 && e->sa.clip != CLIP_ATTACK3)
-                        skin_play(&e->sa, i % 3 == 0 ? CLIP_ATTACK : i % 3 == 1 ? CLIP_ATTACK2 : CLIP_ATTACK3, 1, 1.15f / 0.8f);
-                } else if (e->sa.clip == CLIP_HIT && !skin_finished(&e->sa, em)) {
-                } else if (e->move > 0.5f) skin_play(&e->sa, CLIP_RUN, 0, 1.0f);
-                else if (e->move > 0.05f) skin_play(&e->sa, CLIP_WALK, 0, 1.0f);
                 else skin_play(&e->sa, CLIP_IDLE, 0, 1.0f);
             } else if (e->atk_anim > 0.0f) {
                 if (e->sa.clip != CLIP_ATTACK && e->sa.clip != CLIP_ATTACK2)
@@ -2535,10 +2493,6 @@ static void draw_enemies(void)
             else skin_draw(&skin_wolf, &e->sa, o, e->yaw, wsc, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
             continue;
         }
-        if (e->type == EN_BANDIT) {
-            skin_draw_variant_tint(bandit_variant, &e->sa, o, e->yaw, 1.0f, col(66, 30, 26), 0.58f);
-            continue;
-        }
         if (e->boss) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(70, 40, 60), 0.35f, SKIN_ALL_PARTS, 0);
         else skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
         if (CAPES) cloth_draw(&e->cloth, col(0, 0, 0), 0.0f);
@@ -2776,7 +2730,7 @@ static void draw_lock_hud(void)
             plat_rect(sx - 2, sy - 2, 4, 4, 210, 40, 36);
         }
         if (!e->boss) {
-            const char *nm = e->type == EN_WOLF ? "LOBO" : e->type == EN_BANDIT ? "BANDIDO" : "DRAUGR";
+            const char *nm = e->type == EN_WOLF ? "LOBO" : "DRAUGR";
             font_draw_centered(W * 0.5f, 70, 1, nm, 236, 226, 196, 1);
             plat_rect(W * 0.5f - 61, 82, 122, 8, 20, 18, 16);
             plat_rect(W * 0.5f - 60, 83, 120.0f * clampf(e->hp / e->maxhp, 0, 1), 6, 180, 34, 30);

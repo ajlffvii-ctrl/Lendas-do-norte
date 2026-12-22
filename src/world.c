@@ -547,18 +547,6 @@ void world_init(void)
         w_objs[w_nobjs - 1].model = TM_BUSH1 + (int)(frand() * 2.99f);
         w_objs[w_nobjs - 1].radius = 0.0f;
     }
-    {   /* acampamentos nas terras novas: fogueira, caixas, barris e tronco */
-        static const float cx[6] = { 95.0f, 415.0f, 115.0f, 415.0f, 105.0f, 405.0f };
-        static const float cz[6] = { 115.0f, 405.0f, 415.0f, 115.0f, 265.0f, 265.0f };
-        int ci;
-        for (ci = 0; ci < 6; ci++) {
-            add_obj(OB_FIRE, cx[ci] + 2.2f, cz[ci] + 1.5f, 0.0f, 0.8f);
-            add_obj(OB_CRATE, cx[ci] - 1.8f, cz[ci] + 1.2f, 0.4f, 1.0f);
-            add_obj(OB_BARREL, cx[ci] - 2.6f, cz[ci] - 0.5f, 0.0f, 1.0f);
-            add_obj(OB_STUMP, cx[ci] + 1.5f, cz[ci] - 2.0f, 0.0f, 1.0f);
-            add_obj(OB_TABLE, cx[ci] + 3.2f, cz[ci] - 1.0f, 0.3f, 1.0f);
-        }
-    }
     bake_objects();
     bake_ground_shade();
     build_chunks();
