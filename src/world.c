@@ -202,7 +202,7 @@ static void build_chunks(void)
 {
     int i, j;
     for (i = 0; i < NCH; i++)
-        for (j = 0; j < NCH; j++) ch_vu[i][j] = -1;
+        for (j = 0; j < NCH; j++) ch_vu[i][j] = build_chunk(i, j);
 }
 
 /* sombra assada no chao: debaixo das copas, dos arbustos e rente as paredes das casas */
@@ -740,11 +740,6 @@ void world_draw_terrain(void)
             V3 c = v3(((float)(ci * CHUNK) + CHUNK * 0.5f) * W_CELL, (mn + mx) * 0.5f,
                       ((float)(cj * CHUNK) + CHUNK * 0.5f) * W_CELL);
             float rad = 11.4f + (mx - mn) * 0.5f;
-            {   /* streaming: monta perto, libera longe */
-                float dc = dist2d(cp0.x, cp0.z, c.x, c.z);
-                if (dc < 30.0f && ch_vu[ci][cj] < 0 && budget > 0) { ch_vu[ci][cj] = build_chunk(ci, cj); budget--; }
-                else if (dc > 44.0f && ch_vu[ci][cj] >= 0) { vu1_mesh_free(ch_vu[ci][cj]); ch_vu[ci][cj] = -1; }
-            }
             if (!r_sphere_visible(c, rad)) continue;
 
             if (vu1_active() && ch_vu[ci][cj] >= 0) {
