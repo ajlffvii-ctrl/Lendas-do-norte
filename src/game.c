@@ -500,7 +500,7 @@ static void add_enemy(int type, float x, float z, int boss)
     e->z = e->homez = e->wz = z;
     e->y = world_height(x, z);
     e->yaw = rnd() * 6.28f;
-    if (type == EN_WOLF) e->maxhp = boss ? 120.0f : 34.0f;
+    if (type == EN_WOLF) e->maxhp = 34.0f;
     else e->maxhp = boss ? 160.0f : 62.0f;
     e->hp = e->maxhp;
     e->wander_t = rnd() * 3.0f;
@@ -572,9 +572,6 @@ void game_init(void)
     add_enemy(EN_DRAUGR, RUIN_X + 6.0f, RUIN_Z - 6.0f, 0);
     add_enemy(EN_DRAUGR, RUIN_X + 4.0f, RUIN_Z + 7.0f, 0);
     add_enemy(EN_DRAUGR, RUIN_X - 1.0f, RUIN_Z + 1.0f, 1);
-    /* matilhas e mortos-vivos pelo mapa maior */
-    /* terras novas do mapa 384 */
-    /* terras novas do mapa 512 */
 
     chests[0].x = RUIN_X - 2.5f; chests[0].z = RUIN_Z + 2.5f; chests[0].yaw = 2.36f;
     chests[0].quest = 1;
@@ -756,13 +753,12 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
     skin_play(&e->sa, CLIP_DEATH, 1, 1.0f);
     e->dead_t = 0.0f;
     if (e->type == EN_WOLF) {
-        int g = e->boss ? 40 : 5 + (int)(rnd() * 8.0f);
+        int g = 5 + (int)(rnd() * 8.0f);
         if (dmg_by_guard) { msg_push("TORVALD ABATEU UM LOBO"); g = 0; }
         else {
             pl.gold += g;
-            sprintf(buf, "%s  +%d OURO", e->boss ? "LOBO BRANCO ABATIDO" : "LOBO ABATIDO", g);
+            sprintf(buf, "LOBO ABATIDO  +%d OURO", g);
             msg_push(buf);
-            if (e->boss) notice_show("O LOBO BRANCO CAIU!");
             /* a missao so conta lobo morto pelo jogador, nao pelo guarda */
             if (quest == 1) {
                 wolves_killed++;
@@ -771,7 +767,7 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
                 wolves_killed++;
                 if (wolves_killed > 3) wolves_killed = 3;
             }
-            gain_xp(e->boss ? 60 : 20);
+            gain_xp(20);
         }
     } else if (e->boss) {
         boss_dead = 1;
@@ -834,22 +830,6 @@ static void sword_hit(void)
         if (e->type != EN_WOLF && !unarmed()) fx_sparks(v3(e->x, e->y + 1.2f, e->z), 8, col(255, 230, 170));
     }
 }
-
-/* escudada (defendendo com L1, apertar R1): empurra e atordoa, gasta vigor */
-static void bash_hit(void)
-{
-    int i;
-    float fx = sinf(pl.yaw), fz = cosf(pl.yaw);
-    for (i = 0; i < n_en; i++) {
-        Enemy *e = &en[i];
-        float dx = e->x - pl.x, dz = e->z - pl.z, d = sqrtf(dx * dx + dz * dz);
-        if (!e->alive || d > 2.3f) continue;
-        if (d > 0.3f && (dx * fx + dz * fz) / d < 0.2f) continue;
-        enemy_damage(e, 8.0f + (float)pl.level, fx * 2.4f, fz * 2.4f);
-        fx_sparks(v3(e->x, e->y + 1.0f, e->z), 6, col(255, 230, 170));
-    }
-}
-
 
 /* sequencia de 3 golpes: direita->esquerda, revés esquerda->direita e corte pesado na diagonal */
 /* golpes: 0..2 = sequencia leve (direita->esquerda, reves, diagonal), 3 = golpe forte.
@@ -1111,7 +1091,7 @@ static void update_player(const Input *in, unsigned pressed, float dt)
         float el;
         pl.atk_t -= dt;
         el = pl.atk_len - pl.atk_t;
-        if (!pl.hit_done && el >= pl.atk_hit) { pl.hit_done = 1; if (pl.bash) bash_hit(); else sword_hit(); }
+        if (!pl.hit_done && el >= pl.atk_hit) { pl.hit_done = 1; sword_hit(); }
         if (pl.combo_queued && el >= pl.atk_chain)
             start_attack(pl.combo_queued == 2 ? ATK_POWER : (pl.combo + 1) % 3);
         if (pl.atk_t <= 0.0f) { pl.combo = 0; pl.combo_queued = 0; pl.bash = 0; }
@@ -2654,7 +2634,7 @@ static void draw_lock_hud(void)
         const Enemy *e = &en[i];
         if (!e->boss || !e->alive || !e->aggro) continue;
         if (dist2d(pl.x, pl.z, e->x, e->z) > 30.0f) continue;
-        font_draw(W * 0.5f - 200, H - 104, 2, e->type == EN_WOLF ? "LOBO BRANCO" : "SENHOR DRAUGR", 236, 226, 196);
+        font_draw(W * 0.5f - 200, H - 104, 2, "SENHOR DRAUGR", 236, 226, 196);
         plat_rect(W * 0.5f - 202, H - 84, 404, 12, 20, 18, 16);
         plat_rect(W * 0.5f - 200, H - 82, 400.0f * clampf(e->hp / e->maxhp, 0, 1), 8, 170, 30, 26);
     }
