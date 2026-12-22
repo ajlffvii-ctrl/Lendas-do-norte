@@ -734,7 +734,7 @@ int world_collide(float *x, float *z, float r)
 void world_draw_terrain(void)
 {
     static VV vv[CHUNK + 1][CHUNK + 1];
-    int ci, cj, a, b, budget = 3;
+    int ci, cj, a, b, budget = 1;
     V3 cp0 = r_cam_pos();
     for (ci = 0; ci < NCH; ci++)
         for (cj = 0; cj < NCH; cj++) {
@@ -744,8 +744,8 @@ void world_draw_terrain(void)
             float rad = 11.4f + (mx - mn) * 0.5f;
             {   /* streaming: monta perto, libera longe */
                 float dc = dist2d(cp0.x, cp0.z, c.x, c.z);
-                if (dc < 56.0f && ch_vu[ci][cj] < 0 && budget > 0) { ch_vu[ci][cj] = build_chunk(ci, cj); budget--; }
-                else if (dc > 80.0f && ch_vu[ci][cj] >= 0) { vu1_mesh_free(ch_vu[ci][cj]); ch_vu[ci][cj] = -1; }
+                if (dc < 48.0f && ch_vu[ci][cj] < 0 && budget > 0) { ch_vu[ci][cj] = build_chunk(ci, cj); budget--; }
+                else if (dc > 72.0f && ch_vu[ci][cj] >= 0) { vu1_mesh_free(ch_vu[ci][cj]); ch_vu[ci][cj] = -1; }
             }
             if (!r_sphere_visible(c, rad)) continue;
 
