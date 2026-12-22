@@ -656,6 +656,9 @@ extern const short ual2_yes[];
 extern const short ual2_zidle[];
 extern const short ual2_zwalk[];
 extern const short ual2_zscratch[];
+extern const short ual2_bash[];
+extern const short ual2_draw[];
+extern const short ual2_sheathe[];
 
 extern const short anim_1[];
 extern const short anim_11[];
@@ -25350,10 +25353,10 @@ const SkinClip hero_f_clips[41] = {
     { 20, 15.0f, 1, anim_55 },
     { 38, 15.2f, 1, anim_56 },
     { 38, 15.2f, 1, anim_57 },
-    { 12, 13.415f, 0, anim_58 },
-    { 13, 13.953f, 0, anim_59 },
-    { 13, 14.286f, 0, anim_60 },
-    { 13, 13.636f, 0, anim_61 },
+    { 11, 15.000f, 0, ual2_draw },
+    { 11, 15.000f, 0, ual2_sheathe },
+    { 11, 15.000f, 0, ual2_draw },
+    { 11, 15.000f, 0, ual2_sheathe },
     { 34, 14.348f, 0, anim_62 },
     { 44, 15.0f, 1, anim_63 },
     { 10, 15.000f, 0, ual2_bash },
