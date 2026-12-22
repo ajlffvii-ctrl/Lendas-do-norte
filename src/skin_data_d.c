@@ -648,16 +648,12 @@ extern const short orig_f_3[]; extern const short orig_f_5[]; extern const short
 extern const short orig_f_10[]; extern const short orig_f_14[]; extern const short orig_f_18[];
 extern const short orig_f_24[]; extern const short orig_f_26[]; extern const short orig_f_27[];
 extern const short orig_f_28[]; extern const short orig_f_29[];
-extern const short ual2_bash[];
 extern const short ual2_chest[];
-extern const short ual2_consume[];
 extern const short ual2_farm[];
 extern const short ual2_water[];
 extern const short ual2_chop[];
 extern const short ual2_fold[];
-extern const short ual2_carry[];
 extern const short ual2_yes[];
-extern const short ual2_bash[];
 
 extern const short anim_1[];
 extern const short anim_11[];
@@ -25356,13 +25352,13 @@ const SkinClip hero_f_clips[41] = {
     { 13, 13.636f, 0, orig_f_29 },
     { 34, 14.348f, 0, anim_62 },
     { 44, 15.0f, 1, anim_63 },
-    { 10, 15.000f, 0, ual2_bash },
+    { 1, 15.000f, 1, ual2_fold },
     { 21, 14.634f, 0, ual2_chest },
-    { 20, 14.250f, 0, ual2_consume },
+    { 1, 15.000f, 1, ual2_fold },
     { 38, 15.200f, 1, ual2_farm },
     { 14, 14.483f, 1, ual2_chop },
     { 38, 15.200f, 1, ual2_fold },
-    { 30, 15.000f, 1, ual2_carry },
+    { 1, 15.000f, 1, ual2_fold },
     { 38, 14.800f, 0, ual2_yes },
     { 57, 15.000f, 1, ual2_water }
 };
