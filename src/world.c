@@ -17,7 +17,6 @@
 
 static float hgt[NV][NV];
 static Col   vcol[NV][NV];
-static float tuv[NV][NV][2];   /* coordenadas de textura do solo (esticadas nas encostas) */
 static unsigned char vtex[NV][NV];          /* tipo de solo de cada vertice */
 static unsigned char ttex[W_CELLS][W_CELLS][2];   /* textura de cada triangulo do solo */
 static unsigned char clutter[W_CELLS][W_CELLS];   /* capim/flores da celula: 0 = nada; 1..4 modelo, bits 4-5 giro */
@@ -190,7 +189,7 @@ static int build_chunk(int i, int j)
             for (t = 0; t < 6; t++) {
                 int xi = x0 + ter_tri[t][0], zi = z0 + ter_tri[t][1];
                 Col c = vcol[xi][zi];
-                float wx = (float)xi * W_CELL, wz = (float)zi * W_CELL, u = tuv[xi][zi][0], v = tuv[xi][zi][1];
+                float wx = (float)xi * W_CELL, wz = (float)zi * W_CELL, u = wx * T_UV, v = wz * T_UV;
                 if (t % 3 == 0) st = steep_uv(x0, z0, t / 3, suv);
                 if (st) { u = suv[t % 3][0]; v = suv[t % 3][1]; }
                 vu1_mesh_vertex_tex(wx, hgt[xi][zi], wz, c.r, c.g, c.b, u, v, ttex[x0][z0][t / 3]);
@@ -389,8 +388,6 @@ void world_init(void)
             if (dist2d(x, z, RUIN_X, RUIN_Z) < 11.0f) { c = colmix(c, col(110, 106, 96), 0.55f); tx = TX_DIRT; }
             vtex[i][j] = (unsigned char)tx;
             /* nas encostas a textura anda junto com a altura (sem esticar a pedra nos paredoes) */
-            tuv[i][j][0] = (x - h * n.x / (1.0f + n.y)) * T_UV;
-            tuv[i][j][1] = (z - h * n.z / (1.0f + n.y)) * T_UV;
             d = v3dot(n, sun);
             if (d < 0) d = 0;
             vcol[i][j] = colscale(c, 0.5f + 0.6f * d);
@@ -766,7 +763,7 @@ void world_draw_terrain(void)
                     v->x = p.x; v->y = p.y; v->z = p.z;
                     /* com textura a neblina e do GS: cor sem neblina */
                     v->r = vcol[i][j].r; v->g = vcol[i][j].g; v->b = vcol[i][j].b;
-                    v->u = tuv[i][j][0]; v->v = tuv[i][j][1];
+                    v->u = (float)i * W_CELL * T_UV; v->v = (float)j * W_CELL * T_UV;
                     r_vv_prep(v);
                 }
             for (a = 0; a < CHUNK; a++)
