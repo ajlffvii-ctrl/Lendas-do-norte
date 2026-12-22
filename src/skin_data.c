@@ -428,9 +428,6 @@ extern const short ual2_chop[];
 extern const short ual2_fold[];
 extern const short ual2_carry[];
 extern const short ual2_yes[];
-extern const short ual2_zidle[];
-extern const short ual2_zwalk[];
-extern const short ual2_zscratch[];
 extern const short ual2_bash[];
 
 
@@ -489,7 +486,6 @@ extern const short anim_67[];
 extern const short anim_7[];
 extern const short anim_8[];
 extern const SkinAnchor draugr_anchors[];
-extern const SkinClip draugr_clips[];
 extern const unsigned char draugr_lower[];
 extern const SkinMesh draugr_p0_l0;
 extern const unsigned char draugr_p0_l0_col[];
@@ -991,7 +987,6 @@ extern const signed char hero_m_e26_nrm[];
 extern const unsigned short hero_m_e26_tri[];
 extern const unsigned char hero_m_e26_wb[];
 extern const unsigned char hero_m_e26_ww[];
-extern const SkinModel skin_draugr;
 
 const unsigned char hero_m_p0_l0_reg[2999] = {
     4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 4, 4, 5, 5, 5, 0, 5, 5, 5, 5, 5, 5, 5, 5, 5, 4, 5, 5,
