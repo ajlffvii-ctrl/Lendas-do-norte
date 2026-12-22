@@ -1,5 +1,7 @@
 /* GERADO: continuacao de skin_data.c (tools/split_skin_data.py). */
 #include "skin.h"
+extern const short anim_56[];
+extern const short anim_24[];
 extern const unsigned char draugr_lower[];
 extern const unsigned char draugr_p0_l0_col[];
 extern const unsigned char draugr_p0_l0_flg[];
@@ -25346,7 +25348,7 @@ const SkinClip hero_f_clips[41] = {
     { 8, 16.0f, 1, anim_53 },
     { 8, 16.0f, 1, anim_54 },
     { 20, 15.0f, 1, anim_55 },
-    { 13, 14.444f, 1, ual2_block },
+    { 38, 15.2f, 1, anim_56 },
     { 38, 15.2f, 1, anim_57 },
     { 12, 13.415f, 0, anim_58 },
     { 13, 13.953f, 0, anim_59 },
@@ -25354,7 +25356,7 @@ const SkinClip hero_f_clips[41] = {
     { 13, 13.636f, 0, anim_61 },
     { 34, 14.348f, 0, anim_62 },
     { 44, 15.0f, 1, anim_63 },
-    { 12, 13.200f, 0, ual2_bash },
+    { 10, 15.000f, 0, ual2_bash },
     { 21, 14.634f, 0, ual2_chest },
     { 20, 14.250f, 0, ual2_consume },
     { 38, 15.200f, 1, ual2_farm },
