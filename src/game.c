@@ -1262,6 +1262,7 @@ static void update_enemies(float dt)
         int wolf = e->type == EN_WOLF;
 
         if (!e->alive) { e->dead_t += dt; continue; }
+        if (!e->aggro && dist2d(pl.x, pl.z, e->x, e->z) > 70.0f) continue;   /* longe: nem IA nem animacao */
         if (e->hurt > 0.0f) e->hurt -= dt;
         if (e->atk_cd > 0.0f) e->atk_cd -= dt;
         if (e->atk_anim > 0.0f) e->atk_anim -= dt;
@@ -2221,6 +2222,7 @@ static void animate(float dt)
 
     for (i = 0; i < n_en; i++) {
         Enemy *e = &en[i];
+        if (dist2d(pl.x, pl.z, e->x, e->z) > 70.0f) continue;
         const SkinModel *em = e->type == EN_WOLF ? &skin_wolf : e->type == EN_BANDIT ? &skin_hero_m : &skin_draugr;
         if (e->alive) {
             if (e->type == EN_WOLF) {
