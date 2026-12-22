@@ -2,9 +2,6 @@
 #include "skin.h"
 extern const SkinClip draugr_clips[];
 extern const SkinModel skin_draugr;
-extern const short ual2_zidle[];
-extern const short ual2_zwalk[];
-extern const short ual2_zscratch[];
 extern const unsigned char draugr_lower[];
 extern const unsigned char draugr_p0_l0_col[];
 extern const unsigned char draugr_p0_l0_flg[];
@@ -648,7 +645,6 @@ extern const short orig_f_3[]; extern const short orig_f_5[]; extern const short
 extern const short orig_f_10[]; extern const short orig_f_14[]; extern const short orig_f_18[];
 extern const short orig_f_24[]; extern const short orig_f_26[]; extern const short orig_f_27[];
 extern const short orig_f_28[]; extern const short orig_f_29[];
-extern const short ual2_fold[];
 
 extern const short anim_1[];
 extern const short anim_11[];
@@ -25347,15 +25343,15 @@ const SkinClip hero_f_clips[41] = {
     { 13, 13.636f, 0, orig_f_29 },
     { 34, 14.348f, 0, anim_62 },
     { 44, 15.0f, 1, anim_63 },
-    { 1, 15.000f, 1, ual2_fold },
-    { 1, 15.000f, 1, ual2_fold },
-    { 1, 15.000f, 1, ual2_fold },
-    { 1, 15.000f, 1, ual2_fold },
-    { 1, 15.000f, 1, ual2_fold },
-    { 38, 15.200f, 1, ual2_fold },
-    { 1, 15.000f, 1, ual2_fold },
-    { 1, 15.000f, 1, ual2_fold },
-    { 1, 15.000f, 1, ual2_fold }
+    { 25, 15.0f, 1, anim_8 },
+    { 25, 15.0f, 1, anim_8 },
+    { 25, 15.0f, 1, anim_8 },
+    { 25, 15.0f, 1, anim_8 },
+    { 25, 15.0f, 1, anim_8 },
+    { 38, 15.2f, 1, anim_25 },
+    { 25, 15.0f, 1, anim_8 },
+    { 25, 15.0f, 1, anim_8 },
+    { 25, 15.0f, 1, anim_8 }
 };
 
 const SkinAnchor hero_f_anchors[17] = { { 6, { -0.034546f, 1.6559f, 0.063148f } }, { 6, { 0.034546f, 1.6559f, 0.063148f } }, { 10, { 0.7211f, 1.4181f, -0.0316f } }, { 34, { -0.7211f, 1.4181f, -0.0316f } }, { 6, { 0.0f, 1.8996f, -0.0209f } }, { 4, { 0.13587f, 1.4406f, -0.16065f } }, { 4, { -0.13587f, 1.4406f, -0.16065f } }, { 3, { 0.0f, 1.1842f, -0.0123f } }, { 1, { 0.0f, 0.9118f, -0.0457f } }, { 55, { 0.1114f, 0.7394f, -0.04205f } }, { 60, { -0.1114f, 0.7394f, -0.04205f } }, { 56, { 0.1114f, 0.3027f, -0.0544f } }, { 61, { -0.1114f, 0.3027f, -0.0544f } }, { 1, { 0.085f, 0.9946f, 0.11015f } }, { 1, { -0.085f, 0.9946f, 0.11015f } }, { 56, { 0.1114f, 0.5347f, -0.0123f } }, { 61, { -0.1114f, 0.5347f, -0.0123f } } };
