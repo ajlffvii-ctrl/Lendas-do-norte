@@ -673,7 +673,6 @@ extern const short ual2_sword_heavy[];
 extern const short ual2_block[];
 extern const short ual2_hit[];
 extern const short ual2_hook[];
-extern const short ual2_chest[];
 extern const short ual2_fold[];
 extern const short ual2_zidle[];
 extern const short ual2_zwalk[];
