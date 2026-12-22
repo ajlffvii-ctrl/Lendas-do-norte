@@ -2123,7 +2123,7 @@ static void animate(float dt)
     for (i = 0; i < n_en; i++) {
         Enemy *e = &en[i];
         if (dist2d(pl.x, pl.z, e->x, e->z) > 70.0f) continue;
-        const SkinModel *em = e->type == EN_WOLF ? &skin_wolf : &skin_draugr;
+        const SkinModel *em = &skin_draugr;
         if (e->alive) {
             if (e->type == EN_WOLF) {
                 if (e->atk_anim > 0.0f) {
