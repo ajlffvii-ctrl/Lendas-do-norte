@@ -33,24 +33,24 @@ def tex_ids():
 TX = tex_ids()
 # material do pacote -> (textura do jogo, cor base sRGB)
 MAT = {
-    "Plaster": (0, (216, 200, 160)),
-    "Beige": (0, (216, 200, 160)),
-    "Wood": (0, (150, 108, 72)),
-    "Wood_Light": (0, (190, 150, 104)),
-    "Wood_Side": (0, (176, 140, 96)),
-    "Stone": (0, (128, 130, 138)),
-    "Stone_Light": (0, (160, 166, 172)),
-    "Stone_Dark": (0, (104, 112, 124)),
-    "RoofTiles": (0, (44, 128, 140)),
-    "RoofTiles_Red": (0, (168, 62, 44)),
+    "Plaster": (TX["TX_KPLASTER"], (216, 200, 160)),
+    "Beige": (TX["TX_KPLASTER"], (216, 200, 160)),
+    "Wood": (TX["TX_KWOOD"], (150, 108, 72)),
+    "Wood_Light": (TX["TX_KWOOD"], (190, 150, 104)),
+    "Wood_Side": (TX["TX_KWEAR"], (176, 140, 96)),
+    "Stone": (TX["TX_KROCK"], (128, 130, 138)),
+    "Stone_Light": (TX["TX_KROCK"], (160, 166, 172)),
+    "Stone_Dark": (TX["TX_MASONRY"], (104, 112, 124)),
+    "RoofTiles": (TX["TX_SHINGLE"], (44, 128, 140)),
+    "RoofTiles_Red": (TX["TX_SHINGLE"], (168, 62, 44)),
     "Windows": (0, (240, 190, 96)),
 }
 # modelo -> (arquivo, escala, alvo de triangulos perto, longe)
 MODELS = {
-    "house": ("house2.glb", 1.62, 1700, 420),
-    "shop": ("house3.glb", 1.58, 1700, 420),
-    "smith": ("blacksmith.glb", 1.55, 1900, 460),
-    "tavern": ("inn.glb", 1.78, 2200, 520),
+    "house": ("house2.glb", 1.62, 2800, 500),
+    "shop": ("house3.glb", 1.58, 2800, 500),
+    "smith": ("blacksmith.glb", 1.55, 3000, 540),
+    "tavern": ("inn.glb", 1.78, 3200, 600),
 }
 
 
@@ -128,9 +128,16 @@ def bake(tris, scale):
             d = max(0.0, float(n @ SUN))
             kl = 0.55 + 0.55 * d + (0.08 * n[1] if n[1] > 0 else 0.0)
         col = np.clip(np.array(base, float) * kl, 0, 255)
-        for p, u in zip(pos, uv):
-            out.append([p[0] * scale, p[1] * scale, p[2] * scale,
-                        col[0], col[1], col[2], u[0], u[1]])
+        ax = int(np.argmax(np.abs(n)))
+        for p in pos:
+            q = p * scale
+            if ax == 0:
+                u, v = q[2] * 0.45, -q[1] * 0.45
+            elif ax == 1:
+                u, v = q[0] * 0.45, q[2] * 0.45
+            else:
+                u, v = q[0] * 0.45, -q[1] * 0.45
+            out.append([q[0], q[1], q[2], col[0], col[1], col[2], u, v])
         tex.append(tx)
     return np.array(out, float), tex
 
