@@ -162,10 +162,50 @@ def main():
             q, n, fps = baked[name]
             last = q[-65 * 12:]
             extra = 6
+            # slerp da rotacao de cada osso (interpolar matriz achata o corpo)
+            def mat(v, b):
+                m = np.array(v[b * 12:(b + 1) * 12], float).reshape(3, 4)
+                m[:, :3] /= 32767.0
+                m[:, 3] /= 8192.0
+                return m
+            def quat(R):
+                tr = np.trace(R)
+                if tr > 0:
+                    s = np.sqrt(tr + 1.0) * 2
+                    return np.array([0.25 * s, (R[2, 1] - R[1, 2]) / s,
+                                     (R[0, 2] - R[2, 0]) / s, (R[1, 0] - R[0, 1]) / s])
+                i = int(np.argmax(np.diag(R)))
+                j, k = (i + 1) % 3, (i + 2) % 3
+                s = np.sqrt(1.0 + R[i, i] - R[j, j] - R[k, k]) * 2
+                qv = np.empty(4)
+                qv[0] = (R[k, j] - R[j, k]) / s
+                qv[i + 1] = 0.25 * s
+                qv[j + 1] = (R[j, i] + R[i, j]) / s
+                qv[k + 1] = (R[k, i] + R[i, k]) / s
+                return qv
+            def rot(qv):
+                w, x, y, z = qv / np.linalg.norm(qv)
+                return np.array([
+                    [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                    [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                    [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
             for i in range(1, extra + 1):
                 u = i / extra
                 u = u * u * (3 - 2 * u)
-                q.extend(int(round(a + (b - a) * u)) for a, b in zip(last, guard))
+                frame = []
+                for b in range(65):
+                    A, B = mat(last, b), mat(guard, b)
+                    qa, qb = quat(A[:, :3]), quat(B[:, :3])
+                    if np.dot(qa, qb) < 0:
+                        qb = -qb
+                    qv = qa + (qb - qa) * u
+                    M = np.empty((3, 4))
+                    M[:, :3] = rot(qv)
+                    M[:, 3] = A[:, 3] + (B[:, 3] - A[:, 3]) * u
+                    frame.extend(int(round(np.clip(
+                        x * (8192.0 if j % 4 == 3 else 32767.0), -32767, 32767)))
+                        for j, x in enumerate(M.ravel()))
+                q.extend(frame)
             baked[name] = (q, n + extra, fps)
             out = [o for o in out if not o.startswith(
                 "/* Sword_Regular_%s */" % name[-1].upper())]
