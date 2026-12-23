@@ -1363,7 +1363,7 @@ static void panel(float x, float y, float w, float h, unsigned char r, unsigned 
 enum { SHOP_NONE, SHOP_STORE, SHOP_SMITH, SHOP_TAVERN };
 #define FACE_KEEP 99.0f
 #define MAX_STOPS 8
-#define MAX_VIL 6
+#define MAX_VIL 12
 
 typedef struct {
     float x, z, wait;    /* wait = 0: so passa pelo ponto */
@@ -1534,6 +1534,15 @@ static void villagers_init(void)
     v->stops[4] = mk_stop(wp(VILLAGE_X + 15.0f, VILLAGE_Z + 2.0f), 0.0f, CLIP_RIDLE, FACE_KEEP);
     v->stops[5] = mk_stop(wp(VILLAGE_X + 12.5f, VILLAGE_Z - 9.0f), 0.0f, CLIP_RIDLE, FACE_KEEP);
     v->nstops = 6;
+
+    { static const char *nomes[6] = {"ERIK","FREYA","LEIF","SIGRID","RAGNAR","YRSA"};
+      static const float pos[6][2] = {{200,194},{206,206},{800,294},{806,306},{300,794},{306,806}};
+      for (i = 0; i < 6; i++) {
+        v = add_vil(nomes[i], "MORADOR", i % 2, SHOP_NONE);
+        v->hair = 1 + i % 3; v->hcol = i % 4; v->pal = pal_ulf; v->outfit = HP_OF_P1;
+        v->stops[0] = mk_stop(wp(pos[i][0], pos[i][1]), 9.0f, CLIP_FOLD, 0.0f);
+        v->nstops = 1;
+      } }
 
     for (i = 0; i < n_vil; i++) {
         SkinLook l;
@@ -2675,6 +2684,14 @@ static void draw_hud(void)
     float y;
 
     draw_compass(W);
+    {   /* mapa: vilas, ruinas e jogador */
+        float mx = W - 130, my = 60, s = 110.0f / 1024.0f;
+        static const float pts[5][2] = {{488,518},{200,200},{800,300},{300,800},{538,482}};
+        int pi;
+        plat_rect(mx, my, 110, 110, 20, 30, 20);
+        for (pi = 0; pi < 5; pi++) plat_rect(mx + pts[pi][0] * s - 2, my + pts[pi][1] * s - 2, 5, 5, 240, 200, 70);
+        plat_rect(mx + pl.x * s - 2, my + pl.z * s - 2, 5, 5, 255, 60, 60);
+    }
     {   /* objetivo: mostra 4 s quando muda, depois esconde */
         static int oq = -1, ow = -1; static float ot = 0.0f;
         if (quest != oq || wolves_killed != ow) { oq = quest; ow = wolves_killed; ot = gtime; }
@@ -2792,7 +2809,8 @@ void game_render(void)
 {
     Camera cam;
     float dia = 0.5f + 0.5f * sinf(gtime * 0.01f);
-    Col fog = colmix(col(30, 36, 58), col(172, 186, 200), dia), sky = colmix(col(10, 14, 38), col(84, 122, 178), dia);
+    float clima = 0.5f + 0.5f * sinf(gtime * 0.003f + 2.0f);
+    Col fog = colmix(colmix(col(30, 36, 58), col(172, 186, 200), dia), col(120, 130, 140), clima * 0.5f), sky = colmix(col(10, 14, 38), col(84, 122, 178), dia);
     float W = (float)plat_width(), H = (float)plat_height();
     V3 target;
 
