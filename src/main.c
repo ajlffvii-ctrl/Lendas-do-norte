@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include "platform.h"
 #include "game.h"
+#include "font.h"
 
 int main(int argc, char **argv)
 {
@@ -9,6 +10,16 @@ int main(int argc, char **argv)
     (void)argc; (void)argv;
 
     if (!plat_init()) return 1;
+    {   /* tela de carregamento simples */
+        int i;
+        for (i = 0; i < 3; i++) {
+            plat_begin(16, 20, 32);
+            font_draw_centered(plat_width() * 0.5f, plat_height() * 0.42f, 3, "LENDAS DO NORTE", 245, 214, 120, 1);
+            font_draw_centered(plat_width() * 0.5f, plat_height() * 0.55f, 2, "CARREGANDO...", 220, 220, 220, 1);
+            plat_rect(plat_width() * 0.3f, plat_height() * 0.65f, plat_width() * 0.4f, 8, 60, 60, 70);
+            plat_end();
+        }
+    }
     game_init();
 
     while (plat_running()) {

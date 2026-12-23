@@ -2684,14 +2684,6 @@ static void draw_hud(void)
     float y;
 
     draw_compass(W);
-    {   /* mapa: vilas, ruinas e jogador */
-        float mx = W - 130, my = 60, s = 110.0f / 1024.0f;
-        static const float pts[5][2] = {{488,518},{200,200},{800,300},{300,800},{538,482}};
-        int pi;
-        plat_rect(mx, my, 110, 110, 20, 30, 20);
-        for (pi = 0; pi < 5; pi++) plat_rect(mx + pts[pi][0] * s - 2, my + pts[pi][1] * s - 2, 5, 5, 240, 200, 70);
-        plat_rect(mx + pl.x * s - 2, my + pl.z * s - 2, 5, 5, 255, 60, 60);
-    }
     {   /* objetivo: mostra 4 s quando muda, depois esconde */
         static int oq = -1, ow = -1; static float ot = 0.0f;
         if (quest != oq || wolves_killed != ow) { oq = quest; ow = wolves_killed; ot = gtime; }
