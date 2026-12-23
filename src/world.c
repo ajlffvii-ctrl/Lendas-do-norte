@@ -742,7 +742,7 @@ void world_draw_terrain(void)
 
             if (vu1_active() && ch_vu[ci][cj] >= 0) {
                 V3 cp = r_cam_pos();
-                if (dist2d(cp.x, cp.z, c.x, c.z) > 15.0f + (mx - mn) * 0.5f) {
+                if (dist2d(cp.x, cp.z, c.x, c.z) > 8.0f + (mx - mn) * 0.5f) {
                     vu1_draw_static(ch_vu[ci][cj]);
                     if (wvu[ci][cj] >= 0) vu1_draw_static(wvu[ci][cj]);
                     continue;
