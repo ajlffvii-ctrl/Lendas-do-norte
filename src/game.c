@@ -3531,6 +3531,9 @@ static void draw_bow_hand(const SkinModel *m, const SkinAnim *a, V3 o, float yaw
     if (aim > 0.27f) {
         V3 nock = skin_anchor(m, a, ANC_HAND_R, o, yaw, 1.0f);
         fwd = v3norm(v3sub(grip, nock));
+        /* arco de pe: perpendicular a flecha, no plano vertical (o giro do punho nao entra; antes ele
+           deixava o arco inclinado uns 20 graus) */
+        up = v3(0.0f, 1.0f, 0.0f);
         draw_bow(grip, up, fwd, 0.09f + 0.15f * clampf((aim - 0.3f) / 0.32f, 0.0f, 1.0f), &nock, hl);
         draw_arrow_at(nock, fwd, 0);
     } else {
