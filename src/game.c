@@ -115,6 +115,7 @@ static float lock_flick;
 /* aparencia do heroi (tela de criacao) */
 static int hero_sex, hero_hair, hero_hcol, hero_skin, hero_beard = 1;
 static int create_row;
+static int filtro = 0;
 static float preview_yaw = PI_F, preview_zoom = 2.9f, prev_lx, prev_ly;
 static const char *hair_names[2][4] = {
     { "LONGO", "REPARTIDO", "RASPADO", "CARECA" },
@@ -2295,6 +2296,8 @@ void game_update(const Input *in, float dt)
         if (pressed & (BTN_START | BTN_CIRCLE)) state = ST_PLAY;
         if (pressed & BTN_CROSS) { open_equip(); return; }
         if (pressed & BTN_TRIANGLE) show_perf ^= 1;
+        if (pressed & BTN_L1) filtro = (filtro + 3) % 4;
+        if (pressed & BTN_R1) filtro = (filtro + 1) % 4;
         if ((pressed & BTN_SQUARE) && vu1_ready()) vu1_set_enabled(!vu1_enabled());
         return;
     case ST_DIALOG:
@@ -2748,6 +2751,9 @@ static void draw_pause(void)
     float x = 60, y = 44;
     plat_rect(0, 0, W, H, 16, 15, 14);
     font_draw_centered(W * 0.5f, 18, 3, "PAUSA", 240, 205, 110, 0);
+    { static const char *fn[4] = {"NENHUM","SCANLINES","CRT SUAVE","QUENTE"};
+      char fb[64]; sprintf(fb, "FILTRO (L1/R1): %s", fn[filtro]);
+      font_draw_centered(W * 0.5f, H - 28, 2, fb, 240, 220, 160, 0); }
     sprintf(buf, "NÍVEL %d   XP %d/%d   OURO %d", pl.level, pl.xp, pl.level * 60, pl.gold);
     font_draw(x, y + 30, 2, buf, 230, 226, 214);
     sprintf(buf, "VIDA %d/%d  MAGIA %d/%d  VIGOR %d/%d",
@@ -3033,6 +3039,7 @@ void game_render(void)
         font_draw(W - (float)font_width(pb, 1) - 10, 74, 1, pb, 255, 255, 120);
 #endif
     }
+    if (filtro == 1 || filtro == 2) { float yy; for (yy = 0; yy < H; yy += filtro == 1 ? 3 : 4) plat_rect(0, yy, W, 1, 0, 0, 0); }
     plat_end();
 }
 
