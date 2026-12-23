@@ -473,6 +473,7 @@ static void move_body(float *x, float *z, float dx, float dz, float radius)
     nx = *x; nz = *z;
     world_collide(&nx, &nz, radius);
     if (terrain_ok(*x, *z, nx, nz)) { *x = nx; *z = nz; }
+    *x = fmodf(*x + W_SIZE, W_SIZE); *z = fmodf(*z + W_SIZE, W_SIZE);
 }
 
 static float turn_to(float cur, float target, float maxstep)
