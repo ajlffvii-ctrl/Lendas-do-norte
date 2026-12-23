@@ -15,8 +15,8 @@
 #define CHUNK 8
 #define NCH (W_CELLS / CHUNK)
 
-static short hgt[NV][NV];   /* altura x16 */
-#define HGT(i,j) ((float)hgt[i][j] * 0.0625f)
+static unsigned char hgt[NV][NV]; /* (altura+2) x16 */
+#define HGT(i,j) ((float)hgt[i][j] * 0.0625f - 2.0f)
 static unsigned short vcol[NV][NV]; /* RGB565 */
 static Col vcol_get(int i,int j){unsigned s=vcol[i][j];return col(((s>>11)&31)*255/31,((s>>5)&63)*255/63,(s&31)*255/31);}
 static void vcol_set(int i,int j,Col c){vcol[i][j]=(unsigned short)(((int)c.r*31/255<<11)|((int)c.g*63/255<<5)|((int)c.b*31/255));}
@@ -346,7 +346,7 @@ void world_init(void)
 
     for (i = 0; i < NV; i++)
         for (j = 0; j < NV; j++)
-            hgt[i][j] = (short)(raw_height((float)i * W_CELL, (float)j * W_CELL) * 16.0f);
+            { float hh = (raw_height((float)i * W_CELL, (float)j * W_CELL) + 2.0f) * 16.0f; hgt[i][j] = (unsigned char)(hh < 0 ? 0 : hh > 255 ? 255 : hh); }
 
     /* cores por vertice com luz pre-calculada */
     for (i = 0; i < NV; i++)
