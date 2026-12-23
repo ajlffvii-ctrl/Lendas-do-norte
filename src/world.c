@@ -534,10 +534,10 @@ void world_init(void)
     }
 
     /* arvores de copa (carvalhos), em manchas de floresta; os pinheiros sairam */
-    for (k = 0; k < 28000 && w_nobjs < 700; k++) {
+    for (k = 0; k < 28000 && w_nobjs < 1100; k++) {
         float x = 6.0f + frand() * 1006.0f, z = 6.0f + frand() * 1006.0f, s = 0.8f + frand() * 0.5f;
         float h = world_height(x, z), forest = fbm(x * 0.05f + 50.0f, z * 0.05f + 30.0f);
-        if (forest < 0.48f && frand() > 0.08f) continue;
+        if (forest < 0.42f && frand() > 0.25f) continue;
         if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 16.0f) continue;
         if (dist2d(x, z, RUIN_X, RUIN_Z) < 13.0f) continue;
         if (dist2d(x, z, 264.0f, 292.0f) < 4.0f) continue;   /* bau escondido */
@@ -554,10 +554,10 @@ void world_init(void)
     }
 
     /* arbustos: na beira das florestas e nos campos (sem colisao) */
-    for (k = 0; k < 20000 && w_nobjs < 850; k++) {
+    for (k = 0; k < 20000 && w_nobjs < 1550; k++) {
         float x = 6.0f + frand() * 1006.0f, z = 6.0f + frand() * 1006.0f, s = 0.8f + frand() * 0.6f;
         float h = world_height(x, z), forest = fbm(x * 0.05f + 50.0f, z * 0.05f + 30.0f);
-        if (forest < 0.4f && frand() > 0.15f) continue;
+        if (forest < 0.35f && frand() > 0.35f) continue;
         if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 12.0f) continue;
         if (dist2d(x, z, RUIN_X, RUIN_Z) < 11.0f) continue;
         if (dist2d(x, z, 264.0f, 292.0f) < 3.0f) continue;
