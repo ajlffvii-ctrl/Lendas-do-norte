@@ -2344,6 +2344,21 @@ void game_update(const Input *in, float dt)
         if (!dlg_eye_ok) { dlg_eye = e; dlg_eye_ok = 1; }
         else dlg_eye = v3add(dlg_eye, v3scale(v3sub(e, dlg_eye), clampf(5.0f * dt, 0.0f, 1.0f)));
     } else dlg_eye_ok = 0;
+#ifdef HOST_BUILD
+    {   /* teste: leva o jogador para perto de um inimigo vivo de tempos em tempos */
+        extern int host_frame;
+        static unsigned fz = 7u;
+        if (getenv("FUZZFIGHT") && state == ST_PLAY && host_frame % 300 == 0 && n_en > 0) {
+            int k, tries;
+            for (tries = 0; tries < 20; tries++) {
+                fz = fz * 1103515245u + 12345u;
+                k = (int)((fz >> 8) % (unsigned)n_en);
+                if (en[k].alive) { pl.x = en[k].x + 5.0f; pl.z = en[k].z + 3.0f; pl.y = world_height(pl.x, pl.z); break; }
+            }
+        }
+    }
+#endif
+    plat_where_game = "ANIMACAO";
     animate(dt);
     update_cloth(dt);
     {   /* musica: chefe > combate (fica 5 s depois da luta) > vila > exploracao */
@@ -2408,7 +2423,9 @@ void game_update(const Input *in, float dt)
         return;
     case ST_DEAD:
         update_projectiles(dt);
+        plat_where_game = "INIMIGOS";
         update_enemies(dt);
+        plat_where_game = "JOGO";
         if (pressed & (BTN_CROSS | BTN_START)) {
             reset_player();
             for (i = 0; i < n_en; i++) {
@@ -2427,6 +2444,7 @@ void game_update(const Input *in, float dt)
 
     if (pressed & BTN_START) { state = ST_PAUSE; return; }
 
+    plat_where_game = "JOGADOR";
     update_player(in, pressed, dt);
     if (state != ST_PLAY) return;
 
@@ -2443,7 +2461,9 @@ void game_update(const Input *in, float dt)
     if (dist2d(pl.x, pl.z, npc_x, npc_z) < 7.0f)
         npc_yaw = turn_to(npc_yaw, atan2f(pl.x - npc_x, pl.z - npc_z), 3.0f * dt);
 
+    plat_where_game = "INIMIGOS";
     update_enemies(dt);
+    plat_where_game = "JOGO";
     update_projectiles(dt);
 }
 
@@ -3057,19 +3077,24 @@ void game_render(void)
     if (state != ST_CREATE && state != ST_EQUIP) r_sky();
     if (state != ST_CREATE && state != ST_EQUIP) r_clouds(gtime);
     PROF_MARK(0);
+    plat_where_game = "DESENHO DO TERRENO";
     if (state != ST_CREATE && state != ST_EQUIP) world_draw_terrain();
     PROF_MARK(1);
+    plat_where_game = "DESENHO DOS OBJETOS";
     if (state != ST_CREATE && state != ST_EQUIP) world_draw_objects(gtime);
     if (state != ST_CREATE && state != ST_EQUIP) world_draw_water_fx(gtime);
     if (state != ST_CREATE && state != ST_EQUIP) world_draw_clutter();
     if (state != ST_CREATE && state != ST_EQUIP) draw_chests();
     PROF_MARK(2);
     skin_stat_reset();
+    plat_where_game = "DESENHO DOS MORADORES";
     if (state != ST_CREATE && state != ST_EQUIP) draw_villagers();
     PROF_MARK(8);                       /* moradores */
     if (state != ST_CREATE && state != ST_EQUIP) draw_npc();
+    plat_where_game = "DESENHO DOS INIMIGOS";
     if (state != ST_CREATE && state != ST_EQUIP) draw_enemies();
     PROF_MARK(9);                       /* NPC e inimigos */
+    plat_where_game = "DESENHO DO HEROI";
     if (state != ST_TITLE && dlg_blend < 0.6f) draw_player();
     if (state == ST_CREATE) draw_create();
 #ifdef HOST_BUILD
@@ -3079,6 +3104,7 @@ void game_render(void)
 #endif
     if (state != ST_CREATE && state != ST_EQUIP) draw_shadows();
     PROF_MARK(7);                       /* heroi (e telas de criacao/equipamento) */
+    plat_where_game = "DESENHO DOS EFEITOS";
     if (state != ST_CREATE && state != ST_EQUIP) draw_effects();
 
     switch (state) {
@@ -3130,6 +3156,7 @@ void game_render(void)
         font_draw(W - (float)font_width(pb, 1) - 10, 74, 1, pb, 255, 255, 120);
 #endif
         audio_debug(pb, sizeof(pb));      /* musica tocando, memoria dela e vezes que faltou dado do disco */
+        { int n_ = (int)strlen(pb); snprintf(pb + n_, sizeof(pb) - n_, "  VU REINICIOU %d", vu1_hang_count); }
         font_draw(W - (float)font_width(pb, 1) - 10, 88, 1, pb, 255, 255, 120);
     }
     if (filtro == 1 || filtro == 2) { float yy; for (yy = 0; yy < H; yy += filtro == 1 ? 3 : 4) plat_rect(0, yy, W, 1, 0, 0, 0); }

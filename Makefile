@@ -6,7 +6,7 @@ EE_OBJS = src/main.o src/game.o src/render.o src/world.o src/font.o src/models.o
 
 EE_INCS    += -I$(GSKIT)/include -Isrc
 EE_LDFLAGS += -L$(GSKIT)/lib
-EE_LIBS    += -lgskit -ldmakit -lpacket2 -ldma -lpad -laudsrv -lpatches -lcdvd -lm
+EE_LIBS    += -lgskit -ldmakit -lpacket2 -ldma -lpad -laudsrv -lpatches -lcdvd -ldebug -lm
 EE_DVP     ?= dvp-as
 EE_CFLAGS  += -O2 -Wall -fsingle-precision-constant $(VARIANT_FLAGS)
 VSM        ?= src/vu1_draw.vsm

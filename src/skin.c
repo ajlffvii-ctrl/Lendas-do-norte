@@ -70,7 +70,8 @@ void skin_update(SkinAnim *a, const SkinModel *m, float dt)
     const SkinClip *c = &m->clips[a->clip];
     float len = clip_len(c);
     a->t += dt * a->speed;
-    if (c->loop) { while (a->t >= len) a->t -= len; }
+    if (!(a->t == a->t) || a->t > 1e6f || a->t < -1e6f) a->t = 0.0f;      /* tempo invalido: volta ao comeco */
+    if (c->loop) { if (len > 1e-4f && a->t >= len) a->t = fmodf(a->t, len); }
     else if (a->t > len) a->t = len;
     if (a->blend < 1.0f) {
         a->blend += dt * 7.0f;

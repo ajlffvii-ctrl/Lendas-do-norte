@@ -13,8 +13,9 @@ static float cam_pitch;
 static V3 sun_dir;
 
 /* ---------- captura ---------- */
-#define CAP_V 24000
-#define CAP_T 30000
+/* o que os objetos assados usam de verdade: ~1000 vertices e ~1100 triangulos (eram 24000/30000: 1,7 MB parados) */
+#define CAP_V 6000
+#define CAP_T 6000
 static int capturing;
 static float cap_pos[CAP_V][3];
 static int cap_tri[CAP_T][3];

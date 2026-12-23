@@ -24,6 +24,7 @@ void vu1_mesh_vertex_tex(float x, float y, float z, float r, float g, float b, f
 int  vu1_mesh_end(void);
 int  vu1_mesh_count(void);            /* malhas montadas (medidor) */
 void vu1_mesh_free(int mesh);         /* libera a malha (a vaga e reaproveitada) */
+extern int vu1_hang_count;            /* vezes que a VU1/GS travou e foi reiniciada (medidor) */
 extern int vu1_fail_count;            /* malhas que nao couberam na memoria (medidor) */             /* devolve o indice da malha, ou -1 */
 /* troca a cor de um vertice ja gravado (aparencia do heroi) */
 void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b);

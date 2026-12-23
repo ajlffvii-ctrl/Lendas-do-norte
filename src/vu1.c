@@ -556,9 +556,35 @@ void vu1_frame_kick(void)
     in_flight = 1;
 }
 
+int vu1_hang_count;
+
+static unsigned int cycles(void)
+{
+#ifdef HOST_BUILD
+    return 0;
+#else
+    unsigned int c;
+    __asm__ volatile("mfc0 %0, $9" : "=r"(c));
+    return c;
+#endif
+}
+
+/* espera a VU1/GS acabar o quadro. Se passar de 0,5 s (VU1 ou GIF travados), reinicia o caminho
+   (DMA do VIF1, VIF1, VU1 e GIF) em vez de travar o jogo, e conta no medidor */
 void vu1_frame_wait(void)
 {
+    unsigned int t0;
     if (!ready || !in_flight) return;
-    dma_channel_wait(DMA_CHANNEL_VIF1, 0);
+    t0 = cycles();
+    while (*(volatile u32 *)0x10009000 & 0x100) {
+        if (cycles() - t0 > 147456000u) {
+            *(volatile u32 *)0x10009000 &= ~0x100u;          /* D1_CHCR: para o DMA do VIF1 */
+            *(volatile u32 *)0x10003C10 = 1;                 /* VIF1_FBRST: reinicia o VIF1 */
+            __asm__ volatile("ctc2 %0, $vi28" : : "r"(0x200));   /* FBRST: reinicia a VU1 */
+            *(volatile u32 *)0x10003000 = 1;                 /* GIF_CTRL: reinicia o GIF */
+            vu1_hang_count++;
+            break;
+        }
+    }
     in_flight = 0;
 }

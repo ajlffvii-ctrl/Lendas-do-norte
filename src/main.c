@@ -23,13 +23,20 @@ int main(int argc, char **argv)
         }
     }
     game_init();
+#ifndef HOST_BUILD
+    plat_watchdog_start();
+#endif
 
     while (plat_running()) {
         float dt = plat_dt();
         if (dt > 0.05f) dt = 0.05f;
+        plat_where = 1;
         plat_input(&in);
+        plat_where = 2;
         game_update(&in, dt);
+        plat_where = 3;
         audio_update();
+        plat_where = 4;
         game_render();
 #ifdef HOST_BUILD
         {

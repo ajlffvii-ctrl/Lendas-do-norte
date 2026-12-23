@@ -47,3 +47,4 @@ void vu1_mesh_vertex_metal(float x, float y, float z, float w0, float nx, float 
 int vu1_mesh_count(void) { return vp_n; }
 void vu1_mesh_free(int mesh) { (void)mesh; }
 int vu1_fail_count;
+int vu1_hang_count;

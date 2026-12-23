@@ -1,4 +1,5 @@
 #include <unistd.h>
+#include <string.h>
 #include <malloc.h>
 /* Lendas do Norte - camada PS2: video com gsKit, controle com libpad */
 #include <stddef.h>
@@ -12,6 +13,7 @@
 #include <gsKit.h>
 #include <gsInline.h>
 #include <dmaKit.h>
+#include <debug.h>
 #include "platform.h"
 #include "vu1.h"
 #include "tex.h"
@@ -32,6 +34,83 @@ static int flipped_early;
 #endif
 
 static unsigned int read_count(void);
+
+/* ---- vigia de travamento ---- */
+volatile int plat_where;
+const char *volatile plat_where_game = "";
+static volatile unsigned int wd_frames;
+static int wd_sema = -1, wd_main = -1;
+static unsigned char wd_stack[16 * 1024] __attribute__((aligned(16)));
+extern void game_debug(char *buf, int len);
+extern void *_gp;
+
+static s32 wd_vsync(s32 cause)
+{
+    static int n;
+    (void)cause;
+    if (++n >= 60) { n = 0; if (wd_sema >= 0) iSignalSema(wd_sema); }
+    ExitHandler();
+    return 0;
+}
+
+static const char *where_name(int w)
+{
+    static const char *names[] = { "?", "ENTRADA", "LOGICA DO JOGO", "SOM", "DESENHO DO JOGO", "FILA DO GS",
+                                   "ESPERA DMA DO GS", "ENVIO PARA A VU1", "ESPERA DA VU1", "EFEITOS/SOMBRAS",
+                                   "TROCA DE TELA" };
+    return w >= 0 && w < (int)(sizeof(names) / sizeof(names[0])) ? names[w] : "?";
+}
+
+static void wd_thread(void *arg)
+{
+    unsigned int last = wd_frames;
+    int stall = 0;
+    (void)arg;
+    for (;;) {
+        WaitSema(wd_sema);
+        if (wd_frames != last) { last = wd_frames; stall = 0; continue; }
+        if (++stall < 5) continue;
+        if (wd_main >= 0) SuspendThread(wd_main);
+        {
+            char buf[256];
+            init_scr();
+            scr_printf("\n\n   LENDAS DO NORTE - O JOGO TRAVOU\n\n");
+            scr_printf("   ETAPA DO QUADRO: %s\n", where_name(plat_where));
+            scr_printf("   ETAPA DO JOGO:   %s\n\n", plat_where_game ? plat_where_game : "");
+            scr_printf("   QUADRO %u   MEMORIA LIVRE %.1f MB\n", last, plat_free_mb());
+            scr_printf("   VU1: %d MALHAS, %d SEM MEMORIA, %d TRAVAMENTOS\n\n", vu1_mesh_count(), vu1_fail_count,
+                       vu1_hang_count);
+            game_debug(buf, sizeof(buf));
+            scr_printf("   %s\n\n", buf);
+            scr_printf("   TIRE UMA FOTO DESTA TELA E MANDE NO CHAT\n");
+        }
+        for (;;) SleepThread();
+    }
+}
+
+void plat_watchdog_start(void)
+{
+    ee_sema_t sm;
+    ee_thread_t th;
+    if (wd_sema >= 0) return;
+    wd_main = GetThreadId();
+    ChangeThreadPriority(wd_main, 64);          /* o vigia (16) passa na frente se o jogo travar num laco */
+    sm.init_count = 0; sm.max_count = 1; sm.option = 0;
+    wd_sema = CreateSema(&sm);
+    if (wd_sema < 0) return;
+    memset(&th, 0, sizeof(th));
+    th.func = (void *)wd_thread;
+    th.stack = wd_stack;
+    th.stack_size = sizeof(wd_stack);
+    th.gp_reg = &_gp;
+    th.initial_priority = 16;
+    {
+        int t = CreateThread(&th);
+        if (t >= 0) StartThread(t, NULL);
+    }
+    AddIntcHandler(INTC_VBLANK_S, wd_vsync, 0);
+    EnableIntc(INTC_VBLANK_S);
+}
 static float queue_ms, queue_acc;
 float plat_queue_ms(void) { return queue_ms; }
 
@@ -633,16 +712,21 @@ void plat_end(void)
 #if defined(LDN_SERIAL) || defined(LDN_SINGLEBUF)
     /* modo antigo (teste): tudo em serie */
     unsigned int now, t0;
+    plat_where = 5;
     gsKit_queue_exec(gs);
     prims = 0;
+    plat_where = 6;
     dmaKit_wait_fast();
     now = read_count();
     work_ms = work_ms * 0.9f + 0.1f * ((float)(now - frame_start) / 294912.0f);
     t0 = now;
+    plat_where = 7;
     vu1_frame_kick();
+    plat_where = 8;
     vu1_frame_wait();
     now = read_count();
     wait_ms = wait_ms * 0.9f + 0.1f * ((float)(now - t0) / 294912.0f);
+    plat_where = 9;
     if (nspr || nshd || nrfl) {
         /* reflexos, sombras e particulas por cima da cena (a VU1 ja desenhou) */
         rfl_flush();
@@ -652,7 +736,9 @@ void plat_end(void)
         gsKit_queue_exec(gs);
         dmaKit_wait_fast();
     }
+    plat_where = 10;
     gsKit_sync_flip(gs);
+    wd_frames++;
 #else
 
     /* Quadro em paralelo: o EE ja montou este quadro inteiro; a VU1/GS pode ainda estar

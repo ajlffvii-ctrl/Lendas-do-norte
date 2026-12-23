@@ -411,3 +411,8 @@ void plat_tri_tex_blend(const SV *a, const SV *b, const SV *c, int tex)
 
 /* no PC a ordem de desenho ja e a das chamadas (a "VU" desenha na hora) */
 void plat_refl_tri(const SV *a, const SV *b, const SV *c, int tex) { plat_tri_tex_blend(a, b, c, tex); }
+
+/* diagnostico de travamento (so no PS2) */
+volatile int plat_where;
+const char *volatile plat_where_game = "";
+void plat_watchdog_start(void) {}

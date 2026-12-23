@@ -65,6 +65,11 @@ float plat_work_ms(void);
 float plat_wait_ms(void);
 float plat_free_mb(void);
 unsigned int plat_cycles(void);
+/* diagnostico de travamento: etapa atual do quadro (plat_where) e do jogo (plat_where_game). Um vigia
+   confere a cada segundo se os quadros andam; parado por 5 s, mostra uma tela com onde parou */
+extern volatile int plat_where;
+extern const char *volatile plat_where_game;
+void plat_watchdog_start(void);
 int plat_tex_ok(void);
 float plat_queue_ms(void);          /* espera da fila do GS no meio do quadro (triangulos do EE) */              /* 0 = faltou memoria de video para as texturas */  /* contador de ciclos do EE (294,912 MHz) */
 
