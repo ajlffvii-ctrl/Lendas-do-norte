@@ -2787,7 +2787,8 @@ static void draw_pause(void)
 void game_render(void)
 {
     Camera cam;
-    Col fog = col(172, 186, 200), sky = col(84, 122, 178);
+    float dia = 0.5f + 0.5f * sinf(gtime * 0.01f);
+    Col fog = colmix(col(30, 36, 58), col(172, 186, 200), dia), sky = colmix(col(10, 14, 38), col(84, 122, 178), dia);
     float W = (float)plat_width(), H = (float)plat_height();
     V3 target;
 

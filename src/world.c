@@ -69,14 +69,22 @@ static float frand(void)
 }
 
 /* distancia do ponto ao caminho vila -> ruinas */
-static float path_dist(float x, float z)
+static const float vilas[4][2] = { { VILLAGE_X, VILLAGE_Z }, { 200.0f, 200.0f }, { 800.0f, 300.0f }, { 300.0f, 800.0f } };
+static float seg_dist(float x, float z, float ax, float az, float bx, float bz)
 {
-    float ax = VILLAGE_X + 6.0f, az = VILLAGE_Z - 6.0f;
-    float bx = RUIN_X - 6.0f, bz = RUIN_Z + 6.0f;
     float dx = bx - ax, dz = bz - az;
     float t = clampf(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0.0f, 1.0f);
-    float px = ax + dx * t + sinf(t * 6.0f) * 3.0f, pz = az + dz * t;
-    return dist2d(x, z, px, pz);
+    return dist2d(x, z, ax + dx * t + sinf(t * 6.0f) * 3.0f, az + dz * t);
+}
+static float path_dist(float x, float z)
+{
+    float d = seg_dist(x, z, VILLAGE_X + 6.0f, VILLAGE_Z - 6.0f, RUIN_X - 6.0f, RUIN_Z + 6.0f);
+    int i;
+    for (i = 1; i < 4; i++) {
+        float e = seg_dist(x, z, VILLAGE_X, VILLAGE_Z, vilas[i][0], vilas[i][1]);
+        if (e < d) d = e;
+    }
+    return d;
 }
 
 static float raw_height(float x, float z)
@@ -88,6 +96,7 @@ static float raw_height(float x, float z)
     dv = dist2d(x, z, VILLAGE_X, VILLAGE_Z);
     h = lerpf(h, 5.0f, smooth(21.0f, 12.0f, dv));
     h = lerpf(h, 5.0f, smooth(13.0f, 7.5f, dist2d(x, z, TAVERN_X, TAVERN_Z)));     /* chao da taverna */
+    { int i; for (i = 1; i < 4; i++) h = lerpf(h, 5.0f, smooth(21.0f, 12.0f, dist2d(x, z, vilas[i][0], vilas[i][1]))); }
     dr = dist2d(x, z, RUIN_X, RUIN_Z);
     h = lerpf(h, 7.5f, smooth(17.0f, 11.0f, dr));
     return h;
@@ -478,6 +487,17 @@ void world_init(void)
     add_obj(OB_BARREL, TAVERN_X - 5.5f, TAVERN_Z - 3.0f, 0.0f, 1.0f);
     add_obj(OB_BARREL, TAVERN_X - 5.6f, TAVERN_Z - 2.1f, 1.0f, 1.0f);
     add_obj(OB_BARREL, TAVERN_X + 5.5f, TAVERN_Z - 2.9f, 0.4f, 1.0f);
+    { int i; for (i = 1; i < 4; i++) {
+        float vx = vilas[i][0], vz = vilas[i][1];
+        add_obj(OB_HOUSE, vx - 7.0f, vz - 6.0f, 0.15f, 1.0f);
+        add_obj(OB_HOUSE, vx + 7.5f, vz - 6.5f, -0.25f, 1.0f);
+        add_obj(OB_HOUSE, vx - 7.5f, vz + 7.0f, PI_F - 0.2f, 1.0f);
+        add_obj(OB_HOUSE, vx + 7.0f, vz + 7.5f, PI_F + 0.3f, 1.0f);
+        add_obj(OB_WELL, vx, vz, 0.3f, 1.0f);
+        add_obj(OB_FIRE, vx + 3.0f, vz + 3.0f, 0.0f, 0.45f);
+        add_obj(OB_CRATE, vx - 3.0f, vz + 2.0f, 0.4f, 1.0f);
+        add_obj(OB_BARREL, vx + 4.0f, vz - 2.0f, 0.0f, 1.0f);
+    } }
     add_obj(OB_FENCE, VILLAGE_X - 12.0f, VILLAGE_Z, PI_F * 0.5f, 1.0f);
     add_obj(OB_FENCE, VILLAGE_X - 12.0f, VILLAGE_Z + 4.0f, PI_F * 0.5f, 1.0f);
     add_obj(OB_FENCE, VILLAGE_X - 12.0f, VILLAGE_Z - 4.0f, PI_F * 0.5f, 1.0f);
