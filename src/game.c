@@ -335,6 +335,19 @@ static SkinLook hero_look(void)
 }
 
 static const char *heroi(void) { return hero_sex ? "heroína" : "herói"; }
+
+/* ---------- dia e noite (um dia inteiro em ~10,5 minutos) ----------
+   gtime * 0,01 e o angulo do sol: 0 = nascer (6h), pi/2 = meio-dia, pi = por do sol (18h) */
+static float sun_sin(void) { return sinf(gtime * 0.01f); }
+static float daylight(void) { float x = (sun_sin() + 0.22f) / 0.54f; x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3.0f - 2.0f * x); }
+static float dusk(void) { float k = sun_sin() / 0.24f; return expf(-k * k); }      /* nascer e por do sol */
+static float night_k(void) { return 1.0f - daylight(); }
+static void clock_hm(int *h, int *m)
+{
+    float ph = fmodf(gtime * 0.01f, 6.2831853f), hr = 6.0f + ph / 6.2831853f * 24.0f;
+    if (hr >= 24.0f) hr -= 24.0f;
+    *h = (int)hr; *m = (int)((hr - (float)*h) * 60.0f);
+}
 static unsigned prev_buttons;
 
 static char msgs[MAX_MSG][64];
@@ -690,6 +703,9 @@ void game_init(void)
     state = ST_TITLE;
     gtime = 0.0f;
     save_probe();      /* ha jogo salvo? (a tela de titulo oferece continuar) */
+#ifdef HOST_BUILD
+    if (getenv("HORA")) gtime = fmodf(((float)atof(getenv("HORA")) - 6.0f) / 24.0f * 6.2831853f + 6.2831853f, 6.2831853f) / 0.01f;
+#endif
 }
 
 /* ------------------------------------------------------------------ */
@@ -1468,7 +1484,7 @@ static void update_enemies(float dt)
         }
         if (!e->alive) {
             e->dead_t += dt;
-            { float noite = 0.5f - 0.5f * sinf(gtime * 0.01f);
+            { float noite = night_k();
             if (!e->boss && !e->qtag && e->dead_t > (e->type == EN_DRAUGR ? 4.0f - 3.0f * noite : 4.0f)) {
                 float x = 30.0f + rnd() * 964.0f, z = 30.0f + rnd() * 964.0f;
                 if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) > 35.0f && dist2d(x, z, pl.x, pl.z) > 60.0f) {
@@ -2243,6 +2259,7 @@ static void villagers_update(float dt)
 /* sombra macia no chao, uma grade 2 x 2 que segue o terreno (desenhada depois da cena, escurecendo) */
 static void draw_shadow(float x, float z, float rad, int alpha)
 {
+    alpha = (int)((float)alpha * (1.0f - 0.7f * night_k()));
     enum { N = 2 };               /* 2 x 2: o disco e pequeno perto da celula do terreno (2 m) */
     VV g[N + 1][N + 1];
     int i, j;
@@ -3094,14 +3111,42 @@ static void sprite_at(V3 p, float size, int cell, Col c, int a, int add)
 static void draw_effects(void)
 {
     int i;
+    float nk = night_k();
     {
-        /* brilho quente em volta das fogueiras (tremendo) */
+        /* brilho quente em volta das fogueiras (tremendo); a noite a luz cresce e ilumina em volta */
         V3 fp[8];
         float fs[8];
         int n = world_fires(pl.x, pl.z, 55.0f, fp, fs, 8);
         for (i = 0; i < n; i++) {
             float s = fs[i] >= 0.99f ? 1.0f : 0.55f, fl = 0.85f + 0.15f * sinf(gtime * 11.0f + (float)i) * sinf(gtime * 7.3f);
             sprite_at(v3(fp[i].x, fp[i].y + 0.35f * s, fp[i].z), 1.6f * s * fl, FX_GLOW, col(255, 120, 40), 46, 1);
+            if (nk > 0.05f)
+                sprite_at(v3(fp[i].x, fp[i].y + 0.9f * s, fp[i].z), (4.2f + 0.4f * fl) * s, FX_GLOW, col(255, 140, 60),
+                          (int)(nk * 40.0f * fl), 1);
+        }
+    }
+    if (nk > 0.08f) {   /* estrelas: pontos fixos no ceu (atras de tudo) */
+        static float sd[160][3];
+        static int ready;
+        V3 cp = r_cam_pos();
+        int k;
+        if (!ready) {
+            unsigned h = 4242u;
+            for (k = 0; k < 160; k++) {
+                float a, e, r;
+                h = h * 1103515245u + 12345u; a = (float)((h >> 8) & 0xFFFF) / 65536.0f * 6.2831853f;
+                h = h * 1103515245u + 12345u; r = (float)((h >> 8) & 0xFFFF) / 65536.0f;
+                e = 0.07f + r * r * 1.3f;        /* mais estrelas perto do horizonte (onde a camera ve) */
+                sd[k][0] = cosf(e) * sinf(a); sd[k][1] = sinf(e); sd[k][2] = cosf(e) * cosf(a);
+            }
+            ready = 1;
+        }
+        for (k = 0; k < 160; k++) {
+            float sx, sy;
+            if (!r_project(v3(cp.x + sd[k][0] * 400.0f, cp.y + sd[k][1] * 400.0f, cp.z + sd[k][2] * 400.0f), &sx, &sy)) continue;
+            if (sx < -4.0f || sy < -4.0f || sx > (float)plat_width() + 4.0f || sy > (float)plat_height() + 4.0f) continue;
+            plat_sprite(sx, sy, 0.00002f, 1.8f + (float)(k % 3) * 0.6f, FX_GLOW, 230, 236, 255,
+                        (unsigned char)(nk * (96.0f + 32.0f * sinf(gtime * 2.0f + (float)k))), 1);
         }
     }
     for (i = 0; i < MAX_FB; i++) {
@@ -3400,6 +3445,13 @@ static void draw_pause(void)
     { static const char *fn[4] = {"NENHUM","SCANLINES","CRT SUAVE","QUENTE"};
       char fb[64]; sprintf(fb, "FILTRO (L1/R1): %s", fn[filtro]);
       font_draw_centered(W * 0.5f, H - 28, 2, fb, 240, 220, 160, 0); }
+    {
+        int hh, mm;
+        clock_hm(&hh, &mm);
+        sprintf(buf, "HORA %02d:%02d  %s", hh, mm, night_k() > 0.6f ? "NOITE" :
+                dusk() > 0.4f ? (cosf(gtime * 0.01f) > 0.0f ? "AMANHECER" : "ENTARDECER") : "DIA");
+        font_draw(x, y + 6, 1, buf, 200, 196, 186);
+    }
     sprintf(buf, "NÍVEL %d   XP %d/%d   OURO %d", pl.level, pl.xp, pl.level * 60, pl.gold);
     font_draw(x, y + 30, 2, buf, 230, 226, 214);
     sprintf(buf, "VIDA %d/%d  MAGIA %d/%d  VIGOR %d/%d",
@@ -3482,9 +3534,12 @@ static void draw_pause(void)
 void game_render(void)
 {
     Camera cam;
-    float dia = 0.5f + 0.5f * sinf(gtime * 0.01f);
+    float dia = daylight(), ent = dusk();
     float clima = 0.5f + 0.5f * sinf(gtime * 0.003f + 2.0f);
-    Col fog = colmix(colmix(col(30, 36, 58), col(172, 186, 200), dia), col(120, 130, 140), clima * 0.5f), sky = colmix(col(10, 14, 38), col(84, 122, 178), dia);
+    Col fog = colmix(colmix(col(22, 28, 48), col(172, 186, 200), dia), col(120, 130, 140), clima * 0.5f * dia);
+    Col sky = colmix(col(6, 10, 30), col(84, 122, 178), dia);
+    fog = colmix(fog, col(214, 150, 110), ent * 0.3f);      /* entardecer */
+    sky = colmix(sky, col(150, 110, 130), ent * 0.28f);
     float W = (float)plat_width(), H = (float)plat_height();
     V3 target;
 
@@ -3643,6 +3698,12 @@ void game_render(void)
     PROF_MARK(6);                       /* logica (game_update ate aqui) */
     if (state == ST_CREATE || state == ST_EQUIP) { sky = col(0,0,0); fog = col(0,0,0); }
     r_begin(&cam, sky, fog);
+    if (state == ST_CREATE || state == ST_EQUIP) r_set_night(col(0, 0, 0), 0.0f);
+    else {   /* noite: tudo puxado para um azul escuro; no entardecer, um pouco de laranja */
+        float nk = night_k() * 0.64f, dk = ent * 0.16f;
+        if (nk >= dk) r_set_night(colmix(col(10, 14, 34), col(110, 70, 50), ent), nk);
+        else r_set_night(col(170, 120, 80), dk);
+    }
     if (state != ST_CREATE && state != ST_EQUIP) r_sky();
     if (state != ST_CREATE && state != ST_EQUIP) r_clouds(gtime);
     PROF_MARK(0);

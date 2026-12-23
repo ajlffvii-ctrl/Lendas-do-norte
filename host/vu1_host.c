@@ -24,6 +24,7 @@ void vu1_set_camera(const float view[12], float fx, float fy, float cx, float cy
                     float fog_far, const float fog_rgb[3], const float light_view[3])
 { (void)view; (void)fx; (void)fy; (void)cx; (void)cy; (void)near_; (void)fog_near; (void)fog_far; (void)fog_rgb; (void)light_view; }
 void vu1_draw_static(int mesh) { (void)mesh; }
+void vu1_set_ambient_tint(float r, float g, float b, float amt) { (void)r; (void)g; (void)b; (void)amt; }
 void vu1_begin_skinned(const float (*bone_view)[12], int nbones, float kd, float tr, float tg, float tb, float ta)
 { (void)bone_view; (void)nbones; (void)kd; (void)tr; (void)tg; (void)tb; (void)ta; }
 void vu1_draw_skinned(int mesh) { (void)mesh; }

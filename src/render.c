@@ -9,6 +9,15 @@ static V3 cam_pos, cam_r, cam_u, cam_f;
 static float CX, CY, FX, FY, GX, GY;
 static float tanx, tany;
 static Col fog_col, sky_top_col;
+/* noite: as cores do mundo vao para night_col na proporcao night_amt (a VU1 faz o mesmo com a "tinta") */
+static float night_r, night_g, night_b, night_amt;
+static int emis_draw;    /* desenhando algo que brilha (brasa, fogo): a noite nao escurece */
+void r_set_night(Col tint, float amt)
+{
+    night_r = tint.r; night_g = tint.g; night_b = tint.b; night_amt = amt;
+    vu1_set_ambient_tint(tint.r, tint.g, tint.b, amt);
+}
+float r_night_amount(void) { return night_amt; }
 static float cam_pitch;
 static V3 sun_dir;
 
@@ -271,15 +280,28 @@ static unsigned char fogf(float z)
     return (unsigned char)(255.0f * (1.0f - r_fog_factor(z)));
 }
 
+int r_shadow_alpha;   /* > 0: os triangulos viram sombra no chao (plat_shadow_tri) */
+int r_blend;          /* 1: triangulos com textura misturados ao fundo (nuvens) */
+
+/* cor do vertice com a noite por cima (menos nas nuvens, sombras e no que brilha) */
+static void sv_color(const VV *v, SV *s)
+{
+    float r = v->r, g = v->g, b = v->b;
+    if (night_amt > 0.0f && !emis_draw && !r_blend && !r_shadow_alpha) {
+        r += (night_r - r) * night_amt;
+        g += (night_g - g) * night_amt;
+        b += (night_b - b) * night_amt;
+    }
+    s->r = cb(r); s->g = cb(g); s->b = cb(b);
+}
+
 static void project(const VV *v, SV *s)
 {
     float iz = 1.0f / v->z;
     s->x = CX + FX * v->x * iz;
     s->y = CY - FY * v->y * iz;
     s->q = clampf(R_NEAR * iz, 0.0f, 1.0f);
-    s->r = cb(v->r);
-    s->g = cb(v->g);
-    s->b = cb(v->b);
+    sv_color(v, s);
     s->u = v->u;
     s->v = v->v;
     s->f = fogf(v->z);
@@ -288,14 +310,11 @@ static void project(const VV *v, SV *s)
 static void quick_sv(const VV *v, SV *s)
 {
     s->x = v->sx; s->y = v->sy; s->q = v->sq;
-    s->r = cb(v->r); s->g = cb(v->g); s->b = cb(v->b);
+    sv_color(v, s);
     s->u = v->u; s->v = v->v; s->f = fogf(v->z);
 }
 
 static int draw_tex;   /* textura do triangulo sendo desenhado (0 = sem) */
-
-int r_shadow_alpha;   /* > 0: os triangulos viram sombra no chao (plat_shadow_tri) */
-int r_blend;          /* 1: triangulos com textura misturados ao fundo (nuvens) */
 
 static void emit(const SV *a, const SV *b, const SV *c)
 {
@@ -403,7 +422,15 @@ static Col light(Col base, V3 n, int flags)
     return colscale(base, k);
 }
 
+static void r_tri_body(V3 a, V3 b, V3 c, Col color, int flags);
 void r_tri(V3 a, V3 b, V3 c, Col color, int flags)
+{
+    emis_draw = flags & RF_EMISSIVE;
+    r_tri_body(a, b, c, color, flags);
+    emis_draw = 0;
+}
+
+static void r_tri_body(V3 a, V3 b, V3 c, Col color, int flags)
 {
     VV va, vb, vc;
     V3 n = v3norm(v3cross(v3sub(b, a), v3sub(c, a)));
@@ -621,7 +648,15 @@ static void make_vv(VV *v, V3 p, V3 n, Col base, int flags)
     if (!capturing) r_vv_prep(v);
 }
 
+static void r_mcyl_body(const M34 *m, float y0, float y1, float r0, float r1, int sides, Col color, int flags);
 void r_mcyl(const M34 *m, float y0, float y1, float r0, float r1, int sides, Col color, int flags)
+{
+    emis_draw = flags & RF_EMISSIVE;
+    r_mcyl_body(m, y0, y1, r0, r1, sides, color, flags);
+    emis_draw = 0;
+}
+
+static void r_mcyl_body(const M34 *m, float y0, float y1, float r0, float r1, int sides, Col color, int flags)
 {
     VV bv[12], tv[12], cv;
     V3 bp[12], tp[12];
@@ -656,7 +691,15 @@ void r_mcyl(const M34 *m, float y0, float y1, float r0, float r1, int sides, Col
     }
 }
 
+static void r_mcone_body(const M34 *m, float y0, float h, float r, int sides, Col color, int flags);
 void r_mcone(const M34 *m, float y0, float h, float r, int sides, Col color, int flags)
+{
+    emis_draw = flags & RF_EMISSIVE;
+    r_mcone_body(m, y0, h, r, sides, color, flags);
+    emis_draw = 0;
+}
+
+static void r_mcone_body(const M34 *m, float y0, float h, float r, int sides, Col color, int flags)
 {
     V3 ring[12], apex;
     int i;
@@ -764,7 +807,9 @@ void r_clouds(float t)
             al = 1.0f - d2 * 1.6f;
             if (al < 0.0f) al = 0.0f;
             g[i][j].x = p.x; g[i][j].y = p.y; g[i][j].z = p.z;
-            g[i][j].r = 128.0f * al; g[i][j].g = 238.0f; g[i][j].b = 246.0f;
+            g[i][j].r = 128.0f * al;
+            g[i][j].g = 238.0f + (40.0f - 238.0f) * night_amt * 1.4f;     /* nuvens cinza-azuladas a noite */
+            g[i][j].b = 246.0f + (70.0f - 246.0f) * night_amt * 1.4f;
             g[i][j].u = (wx + t * 1.6f) / 150.0f;
             g[i][j].v = (wz + t * 0.7f) / 150.0f;
             r_vv_prep(&g[i][j]);

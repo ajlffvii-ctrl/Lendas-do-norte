@@ -1626,7 +1626,8 @@ void world_draw_plants(void)
                     float sx, sy, hw, hh, q, fog;
                     float by = y + (tree ? -0.15f : -0.03f) + tex_imp_info[cell][1] * s;
                     if (!r_billboard(v3(x, by + S * 0.5f, z), S * 0.5f, S * 0.5f, &sx, &sy, &hw, &hh, &q, &fog)) continue;
-                    plat_tree_sprite(sx, sy, hw, hh, q, cell, tex_imp_shade, fog, hh < 20.0f);
+                    plat_tree_sprite(sx, sy, hw, hh, q, cell, (int)((float)tex_imp_shade * (1.0f - 0.8f * r_night_amount())),
+                                     fog, hh < 20.0f);
                     sprites++;
                 }
             }

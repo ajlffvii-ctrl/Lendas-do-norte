@@ -25,7 +25,8 @@ int  vu1_mesh_end(void);
 int  vu1_mesh_count(void);            /* malhas montadas (medidor) */
 void vu1_mesh_free(int mesh);         /* libera a malha (a vaga e reaproveitada) */
 extern int vu1_hang_count;            /* vezes que a VU1/GS travou e foi reiniciada (medidor) */
-void vu1_after_reset(void);          /* PS2: depois de reiniciar VIF1/VU1 (plat_gpu_reset) */
+void vu1_after_reset(void);
+void vu1_set_ambient_tint(float r, float g, float b, float amt);   /* noite (0 = dia) */          /* PS2: depois de reiniciar VIF1/VU1 (plat_gpu_reset) */
 extern int vu1_fail_count;            /* malhas que nao couberam na memoria (medidor) */             /* devolve o indice da malha, ou -1 */
 /* troca a cor de um vertice ja gravado (aparencia do heroi) */
 void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b);

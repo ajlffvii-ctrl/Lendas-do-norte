@@ -492,6 +492,13 @@ static void call_mesh(int mesh)
     frame_tris += m->nverts / 3;
 }
 
+/* noite: a "tinta" de tudo que nao tem tinta propria */
+static float amb_tint[4];
+void vu1_set_ambient_tint(float r, float g, float b, float amt)
+{
+    amb_tint[0] = r; amb_tint[1] = g; amb_tint[2] = b; amb_tint[3] = amt;
+}
+
 void vu1_draw_static(int mesh)
 {
     if (!ready || mesh < 0 || mesh >= nmeshes) return;
@@ -501,7 +508,7 @@ void vu1_draw_static(int mesh)
         skin_ok = 0;
         memcpy(blk, consts, sizeof(consts));
         blk[3] = 0.0f;                                   /* sem luz difusa: ja iluminado */
-        blk[32] = blk[33] = blk[34] = blk[35] = 0.0f;   /* sem tinta */
+        blk[32] = amb_tint[0]; blk[33] = amb_tint[1]; blk[34] = amb_tint[2]; blk[35] = amb_tint[3];   /* noite */
         put_columns(blk + CONST_QW * 4, static_view);
         upload(blk, CONST_QW + 4);
         static_set = 1;
@@ -522,6 +529,13 @@ void vu1_begin_skinned(const float (*bone_view)[12], int nbones, float kd,
     if (!blk) return;
     memcpy(blk, consts, sizeof(consts));
     blk[3] = kd;
+    if (amb_tint[3] > 0.0f) {   /* noite junto com a tinta do personagem (ex.: inimigo irritado) */
+        float a1 = tint_amt, a2 = amb_tint[3], sum = a1 + a2;
+        tint_r = (tint_r * a1 + amb_tint[0] * a2) / sum;
+        tint_g = (tint_g * a1 + amb_tint[1] * a2) / sum;
+        tint_b = (tint_b * a1 + amb_tint[2] * a2) / sum;
+        tint_amt = 1.0f - (1.0f - a1) * (1.0f - a2);
+    }
     blk[32] = tint_r; blk[33] = tint_g; blk[34] = tint_b; blk[35] = tint_amt;
     for (b = 0; b < nbones; b++) put_columns(blk + (CONST_QW + 4 * b) * 4, bone_view[b]);
     upload(blk, CONST_QW + 4 * nbones);
