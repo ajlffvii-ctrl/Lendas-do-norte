@@ -673,6 +673,10 @@ extern const short ual2_sword_heavy[];
 extern const short ual2_block[];
 extern const short ual2_hit[];
 extern const short ual2_hook[];
+extern const short ual2_fold[];
+extern const short ual2_zidle[];
+extern const short ual2_zwalk[];
+extern const short ual2_zscratch[];
 
 extern const short anim_1[];
 extern const short anim_11[];
@@ -3416,9 +3420,9 @@ const SkinClip elder_clips[41] = {
     { 38, 15.2f, 1, anim_25 },
     { 38, 15.2f, 1, anim_25 },
     { 38, 15.2f, 1, anim_25 },
+    { 38, 15.200f, 1, ual2_fold },
     { 38, 15.2f, 1, anim_25 },
-    { 38, 15.2f, 1, anim_25 },
-    { 25, 15.0f, 1, anim_8 },
+    { 1, 15.000f, 1, ual2_fold },
     { 38, 15.2f, 1, anim_25 }
 };
 
@@ -6192,21 +6196,21 @@ const short anim_67[19500] = {
 };
 
 const SkinClip draugr_clips[41] = {
-    { 25, 15.0f, 1, anim_8 },
-    { 20, 15.0f, 1, anim_1 },
-    { 14, 15.0f, 1, anim_2 },
-    { 23, 14.348f, 0, anim_65 },
+    { 20, 15.000f, 1, ual2_zidle },
+    { 20, 15.000f, 1, ual2_zwalk },
+    { 20, 15.000f, 1, ual2_zwalk },
+    { 17, 13.913f, 0, ual2_zscratch },
     { 36, 14.583f, 0, anim_4 },
     { 7, 13.846f, 0, anim_66 },
     { 15, 14.0f, 0, anim_17 },
     { 10, 15.0f, 1, anim_7 },
-    { 25, 15.0f, 1, anim_8 },
-    { 23, 14.348f, 0, anim_65 },
-    { 23, 14.348f, 0, anim_65 },
+    { 20, 15.000f, 1, ual2_zidle },
+    { 17, 13.913f, 0, ual2_zscratch },
+    { 17, 13.913f, 0, ual2_zscratch },
     { 25, 14.4f, 0, anim_67 },
     { 25, 15.0f, 1, anim_8 },
     { 25, 14.4f, 0, anim_67 },
-    { 23, 14.348f, 0, anim_65 },
+    { 17, 13.913f, 0, ual2_zscratch },
     { 25, 15.0f, 1, anim_8 },
     { 23, 14.348f, 0, anim_65 },
     { 23, 14.348f, 0, anim_65 },
@@ -6217,22 +6221,22 @@ const SkinClip draugr_clips[41] = {
     { 8, 16.0f, 1, anim_22 },
     { 20, 15.0f, 1, anim_23 },
     { 25, 15.0f, 1, anim_8 },
-    { 38, 15.2f, 1, anim_25 },
+    { 20, 15.000f, 1, ual2_zidle },
     { 25, 14.4f, 0, anim_67 },
     { 25, 14.4f, 0, anim_67 },
     { 25, 14.4f, 0, anim_67 },
     { 25, 14.4f, 0, anim_67 },
     { 25, 14.4f, 0, anim_67 },
     { 25, 15.0f, 1, anim_8 },
-    { 25, 15.0f, 1, anim_8 },
-    { 25, 15.0f, 1, anim_8 },
-    { 25, 15.0f, 1, anim_8 },
-    { 25, 15.0f, 1, anim_8 },
-    { 25, 15.0f, 1, anim_8 },
-    { 25, 15.0f, 1, anim_8 },
-    { 25, 15.0f, 1, anim_8 },
-    { 25, 15.0f, 1, anim_8 },
-    { 25, 15.0f, 1, anim_8 }
+    { 20, 15.000f, 1, ual2_zidle },
+    { 20, 15.000f, 1, ual2_zidle },
+    { 20, 15.000f, 1, ual2_zidle },
+    { 20, 15.000f, 1, ual2_zidle },
+    { 20, 15.000f, 1, ual2_zidle },
+    { 20, 15.000f, 1, ual2_zidle },
+    { 20, 15.000f, 1, ual2_zidle },
+    { 20, 15.000f, 1, ual2_zidle },
+    { 20, 15.000f, 1, ual2_zidle }
 };
 
 const SkinAnchor draugr_anchors[17] = { { 6, { -0.033776f, 1.6985f, 0.069586f } }, { 6, { 0.033776f, 1.6985f, 0.069586f } }, { 10, { 0.78649f, 1.4555f, -0.0454f } }, { 34, { -0.78649f, 1.4555f, -0.0454f } }, { 6, { 0.0f, 1.9498f, -0.0274f } }, { 4, { 0.19001f, 1.4609f, -0.19345f } }, { 4, { -0.19001f, 1.4609f, -0.19345f } }, { 3, { 0.0f, 1.1978f, -0.0061f } }, { 1, { 0.0f, 0.9291f, -0.043f } }, { 55, { 0.11431f, 0.7568f, -0.03605f } }, { 60, { -0.11431f, 0.7568f, -0.03605f } }, { 56, { 0.11431f, 0.31445f, -0.0618f } }, { 61, { -0.11431f, 0.31445f, -0.0618f } }, { 1, { 0.085005f, 1.012f, 0.13117f } }, { 1, { -0.085005f, 1.012f, 0.13117f } }, { 56, { 0.11431f, 0.5424f, -0.0161f } }, { 61, { -0.11431f, 0.5424f, -0.0161f } } };
