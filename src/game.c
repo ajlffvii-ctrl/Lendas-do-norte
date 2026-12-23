@@ -3129,6 +3129,8 @@ void game_render(void)
                 plat_queue_ms(), skin_stat_ee(), skin_stat_full(), skin_stat_part(), vu1_mesh_count(), vu1_fail_count);
         font_draw(W - (float)font_width(pb, 1) - 10, 74, 1, pb, 255, 255, 120);
 #endif
+        audio_debug(pb, sizeof(pb));      /* musica tocando, memoria dela e vezes que faltou dado do disco */
+        font_draw(W - (float)font_width(pb, 1) - 10, 88, 1, pb, 255, 255, 120);
     }
     if (filtro == 1 || filtro == 2) { float yy; for (yy = 0; yy < H; yy += filtro == 1 ? 3 : 4) plat_rect(0, yy, W, 1, 0, 0, 0); }
     plat_end();

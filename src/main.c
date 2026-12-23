@@ -29,6 +29,7 @@ int main(int argc, char **argv)
         if (dt > 0.05f) dt = 0.05f;
         plat_input(&in);
         game_update(&in, dt);
+        audio_update();
         game_render();
 #ifdef HOST_BUILD
         {

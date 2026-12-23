@@ -18,3 +18,5 @@ void audio_music(int mus)
     if (lg()) fprintf(stderr, "[%5d] SOM musica %s\n", host_frame, mus >= 0 ? mus_nome[mus] : "nenhuma");
 }
 void audio_music_volume(int vol) { (void)vol; }
+void audio_update(void) {}
+void audio_debug(char *buf, int len) { snprintf(buf, len, "SOM M%d", cur); }

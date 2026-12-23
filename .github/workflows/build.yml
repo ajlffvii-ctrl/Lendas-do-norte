@@ -38,6 +38,7 @@ jobs:
           }
           mkdir -p testes
           variant F_vu_desligada "-DLDN_VUOFF" src/vu1_draw.vsm
+          variant G_sem_som "-DLDN_NOSOM" src/vu1_draw.vsm
           make clean >/dev/null
           make
           mips64r5900el-ps2-elf-size lendas.elf || true

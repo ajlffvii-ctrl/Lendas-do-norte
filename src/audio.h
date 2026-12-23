@@ -12,6 +12,10 @@ void audio_sfx(int id, int vol, int pan);
 void audio_music(int mus);
 /* volume geral da musica 0..100 */
 void audio_music_volume(int vol);
+/* uma vez por quadro: entrega a musica ao audsrv e le um pedaco do disco */
+void audio_update(void);
+/* linha de estado para a tela de desempenho */
+void audio_debug(char *buf, int len);
 int  audio_ok(void);
 
 #endif
