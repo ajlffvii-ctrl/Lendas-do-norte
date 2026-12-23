@@ -1486,7 +1486,7 @@ static void villagers_init(void)
 
     /* Sven, o pastor: cerca, conversa com Astrid no poco, caixotes */
     v = add_vil("SVEN", "PASTOR", 0, SHOP_NONE);
-    v->hair = 1; v->hcol = 0; v->beard = 1; v->pal = pal_sven; v->outfit = HP_OF_P2;
+    v->hair = 1; v->hcol = 0; v->beard = 1; v->pal = pal_sven; v->outfit = HP_OF_P1;
     v->stops[0] = mk_stop(wp(VILLAGE_X - 10.8f, VILLAGE_Z + 2.0f), 6.0f, CLIP_FOLD, -PI_F * 0.5f);
     v->stops[1] = mk_stop(wp(VILLAGE_X - 6.0f, VILLAGE_Z - 1.6f), 0.0f, CLIP_RIDLE, FACE_KEEP);
     v->stops[2] = mk_stop(wp(VILLAGE_X + 1.9f, VILLAGE_Z - 3.4f), 8.0f, CLIP_TALK, -PI_F * 0.5f);
