@@ -561,24 +561,24 @@ void game_init(void)
     villagers_init();
 
     n_en = 0;
-    add_enemy(EN_WOLF, 194.0f, 190.0f, 0);
-    add_enemy(EN_WOLF, 201.0f, 203.0f, 0);
-    add_enemy(EN_WOLF, 207.0f, 186.0f, 0);
-    add_enemy(EN_WOLF, 192.0f, 214.0f, 0);
-    add_enemy(EN_WOLF, 213.0f, 198.0f, 0);
+    add_enemy(EN_WOLF, 258.0f, 254.0f, 0);
+    add_enemy(EN_WOLF, 265.0f, 267.0f, 0);
+    add_enemy(EN_WOLF, 271.0f, 250.0f, 0);
+    add_enemy(EN_WOLF, 256.0f, 278.0f, 0);
+    add_enemy(EN_WOLF, 277.0f, 262.0f, 0);
     add_enemy(EN_DRAUGR, RUIN_X - 6.0f, RUIN_Z + 7.0f, 0);
     add_enemy(EN_DRAUGR, RUIN_X + 6.0f, RUIN_Z - 6.0f, 0);
     add_enemy(EN_DRAUGR, RUIN_X + 4.0f, RUIN_Z + 7.0f, 0);
     add_enemy(EN_DRAUGR, RUIN_X - 1.0f, RUIN_Z + 1.0f, 1);
-    { int i; for (i = 0; i < 24; i++) {
-        float x = 30.0f + rnd() * 324.0f, z = 30.0f + rnd() * 324.0f;
+    { int i; for (i = 0; i < 32; i++) {
+        float x = 30.0f + rnd() * 452.0f, z = 30.0f + rnd() * 452.0f;
         if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 35.0f) continue;
         add_enemy(i % 2 ? EN_WOLF : EN_DRAUGR, x, z, 0);
     } }
 
     chests[0].x = RUIN_X - 2.5f; chests[0].z = RUIN_Z + 2.5f; chests[0].yaw = 2.36f;
     chests[0].quest = 1;
-    chests[1].x = 200.0f; chests[1].z = 228.0f; chests[1].yaw = 1.0f;
+    chests[1].x = 264.0f; chests[1].z = 292.0f; chests[1].yaw = 1.0f;
     { int ci; for (ci = 0; ci < NCHEST; ci++) chests[ci].y = world_height(chests[ci].x, chests[ci].z); }
 
     quest = 0;
@@ -1165,7 +1165,7 @@ static void update_enemies(float dt)
         if (!e->alive) {
             e->dead_t += dt;
             if (!e->boss && e->dead_t > 4.0f) {
-                float x = 30.0f + rnd() * 324.0f, z = 30.0f + rnd() * 324.0f;
+                float x = 30.0f + rnd() * 452.0f, z = 30.0f + rnd() * 452.0f;
                 if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) > 35.0f && dist2d(x, z, pl.x, pl.z) > 60.0f) {
                     e->x = x; e->z = z; e->hp = e->maxhp; e->alive = 1; e->aggro = 0; e->dead_t = 0.0f;
                     skin_play(&e->sa, CLIP_IDLE, 1, 1.0f);
