@@ -46,6 +46,7 @@ static Plant *plants;
 static int n_plants;
 static int pg_start[PG_N * PG_N + 1];
 static void plants_build(void);
+static float qsite[3][2];          /* lugares das missoes das vilas (escolhidos na carga) */
 
 /* ---------- ruido ---------- */
 
@@ -157,6 +158,7 @@ V3 world_normal(float x, float z)
 static float obj_radius(int type, float s)
 {
     switch (type) {
+    case OB_SIGN: return s >= 0.99f ? 0.2f : 0.0f;
     case OB_PINE: return 0.45f * s;
     case OB_ROCK: return 0.75f * s;
     case OB_CRATE: return 0.55f * s;
@@ -226,6 +228,9 @@ static int plant_spot(float x, float z, float h, int tree)
     for (i = 1; i < 4; i++) if (dist2d(x, z, vilas[i][0], vilas[i][1]) < 17.0f + pad * 4.0f) return 0;
     if (dist2d(x, z, RUIN_X, RUIN_Z) < 18.0f + pad * 3.0f) return 0;
     if (dist2d(x, z, 264.0f, 292.0f) < 4.0f) return 0;            /* bau escondido */
+    if (dist2d(x, z, qsite[0][0], qsite[0][1]) < 3.0f) return 0;   /* machado perdido (na mata, mas visivel) */
+    if (dist2d(x, z, qsite[1][0], qsite[1][1]) < 9.0f + pad * 3.0f) return 0;    /* toca dos lobos */
+    if (dist2d(x, z, qsite[2][0], qsite[2][1]) < 10.0f + pad * 3.0f) return 0;   /* tumulo */
     if (h < W_WATER + 0.6f + pad * 0.1f || h > 13.0f - pad) return 0;
     if (path_dist(x, z) < 2.8f + pad) return 0;
     if (world_normal(x, z).y < 0.78f) return 0;
@@ -235,6 +240,110 @@ static int plant_spot(float x, float z, float h, int tree)
         if (fabsf(o->x - x) < m && fabsf(o->z - z) < m && dist2d(x, z, o->x, o->z) < m) return 0;
     }
     return 1;
+}
+
+/* ---------- lugares, missoes das vilas e placas ---------- */
+static const char *place_names[N_PLACES] = { "PEDRAFRIA", "FREIXAL", "VENTOALTO", "BRUMAFUNDA", "RUÍNAS DE VALDRUN" };
+const char *world_place_name(int i) { return i >= 0 && i < N_PLACES ? place_names[i] : ""; }
+void world_place_pos(int i, float *x, float *z)
+{
+    if (i >= 0 && i < 4) { *x = vilas[i][0]; *z = vilas[i][1]; }
+    else { *x = RUIN_X; *z = RUIN_Z; }
+}
+int world_place_at(float x, float z)
+{
+    int i;
+    for (i = 0; i < N_PLACES; i++) {
+        float px, pz;
+        world_place_pos(i, &px, &pz);
+        if (dist2d(x, z, px, pz) < (i == 0 ? 34.0f : i == 4 ? 24.0f : 26.0f)) return i;
+    }
+    return -1;
+}
+
+void world_quest_site(int k, float *x, float *z) { *x = qsite[k][0]; *z = qsite[k][1]; }
+
+/* procura em volta da vila um lugar firme, longe das trilhas: na mata (machado) ou em campo aberto */
+static void pick_site(int k, int vila, int in_forest)
+{
+    float best = -1e9f, bx = vilas[vila][0] + 55.0f, bz = vilas[vila][1];
+    int a, r;
+    for (r = 0; r < 4; r++)
+        for (a = 0; a < 48; a++) {
+            float ang = (float)a * (6.2831853f / 48.0f), rad = 48.0f + (float)r * 7.0f;
+            float x = vilas[vila][0] + sinf(ang) * rad, z = vilas[vila][1] + cosf(ang) * rad, h, f, sc;
+            int i, ok = 1;
+            if (x < 24.0f || z < 24.0f || x > 1000.0f || z > 1000.0f) continue;
+            h = world_height(x, z);
+            if (h < W_WATER + 1.0f || h > 11.0f || world_normal(x, z).y < 0.88f || path_dist(x, z) < 10.0f) continue;
+            for (i = 0; i < 4; i++) if (i != vila && dist2d(x, z, vilas[i][0], vilas[i][1]) < 60.0f) ok = 0;
+            if (dist2d(x, z, RUIN_X, RUIN_Z) < 40.0f || !ok) continue;
+            f = forest_density(x, z);
+            sc = in_forest ? f : -f;
+            sc -= fabsf(rad - 55.0f) * 0.002f;
+            if (sc > best) { best = sc; bx = x; bz = z; }
+        }
+    qsite[k][0] = bx; qsite[k][1] = bz;
+}
+
+#define MAX_SIGNS 16
+static struct { float x, y, z; const char *text; } signs[MAX_SIGNS];
+static int nsigns;
+int world_sign_count(void) { return nsigns; }
+const char *world_sign_label(int i, V3 *p) { *p = v3(signs[i].x, signs[i].y, signs[i].z); return signs[i].text; }
+
+/* poste com uma ou duas tabuas (para onde a estrada leva) */
+static void add_sign(float x, float z, float yaw1, const char *t1, float yaw2, const char *t2)
+{
+    float y = world_height(x, z);
+    add_obj(OB_SIGN, x, z, yaw1, 1.0f);
+    if (nsigns < MAX_SIGNS) {
+        signs[nsigns].x = x + sinf(yaw1) * 0.55f; signs[nsigns].y = y + 1.74f; signs[nsigns].z = z + cosf(yaw1) * 0.55f;
+        signs[nsigns++].text = t1;
+    }
+    if (t2) {
+        add_obj(OB_SIGN, x, z, yaw2, 0.5f);
+        if (nsigns < MAX_SIGNS) {
+            signs[nsigns].x = x + sinf(yaw2) * 0.55f; signs[nsigns].y = y + 1.46f; signs[nsigns].z = z + cosf(yaw2) * 0.55f;
+            signs[nsigns++].text = t2;
+        }
+    }
+}
+
+/* vilas novas: locais das missoes (tumulo com pedras de pe, toca com pedras) e placas nas estradas */
+static void villages_extra(void)
+{
+    int i, k;
+    nsigns = 0;
+    pick_site(0, 1, 1);    /* machado: na mata perto de Freixal */
+    pick_site(1, 2, 0);    /* toca dos lobos: campo perto de Ventoalto */
+    pick_site(2, 3, 0);    /* tumulo: campo perto de Brumafunda */
+#ifdef HOST_BUILD
+    if (getenv("SITES")) fprintf(stderr, "locais: machado %.1f %.1f  toca %.1f %.1f  tumulo %.1f %.1f\n",
+                                 qsite[0][0], qsite[0][1], qsite[1][0], qsite[1][1], qsite[2][0], qsite[2][1]);
+#endif
+    for (k = 0; k < 6; k++) {   /* tumulo: anel de pedras de pe quebradas e um altar */
+        float a = (float)k * 1.0472f + 0.3f;
+        add_obj(OB_PILLAR_BROKEN, qsite[2][0] + sinf(a) * 5.5f, qsite[2][1] + cosf(a) * 5.5f, a, 1.0f);
+    }
+    add_obj(OB_ALTAR, qsite[2][0], qsite[2][1], 0.4f, 1.0f);
+    for (k = 0; k < 5; k++) {   /* toca: pedras grandes em meia-lua */
+        float a = (float)k * 0.7f - 1.4f;
+        add_obj(OB_ROCK, qsite[1][0] + sinf(a) * 4.0f, qsite[1][1] + cosf(a) * 4.0f, a * 2.0f, 1.3f + 0.2f * (float)(k & 1));
+        w_objs[w_nobjs - 1].model = TM_ROCK1 + (k % 3);
+    }
+    for (i = 1; i < 4; i++) {
+        float dx = vilas[i][0] - VILLAGE_X, dz = vilas[i][1] - VILLAGE_Z, l = sqrtf(dx * dx + dz * dz);
+        float ux = dx / l, uz = dz / l, nx = uz, nz = -ux, yaw = atan2f(ux, uz);
+        /* saindo de Pedrafria e chegando na vila */
+        add_sign(VILLAGE_X + ux * 27.0f + nx * 2.3f, VILLAGE_Z + uz * 27.0f + nz * 2.3f, yaw, place_names[i], yaw + PI_F, "PEDRAFRIA");
+        add_sign(vilas[i][0] - ux * 18.0f + nx * 2.3f, vilas[i][1] - uz * 18.0f + nz * 2.3f, yaw, place_names[i], yaw + PI_F, "PEDRAFRIA");
+    }
+    {   /* trilha das ruinas */
+        float ax = VILLAGE_X + 6.0f, az = VILLAGE_Z - 6.0f, dx = RUIN_X - 6.0f - ax, dz = RUIN_Z + 6.0f - az;
+        float l = sqrtf(dx * dx + dz * dz), ux = dx / l, uz = dz / l, yaw = atan2f(ux, uz);
+        add_sign(ax + ux * 22.0f + uz * 2.2f, az + uz * 22.0f - ux * 2.2f, yaw, place_names[4], yaw + PI_F, "PEDRAFRIA");
+    }
 }
 
 #define MAX_PLANTS 40000
@@ -706,6 +815,7 @@ void world_init(void)
         add_obj(OB_CRATE, vx - 3.0f, vz + 2.0f, 0.4f, 1.0f);
         add_obj(OB_BARREL, vx + 4.0f, vz - 2.0f, 0.0f, 1.0f);
     } }
+    villages_extra();
     add_obj(OB_FENCE, VILLAGE_X - 12.0f, VILLAGE_Z, PI_F * 0.5f, 1.0f);
     add_obj(OB_FENCE, VILLAGE_X - 12.0f, VILLAGE_Z + 4.0f, PI_F * 0.5f, 1.0f);
     add_obj(OB_FENCE, VILLAGE_X - 12.0f, VILLAGE_Z - 4.0f, PI_F * 0.5f, 1.0f);
@@ -1202,6 +1312,19 @@ static void draw_obj(const Obj *o, float time, int idx)
         if (time >= 0.0f)
             r_box(r_local(b, y, 0, 1.12f, 0), 0.25f, 0.25f, 0.25f, y + time, col(110, 190, 255), RF_EMISSIVE);
         break;
+    case OB_SIGN: {
+        Col wd = col(118, 86, 56), wd2 = col(150, 112, 74);
+        float hb = o->s >= 0.99f ? 1.62f : 1.34f;
+        r_tex(TX_WOOD, 1.3f);
+        if (o->s >= 0.99f) {
+            r_box(v3(b.x, b.y - 0.2f, b.z), 0.07f, 0.07f, 2.25f, y, wd, 0);
+            r_box(v3(b.x, b.y + 2.02f, b.z), 0.1f, 0.1f, 0.05f, y, colscale(wd, 0.8f), 0);
+        }
+        r_box(r_local(b, y, 0.0f, hb, 0.55f), 0.035f, 0.5f, 0.24f, y, wd2, 2);      /* tabua */
+        r_box(r_local(b, y, 0.0f, hb + 0.05f, 1.1f), 0.035f, 0.08f, 0.14f, y, wd2, 2); /* ponta */
+        r_tex(TX_NONE, 1.0f);
+        break;
+    }
     case OB_FIRE:
         /* as chamas e a fumaca sao particulas (game.c, world_fires); aqui so a lenha e as brasas */
         if (o->s >= 0.99f) {

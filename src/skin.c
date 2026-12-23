@@ -591,14 +591,17 @@ static void vu_recolor(const SkinModel *m, const SkinLook *look)
         }
 }
 
-/* aparencias fixas (moradores): malhas proprias na VU1, cada uma ja com suas cores */
-#define MAX_VARIANTS 8
+/* aparencias fixas (moradores): malhas proprias na VU1, cada uma ja com suas cores.
+   As malhas so existem perto do jogador (skin_variant_stream): cada vila monta as dos seus moradores
+   quando ele chega e solta quando ele vai embora, entao cabem moradores em todas as vilas */
+#define MAX_VARIANTS 20
 typedef struct {
     const SkinModel *m;
     SkinLook look;
     Col pal[7];
     unsigned parts;
     short vu[32][2];
+    int built;
 } Variant;
 static Variant variants[MAX_VARIANTS];
 static int nvariants;
@@ -613,13 +616,38 @@ int skin_variant(const SkinModel *m, const SkinLook *look, unsigned parts)
     v->look = *look;
     if (look->armor) { memcpy(v->pal, look->armor, sizeof(v->pal)); v->look.armor = v->pal; }
     v->parts = parts;
-    for (k = 0; k < m->nparts; k++)
-        for (l = 0; l < 2; l++) {
-            const SkinMesh *s = m->parts[k].lod[l];
-            v->vu[k][l] = (short)((parts & (1u << k)) && vu1_ready() ? build_any(s, &v->look) : -1);
-        }
+    v->built = 0;
+    for (k = 0; k < 32; k++) v->vu[k][0] = v->vu[k][1] = -1;
+    (void)l;
     return nvariants++;
 }
+
+/* monta (want = 1) ou solta (want = 0) as malhas da aparencia; devolve 1 se montou agora */
+int skin_variant_stream(int vi, int want)
+{
+    Variant *v;
+    int k, l;
+    if (vi < 0 || vi >= nvariants) return 0;
+    v = &variants[vi];
+    if (want && !v->built) {
+        for (k = 0; k < v->m->nparts && k < 32; k++)
+            for (l = 0; l < 2; l++)
+                v->vu[k][l] = (short)((v->parts & (1u << k)) && vu1_ready() ? build_any(v->m->parts[k].lod[l], &v->look) : -1);
+        v->built = 1;
+        return 1;
+    }
+    if (!want && v->built) {
+        for (k = 0; k < 32; k++)
+            for (l = 0; l < 2; l++) {
+                if (v->vu[k][l] >= 0) vu1_mesh_free(v->vu[k][l]);
+                v->vu[k][l] = -1;
+            }
+        v->built = 0;
+    }
+    return 0;
+}
+
+int skin_variant_ready(int vi) { return vi >= 0 && vi < nvariants && variants[vi].built; }
 
 const SkinModel *skin_variant_model(int v) { return variants[v].m; }
 static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale,

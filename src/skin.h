@@ -123,6 +123,8 @@ void skin_vu_prepare(const SkinModel *m, const SkinLook *look);
 void skin_vu_prepare_lazy(const SkinModel *m, const SkinLook *look);
 int  skin_variant(const SkinModel *m, const SkinLook *look, unsigned parts);
 const SkinModel *skin_variant_model(int v);
+int  skin_variant_stream(int v, int want);   /* monta/solta as malhas da aparencia (perto/longe do jogador) */
+int  skin_variant_ready(int v);
 void skin_draw_variant(int v, const SkinAnim *a, V3 pos, float yaw, float scale);
 /* como skin_draw_variant, sem as partes em hide (ex.: palpebras fora da piscada) */
 void skin_draw_variant_hide(int v, const SkinAnim *a, V3 pos, float yaw, float scale, unsigned hide);

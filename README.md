@@ -172,6 +172,27 @@ Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
 - Forja com chamas, brasas e fumaça; chaminés soltando fumaça; faíscas na bigorna do Ulf, no escudo
   e nos golpes nos draugr; sangue nos lobos e no jogador; bola de fogo com rastro e explosão.
 
+## Vilas novas: Freixal, Ventoalto e Brumafunda
+
+O mapa de 1 km tem mais três vilas, ligadas a Pedrafria por trilhas, cada uma com **placas de estrada** (poste de
+madeira com tábuas apontando para onde a trilha leva; o nome aparece na tábua quando o herói chega perto) e com o
+**nome na tela** ao entrar. Cada vila tem dois moradores com rotina pela praça (poço, fogueira, lenha, casas) e falas
+próprias, e **uma missão**:
+
+- **Freixal** (noroeste, vila de lenhadores na beira da mata): Erik perdeu o machado do avô fugindo dos lobos. O
+  machado fica no chão da mata (brilha de leve); X pega, e Erik paga na volta.
+- **Ventoalto** (nordeste, vila de pastores): Leif pede para acabar com a matilha de 4 lobos que fez toca entre as pedras
+  perto do pasto.
+- **Brumafunda** (sudoeste, vila da névoa): Yrsa, a curandeira, pede para destruir os 3 draugr que acordaram no túmulo
+  antigo (anel de pedras de pé com um altar).
+
+Os inimigos das missões aparecem quando o morador pede ajuda e não renascem. A bússola marca as missões das vilas em
+**azul** (o lugar, o inimigo mais perto ou quem pediu, na hora de entregar), e a pausa tem a lista **Missões das vilas**.
+As falas dizem para que lado ir ("ao norte", "a sudoeste"...), calculado pelo lugar escolhido na carga.
+
+As malhas dos moradores (cada um com cores próprias) só existem perto do herói: são montadas uma por quadro quando ele
+chega a 64 m e soltas a 85 m. Antes só cabiam 8 aparências e os moradores novos ficavam invisíveis.
+
 ## Som
 
 Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](https://opengameart.org) — obrigado aos autores!

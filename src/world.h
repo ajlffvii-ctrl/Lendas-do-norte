@@ -13,6 +13,17 @@
 #define VILLAGE_Z 518.0f
 /* distancia ate a vila mais perto (musica da vila) */
 float world_village_dist(float x, float z);
+/* lugares com nome: 0 Pedrafria, 1 Freixal, 2 Ventoalto, 3 Brumafunda, 4 ruinas de Valdrun */
+#define N_PLACES 5
+const char *world_place_name(int i);
+void  world_place_pos(int i, float *x, float *z);
+int   world_place_at(float x, float z);          /* lugar onde o jogador esta (-1 = estrada/mata) */
+/* lugares das missoes das vilas: 0 machado perdido (mata de Freixal), 1 toca dos lobos (Ventoalto),
+   2 tumulo antigo (Brumafunda) */
+void  world_quest_site(int k, float *x, float *z);
+/* placas: texto de cada tabua e o ponto dela no mundo */
+int   world_sign_count(void);
+const char *world_sign_label(int i, V3 *p);
 #define RUIN_X    538.0f
 #define RUIN_Z    482.0f
 #define TAVERN_X  488.0f
@@ -23,7 +34,8 @@ float world_village_dist(float x, float z);
 enum {
     OB_PINE, OB_ROCK, OB_HOUSE, OB_WELL, OB_PILLAR, OB_PILLAR_BROKEN,
     OB_ARCH, OB_ALTAR, OB_FIRE, OB_FENCE, OB_STUMP, OB_BUSH, OB_CRATE,
-    OB_TAVERN, OB_STALL, OB_FORGE, OB_TABLE, OB_BARREL
+    OB_TAVERN, OB_STALL, OB_FORGE, OB_TABLE, OB_BARREL,
+    OB_SIGN           /* placa de estrada: s >= 1 poste + tabua; s < 1 so outra tabua no mesmo poste (mais baixa) */
 };
 
 typedef struct {

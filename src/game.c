@@ -64,6 +64,7 @@ typedef struct {
     Cloth cloth;
     float homex, homez, wander_t, wx, wz;
     int foe;                      /* 1 = esta brigando com o guarda */
+    int qtag;                     /* missao de vila (1 + SQ_*): conta para ela e nao renasce */
 } Enemy;
 
 typedef struct { float x, y, z, yaw; int opened, quest; } Chest;
@@ -76,7 +77,7 @@ typedef struct {
     unsigned char cell, add, a, kind;
 } Particle;
 
-#define MAX_EN 48
+#define MAX_EN 56
 #define MAX_FB 6
 #define MAX_PT 320
 #define MAX_MSG 4
@@ -329,6 +330,16 @@ static float notice_t;
 static int quest;          /* 0..5 */
 static int wolves_killed, has_amulet, boss_dead;
 
+/* missoes das vilas novas (uma por vila): 0 = nao pegou, 1 = em andamento, 2 = pronta para entregar,
+   3 = concluida */
+enum { SQ_MACHADO, SQ_LOBOS, SQ_TUMULO, N_SQ };
+static int sq_state[N_SQ], sq_count[N_SQ];
+static const char *const sq_title[N_SQ] = { "O MACHADO DE ERIK", "LOBOS DE VENTOALTO", "O TÚMULO INQUIETO" };
+static const char *const sq_place[N_SQ] = { "FREIXAL", "VENTOALTO", "BRUMAFUNDA" };
+static const int sq_need[N_SQ] = { 1, 4, 3 };
+static const int sq_giver[N_SQ] = { 6, 8, 11 };     /* ERIK, LEIF e YRSA (ordem de villagers_init) */
+static int cur_place = -1;                           /* lugar com nome onde o jogador esta */
+
 /* NPC */
 static float npc_x, npc_z, npc_yaw;
 
@@ -336,6 +347,7 @@ static float npc_x, npc_z, npc_yaw;
 static const char *dlg_lines[6];
 static int dlg_n, dlg_i, dlg_after;
 static void villagers_init(void);
+static void villagers_stream(void);
 
 #define START_X (VILLAGE_X)
 #define START_Z (VILLAGE_Z - 11.0f)
@@ -516,7 +528,9 @@ static float turn_to(float cur, float target, float maxstep)
 
 static void add_enemy(int type, float x, float z, int boss)
 {
-    Enemy *e = &en[n_en++];
+    Enemy *e;
+    if (n_en >= MAX_EN) return;
+    e = &en[n_en++];
     memset(e, 0, sizeof(*e));
     e->type = type;
     e->alive = 1;
@@ -586,6 +600,7 @@ void game_init(void)
     cloth_setup(&pl_cloth, 0.95f, 0.35f, 0, col(128, 108, 82));
     equip_defaults();
     villagers_init();
+    { int k; for (k = 0; k < 16; k++) villagers_stream(); }   /* moradores perto do inicio ja prontos */
 
     n_en = 0;
     add_enemy(EN_WOLF, 514.0f, 510.0f, 0);
@@ -697,7 +712,35 @@ static void open_shop(int kind);
 static void dialog_finished(void)
 {
     state = ST_PLAY;
-    if (dlg_after > 20) { open_shop(dlg_after - 20); return; }
+    if (dlg_after > 20 && dlg_after < 30) { open_shop(dlg_after - 20); return; }
+    if (dlg_after >= 40 && dlg_after < 40 + N_SQ) {   /* pegou a missao da vila */
+        int q = dlg_after - 40, n;
+        char nb[64];
+        float sx, sz;
+        sq_state[q] = 1; sq_count[q] = 0;
+        world_quest_site(q, &sx, &sz);
+        for (n = 0; q != SQ_MACHADO && n < sq_need[q]; n++) {
+            float a = (float)n * (6.2831853f / (float)sq_need[q]);
+            add_enemy(q == SQ_LOBOS ? EN_WOLF : EN_DRAUGR, sx + sinf(a) * 2.5f, sz + cosf(a) * 2.5f, 0);
+            en[n_en - 1].qtag = q + 1;
+        }
+        sprintf(nb, "NOVA MISSÃO: %s", sq_title[q]);
+        notice_show(nb);
+        dlg_who = -1;
+        return;
+    }
+    if (dlg_after >= 50 && dlg_after < 50 + N_SQ) {   /* entregou */
+        int q = dlg_after - 50;
+        char nb[64];
+        sq_state[q] = 3;
+        if (q == SQ_MACHADO) { pl.gold += 80; pl.potions += 2; msg_push("+80 OURO, +2 POÇÕES DE CURA"); gain_xp(60); }
+        else if (q == SQ_LOBOS) { pl.gold += 100; pl.spots += 2; pl.potions += 1; msg_push("+100 OURO, +1 POÇÃO DE CURA, +2 DE VIGOR"); gain_xp(80); }
+        else { pl.gold += 120; pl.mpots += 3; pl.potions += 1; msg_push("+120 OURO, +1 POÇÃO DE CURA, +3 DE MAGIA"); gain_xp(100); }
+        sprintf(nb, "MISSÃO CONCLUÍDA: %s", sq_title[q]);
+        notice_show(nb);
+        dlg_who = -1;
+        return;
+    }
     dlg_who = -1;
     switch (dlg_after) {
     case 1:
@@ -758,6 +801,15 @@ static int objective_pos(float *x, float *z)
     }
 }
 
+/* machado perdido de Erik, no chao da mata */
+static int near_axe(void)
+{
+    float sx, sz;
+    if (sq_state[SQ_MACHADO] != 1) return 0;
+    world_quest_site(SQ_MACHADO, &sx, &sz);
+    return dist2d(pl.x, pl.z, sx, sz) < 2.2f;
+}
+
 /* ------------------------------------------------------------------ */
 /* combate                                                             */
 /* ------------------------------------------------------------------ */
@@ -787,6 +839,18 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
     e->alive = 0;
     skin_play(&e->sa, CLIP_DEATH, 1, 1.0f);
     e->dead_t = 0.0f;
+    if (e->qtag) {
+        int q = e->qtag - 1;
+        if (sq_state[q] == 1 && sq_count[q] + 1 < sq_need[q]) {
+            char qb[48];
+            sprintf(qb, "%s: %d/%d", q == SQ_LOBOS ? "MATILHA" : "TÚMULO", sq_count[q] + 1, sq_need[q]);
+            msg_push(qb);
+        }
+        if (sq_state[q] == 1 && ++sq_count[q] >= sq_need[q]) {
+            sq_state[q] = 2;
+            notice_show(q == SQ_LOBOS ? "A MATILHA CAIU! VOLTE A LEIF" : "O TÚMULO SILENCIOU! VOLTE A YRSA");
+        }
+    }
     if (e->type == EN_WOLF) {
         int g = 5 + (int)(rnd() * 8.0f);
         if (dmg_by_guard) { msg_push("TORVALD ABATEU UM LOBO"); g = 0; }
@@ -1214,7 +1278,7 @@ static void update_enemies(float dt)
         if (!e->alive) {
             e->dead_t += dt;
             { float noite = 0.5f - 0.5f * sinf(gtime * 0.01f);
-            if (!e->boss && e->dead_t > (e->type == EN_DRAUGR ? 4.0f - 3.0f * noite : 4.0f)) {
+            if (!e->boss && !e->qtag && e->dead_t > (e->type == EN_DRAUGR ? 4.0f - 3.0f * noite : 4.0f)) {
                 float x = 30.0f + rnd() * 964.0f, z = 30.0f + rnd() * 964.0f;
                 if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) > 35.0f && dist2d(x, z, pl.x, pl.z) > 60.0f) {
                     e->x = x; e->z = z; e->hp = e->maxhp; e->alive = 1; e->aggro = 0; e->dead_t = 0.0f;
@@ -1458,6 +1522,36 @@ typedef struct {
 static Villager vil[MAX_VIL];
 static int n_vil;
 
+/* alvo de uma missao de vila na bussola (lugar, inimigo mais perto ou quem deu a missao) */
+static int sq_target(int q, float *x, float *z)
+{
+    int i, best = -1;
+    float bd = 1e9f;
+    if (sq_state[q] == 2) { *x = vil[sq_giver[q]].x; *z = vil[sq_giver[q]].z; return 1; }
+    if (sq_state[q] != 1) return 0;
+    world_quest_site(q, x, z);
+    for (i = 0; i < n_en; i++)
+        if (en[i].alive && en[i].qtag == q + 1) {
+            float d = dist2d(pl.x, pl.z, en[i].x, en[i].z);
+            if (d < bd) { bd = d; best = i; }
+        }
+    if (best >= 0 && bd < 40.0f) { *x = en[best].x; *z = en[best].z; }
+    return 1;
+}
+
+static const char *sq_objective(int q)
+{
+    static char buf[64];
+    if (sq_state[q] == 2) {
+        sprintf(buf, "VOLTE A %s (%s)", vil[sq_giver[q]].name, sq_place[q]);
+        return buf;
+    }
+    if (q == SQ_MACHADO) return "PROCURE O MACHADO NA MATA";
+    sprintf(buf, q == SQ_LOBOS ? "CACE A MATILHA (%d/%d)" : "DESTRUA OS DRAUGR DO TÚMULO (%d/%d)", sq_count[q], sq_need[q]);
+    return buf;
+}
+
+
 /* boca: enquanto fala, a mandibula vai para uma abertura nova a cada silaba (umas mais abertas, outras
    quase fechadas, pausas entre palavras) e chega nela suavemente; calado, fecha */
 static float npc_talk_t, npc_mouth_t, npc_mouth_tg;
@@ -1609,14 +1703,51 @@ static void villagers_init(void)
     v->stops[5] = mk_stop(wp(VILLAGE_X + 12.5f, VILLAGE_Z - 9.0f), 0.0f, CLIP_RIDLE, FACE_KEEP);
     v->nstops = 6;
 
-    { static const char *nomes[6] = {"ERIK","FREYA","LEIF","SIGRID","RAGNAR","YRSA"};
-      static const float pos[6][2] = {{200,194},{206,206},{800,294},{806,306},{300,794},{306,806}};
-      for (i = 0; i < 6; i++) {
-        v = add_vil(nomes[i], "MORADOR", i % 2, SHOP_NONE);
-        v->hair = 1 + i % 3; v->hcol = i % 4; v->pal = pal_ulf; v->outfit = HP_OF_P1;
-        v->stops[0] = mk_stop(wp(pos[i][0], pos[i][1]), 9.0f, CLIP_FOLD, 0.0f);
-        v->nstops = 1;
-      } }
+    {   /* vilas novas: dois moradores em cada, com rotina pela praca (poco, fogueira, lenha, casas) */
+        static const struct {
+            const char *name, *role; int vila, female, hair, hcol, beard, skin, outfit;
+            float st[3][4];      /* x, z (em relacao ao centro), espera (s), animacao (0 parado, 1 bracos cruzados, 2 conversa) */
+            float look[3][2];    /* para onde olha ao chegar (em relacao ao centro) */
+        } nv[6] = {
+            { "ERIK", "LENHADOR", 1, 0, 1, 0, 1, 1, HP_OF_P1,
+              { { -2.0f, 3.6f, 8.0f, 1 }, { 1.8f, 4.6f, 6.0f, 0 }, { -3.6f, -1.2f, 0.0f, 0 } },
+              { { -3.0f, 2.0f }, { 3.0f, 3.0f }, { 0, 0 } } },
+            { "FREYA", "CAÇADORA", 1, 1, 0, 2, 0, 0, HP_OF_R,
+              { { 2.6f, -2.4f, 7.0f, 1 }, { -1.8f, -2.8f, 5.0f, 2 }, { 3.6f, 1.0f, 0.0f, 0 } },
+              { { 4.0f, -2.0f }, { 0, 0 }, { 0, 0 } } },
+            { "LEIF", "PASTOR", 2, 0, 0, 1, 1, 0, HP_OF_P1,
+              { { 3.4f, 0.8f, 7.0f, 1 }, { -2.4f, 3.0f, 5.0f, 0 }, { -3.2f, -2.6f, 0.0f, 0 } },
+              { { 6.0f, 0.8f }, { 3.0f, 3.0f }, { 0, 0 } } },
+            { "SIGRID", "TECELÃ", 2, 1, 1, 4, 0, 1, HP_OF_P1,
+              { { -2.2f, -3.0f, 8.0f, 2 }, { 1.8f, 4.4f, 6.0f, 0 }, { 3.2f, -3.4f, 0.0f, 0 } },
+              { { 0, 0 }, { 3.0f, 3.0f }, { 0, 0 } } },
+            { "RAGNAR", "COVEIRO", 3, 0, 3, 4, 1, 2, HP_OF_R,
+              { { -3.0f, -2.4f, 6.0f, 1 }, { 2.2f, -3.2f, 0.0f, 0 }, { 1.6f, 4.6f, 7.0f, 0 } },
+              { { -6.0f, -4.0f }, { 0, 0 }, { 3.0f, 3.0f } } },
+            { "YRSA", "CURANDEIRA", 3, 1, 3, 3, 0, 3, HP_OF_P1,
+              { { -1.6f, 3.4f, 8.0f, 0 }, { 3.6f, 0.6f, 5.0f, 1 }, { -3.4f, 0.2f, 0.0f, 0 } },
+              { { 0, 0 }, { 4.0f, -2.0f }, { 0, 0 } } },
+        };
+        static const Col *pals[6];
+        int k;
+        pals[0] = pal_ulf; pals[1] = pal_astrid; pals[2] = pal_sven; pals[3] = pal_ingrid; pals[4] = pal_ulf; pals[5] = pal_helga;
+        for (i = 0; i < 6; i++) {
+            float vx, vz;
+            world_place_pos(nv[i].vila, &vx, &vz);
+            v = add_vil(nv[i].name, nv[i].role, nv[i].female, SHOP_NONE);
+            v->hair = nv[i].hair; v->hcol = nv[i].hcol; v->beard = nv[i].beard; v->skin = skin_vals[nv[i].skin];
+            v->pal = pals[i]; v->outfit = nv[i].outfit;
+            for (k = 0; k < 3; k++) {
+                float sx = vx + nv[i].st[k][0], sz = vz + nv[i].st[k][1];
+                float lx = nv[i].look[k][0], lz = nv[i].look[k][1];
+                float face = nv[i].st[k][2] <= 0.0f ? FACE_KEEP
+                           : atan2f(vx + lx - sx, vz + lz - sz);
+                int clip = nv[i].st[k][3] == 1 ? CLIP_FOLD : nv[i].st[k][3] == 2 ? CLIP_TALK : CLIP_RIDLE;
+                v->stops[k] = mk_stop(wp(sx, sz), nv[i].st[k][2], clip, face);
+            }
+            v->nstops = 3;
+        }
+    }
 
     for (i = 0; i < n_vil; i++) {
         SkinLook l;
@@ -1748,6 +1879,27 @@ static void vil_greet(Villager *v)
     v->greet_t = GREET_TIME;
     v->greet_cd = 40.0f;
     skin_play(&v->sa, CLIP_GREET, 1, 1.0f);
+}
+
+/* malhas das aparencias dos moradores: montadas perto do jogador (uma por quadro), soltas longe.
+   Assim cabem os moradores de todas as vilas sem gastar memoria com quem esta longe */
+static void villagers_stream(void)
+{
+    int i, built = 0;
+    for (i = 0; i < n_vil; i++) {
+        Villager *v = &vil[i];
+        float d = dist2d(pl.x, pl.z, v->x, v->z);
+        int talking = (state == ST_DIALOG || state == ST_SHOP) && dlg_who == i;
+        if (d < 64.0f || talking) {
+            if (!built) {
+                built |= skin_variant_stream(v->variant, 1);
+                if (v->guard) built |= skin_variant_stream(v->variant_armed, 1);
+            }
+        } else if (d > 85.0f) {
+            skin_variant_stream(v->variant, 0);
+            if (v->guard) skin_variant_stream(v->variant_armed, 0);
+        }
+    }
 }
 
 static void villagers_update(float dt)
@@ -1894,14 +2046,14 @@ static void draw_villagers(void)
     for (i = 0; i < n_vil; i++) {
         const Villager *v = &vil[i];
         V3 o = v3(v->x, world_height(v->x, v->z), v->z);
-        if (v->variant < 0 || dist2d(pl.x, pl.z, v->x, v->z) > 60.0f) continue;
+        if (!skin_variant_ready(v->variant) || dist2d(pl.x, pl.z, v->x, v->z) > 60.0f) continue;
         if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), 1.2f)) continue;
         int blink = v->blink_t < 0.0f, talk = v->sa.jaw > 0.03f;
 #ifdef HOST_BUILD
         blink |= getenv("BLINK") != 0;
         if (getenv("MOUTH")) { ((Villager *)v)->sa.jaw = (float)atof(getenv("MOUTH")); talk = 1; }
 #endif
-        skin_draw_variant_hide(v->armed && v->variant_armed >= 0 ? v->variant_armed : v->variant, &v->sa, o, v->yaw, 1.0f,
+        skin_draw_variant_hide(v->armed && skin_variant_ready(v->variant_armed) ? v->variant_armed : v->variant, &v->sa, o, v->yaw, 1.0f,
                                (blink ? 1u << HP_LASHES : 1u << HP_LIDS) | (talk ? 0u : 1u << HP_MOUTH));
     }
 }
@@ -2058,6 +2210,75 @@ static void draw_shop(void)
     font_draw_centered(W * 0.5f, H - 30, 1, "CIMA/BAIXO: ESCOLHER   X: COMPRAR   BOLA: SAIR", 220, 216, 206, 1);
 }
 
+/* direcao de (ax, az) ate (bx, bz) por extenso ("ao norte", "a sudoeste"...); o norte e -z */
+static const char *dir_words(float ax, float az, float bx, float bz)
+{
+    static const char *w[8] = { "ao sul", "a sudeste", "a leste", "a nordeste", "ao norte", "a noroeste", "a oeste", "a sudoeste" };
+    float a = atan2f(bx - ax, bz - az);            /* 0 = +z (sul), pi/2 = +x (leste) */
+    int k = (int)floorf(a / (PI_F * 0.25f) + 0.5f);
+    return w[(k % 8 + 8) % 8];
+}
+
+/* fala de quem da missao: oferta, lembrete, entrega e depois */
+static void talk_quest(int q, Villager *v, int k)
+{
+    static char l0[96], l1[96];
+    float sx, sz;
+    world_quest_site(q, &sx, &sz);
+    switch (q * 4 + sq_state[q]) {
+    case SQ_MACHADO * 4 + 0:
+        dlg_lines[0] = "Sou Erik, lenhador de Freixal. Ontem\nos lobos me cercaram na mata.";
+        sprintf(l1, "Na fuga deixei cair o machado do meu\navô. Ficou na mata, %s daqui.", dir_words(v->x, v->z, sx, sz));
+        dlg_lines[1] = l1;
+        dlg_lines[2] = "Traga-o de volta e eu pago bem.\nEle vale mais que qualquer ouro.";
+        dlg_n = 3; dialog_start(40 + q); return;
+    case SQ_MACHADO * 4 + 1:
+        sprintf(l0, "O machado do meu avô... Procure na\nmata, %s da vila.", dir_words(v->x, v->z, sx, sz));
+        dlg_lines[0] = l0; dlg_n = 1; break;
+    case SQ_MACHADO * 4 + 2:
+        dlg_lines[0] = "É ele! O machado do meu avô!\nObrigado, de verdade.";
+        dlg_lines[1] = "Tome estas moedas e duas poções.\nA mata não perdoa quem anda sem.";
+        dlg_n = 2; dialog_start(50 + q); return;
+    case SQ_MACHADO * 4 + 3:
+        dlg_lines[0] = k % 2 ? "Com o machado do avô a lenha rende\no dobro. Freixal agradece."
+                             : "Se passar pela mata, cuidado com os\nlobos. Eles andam em bando."; dlg_n = 1; break;
+    case SQ_LOBOS * 4 + 0:
+        dlg_lines[0] = "Sou Leif, pastor de Ventoalto. Uma\nmatilha fez toca perto do pasto.";
+        dlg_lines[1] = "Já perdi cinco ovelhas, e sozinho\nnão enfrento quatro lobos.";
+        sprintf(l1, "A toca fica entre as pedras, %s\nda vila. Acabe com eles, por favor.", dir_words(v->x, v->z, sx, sz));
+        dlg_lines[2] = l1;
+        dlg_n = 3; dialog_start(40 + q); return;
+    case SQ_LOBOS * 4 + 1:
+        sprintf(l0, "Ainda ouço a matilha à noite.\nFaltam %d lobos, %s da vila.", sq_need[q] - sq_count[q],
+                dir_words(v->x, v->z, sx, sz));
+        dlg_lines[0] = l0; dlg_n = 1; break;
+    case SQ_LOBOS * 4 + 2:
+        dlg_lines[0] = "A matilha se foi! Minhas ovelhas\nvão dormir em paz.";
+        dlg_lines[1] = "Pegue isto. Ventoalto não esquece\nquem nos ajuda.";
+        dlg_n = 2; dialog_start(50 + q); return;
+    case SQ_LOBOS * 4 + 3:
+        dlg_lines[0] = k % 2 ? "O vento aqui em cima é frio, mas o\npasto é o melhor do norte."
+                             : "Desde que você limpou a toca, não\nsumiu mais nenhuma ovelha."; dlg_n = 1; break;
+    case SQ_TUMULO * 4 + 0:
+        dlg_lines[0] = "Sou Yrsa, a curandeira. Algo acordou\nno túmulo antigo da vila.";
+        dlg_lines[1] = "Três draugr andam entre as pedras.\nMinhas ervas não servem contra eles.";
+        sprintf(l1, "O túmulo fica %s daqui. Destrua\nos mortos e eu lhe dou meus remédios.", dir_words(v->x, v->z, sx, sz));
+        dlg_lines[2] = l1;
+        dlg_n = 3; dialog_start(40 + q); return;
+    case SQ_TUMULO * 4 + 1:
+        sprintf(l0, "Os mortos ainda andam no túmulo.\nFaltam %d. Vá %s.", sq_need[q] - sq_count[q], dir_words(v->x, v->z, sx, sz));
+        dlg_lines[0] = l0; dlg_n = 1; break;
+    case SQ_TUMULO * 4 + 2:
+        dlg_lines[0] = "Sinto que os mortos descansam de\nnovo. Obrigada, viajante.";
+        dlg_lines[1] = "Leve estas poções, feitas com as\nervas que só nascem na névoa.";
+        dlg_n = 2; dialog_start(50 + q); return;
+    default:
+        dlg_lines[0] = k % 2 ? "Se precisar de cura, já sabe onde\nme encontrar."
+                             : "A névoa de Brumafunda guarda muitos\nsegredos. Os mortos, também."; dlg_n = 1; break;
+    }
+    dialog_start(0);
+}
+
 /* falas dos moradores (mudam com a missao e a cada conversa) */
 static void talk_villager(int i)
 {
@@ -2065,7 +2286,27 @@ static void talk_villager(int i)
     int k = v->talks++;
     dlg_who = i;
     if (v->greet_t <= 0.0f && (k == 0 || v->greet_cd <= 0.0f)) vil_greet(v);
+    for (k = 0; k < N_SQ; k++) if (sq_giver[k] == i) { talk_quest(k, v, v->talks); return; }
+    k = v->talks - 1;
     switch (i) {
+    case 7:   /* Freya */
+        if (sq_state[SQ_MACHADO] == 1) dlg_lines[0] = "Erik ainda procura o machado? Ele\ncorreu tanto que nem viu onde caiu.";
+        else dlg_lines[0] = k % 2 ? "Freixal fica na beira da maior mata\ndo norte. Não ande nela à noite."
+                                  : "Bjorn de Pedrafria mandava caçadores\npara cá. Hoje só vêm os lobos.";
+        dlg_n = 1;
+        break;
+    case 9:   /* Sigrid */
+        if (sq_state[SQ_LOBOS] == 1) dlg_lines[0] = "Leif não dorme desde que a matilha\napareceu. Ajude-o, viajante.";
+        else dlg_lines[0] = k % 2 ? "Teço a lã de Ventoalto para as vilas\ndo vale. Pedrafria compra quase tudo."
+                                  : "Dizem que em Brumafunda a névoa\nnunca sobe. Eu não moraria lá.";
+        dlg_n = 1;
+        break;
+    case 10:  /* Ragnar */
+        if (sq_state[SQ_TUMULO] == 3) dlg_lines[0] = "Os mortos voltaram a dormir. Até a\nnévoa parece mais leve hoje.";
+        else dlg_lines[0] = k % 2 ? "Sou o coveiro de Brumafunda. Há\nséculos enterramos os mortos no túmulo."
+                                  : "Ultimamente a terra do túmulo anda\nremexida... não gosto nada disso.";
+        dlg_n = 1;
+        break;
     case 0:   /* Ulf */
         if (quest >= 4) dlg_lines[0] = "Dizem que você derrubou o Senhor\nDraugr! Minha forja é sua.";
         else if (quest == 3) dlg_lines[0] = "Vai às ruínas? Os draugr têm ossos\nduros. Uma maça quebra o que a espada\nnão corta.";
@@ -2261,6 +2502,7 @@ static void update_create(const Input *in, unsigned pressed, float dt)
         cam_yaw = 0.0f;
         cam_pitch = 0.2f;
         notice_show("PEDRAFRIA");
+        cur_place = 0;
     }
 }
 
@@ -2382,6 +2624,7 @@ void game_update(const Input *in, float dt)
 
     for (i = 0; i < MAX_MSG; i++) if (msg_t[i] > 0.0f) msg_t[i] -= dt;
     if (notice_t > 0.0f) notice_t -= dt;
+    villagers_stream();
 
     switch (state) {
     case ST_TITLE:
@@ -2448,12 +2691,23 @@ void game_update(const Input *in, float dt)
     update_player(in, pressed, dt);
     if (state != ST_PLAY) return;
 
+    {   /* entrou numa vila (ou nas ruinas): mostra o nome */
+        int pp = world_place_at(pl.x, pl.z);
+        if (pp != cur_place) { if (pp >= 0) notice_show(world_place_name(pp)); cur_place = pp; }
+    }
     villagers_update(dt);
     if (pressed & BTN_CROSS) {
         int c = near_chest(), v = near_villager();
         if (near_npc()) { talk_npc(); return; }
         if (v >= 0) { talk_villager(v); return; }
         if (c >= 0) open_chest(c);
+        else if (near_axe()) {
+            float sx, sz;
+            world_quest_site(SQ_MACHADO, &sx, &sz);
+            sq_state[SQ_MACHADO] = 2; sq_count[SQ_MACHADO] = 1;
+            notice_show("MACHADO ENCONTRADO! LEVE A ERIK");
+            spawn_particles(v3(sx, world_height(sx, sz) + 0.3f, sz), 8, col(255, 220, 140), 2.0f);
+        }
     }
     if (pressed & BTN_CIRCLE) { open_equip(); return; }     /* inventario */
 
@@ -2665,6 +2919,15 @@ static void draw_compass(float W)
         x = compass_x(en[i].x, en[i].z, cx, half);
         if (x >= 0) plat_rect(x - 3, y + 8, 6, 6, 220, 40, 40);
     }
+    /* missoes das vilas (azul) */
+    for (i = 0; i < N_SQ; i++) {
+        float qx, qz, x;
+        if (!sq_target(i, &qx, &qz)) continue;
+        x = compass_x(qx, qz, cx, half);
+        if (x < 0) continue;
+        plat_rect(x - 3, y + 4, 6, 14, 16, 26, 44);
+        plat_rect(x - 2, y + 5, 4, 12, 120, 190, 255);
+    }
     /* objetivo */
     if (objective_pos(&ox, &oz)) {
         float x = compass_x(ox, oz, cx, half);
@@ -2843,6 +3106,16 @@ static void draw_hud(void)
         sprintf(buf, "[X] FALAR COM %s (%s)", v->name, v->role);
         font_draw_centered(W * 0.5f, H * 0.62f, 2, buf, 255, 255, 255, 1);
     } else if (c >= 0) font_draw_centered(W * 0.5f, H * 0.62f, 2, "[X] ABRIR BAÚ", 255, 255, 255, 1);
+    else if (near_axe()) font_draw_centered(W * 0.5f, H * 0.62f, 2, "[X] PEGAR O MACHADO DE ERIK", 255, 255, 255, 1);
+
+    /* placas da estrada: o nome aparece na tabua quando o jogador chega perto */
+    for (i = 0; i < world_sign_count(); i++) {
+        V3 p;
+        const char *t = world_sign_label(i, &p);
+        float d = dist2d(pl.x, pl.z, p.x, p.z), sx, sy;
+        if (d > 10.0f || !r_sphere_visible(p, 0.4f) || !r_project(p, &sx, &sy)) continue;
+        font_draw_centered(sx, sy - (d < 5.0f ? 10.0f : 5.0f), d < 5.0f ? 2 : 1, t, 250, 232, 176, 1);
+    }
 
 }
 
@@ -2891,6 +3164,30 @@ static void draw_pause(void)
             }
         }
         if (cur >= 6) font_draw(x + 12, yy, 2, "MISSÃO CONCLUÍDA", 160, 220, 140);
+    }
+    {   /* missoes das vilas */
+        float qx = W - 236, qy = y + 120;
+        int q, any = 0;
+        font_draw(qx, qy, 1, "MISSÕES DAS VILAS", 150, 200, 250);
+        qy += 18;
+        for (q = 0; q < N_SQ; q++) {
+            if (!sq_state[q]) continue;
+            any = 1;
+            if (sq_state[q] == 3) {
+                sprintf(buf, "OK  %s", sq_title[q]);
+                font_draw(qx, qy, 1, buf, 120, 118, 110);
+                qy += 16;
+            } else {
+                font_draw(qx, qy, 1, sq_title[q], 230, 226, 214);
+                sprintf(buf, "> %s", sq_objective(q));
+                font_draw(qx + 8, qy + 13, 1, buf, 250, 246, 236);
+                qy += 32;
+            }
+        }
+        if (!any) {
+            font_draw(qx, qy, 1, "FALE COM OS MORADORES DE", 200, 196, 186);
+            font_draw(qx, qy + 13, 1, "FREIXAL, VENTOALTO E BRUMAFUNDA", 200, 196, 186);
+        }
     }
     {
         static const char *c1[7] = { "QUADRADO: SACAR / GUARDAR ARMA", "ANALÓGICO DIR.: CÂMERA", "R1: ATACAR (SEGURE: FORTE)",
@@ -3098,6 +3395,18 @@ void game_render(void)
     if (state != ST_CREATE && state != ST_EQUIP) world_draw_clutter();
     plat_where_game = "DESENHO DOS BAUS";
     if (state != ST_CREATE && state != ST_EQUIP) draw_chests();
+    if (state != ST_CREATE && state != ST_EQUIP && sq_state[SQ_MACHADO] == 1) {
+        float sx, sz, yy;
+        world_quest_site(SQ_MACHADO, &sx, &sz);
+        if (dist2d(pl.x, pl.z, sx, sz) < 45.0f) {
+            V3 b;
+            yy = world_height(sx, sz);
+            b = v3(sx, yy + 0.01f, sz);
+            r_box(b, 0.035f, 0.5f, 0.06f, 0.7f, col(120, 84, 50), 0);                                   /* cabo deitado */
+            r_box(r_local(b, 0.7f, 0.1f, 0.0f, 0.42f), 0.15f, 0.05f, 0.07f, 0.7f, col(150, 150, 158), 0); /* lamina */
+            sprite_at(v3(sx, yy + 0.25f, sz), 0.45f, FX_GLOW, col(255, 228, 160), 50 + (int)(40.0f * sinf(gtime * 4.0f)), 1);
+        }
+    }
     PROF_MARK(2);
     skin_stat_reset();
     plat_where_game = "DESENHO DOS MORADORES";
