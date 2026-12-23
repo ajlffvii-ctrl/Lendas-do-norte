@@ -344,6 +344,71 @@ void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b)
     v[8] = r; v[9] = g; v[10] = b;
 }
 
+static float amb_tint[4];
+
+void vu1_mesh_light_clear(int mesh)
+{
+    VuMesh *m;
+    int b;
+    if (mesh < 0 || mesh >= nmeshes) return;
+    m = &meshes[mesh];
+    if (!m->data || !m->textured || !m->bdata) return;
+    for (b = 0; b < m->nb; b++) {
+        float *blk = m->data + m->bdata[b * 4] * 4, *v;
+        const int *hdr = (const int *)blk;
+        int k;
+        if (hdr[1] != 1) continue;               /* so lotes com textura (o 2o qword dos outros e a normal) */
+        v = blk + TEX_HQ * 4;
+        for (k = 0; k < hdr[0]; k++, v += 16) v[4] = v[5] = v[6] = 0.0f;
+    }
+}
+
+void vu1_mesh_light_add(int mesh, const float L[7])
+{
+    VuMesh *m;
+    int b;
+    float ia = 1.0f - amb_tint[3], lim[3];
+    if (mesh < 0 || mesh >= nmeshes) return;
+    m = &meshes[mesh];
+    if (!m->data || !m->textured || !m->bdata || !m->sph) return;
+    for (b = 0; b < m->nb; b++) {
+        float *blk = m->data + m->bdata[b * 4] * 4, *v;
+        const int *hdr = (const int *)blk;
+        const float *sp = m->sph + b * 4;
+        float dx = sp[0] - L[0], dy = sp[1] - L[1], dz = sp[2] - L[2], rr = L[3] + sp[3];
+        int k, j, c;
+        if (hdr[1] != 1 || dx * dx + dy * dy + dz * dz > rr * rr) continue;
+        v = blk + TEX_HQ * 4;
+        for (k = 0; k + 2 < hdr[0]; k += 3, v += 48) {
+            /* normal do triangulo (para fora: como o chao, que da +y) */
+            float ax = v[16] - v[0], ay = v[17] - v[1], az = v[18] - v[2];
+            float bx = v[32] - v[0], by = v[33] - v[1], bz = v[34] - v[2];
+            float nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+            float nl = sqrtf(nx * nx + ny * ny + nz * nz);
+            if (nl < 1e-8f) continue;
+            nx /= nl; ny /= nl; nz /= nl;
+            for (j = 0; j < 3; j++) {
+                float *q = v + j * 16;
+                float ex = L[0] - q[0], ey = L[1] - q[1], ez = L[2] - q[2];
+                float d = sqrtf(ex * ex + ey * ey + ez * ez), w, lam;
+                if (d >= L[3]) continue;
+                w = 1.0f - d / L[3];
+                w *= w;
+                lam = d > 1e-4f ? 0.5f + 0.5f * (nx * ex + ny * ey + nz * ez) / d : 1.0f;
+                w *= lam;
+                for (c = 0; c < 3; c++) {
+                    /* cor depois da tinta: C(1-a) + T a; a luz nao deixa passar de 255 */
+                    lim[c] = 255.0f - (q[8 + c] * ia + amb_tint[c] * amb_tint[3]);
+                    q[4 + c] += w * L[4 + c];
+                    if (q[4 + c] > lim[c]) q[4 + c] = lim[c] > 0.0f ? lim[c] : 0.0f;
+                }
+            }
+        }
+    }
+}
+
+void vu1_static_dirty(void) { static_set = 0; }
+
 void vu1_mesh_set_pos(int mesh, int vertex, float x, float y, float z, float nx, float ny, float nz)
 {
     VuMesh *m = &meshes[mesh];
@@ -492,8 +557,7 @@ static void call_mesh(int mesh)
     frame_tris += m->nverts / 3;
 }
 
-/* noite: a "tinta" de tudo que nao tem tinta propria */
-static float amb_tint[4];
+/* noite: a "tinta" de tudo que nao tem tinta propria (amb_tint fica la em cima, junto da luz das fogueiras) */
 void vu1_set_ambient_tint(float r, float g, float b, float amt)
 {
     amb_tint[0] = r; amb_tint[1] = g; amb_tint[2] = b; amb_tint[3] = amt;

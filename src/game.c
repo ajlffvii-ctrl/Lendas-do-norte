@@ -2678,8 +2678,12 @@ static void draw_villagers(void)
         blink |= getenv("BLINK") != 0;
         if (getenv("MOUTH")) { ((Villager *)v)->sa.jaw = (float)atof(getenv("MOUTH")); talk = 1; }
 #endif
-        skin_draw_variant_hide(v->armed && skin_variant_ready(v->variant_armed) ? v->variant_armed : v->variant, &v->sa, o, v->yaw, 1.0f,
-                               (blink ? 1u << HP_LASHES : 1u << HP_LIDS) | (talk ? 0u : 1u << HP_MOUTH));
+        {
+            int lit = r_firelight_begin(v3(o.x, o.y + 1.0f, o.z), 0.5f);
+            skin_draw_variant_hide(v->armed && skin_variant_ready(v->variant_armed) ? v->variant_armed : v->variant, &v->sa, o, v->yaw, 1.0f,
+                                   (blink ? 1u << HP_LASHES : 1u << HP_LIDS) | (talk ? 0u : 1u << HP_MOUTH));
+            if (lit) r_firelight_end();
+        }
     }
 }
 
@@ -3577,13 +3581,16 @@ static void draw_player(void)
 {
     V3 o = v3(pl.x, pl.y, pl.z);
     SkinLook look;
+    int lit;
     hero_vu_trim();
     look = hero_look();
+    lit = r_firelight_begin(v3(o.x, o.y + 1.0f, o.z), 0.5f);       /* perto do fogo: luz quente */
     skin_draw(hero_model(), &pl_sa, o, pl.yaw, 1.0f, col(0, 0, 0), 0.0f,
               hero_parts() | (fmodf(gtime, 4.3f) < 0.13f ? 1u << HP_LIDS : 1u << HP_LASHES), &look);   /* pisca */
     if (equipped[EQ_CAPE] >= 0) cloth_draw(&pl_cloth, col(0, 0, 0), 0.0f);
     if (hero_flap()) flap_draw(&pl_flap, col(0, 0, 0), 0.0f);
     draw_hero_gear();
+    if (lit) r_firelight_end();
     if (pl.cast_t > 0.0f) {
         V3 h = skin_anchor(hero_model(), &pl_sa, 2, o, pl.yaw, 1.0f);
         /* bola de fogo se formando na mao */
@@ -3598,69 +3605,82 @@ static void draw_npc(void)
     V3 o = v3(npc_x, world_height(npc_x, npc_z), npc_z);
     if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), 1.5f)) return;
     /* Bjorn: partes 3 cilios, 4 palpebras, 5 boca (pisca e mexe a boca quando fala) */
-    skin_draw(&skin_elder, &npc_sa, o, npc_yaw, 1.0f, col(0, 0, 0), 0.0f,
-              ~((npc_blinking() ? 1u << 3 : 1u << 4) | (npc_talking() ? 0u : 1u << 5)), 0);
-    if (CAPES) cloth_draw(&npc_cloth, col(0, 0, 0), 0.0f);
+    {
+        int lit = r_firelight_begin(v3(o.x, o.y + 1.0f, o.z), 0.5f);
+        skin_draw(&skin_elder, &npc_sa, o, npc_yaw, 1.0f, col(0, 0, 0), 0.0f,
+                  ~((npc_blinking() ? 1u << 3 : 1u << 4) | (npc_talking() ? 0u : 1u << 5)), 0);
+        if (CAPES) cloth_draw(&npc_cloth, col(0, 0, 0), 0.0f);
+        if (lit) r_firelight_end();
+    }
+}
+
+/* um inimigo (perto de fogueira: luz quente, ver draw_enemies) */
+static void draw_enemy(int i)
+{
+    const Enemy *e = &en[i];
+    V3 o = v3(e->x, e->y, e->z);
+    float sc = e->boss ? 1.3f : 1.0f;
+    if (!e->alive) {
+        if (e->dead_t > 3.5f) return;
+        if (e->dead_t > 2.0f) o.y -= (e->dead_t - 2.0f) * 0.8f;
+    }
+    if (dist2d(pl.x, pl.z, e->x, e->z) > 70.0f) return;
+    if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), e->boss ? 2.2f : e->type == EN_BEAR ? 2.2f : 1.5f)) return;
+    if (e->type == EN_BEAR) {
+        if (e->aggro && e->alive) skin_draw(&skin_bear, &e->sa, o, e->yaw, kinds[EN_BEAR].scale, col(70, 40, 30), 0.22f, SKIN_ALL_PARTS, 0);
+        else skin_draw(&skin_bear, &e->sa, o, e->yaw, kinds[EN_BEAR].scale, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
+        return;
+    }
+    if (e->type == EN_BANDIT) {
+        if (skin_variant_ready(bandit_var[e->look])) {
+            const SkinModel *bm_ = e->look == 2 ? &skin_hero_f : &skin_hero_m;
+            skin_draw_variant_hide(bandit_var[e->look], &e->sa, o, e->yaw, 1.0f, (1u << HP_LIDS) | (1u << HP_MOUTH));
+            if (r_view_dist(o) < 28.0f) {
+                if (e->look == 1) {        /* arqueiro: arco na mao a distancia, adaga de perto */
+                    float dp = dist2d(pl.x, pl.z, e->x, e->z);
+                    int melee = e->alive && e->aggro && dp <= 4.5f && e->aim_t <= 0.0f && e->shot_t <= 0.0f;
+                    draw_quiver(bm_, &e->sa, o, e->yaw, 3);
+                    if (melee) { draw_dagger(bm_, &e->sa, o, e->yaw, 0); draw_bow_back(bm_, &e->sa, o, e->yaw, 0.62f); }
+                    else if (e->alive && e->aggro) draw_bow_hand(bm_, &e->sa, o, e->yaw, 0.62f, e->aim_t > 0.0f ? 0.95f - e->aim_t : 0.0f);
+                    else draw_bow_back(bm_, &e->sa, o, e->yaw, 0.62f);
+                } else {
+                    draw_dagger(bm_, &e->sa, o, e->yaw, 0);
+                    if (e->look == 0) draw_dagger(bm_, &e->sa, o, e->yaw, 1);   /* duas adagas */
+                }
+            }
+        }
+        return;
+    }
+    if (e->type == EN_WOLF) {
+        if (e->aggro && e->alive) skin_draw(&skin_wolf, &e->sa, o, e->yaw, 1.0f, col(58, 54, 50), 0.25f, SKIN_ALL_PARTS, 0);
+        else skin_draw(&skin_wolf, &e->sa, o, e->yaw, 1.0f, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
+        return;
+    }
+    if (e->boss) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(70, 40, 60), 0.35f, SKIN_ALL_PARTS, 0);
+    else skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
+    {   /* a noite os olhos brilham (azul gelado) */
+        float nk = night_k();
+        if (nk > 0.3f && e->alive && r_view_dist(o) < 34.0f) {
+            int k2;
+            for (k2 = ANC_EYE_R; k2 <= ANC_EYE_L; k2++) {
+                V3 ey = skin_anchor(&skin_draugr, &e->sa, k2, o, e->yaw, sc);
+                ey = v3add(ey, v3(sinf(e->yaw) * 0.02f, 0.0f, cosf(e->yaw) * 0.02f));
+                sprite_at(ey, 0.11f, FX_GLOW, col(140, 210, 255), (int)(nk * 120.0f), 1);
+                sprite_at(ey, 0.045f, FX_GLOW, col(230, 245, 255), (int)(nk * 128.0f), 1);
+            }
+        }
+    }
+    if (CAPES) cloth_draw(&e->cloth, col(0, 0, 0), 0.0f);
 }
 
 static void draw_enemies(void)
 {
     int i;
     for (i = 0; i < n_en; i++) {
-        const Enemy *e = &en[i];
-        V3 o = v3(e->x, e->y, e->z);
-        float sc = e->boss ? 1.3f : 1.0f;
-        if (!e->alive) {
-            if (e->dead_t > 3.5f) continue;
-            if (e->dead_t > 2.0f) o.y -= (e->dead_t - 2.0f) * 0.8f;
-        }
-        if (dist2d(pl.x, pl.z, e->x, e->z) > 70.0f) continue;
-        if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), e->boss ? 2.2f : e->type == EN_BEAR ? 2.2f : 1.5f)) continue;
-        if (e->type == EN_BEAR) {
-            if (e->aggro && e->alive) skin_draw(&skin_bear, &e->sa, o, e->yaw, kinds[EN_BEAR].scale, col(70, 40, 30), 0.22f, SKIN_ALL_PARTS, 0);
-            else skin_draw(&skin_bear, &e->sa, o, e->yaw, kinds[EN_BEAR].scale, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
-            continue;
-        }
-        if (e->type == EN_BANDIT) {
-            if (skin_variant_ready(bandit_var[e->look])) {
-                const SkinModel *bm_ = e->look == 2 ? &skin_hero_f : &skin_hero_m;
-                skin_draw_variant_hide(bandit_var[e->look], &e->sa, o, e->yaw, 1.0f, (1u << HP_LIDS) | (1u << HP_MOUTH));
-                if (r_view_dist(o) < 28.0f) {
-                    if (e->look == 1) {        /* arqueiro: arco na mao a distancia, adaga de perto */
-                        float dp = dist2d(pl.x, pl.z, e->x, e->z);
-                        int melee = e->alive && e->aggro && dp <= 4.5f && e->aim_t <= 0.0f && e->shot_t <= 0.0f;
-                        draw_quiver(bm_, &e->sa, o, e->yaw, 3);
-                        if (melee) { draw_dagger(bm_, &e->sa, o, e->yaw, 0); draw_bow_back(bm_, &e->sa, o, e->yaw, 0.62f); }
-                        else if (e->alive && e->aggro) draw_bow_hand(bm_, &e->sa, o, e->yaw, 0.62f, e->aim_t > 0.0f ? 0.95f - e->aim_t : 0.0f);
-                        else draw_bow_back(bm_, &e->sa, o, e->yaw, 0.62f);
-                    } else {
-                        draw_dagger(bm_, &e->sa, o, e->yaw, 0);
-                        if (e->look == 0) draw_dagger(bm_, &e->sa, o, e->yaw, 1);   /* duas adagas */
-                    }
-                }
-            }
-            continue;
-        }
-        if (e->type == EN_WOLF) {
-            if (e->aggro && e->alive) skin_draw(&skin_wolf, &e->sa, o, e->yaw, 1.0f, col(58, 54, 50), 0.25f, SKIN_ALL_PARTS, 0);
-            else skin_draw(&skin_wolf, &e->sa, o, e->yaw, 1.0f, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
-            continue;
-        }
-        if (e->boss) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(70, 40, 60), 0.35f, SKIN_ALL_PARTS, 0);
-        else skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
-        {   /* a noite os olhos brilham (azul gelado) */
-            float nk = night_k();
-            if (nk > 0.3f && e->alive && r_view_dist(o) < 34.0f) {
-                int k2;
-                for (k2 = ANC_EYE_R; k2 <= ANC_EYE_L; k2++) {
-                    V3 ey = skin_anchor(&skin_draugr, &e->sa, k2, o, e->yaw, sc);
-                    ey = v3add(ey, v3(sinf(e->yaw) * 0.02f, 0.0f, cosf(e->yaw) * 0.02f));
-                    sprite_at(ey, 0.11f, FX_GLOW, col(140, 210, 255), (int)(nk * 120.0f), 1);
-                    sprite_at(ey, 0.045f, FX_GLOW, col(230, 245, 255), (int)(nk * 128.0f), 1);
-                }
-            }
-        }
-        if (CAPES) cloth_draw(&e->cloth, col(0, 0, 0), 0.0f);
+        int lit = 0;
+        if (en[i].alive || en[i].dead_t <= 3.5f) lit = r_firelight_begin(v3(en[i].x, en[i].y + 0.9f, en[i].z), 0.6f);
+        draw_enemy(i);
+        if (lit) r_firelight_end();
     }
 }
 
@@ -3696,10 +3716,11 @@ static void draw_effects(void)
         int n = world_fires(pl.x, pl.z, 55.0f, fp, fs, 8);
         for (i = 0; i < n; i++) {
             float s = fs[i] >= 0.99f ? 1.0f : 0.55f, fl = 0.85f + 0.15f * sinf(gtime * 11.0f + (float)i) * sinf(gtime * 7.3f);
+            /* so um brilho pequeno e suave em volta da chama: a luz em volta vem das luzes de verdade (fire_lights) */
             sprite_at(v3(fp[i].x, fp[i].y + 0.35f * s, fp[i].z), 1.6f * s * fl, FX_GLOW, col(255, 120, 40), 46, 1);
             if (nk > 0.05f)
-                sprite_at(v3(fp[i].x, fp[i].y + 0.9f * s, fp[i].z), (4.2f + 0.4f * fl) * s, FX_GLOW, col(255, 140, 60),
-                          (int)(nk * 40.0f * fl), 1);
+                sprite_at(v3(fp[i].x, fp[i].y + 0.55f * s, fp[i].z), (2.0f + 0.2f * fl) * s, FX_GLOW, col(255, 140, 60),
+                          (int)(nk * 22.0f * fl), 1);
         }
     }
     if (nk > 0.08f) {   /* estrelas: pontos fixos no ceu (atras de tudo) */
@@ -4123,6 +4144,25 @@ static void draw_pause(void)
     }
 }
 
+/* fogueiras acesas perto: luzes quentes que tremem com a chama (mais fortes quanto mais escuro) */
+static void fire_lights(void)
+{
+    V3 fp[8];
+    float fs[8], L[8][7], k = clampf(night_k() * 1.25f + dusk() * 0.25f, 0.0f, 1.0f);
+    int n = world_fires(pl.x, pl.z, 50.0f, fp, fs, 8), i, m = 0;
+    if (k > 0.02f)
+        for (i = 0; i < n; i++) {
+            int big = fs[i] >= 0.99f;
+            float fl = 0.86f + 0.14f * sinf(gtime * 11.0f + (float)i) * sinf(gtime * 7.3f + (float)i * 1.7f);
+            float I = k * fl * (big ? 1.0f : 0.85f);
+            L[m][0] = fp[i].x; L[m][1] = fp[i].y + (big ? 0.7f : 0.45f); L[m][2] = fp[i].z;
+            L[m][3] = big ? 10.0f : 7.0f;
+            L[m][4] = 245.0f * I; L[m][5] = 132.0f * I; L[m][6] = 48.0f * I;
+            m++;
+        }
+    r_set_lights((const float (*)[7])L, m);
+}
+
 void game_render(void)
 {
     Camera cam;
@@ -4295,11 +4335,12 @@ void game_render(void)
     PROF_MARK(6);                       /* logica (game_update ate aqui) */
     if (state == ST_CREATE || state == ST_EQUIP) { sky = col(0,0,0); fog = col(0,0,0); }
     r_begin(&cam, sky, fog);
-    if (state == ST_CREATE || state == ST_EQUIP) r_set_night(col(0, 0, 0), 0.0f);
+    if (state == ST_CREATE || state == ST_EQUIP) { r_set_night(col(0, 0, 0), 0.0f); r_set_lights(0, 0); }
     else {   /* noite: tudo puxado para um azul escuro; no entardecer, um pouco de laranja */
         float nk = night_k() * 0.64f, dk = ent * 0.16f;
         if (nk >= dk) r_set_night(colmix(col(10, 14, 34), col(110, 70, 50), ent), nk);
         else r_set_night(col(170, 120, 80), dk);
+        fire_lights();
     }
     if (state != ST_CREATE && state != ST_EQUIP) r_sky();
     if (state != ST_CREATE && state != ST_EQUIP) world_draw_skyline();

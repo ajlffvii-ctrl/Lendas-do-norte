@@ -203,7 +203,15 @@ laço com textura, que desenha o chão, a grama, as casas e as pedras, também f
 e no PS2 o chão ficava verde-claro de noite), e o que o EE desenha recebe a mesma conta na hora de projetar (menos o que brilha: brasas e
 fogo). As nuvens escurecem, as sombras ficam fracas, aparecem estrelas (sprites atrás de tudo) e as
 fogueiras iluminam em volta. As fogueiras dos acampamentos de bandidos só ficam acesas à noite (de dia ficam a
-lenha e a cinza fria, sem fumaça nem luz). A pausa mostra a hora (ex.: `HORA 19:30 ENTARDECER`)
+lenha e a cinza fria, sem fumaça nem luz).
+
+**Luz das fogueiras**: à noite cada fogo aceso perto do herói (fogueiras, forja) vira uma luz quente que treme com a
+chama (raio de 7 m; 10 m nas fogueiras grandes). O chão em volta recebe a luz por vértice, mais forte perto do fogo e
+virada para ele (meia-Lambert com a normal de cada triângulo): na VU1 a luz fica no 2º qword dos vértices com textura
+(que não era usado) e o microprograma a soma depois da tinta da noite, para ela não ser apagada; o EE limita a soma
+para a cor não passar de 255. Personagens (herói, moradores, inimigos), casas, a forja, caixas e árvores perto do
+fogo recebem uma luz só, no meio deles: menos "noite" e um tom laranja. O brilho em volta da chama ficou pequeno e
+suave (antes era um disco grande e chapado). A pausa mostra a hora (ex.: `HORA 19:30 ENTARDECER`)
 e o jogo salvo guarda a hora.
 
 ## Fim do mapa: cordilheira nevada

@@ -276,6 +276,10 @@ def tex_loop():
         U("sub.xyz       %s,VF09,%s" % (K, C))
         U("mulw.xyz      %s,%s,VF09w" % (K, K))
         U("add.xyz       %s,%s,%s" % (C, C, K))
+        # luz das fogueiras (qword 1 do vertice, zero sem luz): somada depois da tinta, para a noite nao apagar;
+        # o EE ja limita a soma em 255
+        L("lq.xyz      %s,%d(VI04)" % (K, 4 * i + 1))
+        U("add.xyz       %s,%s,%s" % (C, C, K))
         L("div         Q,VF00w,%sz" % V)
         U("mul.xy        %s,%s,VF06" % (R, V))
         U("add.z         %s,VF00,VF07" % R)
@@ -496,7 +500,7 @@ HEADER = """; Lendas do Norte - microprograma da VU1 (gerado por tools/vu_gen.py
 ;   vertice: (x y z peso0) (nx ny nz ambiente) (r g b 128) (osso0 osso1 - -)
 ;   lote com textura (cabecalho y = 1): +1 GIFtag A+D, +2 TEX0, +3 TEX1, +4 MIPTBP1,
 ;     +5 GIFtag dos triangulos, +6 vertices (x y z -) (-) (r g b 128) (u v 1 -); geometria estatica ja iluminada (so o osso 0),
-;     com a tinta (noite) aplicada na cor;
+;     com a tinta (noite) aplicada na cor e depois somada a luz das fogueiras (xyz do 2o qword, 0 = sem luz);
 ;     saida por vertice: ST (s t q) + RGBAQ + XYZF2 (neblina feita pelo GS: F = 255 sem neblina)
 ;   lote de skinning com reflexo (cabecalho y = 2): +1..+5 como o de textura, +6 (0.5, -0.5, 0.5, -),
 ;     +7 vertices como os de skinning (4 qwords); saida como a do lote com textura

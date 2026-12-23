@@ -49,6 +49,13 @@ int  r_sprite(V3 p, float size, float *sx, float *sy, float *q, float *half, flo
 /* noite (e entardecer): cores do mundo puxadas para tint na proporcao amt (0 = dia) */
 void r_set_night(Col tint, float amt);
 float r_night_amount(void);
+/* luz das fogueiras (x, y, z, raio, r, g, b com a intensidade) */
+void r_set_lights(const float (*l)[7], int n);
+int  r_light_count(void);
+const float *r_light(int i);
+void r_light_point(V3 p, const V3 *n, float out[3]);
+int  r_firelight_begin(V3 c, float rad);   /* personagem/objeto inteiro perto do fogo: ate r_firelight_end */
+void r_firelight_end(void);
 int  r_billboard(V3 p, float half_w, float half_h, float *sx, float *sy, float *hw, float *hh, float *q, float *fog);
 float r_view_dist(V3 p);
 /* projeta um ponto do mundo na tela; retorna 0 se estiver atras da camera */

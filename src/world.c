@@ -424,6 +424,8 @@ static void villages_extra(void)
         int q;
         for (q = 0; q < N_CAMPS; q++) fprintf(stderr, "acampamento %.1f %.1f\n", camps[q][0], camps[q][1]);
         for (q = 0; q < N_DENS; q++) fprintf(stderr, "toca %.1f %.1f\n", dens[q][0], dens[q][1]);
+        for (q = 0; q < w_nobjs; q++)
+            if (w_objs[q].type == OB_FIRE) fprintf(stderr, "fogo %.1f %.2f %.1f s=%.2f\n", w_objs[q].x, w_objs[q].y, w_objs[q].z, w_objs[q].s);
     }
 #endif
     for (k = 0; k < N_CAMPS; k++) {
@@ -1174,6 +1176,35 @@ int world_collide(float *x, float *z, float r)
 
 /* ---------- desenho ---------- */
 
+/* luz das fogueiras no chao: os pedacos da VU1 perto de cada luz recebem a luz por vertice (somada na VU depois
+   da tinta da noite); os do quadro anterior sao zerados antes */
+static struct { int ci, cj, mesh; } lit_ch[64];
+static int nlit_ch;
+static void terrain_lights(void)
+{
+    int k, i, ci, cj, n = r_light_count();
+    for (k = 0; k < nlit_ch; k++)
+        if (ch_vu[lit_ch[k].ci][lit_ch[k].cj] == lit_ch[k].mesh) vu1_mesh_light_clear(lit_ch[k].mesh);
+    nlit_ch = 0;
+    if (!vu1_active()) return;
+    for (i = 0; i < n; i++) {
+        const float *L = r_light(i);
+        int ci0 = (int)((L[0] - L[3]) / (CHUNK * W_CELL)), ci1 = (int)((L[0] + L[3]) / (CHUNK * W_CELL));
+        int cj0 = (int)((L[2] - L[3]) / (CHUNK * W_CELL)), cj1 = (int)((L[2] + L[3]) / (CHUNK * W_CELL));
+        for (ci = ci0 < 0 ? 0 : ci0; ci <= ci1 && ci < NCH; ci++)
+            for (cj = cj0 < 0 ? 0 : cj0; cj <= cj1 && cj < NCH; cj++) {
+                int mesh = ch_vu[ci][cj], seen = 0;
+                if (mesh < 0) continue;
+                for (k = 0; k < nlit_ch; k++) if (lit_ch[k].mesh == mesh) seen = 1;
+                if (!seen) {
+                    if (nlit_ch >= 64) continue;
+                    lit_ch[nlit_ch].ci = ci; lit_ch[nlit_ch].cj = cj; lit_ch[nlit_ch].mesh = mesh; nlit_ch++;
+                }
+                vu1_mesh_light_add(mesh, L);
+            }
+    }
+}
+
 void world_draw_terrain(void)
 {
     static VV vv[CHUNK + 1][CHUNK + 1];
@@ -1181,6 +1212,10 @@ void world_draw_terrain(void)
     float V[12];
     int ci, cj, a, b, budget = 1, vset = 0, ee_all, ee_any = 0;
     V3 cp0 = r_cam_pos();
+    int nlights = r_light_count();
+    float linv = 1.0f / (1.0f - (r_night_amount() < 0.9f ? r_night_amount() : 0.9f));   /* a luz passa pela tinta */
+    static const V3 up_n = { 0.0f, 1.0f, 0.0f };
+    terrain_lights();
     { int cci = (int)(cp0.x / (CHUNK * W_CELL)), ccj = (int)(cp0.z / (CHUNK * W_CELL));
     for (ci = cci - 6 < 0 ? 0 : cci - 6; ci < NCH && ci <= cci + 6; ci++)
         for (cj = ccj - 6 < 0 ? 0 : ccj - 6; cj < NCH && cj <= ccj + 6; cj++) {
@@ -1242,6 +1277,11 @@ void world_draw_terrain(void)
                     v->x = p.x; v->y = p.y; v->z = p.z;
                     /* com textura a neblina e do GS: cor sem neblina */
                     { Col cc = vcol_get(i, j); v->r = cc.r; v->g = cc.g; v->b = cc.b; }
+                    if (nlights) {        /* fogueiras: luz somada depois da tinta da noite (por isso o linv) */
+                        float lt[3];
+                        r_light_point(v3((float)i * W_CELL, HGT(i,j), (float)j * W_CELL), &up_n, lt);
+                        v->r += lt[0] * linv; v->g += lt[1] * linv; v->b += lt[2] * linv;
+                    }
                     v->u = (float)i * W_CELL * T_UV; v->v = (float)j * W_CELL * T_UV;
                     r_vv_prep(v);
                 }
@@ -1657,9 +1697,15 @@ void world_draw_objects(float time)
         float bound = obj_bound(o->type) * (o->s > 1.0f ? o->s : 1.0f);
         V3 c = v3(o->x, o->y + bound * 0.6f, o->z);
         if (!r_sphere_visible(c, bound)) continue;
-        if (inst_type(o->type)) { draw_inst(o, r_view_dist(c)); continue; }
+        if (inst_type(o->type)) {
+            int lit = r_firelight_begin(c, bound);
+            draw_inst(o, r_view_dist(c));
+            if (lit) r_firelight_end();
+            continue;
+        }
         if (o->bnt == 0) { draw_obj(o, time, i); continue; }
         {
+            int lit = r_firelight_begin(c, bound);
             float d = r_view_dist(c);
             int far_ = o->lnt && d > (o->type == OB_PINE ? 18.0f : 22.0f);
             /* longe da camera: VU1; colado na camera: EE (que sabe recortar) */
@@ -1667,6 +1713,7 @@ void world_draw_objects(float time)
                 vu1_draw_static(far_ ? o->vu_far : o->vu_near);
             else if (far_) r_draw_captured(o->lv, o->lnv, o->lt, o->lnt);
             else r_draw_captured(o->bv, o->bnv, o->bt, o->bnt);
+            if (lit) r_firelight_end();
         }
         if (o->type == OB_ALTAR) {
             V3 b = v3(o->x, o->y, o->z);
@@ -1708,8 +1755,10 @@ void world_draw_plants(void)
                 if (!r_sphere_visible(c, S * 0.62f)) continue;
                 d = r_view_dist(c);
                 if (tree ? d < plant_model_d : d < 15.0f) {
+                    int lit = r_firelight_begin(c, S * 0.5f);
                     draw_model(tree ? OB_PINE : OB_BUSH, p->model, x, y, z, (float)p->yaw * (6.2831853f / 256.0f), s, d,
                                tree ? 10.0f : 7.0f);
+                    if (lit) r_firelight_end();
                     models += tree;
                 } else if (tree || d < 40.0f) {
                     float sx, sy, hw, hh, q, fog;

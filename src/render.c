@@ -18,6 +18,77 @@ void r_set_night(Col tint, float amt)
     vu1_set_ambient_tint(tint.r, tint.g, tint.b, amt);
 }
 float r_night_amount(void) { return night_amt; }
+
+/* ---------- luz das fogueiras ----------
+   Cada luz: x, y, z, raio, r, g, b (cor ja multiplicada pela intensidade, em 0..255). O chao recebe a luz por
+   vertice (world.c); personagens e objetos inteiros recebem uma luz so, no meio deles (r_firelight_begin) */
+#define R_MAXL 8
+static float lights[R_MAXL][7];
+static int nlights, fl_on;
+static float fl_save[4];
+
+void r_set_lights(const float (*l)[7], int n)
+{
+    int i, k;
+    nlights = n > R_MAXL ? R_MAXL : n;
+    for (i = 0; i < nlights; i++) for (k = 0; k < 7; k++) lights[i][k] = l[i][k];
+}
+int r_light_count(void) { return nlights; }
+const float *r_light(int i) { return lights[i]; }
+
+/* soma das luzes num ponto; com normal, meia-Lambert (o lado de tras fica escuro) */
+void r_light_point(V3 p, const V3 *n, float out[3])
+{
+    int i;
+    out[0] = out[1] = out[2] = 0.0f;
+    for (i = 0; i < nlights; i++) {
+        const float *L = lights[i];
+        float ex = L[0] - p.x, ey = L[1] - p.y, ez = L[2] - p.z, d2 = ex * ex + ey * ey + ez * ez, d, w;
+        if (d2 >= L[3] * L[3]) continue;
+        d = sqrtf(d2);
+        w = 1.0f - d / L[3];
+        w *= w;
+        if (n && d > 1e-4f) w *= 0.5f + 0.5f * (n->x * ex + n->y * ey + n->z * ez) / d;
+        out[0] += w * L[4]; out[1] += w * L[5]; out[2] += w * L[6];
+    }
+}
+
+/* personagem ou objeto em c (raio rad) perto de fogo: menos noite e um tom quente ate r_firelight_end */
+int r_firelight_begin(V3 c, float rad)
+{
+    int i;
+    float f = 0.0f, k;
+    if (fl_on || night_amt <= 0.0f || !nlights) return 0;
+    for (i = 0; i < nlights; i++) {
+        const float *L = lights[i];
+        float d = sqrtf((L[0] - c.x) * (L[0] - c.x) + (L[1] - c.y) * (L[1] - c.y) + (L[2] - c.z) * (L[2] - c.z));
+        d -= rad * 0.35f;
+        if (d < 0.0f) d = 0.0f;
+        if (d >= L[3]) continue;
+        k = 1.0f - d / L[3];
+        f += k * k * L[4] / 280.0f;
+    }
+    if (f < 0.02f) return 0;
+    if (f > 1.0f) f = 1.0f;
+    fl_save[0] = night_r; fl_save[1] = night_g; fl_save[2] = night_b; fl_save[3] = night_amt;
+    night_r += (230.0f - night_r) * f;
+    night_g += (140.0f - night_g) * f;
+    night_b += (64.0f - night_b) * f;
+    night_amt *= 1.0f - 0.62f * f;
+    vu1_set_ambient_tint(night_r, night_g, night_b, night_amt);
+    vu1_static_dirty();
+    fl_on = 1;
+    return 1;
+}
+
+void r_firelight_end(void)
+{
+    if (!fl_on) return;
+    night_r = fl_save[0]; night_g = fl_save[1]; night_b = fl_save[2]; night_amt = fl_save[3];
+    vu1_set_ambient_tint(night_r, night_g, night_b, night_amt);
+    vu1_static_dirty();
+    fl_on = 0;
+}
 static float cam_pitch;
 static V3 sun_dir;
 
