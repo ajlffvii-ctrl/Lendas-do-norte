@@ -2671,7 +2671,11 @@ static void draw_hud(void)
     float y;
 
     draw_compass(W);
-    font_draw_centered(W * 0.5f, 46, 2, objective(), 236, 226, 196, 1);
+    {   /* objetivo: mostra 4 s quando muda, depois esconde */
+        static int oq = -1, ow = -1; static float ot = 0.0f;
+        if (quest != oq || wolves_killed != ow) { oq = quest; ow = wolves_killed; ot = gtime; }
+        if (gtime - ot < 4.0f) font_draw_centered(W * 0.5f, 46, 2, objective(), 236, 226, 196, 1);
+    }
 
     bar(40, H - 36, 150, pl.mp, pl.maxmp, 60, 110, 235);
     bar(W * 0.5f - 85, H - 36, 170, pl.hp, pl.maxhp, 205, 40, 40);
