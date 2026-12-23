@@ -261,10 +261,14 @@ O herói começa com o **arco de caça** e 20 flechas (aljava no quadril direito
 - As flechas fincam no chão e nas árvores; passar por cima de uma flecha sua pega de volta.
 - **Flechas** no Armazém da Ingrid (feixe de 10 por 15 de ouro) e na aljava dos arqueiros. O **arco longo** (Ferraria
   do Ulf, 150 de ouro) tem mais dano (x1,45) e flecha mais rápida, mas puxa mais devagar.
-- As poses do arco (mirar e soltar) não vêm de nenhum pacote: `tools/build_bow.py` compõe sobre o repouso de cada
-  modelo, direto nas matrizes de pele, girando o tronco e levando cada braço por IK de dois ossos (ombro, cotovelo,
-  palma) até a corda e o arco; a mão do arco gira no antebraço para o punho ficar de pé. Os mesmos clipes servem
-  para o herói e os bandidos. Arco, corda, flechas, aljava e adagas são desenhados a parte, presos aos ossos das mãos
+- A animação do arco foi feita para o jogo, sem material de terceiros (o pacote de arqueiro de Kevin Iglesias, que
+  não é CC0, serviu só de referência visual para as fases do movimento). `tools/build_bow.py` cria três clipes sobre o
+  repouso de cada modelo, direto nas matrizes de pele: **puxar** (0,8 s: ergue o arco e encaixa a flecha junto dele,
+  depois puxa a corda até o canto da boca enquanto o tronco termina de virar de lado), **mirar** (segura respirando)
+  e **soltar** (0,8 s: a mão da corda escapa para trás, o braço do arco cede um pouco e o arco abaixa). O quadril gira
+  com os pés plantados, a coluna gira o resto e a cabeça volta para o alvo; cada braço vai por IK de dois ossos
+  (ombro, cotovelo, palma), com os cotovelos mudando de direção conforme a fase, e a mão do arco gira no antebraço
+  para o punho ficar de pé. Os mesmos clipes servem para o herói e os bandidos arqueiros. Arco, corda, flechas, aljava e adagas são desenhados a parte, presos aos ossos das mãos
   (`skin_bone_frame`).
 
 ## Jogo salvo (Memory Card)

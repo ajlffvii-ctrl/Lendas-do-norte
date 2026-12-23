@@ -5,6 +5,8 @@ extern const short bow_aim_m[];
 extern const short bow_shot_m[];
 extern const short bow_aim_f[];
 extern const short bow_shot_f[];
+extern const short bow_load_m[];
+extern const short bow_load_f[];
 extern const unsigned char elder_e0_col[];
 extern const unsigned char elder_e0_flg[];
 extern const signed char elder_e0_nrm[];
@@ -3466,7 +3468,7 @@ const short anim_64[29640] = {
     0, 32767, 0, -120, 22623, 0, 23704, -1612,
 };
 
-const SkinClip elder_clips[43] = {
+const SkinClip elder_clips[44] = {
     { 38, 15.2f, 1, anim_25 },
     { 20, 15.0f, 1, anim_1 },
     { 14, 15.0f, 1, anim_2 },
@@ -3507,6 +3509,7 @@ const SkinClip elder_clips[43] = {
     { 38, 15.200f, 1, ual2_fold },
     { 38, 15.2f, 1, anim_25 },
     { 1, 15.000f, 1, ual2_fold },
+    { 38, 15.2f, 1, anim_25 },
     { 38, 15.2f, 1, anim_25 },
     { 38, 15.2f, 1, anim_25 },
     { 38, 15.2f, 1, anim_25 }
@@ -6282,7 +6285,7 @@ const short anim_67[19500] = {
     23704, 0, -22623, -1205, 0, 32767, 0, -163, 22623, 0, 23704, -1601,
 };
 
-const SkinClip draugr_clips[43] = {
+const SkinClip draugr_clips[44] = {
     { 20, 15.000f, 1, ual2_zidle },
     { 20, 15.000f, 1, ual2_zwalk },
     { 20, 15.000f, 1, ual2_zwalk },
@@ -6315,6 +6318,7 @@ const SkinClip draugr_clips[43] = {
     { 25, 14.4f, 0, anim_67 },
     { 25, 14.4f, 0, anim_67 },
     { 25, 15.0f, 1, anim_8 },
+    { 20, 15.000f, 1, ual2_zidle },
     { 20, 15.000f, 1, ual2_zidle },
     { 20, 15.000f, 1, ual2_zidle },
     { 20, 15.000f, 1, ual2_zidle },

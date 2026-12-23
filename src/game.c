@@ -1361,7 +1361,7 @@ static void shoot_arrow(void)
     spawn_arrow(from, to, 28.0f + 26.0f * k * (b->dmg > 1.2f ? 1.15f : 1.0f),
                 (14.0f + (float)pl.level * 3.0f) * b->dmg * (0.35f + 0.65f * k), 0);
     pl.arrows--;
-    pl.shot_t = 0.32f;
+    pl.shot_t = 0.75f;
     pl.bow_out = 1.6f;
     skin_play(&pl_sa, CLIP_BOW_SHOT, 1, 1.0f);
     audio_sfx(SFX_GOLPE1 + (int)(srnd() * 3.0f) % 3, 55, 0);
@@ -1581,7 +1581,7 @@ static void update_player(const Input *in, unsigned pressed, float dt)
             if (pl.arrows <= 0) { if (pressed & BTN_R1) msg_push("SEM FLECHAS (ARMAZÉM DA INGRID)"); }
             else pl.aim_t += dt * items[equipped[EQ_BOW]].speed;
         } else if (pl.aim_t > 0.0f) {
-            if (pl.aim_t >= 0.32f && can) shoot_arrow();
+            if (pl.aim_t >= 0.4f && can) shoot_arrow();      /* antes disso a flecha nem esta na corda */
             pl.aim_t = 0.0f;
         }
     } else pl.aim_t = 0.0f;
@@ -1830,7 +1830,7 @@ static void update_enemies(float dt)
             if (e->aim_t > 0.0f) {
                 e->aim_t -= dt;
                 if (e->aim_t <= 0.0f) {
-                    e->aim_t = 0.0f; e->shot_t = 0.45f; e->atk_cd = 1.8f + ernd() * 1.4f;
+                    e->aim_t = 0.0f; e->shot_t = 0.8f; e->atk_cd = 1.8f + ernd() * 1.4f;
                     enemy_shoot(e);
                     skin_play(&e->sa, CLIP_BOW_SHOT, 1, 1.0f);
                 }
@@ -3013,7 +3013,9 @@ static void animate(float dt)
     } else if (pl.atk_t > 0.0f || pl.cast_t > 0.0f || pl.draw_t > 0.0f) {
         /* clipe ja iniciado no golpe / ao sacar ou guardar */
     } else if (pl.aim_t > 0.0f) {
-        skin_play(&pl_sa, CLIP_BOW_AIM, 0, 1.0f);          /* puxa a corda (vindo do tiro: pega outra flecha) */
+        /* puxa a corda (vindo do tiro: pega outra flecha) e segura mirando */
+        if (pl_sa.clip != CLIP_BOW_LOAD && pl_sa.clip != CLIP_BOW_AIM) skin_play(&pl_sa, CLIP_BOW_LOAD, 1, 1.0f);
+        else if (pl_sa.clip == CLIP_BOW_LOAD && skin_finished(&pl_sa, hero_model())) skin_play(&pl_sa, CLIP_BOW_AIM, 0, 1.0f);
     } else if (pl.shot_t > 0.0f) {
         /* soltando a flecha (clipe iniciado no tiro) */
     } else if (pl.blocking) {
@@ -3078,7 +3080,10 @@ static void animate(float dt)
         if (e->alive) {
             if (e->type == EN_BANDIT) {
                 float dp = dist2d(pl.x, pl.z, e->x, e->z);
-                if (e->aim_t > 0.0f) skin_play(&e->sa, CLIP_BOW_AIM, 0, 1.0f);
+                if (e->aim_t > 0.0f) {
+                    if (e->sa.clip != CLIP_BOW_LOAD && e->sa.clip != CLIP_BOW_AIM) skin_play(&e->sa, CLIP_BOW_LOAD, 1, 1.0f);
+                    else if (e->sa.clip == CLIP_BOW_LOAD && skin_finished(&e->sa, em)) skin_play(&e->sa, CLIP_BOW_AIM, 0, 1.0f);
+                }
                 else if (e->shot_t > 0.0f) { /* soltando a flecha */ }
                 else if (e->atk_anim > 0.0f) {
                     if (e->sa.clip != CLIP_ATTACK && e->sa.clip != CLIP_ATTACK2)
@@ -3515,20 +3520,23 @@ static void draw_bow_back(const SkinModel *m, const SkinAnim *a, V3 o, float yaw
     draw_bow(v3scale(v3add(top, bot), 0.5f), v3sub(top, bot), fcol(F, 2), 0.09f, 0, hl);
 }
 
-/* arco na mao esquerda; mirando, a corda vai ate a mao direita com a flecha */
+/* arco na mao esquerda; aim = tempo desde que comecou a puxar (clipe CLIP_BOW_LOAD): ate 0,27 s o arco sobe e a
+   mao direita vai encaixar a flecha; dali em diante a corda vai presa na mao direita, com a flecha */
 static void draw_bow_hand(const SkinModel *m, const SkinAnim *a, V3 o, float yaw, float hl, float aim)
 {
     float F[12];
     V3 grip = skin_anchor(m, a, ANC_HAND_L, o, yaw, 1.0f), up, fwd;
     skin_bone_frame(m, a, m->anchors[ANC_HAND_L].bone, o, yaw, 1.0f, F);
     up = fcol(F, 2);
-    if (aim > 0.0f) {
+    if (aim > 0.27f) {
         V3 nock = skin_anchor(m, a, ANC_HAND_R, o, yaw, 1.0f);
         fwd = v3norm(v3sub(grip, nock));
-        draw_bow(grip, up, fwd, 0.09f + 0.15f * clampf(aim / 0.3f, 0.0f, 1.0f), &nock, hl);
+        draw_bow(grip, up, fwd, 0.09f + 0.15f * clampf((aim - 0.3f) / 0.32f, 0.0f, 1.0f), &nock, hl);
         draw_arrow_at(nock, fwd, 0);
     } else {
-        fwd = fcol(F, 0);
+        /* subindo ou so carregando: arco quase de pe na mao, aberto para a frente */
+        up = v3norm(v3add(v3(0.0f, 1.0f, 0.0f), v3scale(up, 0.3f)));
+        fwd = v3(sinf(yaw), 0.0f, cosf(yaw));
         draw_bow(grip, up, fwd, 0.09f, 0, hl);
     }
 }
@@ -3620,7 +3628,7 @@ static void draw_enemies(void)
                         int melee = e->alive && e->aggro && dp <= 4.5f && e->aim_t <= 0.0f && e->shot_t <= 0.0f;
                         draw_quiver(bm_, &e->sa, o, e->yaw, 3);
                         if (melee) { draw_dagger(bm_, &e->sa, o, e->yaw, 0); draw_bow_back(bm_, &e->sa, o, e->yaw, 0.62f); }
-                        else if (e->alive && e->aggro) draw_bow_hand(bm_, &e->sa, o, e->yaw, 0.62f, e->aim_t > 0.0f ? 1.0f - e->aim_t : 0.0f);
+                        else if (e->alive && e->aggro) draw_bow_hand(bm_, &e->sa, o, e->yaw, 0.62f, e->aim_t > 0.0f ? 0.95f - e->aim_t : 0.0f);
                         else draw_bow_back(bm_, &e->sa, o, e->yaw, 0.62f);
                     } else {
                         draw_dagger(bm_, &e->sa, o, e->yaw, 0);

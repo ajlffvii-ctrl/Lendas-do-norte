@@ -64,8 +64,9 @@ typedef enum { CLIP_IDLE, CLIP_WALK, CLIP_RUN, CLIP_ATTACK, CLIP_DEATH, CLIP_HIT
                /* Universal Animation Library 2 (tools/build_ual2.py) */
                CLIP_BASH, CLIP_CHEST, CLIP_CONSUME, CLIP_FARM, CLIP_CHOP,
                CLIP_FOLD, CLIP_CARRY, CLIP_YES, CLIP_WATER,
-               /* arco (tools/build_bow.py): mirando com a corda puxada; soltando a flecha */
-               CLIP_BOW_AIM, CLIP_BOW_SHOT } SkinClipId;
+               /* arco (tools/build_bow.py ou build_bow_kev.py): mirando com a corda puxada; soltando a flecha */
+               CLIP_BOW_AIM, CLIP_BOW_SHOT,
+               CLIP_BOW_LOAD } SkinClipId;   /* puxando a corda (depois segue em CLIP_BOW_AIM) */
 
 /* estado de animacao de uma instancia, com transicao suave entre clipes */
 typedef struct SkinAnim_ {
