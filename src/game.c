@@ -571,11 +571,14 @@ void game_init(void)
     add_enemy(EN_DRAUGR, RUIN_X + 6.0f, RUIN_Z - 6.0f, 0);
     add_enemy(EN_DRAUGR, RUIN_X + 4.0f, RUIN_Z + 7.0f, 0);
     add_enemy(EN_DRAUGR, RUIN_X - 1.0f, RUIN_Z + 1.0f, 1);
-    { int i; for (i = 0; i < 32; i++) {
+    { int i, p; static const float pk[4][3] = { {150,650,4},{700,700,3},{850,850,5},{120,350,4} };
+      for (p = 0; p < 4; p++) for (i = 0; i < (int)pk[p][2]; i++)
+        add_enemy(EN_WOLF, pk[p][0] + (i % 3 - 1) * 3.0f, pk[p][1] + (i / 3) * 3.0f, 0);
+      for (i = 0; i < 16; i++) {
         float x = 30.0f + rnd() * 964.0f, z = 30.0f + rnd() * 964.0f;
         if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 35.0f) continue;
-        add_enemy(i % 2 ? EN_WOLF : EN_DRAUGR, x, z, 0);
-    } }
+        add_enemy(EN_DRAUGR, x, z, 0);
+      } }
 
     chests[0].x = RUIN_X - 2.5f; chests[0].z = RUIN_Z + 2.5f; chests[0].yaw = 2.36f;
     chests[0].quest = 1;
@@ -1161,13 +1164,14 @@ static void update_enemies(float dt)
 
         if (!e->alive) {
             e->dead_t += dt;
-            if (!e->boss && e->dead_t > 4.0f) {
+            { float noite = 0.5f - 0.5f * sinf(gtime * 0.01f);
+            if (!e->boss && e->dead_t > (e->type == EN_DRAUGR ? 4.0f - 3.0f * noite : 4.0f)) {
                 float x = 30.0f + rnd() * 964.0f, z = 30.0f + rnd() * 964.0f;
                 if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) > 35.0f && dist2d(x, z, pl.x, pl.z) > 60.0f) {
                     e->x = x; e->z = z; e->hp = e->maxhp; e->alive = 1; e->aggro = 0; e->dead_t = 0.0f;
                     skin_play(&e->sa, CLIP_IDLE, 1, 1.0f);
                 }
-            }
+            } }
             continue;
         }
         if (!e->aggro && dist2d(pl.x, pl.z, e->x, e->z) > 70.0f) continue;   /* longe: nem IA nem animacao */
