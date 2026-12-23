@@ -3,6 +3,7 @@
 #include "platform.h"
 #include "game.h"
 #include "font.h"
+#include "audio.h"
 
 int main(int argc, char **argv)
 {
@@ -10,6 +11,7 @@ int main(int argc, char **argv)
     (void)argc; (void)argv;
 
     if (!plat_init()) return 1;
+    audio_init();
     {   /* tela de carregamento simples */
         int i;
         for (i = 0; i < 3; i++) {

@@ -10,6 +10,7 @@
 #include "font.h"
 #include "models.h"
 #include "skin.h"
+#include "audio.h"
 #include "cloth.h"
 #include "vu1.h"
 #ifdef HOST_BUILD
@@ -183,6 +184,30 @@ static unsigned char owned[N_ITEMS];
 static int equipped[EQ_NCAT];            /* item equipado em cada categoria, ou -1 */
 static int eq_cat, eq_row;
 static void msg_push(const char *s);
+
+/* ---- som ---- */
+/* sorteio proprio do som (nao mexe na sequencia aleatoria do jogo) */
+static float srnd(void)
+{
+    static unsigned seed = 12345u;
+    seed = seed * 1664525u + 1013904223u;
+    return (float)(seed >> 8) / 16777216.0f;
+}
+/* efeito com posicao: mais baixo com a distancia, para o lado em que esta na tela */
+static void sfx_at(int id, float x, float y, float z, int vol)
+{
+    V3 v = r_to_view(v3(x, y, z));
+    float d = sqrtf(v.x * v.x + v.y * v.y + v.z * v.z), a = 1.0f - d / 32.0f, pan;
+    if (a <= 0.0f) return;
+    pan = d > 0.5f ? v.x / d * 80.0f : 0.0f;
+    audio_sfx(id, (int)((float)vol * a * a), (int)pan);
+}
+static int sfx_pick(int first, int n) { return first + (int)(srnd() * (float)n) % n; }
+static void hero_voice_attack(int power)
+{
+    if (power) audio_sfx(hero_sex ? SFX_M_FORTE : SFX_H_FORTE, 85, 0);
+    else if (srnd() < 0.55f) audio_sfx(sfx_pick(hero_sex ? SFX_M_ATAQUE1 : SFX_H_ATAQUE1, 3), 70, 0);
+}
 
 static int unarmed(void) { return equipped[EQ_WEAPON] < 0; }
 
@@ -744,6 +769,8 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
     e->hp -= dmg;
     e->hurt = 0.25f;
     if (e->hp > 0.0f && e->atk_anim <= 0.0f) skin_play(&e->sa, CLIP_HIT, 1, 1.3f);
+    if (!e->aggro || srnd() < 0.5f || e->hp <= 0.0f)
+        sfx_at(e->type == EN_WOLF ? SFX_LOBO_DOR : SFX_ZUMBI_DOR, e->x, e->y + 0.8f, e->z, 80);
     e->aggro = 1;
     e->foe = dmg_by_guard;
     move_body(&e->x, &e->z, kx, kz, 0.5f);
@@ -798,6 +825,7 @@ static void player_damage(float dmg, float sx, float sz)
         if (fabsf(a) < 1.3f) {
             V3 sh = v3(pl.x + sinf(pl.yaw) * 0.5f, pl.y + 1.2f, pl.z + cosf(pl.yaw) * 0.5f);
             fx_sparks(sh, 12, col(255, 226, 150));
+            audio_sfx(sfx_pick(SFX_BLOQUEIO1, 2), 90, 0);
             pl.hurt = 0.25f;
             if (pl.sp >= cost) { pl.sp -= cost; return; }          /* segurou tudo */
             dmg *= 1.0f - pl.sp / cost;                            /* vigor acabou: a defesa cede */
@@ -809,6 +837,8 @@ static void player_damage(float dmg, float sx, float sz)
     pl.hp -= dmg;
     pl.hurt = 0.35f;
     shake_t = 0.28f;
+    if (pl.hp > 0.0f) audio_sfx(sfx_pick(hero_sex ? SFX_M_DOR1 : SFX_H_DOR1, 3), 85, 0);
+    else audio_sfx(hero_sex ? SFX_M_MORTE : SFX_H_MORTE, 95, 0);
     if (pl.move < 0.2f && pl.atk_t <= 0.0f && pl.cast_t <= 0.0f) skin_play(&pl_sa, CLIP_HIT, 1, 1.2f);
     {
         float ddx = pl.x - sx, ddz = pl.z - sz, dl = sqrtf(ddx * ddx + ddz * ddz) + 1e-4f;
@@ -835,6 +865,7 @@ static void sword_hit(void)
         if (!e->alive || d > reach) continue;
         if (d > 0.3f && (dx * fx + dz * fz) / d < 0.35f) continue;
         enemy_damage(e, dmg, fx * push, fz * push);
+        sfx_at(sfx_pick(SFX_ACERTO1, 2), e->x, e->y + 1.0f, e->z, 90);
         if (e->type != EN_WOLF && !unarmed()) fx_sparks(v3(e->x, e->y + 1.2f, e->z), 8, col(255, 230, 170));
     }
 }
@@ -867,6 +898,8 @@ static void start_attack(int k)
         pl.hit_done = 0;
         skin_play(&pl_sa, clip[k], 1, src[k] / len[k] * sp);
     }
+    audio_sfx(u ? SFX_GOLPE1 : (k == ATK_POWER ? SFX_GOLPE3 : sfx_pick(SFX_GOLPE1, 2)), u ? 45 : 75, 0);
+    hero_voice_attack(k == ATK_POWER);
     if (lock_t >= 0 && en[lock_t].alive)
         pl.yaw = atan2f(en[lock_t].x - pl.x, en[lock_t].z - pl.z);
 }
@@ -1055,6 +1088,17 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     }
     pl.spd = len > 0.05f ? speed * len : 0.0f;
     pl.move = lerpf(pl.move, len, clampf(10.0f * dt, 0.0f, 1.0f));
+    {   /* passos: um a cada passada (mais longa correndo) */
+        static float step_d;
+        static int step_n;
+        if (pl.onground && pl.spd > 0.3f && pl.y > W_WATER - 0.2f) {
+            step_d += pl.spd * dt;
+            if (step_d > 0.45f + 0.17f * pl.spd) {          /* passada: ~0,85 m andando, ~1,3 m trotando, ~2 m correndo */
+                step_d = 0.0f;
+                audio_sfx(SFX_PASSO1 + (step_n++ & 3), pl.sprinting ? 55 : 38, 0);
+            }
+        } else step_d = 0.7f;    /* o primeiro passo sai logo */
+    }
 
     /* pulo e gravidade */
     gh = world_height(pl.x, pl.z);
@@ -1067,7 +1111,11 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     /* descendo ladeira correndo: continua colado no chao (sem virar "queda" a cada degrau do terreno) */
     if (pl.onground && !pl.jumped && pl.y > gh && pl.y - gh < 0.45f) pl.y = gh;
     if (pl.y <= gh) {
-        if (!pl.onground && (pl.jumped || pl.air_t > 0.35f)) pl.land_t = 0.32f;   /* aterrissou */
+        if (!pl.onground && (pl.jumped || pl.air_t > 0.35f)) {   /* aterrissou */
+            pl.land_t = 0.32f;
+            audio_sfx(SFX_PASSO1, 60, 0);
+            audio_sfx(SFX_PASSO2, 50, 0);
+        }
         pl.y = gh; pl.vy = 0.0f; pl.onground = 1; pl.jumped = 0; pl.air_t = 0.0f;
     } else if (pl.y > gh + 0.05f) pl.onground = 0;
     if (!pl.onground) pl.air_t += dt;
@@ -1192,6 +1240,20 @@ static void update_enemies(float dt)
         dmg = wolf ? (e->boss ? 14.0f : 7.0f) : (e->boss ? 18.0f : 11.0f);
         cd = wolf ? (e->boss ? 1.3f : 1.1f) : (e->boss ? 1.7f : 1.4f);
 
+        {   /* som: rosnado/gemido ao ver o jogador, e o morto-vivo geme de vez em quando */
+            static float moan_t[MAX_EN];
+            static int was_aggro[MAX_EN];
+            int now = (state == ST_PLAY && d < aggro_r) || e->aggro;
+            if (now && !was_aggro[i]) sfx_at(wolf ? SFX_LOBO_ROSNA : SFX_ZUMBI_GEME, e->x, e->y + 0.6f, e->z, 85);
+            was_aggro[i] = now;
+            if (!wolf) {
+                moan_t[i] -= dt;
+                if (moan_t[i] <= 0.0f) {
+                    moan_t[i] = 5.0f + srnd() * 7.0f;
+                    if (d < 22.0f) sfx_at(SFX_ZUMBI_GEME, e->x, e->y + 1.5f, e->z, now ? 70 : 45);
+                }
+            }
+        }
         if (state == ST_PLAY && d < aggro_r) e->aggro = 1;
         if (e->foe) e->aggro = 1;
         if (state != ST_PLAY && state != ST_DIALOG) e->aggro = 0;
@@ -1209,6 +1271,7 @@ static void update_enemies(float dt)
                 e->atk_cd = cd;
                 e->atk_anim = wolf ? 0.55f : 0.9f;
                 e->pending = 1;
+                if (wolf) sfx_at(SFX_LOBO_ATAQUE, e->x, e->y + 0.6f, e->z, 80);
             }
         } else {
             /* vagar perto de casa */
@@ -2283,6 +2346,24 @@ void game_update(const Input *in, float dt)
     } else dlg_eye_ok = 0;
     animate(dt);
     update_cloth(dt);
+    {   /* musica: chefe > combate (fica 5 s depois da luta) > vila > exploracao */
+        static float combat_hold;
+        int boss = 0, fight = 0, m;
+        for (i = 0; i < n_en; i++) {
+            const Enemy *e = &en[i];
+            if (!e->alive || !e->aggro || e->foe) continue;
+            if (dist2d(e->x, e->z, pl.x, pl.z) > 26.0f) continue;
+            fight = 1;
+            if (e->boss) boss = 1;
+        }
+        if (fight && state == ST_PLAY) combat_hold = 5.0f;
+        else if (combat_hold > 0.0f) combat_hold -= dt;
+        if (state == ST_TITLE || state == ST_CREATE) m = MUS_VILA;
+        else if (boss && state == ST_PLAY) m = MUS_CHEFE;
+        else if (combat_hold > 0.0f) m = MUS_COMBATE;
+        else m = world_village_dist(pl.x, pl.z) < 90.0f ? MUS_VILA : MUS_EXPLORA;
+        audio_music(m);
+    }
 
     for (i = 0; i < MAX_MSG; i++) if (msg_t[i] > 0.0f) msg_t[i] -= dt;
     if (notice_t > 0.0f) notice_t -= dt;

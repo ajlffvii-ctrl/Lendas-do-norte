@@ -163,6 +163,24 @@ Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
 - Forja com chamas, brasas e fumaça; chaminés soltando fumaça; faíscas na bigorna do Ulf, no escudo
   e nos golpes nos draugr; sangue nos lobos e no jogador; bola de fogo com rastro e explosão.
 
+## Som
+
+Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](https://opengameart.org) — obrigado aos autores!
+
+- **Músicas**: *Medieval: Harvest Season* (vila), *Medieval: Exploration* (fora da vila) e *Medieval: Battle* (combate),
+  de **RandomMind**; *The Boss Approaches* (versão sem guitarras, chefes), de **Umplix**. Tocam em streaming do disco
+  (`SOM/*.PCM`, 22050 Hz estéreo) com troca suave entre faixas: chefe > combate (segue 5 s depois da luta) > vila
+  (até 90 m de uma vila) > exploração.
+- **Efeitos** (`SOM/SONS.PAK`, ADPCM do SPU2): passos *Fantozzi's Footsteps* (qubodup), espada e escudo
+  *20 Sword Sound Effects* e *10 Impact/Shield Blocks* (StarNinjas), golpes *37 hits/punches* (qubodup), voz do herói
+  *Voice Clip Pack - Male Adventurer RPG* (wolfwoot) e da heroína *Female RPG Voice Starter Pack* (cicifyre),
+  lobos *Dog Snarl Grunt Grumble* (qubodup) e *Wolf Monster Sound* (CaveboyTup), mortos-vivos *Zombie moans*
+  (Darsycho) e *Zombie Pain* (Vinrax).
+- No PS2 o som usa o **audsrv** do PS2SDK (módulo embutido no ELF). A música vem de duas linhas de execução: uma lê
+  o disco para buffers grandes e outra só mistura e entrega ao audsrv, então a espera do disco não corta o som.
+  Se algo falhar (módulo, disco), o jogo segue mudo. `tools/build_sounds.py` refaz `SONS.PAK`, `src/sons.h` e as
+  músicas em `assets/som/musica/` (o CI converte para PCM com ffmpeg).
+
 ## Estrutura
 
 - `src/render.c`: pipeline 3D no EE (transformação, recorte, luz, neblina)

@@ -11,6 +11,8 @@
 /* locais importantes */
 #define VILLAGE_X 488.0f
 #define VILLAGE_Z 518.0f
+/* distancia ate a vila mais perto (musica da vila) */
+float world_village_dist(float x, float z);
 #define RUIN_X    538.0f
 #define RUIN_Z    482.0f
 #define TAVERN_X  488.0f

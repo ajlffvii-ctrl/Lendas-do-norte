@@ -70,6 +70,17 @@ static float frand(void)
 
 /* distancia do ponto ao caminho vila -> ruinas */
 static const float vilas[4][2] = { { VILLAGE_X, VILLAGE_Z }, { 200.0f, 200.0f }, { 800.0f, 300.0f }, { 300.0f, 800.0f } };
+
+float world_village_dist(float x, float z)
+{
+    int i;
+    float best = 1e9f;
+    for (i = 0; i < 4; i++) {
+        float d = dist2d(x, z, vilas[i][0], vilas[i][1]);
+        if (d < best) best = d;
+    }
+    return best;
+}
 static float seg_dist(float x, float z, float ax, float az, float bx, float bz)
 {
     float dx = bx - ax, dz = bz - az;
