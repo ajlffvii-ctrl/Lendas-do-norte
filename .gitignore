@@ -5,3 +5,4 @@ host/lendas_host
 host/out/
 tools/__pycache__/
 src/audsrv_irx.c
+host/lendas_asan
