@@ -115,7 +115,7 @@ static float lock_flick;
 /* aparencia do heroi (tela de criacao) */
 static int hero_sex, hero_hair, hero_hcol, hero_skin, hero_beard = 1;
 static int create_row;
-static float preview_yaw = PI_F, prev_lx, prev_ly;
+static float preview_yaw = PI_F, preview_zoom = 2.9f, prev_lx, prev_ly;
 static const char *hair_names[2][4] = {
     { "LONGO", "REPARTIDO", "RASPADO", "CARECA" },
     { "LONGO", "COQUE", "RASPADO", "REPARTIDO" }
@@ -2176,7 +2176,8 @@ static void update_create(const Input *in, unsigned pressed, float dt)
         preview_yaw += in->rx * 2.5f * dt;
         if (in->buttons & BTN_L2) preview_yaw -= 2.0f * dt;
         if (in->buttons & BTN_R2) preview_yaw += 2.0f * dt;
-    } else preview_yaw += 0.35f * dt;
+    }
+    preview_zoom = clampf(preview_zoom + in->ry * 2.0f * dt, 1.2f, 5.0f);
     pl.yaw = preview_yaw;
 
     if ((pressed & BTN_START) || ((pressed & BTN_CROSS) && create_row == 5)) {
@@ -2235,6 +2236,7 @@ static void update_equip(const Input *in, unsigned pressed, float dt)
         if (in->buttons & BTN_L2) preview_yaw -= 2.0f * dt;
         if (in->buttons & BTN_R2) preview_yaw += 2.0f * dt;
     }
+    preview_zoom = clampf(preview_zoom + in->ry * 2.0f * dt, 1.2f, 5.0f);
     pl.yaw = preview_yaw;
     if (pressed & (BTN_CIRCLE | BTN_START | BTN_TRIANGLE)) {
         pl.yaw = eq_saved_yaw;
@@ -2806,7 +2808,7 @@ void game_render(void)
     float W = (float)plat_width(), H = (float)plat_height();
     V3 target;
 
-    plat_begin((unsigned char)fog.r, (unsigned char)fog.g, (unsigned char)fog.b);
+    if (state == ST_CREATE || state == ST_EQUIP) plat_begin(0, 0, 0); else plat_begin((unsigned char)fog.r, (unsigned char)fog.g, (unsigned char)fog.b);
 #ifdef LDN_TITLE_EE
     {   /* teste: tela de titulo sem a VU1; liga ao sair dela */
         static int was_title = 1;
@@ -2834,7 +2836,7 @@ void game_render(void)
         float fx = sinf(y), fz = cosf(y), rx = cosf(y), rz = -sinf(y);
         cam.yaw = y;
         cam.pitch = 0.06f;
-        cam.pos = v3(pl.x + rx * 1.0f - fx * 2.9f, pl.y + 1.2f, pl.z + rz * 1.0f - fz * 2.9f);
+        cam.pos = v3(pl.x + rx * 1.0f - fx * preview_zoom, pl.y + 1.2f, pl.z + rz * 1.0f - fz * preview_zoom);
 #ifdef HOST_BUILD
         if (getenv("EQZOOM") && state == ST_EQUIP) {   /* teste: close no tronco */
             float zd = (float)atof(getenv("EQZOOM"));
@@ -2951,22 +2953,23 @@ void game_render(void)
     }
 #endif
     PROF_MARK(6);                       /* logica (game_update ate aqui) */
+    if (state == ST_CREATE || state == ST_EQUIP) { sky = col(0,0,0); fog = col(0,0,0); }
     r_begin(&cam, sky, fog);
-    r_sky();
-    r_clouds(gtime);
+    if (state != ST_CREATE && state != ST_EQUIP) r_sky();
+    if (state != ST_CREATE && state != ST_EQUIP) r_clouds(gtime);
     PROF_MARK(0);
-    world_draw_terrain();
+    if (state != ST_CREATE && state != ST_EQUIP) world_draw_terrain();
     PROF_MARK(1);
-    world_draw_objects(gtime);
-    world_draw_water_fx(gtime);
-    world_draw_clutter();
-    draw_chests();
+    if (state != ST_CREATE && state != ST_EQUIP) world_draw_objects(gtime);
+    if (state != ST_CREATE && state != ST_EQUIP) world_draw_water_fx(gtime);
+    if (state != ST_CREATE && state != ST_EQUIP) world_draw_clutter();
+    if (state != ST_CREATE && state != ST_EQUIP) draw_chests();
     PROF_MARK(2);
     skin_stat_reset();
-    draw_villagers();
+    if (state != ST_CREATE && state != ST_EQUIP) draw_villagers();
     PROF_MARK(8);                       /* moradores */
-    draw_npc();
-    draw_enemies();
+    if (state != ST_CREATE && state != ST_EQUIP) draw_npc();
+    if (state != ST_CREATE && state != ST_EQUIP) draw_enemies();
     PROF_MARK(9);                       /* NPC e inimigos */
     if (state != ST_TITLE && dlg_blend < 0.6f) draw_player();
     if (state == ST_CREATE) draw_create();
