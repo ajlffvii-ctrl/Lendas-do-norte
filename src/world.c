@@ -1140,6 +1140,7 @@ void world_draw_objects(float time)
         const Obj *o = &w_objs[i];
         float bound = obj_bound(o->type) * (o->s > 1.0f ? o->s : 1.0f);
         V3 c = v3(o->x, o->y + bound * 0.6f, o->z);
+        if (r_view_dist(c) > 95.0f) continue; /* distance culling: neblina cobre alem disso */
         if (!r_sphere_visible(c, bound)) continue;
         if (inst_type(o->type)) { draw_inst(o, r_view_dist(c)); continue; }
         if (o->bnt == 0) { draw_obj(o, time, i); continue; }
