@@ -3,20 +3,20 @@
 
 #include "mathx.h"
 
-#define W_CELLS   256
+#define W_CELLS   512
 #define W_CELL    2.0f
 #define W_SIZE    (W_CELLS * W_CELL)   /* 128 m */
 #define W_WATER   2.0f
 
 /* locais importantes */
-#define VILLAGE_X 232.0f
-#define VILLAGE_Z 262.0f
-#define RUIN_X    282.0f
-#define RUIN_Z    226.0f
-#define TAVERN_X  232.0f
-#define TAVERN_Z  276.5f
-#define LAKE_X    278.0f
-#define LAKE_Z    284.0f
+#define VILLAGE_X 488.0f
+#define VILLAGE_Z 518.0f
+#define RUIN_X    538.0f
+#define RUIN_Z    482.0f
+#define TAVERN_X  488.0f
+#define TAVERN_Z  532.5f
+#define LAKE_X    534.0f
+#define LAKE_Z    540.0f
 
 enum {
     OB_PINE, OB_ROCK, OB_HOUSE, OB_WELL, OB_PILLAR, OB_PILLAR_BROKEN,

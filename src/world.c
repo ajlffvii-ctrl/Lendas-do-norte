@@ -80,8 +80,8 @@ static float path_dist(float x, float z)
 static float raw_height(float x, float z)
 {
     float h = 3.2f + fbm(x * 0.035f, z * 0.035f) * 6.5f;
-    float d = dist2d(x, z, 256.0f, 256.0f), dl, dv, dr;
-    h += smooth(184.0f, 248.0f, d) * (16.0f + fbm(x * 0.09f, z * 0.09f) * 16.0f);
+    float d = dist2d(x, z, 512.0f, 512.0f), dl, dv, dr;
+    h += smooth(440.0f, 504.0f, d) * (16.0f + fbm(x * 0.09f, z * 0.09f) * 16.0f);
     dl = dist2d(x, z, LAKE_X, LAKE_Z);
     h -= smooth(17.0f, 5.0f, dl) * 7.5f;
     dv = dist2d(x, z, VILLAGE_X, VILLAGE_Z);
@@ -501,7 +501,7 @@ void world_init(void)
 
     /* pedras */
     rng_state = 777u;
-    for (k = 0; k < 3200 && w_nobjs < 160; k++) {
+    for (k = 0; k < 3200 && w_nobjs < 120; k++) {
         float x = 8.0f + frand() * 496.0f, z = 8.0f + frand() * 496.0f, s = 0.6f + frand() * 1.0f;
         float h = world_height(x, z);
         if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 16.0f) continue;
@@ -513,7 +513,7 @@ void world_init(void)
     }
 
     /* arvores de copa (carvalhos), em manchas de floresta; os pinheiros sairam */
-    for (k = 0; k < 28000 && w_nobjs < 650; k++) {
+    for (k = 0; k < 28000 && w_nobjs < 260; k++) {
         float x = 6.0f + frand() * 500.0f, z = 6.0f + frand() * 500.0f, s = 0.8f + frand() * 0.5f;
         float h = world_height(x, z), forest = fbm(x * 0.05f + 50.0f, z * 0.05f + 30.0f);
         if (forest < 0.48f && frand() > 0.08f) continue;
@@ -533,7 +533,7 @@ void world_init(void)
     }
 
     /* arbustos: na beira das florestas e nos campos (sem colisao) */
-    for (k = 0; k < 20000 && w_nobjs < 820; k++) {
+    for (k = 0; k < 20000 && w_nobjs < 340; k++) {
         float x = 6.0f + frand() * 500.0f, z = 6.0f + frand() * 500.0f, s = 0.8f + frand() * 0.6f;
         float h = world_height(x, z), forest = fbm(x * 0.05f + 50.0f, z * 0.05f + 30.0f);
         if (forest < 0.4f && frand() > 0.15f) continue;

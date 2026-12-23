@@ -75,7 +75,7 @@ typedef struct {
     unsigned char cell, add, a, kind;
 } Particle;
 
-#define MAX_EN 40
+#define MAX_EN 48
 #define MAX_FB 6
 #define MAX_PT 320
 #define MAX_MSG 4
@@ -561,24 +561,24 @@ void game_init(void)
     villagers_init();
 
     n_en = 0;
-    add_enemy(EN_WOLF, 258.0f, 254.0f, 0);
-    add_enemy(EN_WOLF, 265.0f, 267.0f, 0);
-    add_enemy(EN_WOLF, 271.0f, 250.0f, 0);
-    add_enemy(EN_WOLF, 256.0f, 278.0f, 0);
-    add_enemy(EN_WOLF, 277.0f, 262.0f, 0);
+    add_enemy(EN_WOLF, 514.0f, 510.0f, 0);
+    add_enemy(EN_WOLF, 521.0f, 523.0f, 0);
+    add_enemy(EN_WOLF, 527.0f, 506.0f, 0);
+    add_enemy(EN_WOLF, 512.0f, 534.0f, 0);
+    add_enemy(EN_WOLF, 533.0f, 518.0f, 0);
     add_enemy(EN_DRAUGR, RUIN_X - 6.0f, RUIN_Z + 7.0f, 0);
     add_enemy(EN_DRAUGR, RUIN_X + 6.0f, RUIN_Z - 6.0f, 0);
     add_enemy(EN_DRAUGR, RUIN_X + 4.0f, RUIN_Z + 7.0f, 0);
     add_enemy(EN_DRAUGR, RUIN_X - 1.0f, RUIN_Z + 1.0f, 1);
     { int i; for (i = 0; i < 32; i++) {
-        float x = 30.0f + rnd() * 452.0f, z = 30.0f + rnd() * 452.0f;
+        float x = 30.0f + rnd() * 964.0f, z = 30.0f + rnd() * 964.0f;
         if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 35.0f) continue;
         add_enemy(i % 2 ? EN_WOLF : EN_DRAUGR, x, z, 0);
     } }
 
     chests[0].x = RUIN_X - 2.5f; chests[0].z = RUIN_Z + 2.5f; chests[0].yaw = 2.36f;
     chests[0].quest = 1;
-    chests[1].x = 264.0f; chests[1].z = 292.0f; chests[1].yaw = 1.0f;
+    chests[1].x = 520.0f; chests[1].z = 548.0f; chests[1].yaw = 1.0f;
     { int ci; for (ci = 0; ci < NCHEST; ci++) chests[ci].y = world_height(chests[ci].x, chests[ci].z); }
 
     quest = 0;
@@ -1165,7 +1165,7 @@ static void update_enemies(float dt)
         if (!e->alive) {
             e->dead_t += dt;
             if (!e->boss && e->dead_t > 4.0f) {
-                float x = 30.0f + rnd() * 452.0f, z = 30.0f + rnd() * 452.0f;
+                float x = 30.0f + rnd() * 964.0f, z = 30.0f + rnd() * 964.0f;
                 if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) > 35.0f && dist2d(x, z, pl.x, pl.z) > 60.0f) {
                     e->x = x; e->z = z; e->hp = e->maxhp; e->alive = 1; e->aggro = 0; e->dead_t = 0.0f;
                     skin_play(&e->sa, CLIP_IDLE, 1, 1.0f);
