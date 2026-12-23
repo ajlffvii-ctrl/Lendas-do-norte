@@ -727,8 +727,9 @@ void world_draw_terrain(void)
     static VV vv[CHUNK + 1][CHUNK + 1];
     int ci, cj, a, b, budget = 1;
     V3 cp0 = r_cam_pos();
-    for (ci = 0; ci < NCH; ci++)
-        for (cj = 0; cj < NCH; cj++) {
+    { int cci = (int)(cp0.x / (CHUNK * W_CELL)), ccj = (int)(cp0.z / (CHUNK * W_CELL));
+    for (ci = cci - 6 < 0 ? 0 : cci - 6; ci < NCH && ci <= cci + 6; ci++)
+        for (cj = ccj - 6 < 0 ? 0 : ccj - 6; cj < NCH && cj <= ccj + 6; cj++) {
             float mn = ch_minh[ci][cj], mx = ch_maxh[ci][cj];
             V3 c = v3(((float)(ci * CHUNK) + CHUNK * 0.5f) * W_CELL, (mn + mx) * 0.5f,
                       ((float)(cj * CHUNK) + CHUNK * 0.5f) * W_CELL);
@@ -794,7 +795,7 @@ void world_draw_terrain(void)
                         r_tri_view_tex(&q[0], &q[1], &q[2], TX_WATER);
                         r_tri_view_tex(&q[3], &q[4], &q[5], TX_WATER);
                     }
-        }
+        } }
 }
 
 static void ruin_block(V3 base, float hx, float hz, float h, float yaw, Col c)
