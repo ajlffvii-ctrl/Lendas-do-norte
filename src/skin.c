@@ -629,6 +629,23 @@ void skin_draw_variant_hide(int v, const SkinAnim *a, V3 pos, float yaw, float s
     draw_common(var->m, a, pos, yaw, scale, col(0, 0, 0), 0.0f, var->parts & ~hide, &var->look, var);
 }
 
+/* mandibula: osso dela = cabeca * giro em torno do eixo x na articulacao (abre o queixo para baixo) */
+static void apply_jaw(const SkinModel *m, float open)
+{
+    const float *H = bm[6], *p = m->jaw;
+    float *J = bm[(int)m->jaw[3]];
+    float th = open * 0.16f, c = cosf(th), s = sinf(th);
+    float ty = p[1] - (c * p[1] - s * p[2]), tz = p[2] - (s * p[1] + c * p[2]);   /* t = p - R p */
+    int r;
+    for (r = 0; r < 3; r++) {
+        const float *h = H + r * 4;
+        J[r * 4 + 0] = h[0];
+        J[r * 4 + 1] = h[1] * c + h[2] * s;
+        J[r * 4 + 2] = -h[1] * s + h[2] * c;
+        J[r * 4 + 3] = h[1] * ty + h[2] * tz + h[3];
+    }
+}
+
 static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale,
                         Col tint, float amt, unsigned parts, const SkinLook *look, const Variant *var)
 {
@@ -636,6 +653,7 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
     int lod = r_view_dist(pos) > LOD_FAR * scale ? 1 : 0, k, b;
     if (m->nbones > MAX_BONES) return;
     pose(m, a);
+    if (m->jaw) apply_jaw(m, a->jaw);
     /* camera * (posicao, giro, escala) * osso */
     r_view_matrix(V);
     W[0] = cy * scale;  W[1] = 0;     W[2] = sy * scale;  W[3] = pos.x;

@@ -108,12 +108,17 @@ def cap(c, r, rings, seg, rot=0.0):
     return out
 
 
-def mouth(ch):
-    """boca aberta (parte "mouth", so aparece enquanto o personagem fala): por cima da emenda dos labios,
-    seguindo a superficie do rosto; dentes de cima, escuro por dentro e a lingua no fundo"""
+JAW_BONE = "ball_leaf_l"   # vira a mandibula (o jogo gira ele junto da cabeca). E a ponta do pe esquerdo: nas
+                           # animacoes ela anda colada no ball_l, entao os pesos dela passam para o ball_l
+
+
+def jaw_info(ch):
+    """emenda dos labios, superficie do rosto, largura da boca e eixo da mandibula (pose de bind)"""
+    if getattr(ch, "_jaw", None) is not None:
+        return ch._jaw
     eb = eyeballs(ch)
     if eb is None:
-        return
+        return None
     (c0, r), _ = eb
     g = ch.g
     V = None
@@ -122,45 +127,93 @@ def mouth(ch):
             if g.j["materials"][p["material"]]["name"].startswith("MI_Superhero"):
                 V = g.acc(p["attributes"]["POSITION"])
     if V is None:
-        return
+        return None
     ey, fem = c0[1], c0[1] < 1.68
     F = V[V[:, 2] > c0[2] + 0.010]                      # frente do rosto (sem o interior da boca)
     mid = F[(np.abs(F[:, 0]) < 0.004) & (F[:, 1] > ey - 0.085) & (F[:, 1] < ey - 0.062)]
     if len(mid) == 0:
-        return
-    sy = mid[np.argmin(mid[:, 2]), 1]                   # emenda dos labios: o ponto mais fundo do perfil
+        return None
+    sy = float(mid[np.argmin(mid[:, 2]), 1])            # emenda dos labios: o ponto mais fundo do perfil
     from scipy.spatial import cKDTree
     tree = cKDTree(F[:, :2])
 
-    def surf(x, y):
+    def surf(x, y, back=0.0):
         d, i = tree.query([x, y], k=5)
         w = 1.0 / (d + 1e-4)
-        return np.array([x, y, (F[i, 2] * w).sum() / w.sum() + 0.0012])
+        return np.array([x, y, (F[i, 2] * w).sum() / w.sum() - back])
 
     hw = 0.019 if fem else 0.021
-    hb = 0.0082 if fem else 0.0090
-    us = np.linspace(-1, 1, 13)
-    rows = []
-    for u in us:
-        k = 1.0 - u * u
-        top = sy + 0.0012 * k
-        bot = sy - hb * k ** 0.7
-        teeth = top - 0.0024 * k
-        midr = bot + (teeth - bot) * 0.4
-        rows.append([surf(u * hw, y) for y in (top, teeth, midr, bot)])
-    rows = np.array(rows)                               # [coluna][linha]
-    n = len(us)
-    vs = rows.reshape(-1, 3)
-    cols = {0: [], 1: [], 2: []}
-    for i in range(n - 1):
-        uc = (us[i] + us[i + 1]) / 2
-        for j in range(3):
-            a, b, c, d = i * 4 + j, (i + 1) * 4 + j, (i + 1) * 4 + j + 1, i * 4 + j + 1
-            kind = 0 if (j == 0 and abs(uc) < 0.65) else (2 if j == 2 and abs(uc) < 0.7 else 1)
-            cols[kind] += [[a, b, c], [a, c, d], [a, c, b], [a, d, c]]   # dos dois lados
-    for kind, cc in ((0, (196, 188, 170)), (1, (52, 20, 22)), (2, (104, 48, 48))):
-        if cols[kind]:
-            world_part(ch, "Head", (vs, cols[kind]), cc, "mouth")
+    pivot = np.array([0.0, sy + 0.035, c0[2] - 0.075])   # articulacao da mandibula, na frente da orelha
+    ch._jaw = dict(sy=sy, surf=surf, hw=hw, pivot=pivot, cz=c0[2])
+    return ch._jaw
+
+
+def jaw_weights(ch, pos, wb, ww, skip=None):
+    """parte de baixo do rosto (labio de baixo, queixo, barba) passa a seguir a mandibula"""
+    ji = jaw_info(ch)
+    if ji is None:
+        return wb, ww
+    jb = ch.jidx[JAW_BONE]
+    toe = wb == jb                                       # ponta do pe -> ball_l (mesma matriz nas animacoes),
+    if skip is not None:                                 # menos o interior da boca, que ja usa a mandibula
+        toe &= ~skip[:, None]
+    wb = np.where(toe, ch.jidx["ball_l"], wb)
+    sy, pv = ji["sy"], ji["pivot"]
+
+    def ss(e0, e1, x):
+        t = np.clip((x - e0) / (e1 - e0), 0, 1)
+        return t * t * (3 - 2 * t)
+    w = ss(sy + 0.0015, sy - 0.0025, pos[:, 1])                     # abaixo da emenda dos labios
+    w = w * ss(pv[2] + 0.015, pv[2] + 0.06, pos[:, 2])              # da frente da orelha para a frente
+    w = w * (1.0 - ss(sy - 0.05, sy - 0.078, pos[:, 1]))            # sob o queixo, volta para o pescoco
+    H = ch.jidx["Head"]
+    hd = np.where(wb[:, 0] == H, ww[:, 0], 0) + np.where(wb[:, 1] == H, ww[:, 1], 0)
+    # o outro osso (normalmente o pescoco) e o peso dele
+    ob = np.where(wb[:, 0] == H, wb[:, 1], wb[:, 0])
+    ow = 1.0 - hd
+    ok = (hd > 0.5) & (w > 0.01)
+    if skip is not None:
+        ok &= ~skip
+    wb = wb.copy(); ww = ww.copy()
+    for i in np.where(ok)[0]:
+        # cabeca*(1-w), mandibula*w e o outro osso: ficam os dois maiores (so 2 ossos por vertice)
+        cand = [(hd[i] * (1 - w[i]), H), (hd[i] * w[i], jb)]
+        if ow[i] > 1e-3 and ob[i] != H:
+            cand.append((ow[i], ob[i]))
+        cand.sort(reverse=True)
+        (a0, b0), (a1, b1) = cand[0], cand[1]
+        wb[i] = (b0, b1)
+        ww[i] = (a0 / (a0 + a1), a1 / (a0 + a1))
+    return wb, ww
+
+
+def mouth(ch):
+    """interior da boca (parte "mouth"): fica atras dos labios e so aparece quando a mandibula abre;
+    fundo escuro, dentes de cima (cabeca) e de baixo (mandibula)"""
+    ji = jaw_info(ch)
+    if ji is None:
+        return
+    sy, surf, hw = ji["sy"], ji["surf"], ji["hw"]
+    us = np.linspace(-1, 1, 8)
+
+    def band(y0f, y1f, back, wide, bone, color):
+        vs, ts = [], []
+        for u in us:
+            k = max(0.0, 1.0 - (u * u))
+            for yf in (y0f, y1f):
+                vs.append(surf(u * hw * wide, sy + yf(k), back))
+        n = len(us)
+        for i in range(n - 1):
+            a, b, c, d = 2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1
+            ts += [[a, b, c], [a, c, d], [a, c, b], [a, d, c]]     # dos dois lados
+        world_part(ch, bone, (np.array(vs), ts), color, "mouth")
+    # fundo escuro (fica na cabeca, cobre o vao ate a boca bem aberta)
+    band(lambda k: 0.003 * k, lambda k: -0.018 * k ** 0.6, 0.008, 0.92, "Head", (40, 14, 16))
+    # lingua, no fundo, vai com a mandibula
+    band(lambda k: -0.008 * k, lambda k: -0.016 * k ** 0.6, 0.0065, 0.7, JAW_BONE, (112, 50, 52))
+    # dentes de cima e de baixo
+    band(lambda k: 0.0008, lambda k: -0.0026 * k ** 0.5, 0.0040, 0.62, "Head", (204, 196, 178))
+    band(lambda k: -0.0008, lambda k: -0.0032 * k ** 0.5, 0.0045, 0.55, JAW_BONE, (188, 180, 162))
 
 
 def eyes(ch, color, tag="eye", grow=1.0, lids=None):
@@ -1316,7 +1369,7 @@ def mesh_c(pre, p, t, c, b, w, f, reg=None, mod=None, attach=None):
         A = attach
         extra += [carr(pre + "_apos", "float", [ff(x) for x in A["apos"].ravel()]),
                   carr(pre + "_anrm", "signed char", [int(round(x * 127)) for x in A["anrm"].ravel()], 24),
-                  carr(pre + "_awb", "unsigned char", [int(x) for x in A["awb"].ravel()], 24),
+                  carr(pre + "_awb", "unsigned char", [58 if int(x) == 59 else int(x) for x in A["awb"].ravel()], 24),   # 59 = mandibula
                   carr(pre + "_aww", "unsigned char", [int(round(x * 255)) for x in A["aww"][:, 0]], 24),
                   carr(pre + "_att", "unsigned short", [int(x) for x in A["att"].ravel()], 24),
                   carr(pre + "_attw", "unsigned char", [int(round(x * 255)) for x in A["attw"][:, :2].ravel()], 24),
@@ -1349,6 +1402,12 @@ def build_model(m, lib, out, preview):
         mouth(ch)
     add_brows(ch, m["brows"])
     pos, tris, cols, wb, ww, tags = ch.arrays()
+    if talks:
+        # olhos, palpebras e o interior da boca ficam como estao (o interior ja tem os ossos certos)
+        fixed = np.zeros(len(pos), bool)
+        for tg_ in ("mouth", "eye", "glow", "lids", "lids_lash", "lashes"):
+            fixed[tris[tags == tg_].ravel()] = True
+        wb, ww = jaw_weights(ch, pos, wb, ww, fixed)
     orig = cols.copy()
     panty = None
     cols, skin, reg, modv = paint(ch, pos, tris, cols, wb, tags, m["scheme"], top=m["body"] is FEMALE)
@@ -1474,6 +1533,8 @@ def build_model(m, lib, out, preview):
         hp.pos, hp.tris, hp.cols, hp.wb, hp.ww, hp.tag, hp.nv = [], [], [], [], [], [], 0
         hp.add_hair(fname, tint)
         P, T, C, B, W, _ = hp.arrays()
+        if talks:
+            B, W = jaw_weights(ch, P, B, W)       # barba e bigode de baixo acompanham o queixo
         for lod, tgt in ((0, b0), (1, b1)):
             p, t, c, b, w = reduce(P, T, C, B, W, tgt)
             out.append(mesh_c("%s_p%d_l%d" % (cname, k + 1, lod), p, t, c, b, w, np.full(len(t), F_TWO | hair_flag)))
@@ -1535,7 +1596,7 @@ def build_model(m, lib, out, preview):
                 selb = np.where(tags == "body")[0]
                 p, t, c4h, b, w = subset(pos, tris, np.c_[cols, skin * 255.0], wb, ww, selb)
                 dom = np.where(w[:, 0] >= w[:, 1], b[:, 0], b[:, 1])
-                keep = np.isin(names[dom], ["Head", "neck_01"])[t].all(1) & (p[t][:, :, 1].min(1) > ny - 0.07)
+                keep = np.isin(names[dom], ["Head", "neck_01", JAW_BONE])[t].all(1) & (p[t][:, :, 1].min(1) > ny - 0.07)
                 p2, t2, c2, b2, w2 = subset(p, t, c4h, b, w, np.where(keep)[0])
                 p2, t2, c2, b2, w2 = reduce(p2, t2, c2, b2, w2, HEAD_BUDGET[lod])
                 f2 = np.where(c2[:, 3] > 127, F_SKIN if m["skin_flag"] else 0, 0)
@@ -1652,7 +1713,13 @@ def build_model(m, lib, out, preview):
     low = [1 if any(n == k or (k.endswith("_") and n.startswith(k)) for k in LEGS) else 0 for n in ch.jname]
     out.append("static const unsigned char %s_lower[%d] = { %s };" % (cname, len(low), ", ".join(map(str, low))))
     out.append("const SkinModel skin_%s = { %d, %d, %s_parts, %s_clips, %s_anchors, %s_lower };" % (
-        cname, len(ch.joints), len(m["hair"]) + 1 + len(m.get("equip", [])), cname, cname, cname, cname))
+        cname, len(ch.joints), len(m["hair"]) + 1 + len(m.get("equip") or m.get("extra", [])), cname, cname, cname, cname))
+    ji = jaw_info(ch) if talks else None
+    if ji is not None:
+        pv = ji["pivot"]
+        out[-1] = out[-1].replace(" };", ", %s_jaw };" % cname)
+        out.insert(len(out) - 1, "static const float %s_jaw[4] = { %.5ff, %.5ff, %.5ff, %d };" % (
+            cname, pv[0], pv[1], pv[2], ch.jidx[JAW_BONE]))
     print(cname, "corpo", len(show[0][1]), "cabelos", hair_stats, file=sys.stderr)
 
 

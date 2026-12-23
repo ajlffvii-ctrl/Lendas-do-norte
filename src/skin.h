@@ -44,6 +44,7 @@ typedef struct {
     const SkinClip *clips;       /* na ordem de SkinClipId */
     const SkinAnchor *anchors;   /* ver SkinAnchorId */
     const unsigned char *lower;  /* nbones: 1 = osso das pernas (quadril, coxas, canelas, pes) */
+    const float *jaw;            /* mandibula: eixo (x, y, z na pose de bind) e o osso dela; NULL = sem */
 } SkinModel;
 
 typedef enum {
@@ -72,6 +73,7 @@ typedef struct SkinAnim_ {
        o tronco continua neste clipe, levado junto com o quadril (atacar andando, andar de lado) */
     const struct SkinAnim_ *legs;
     float legs_w;
+    float jaw;                   /* abertura da boca 0..1 (so modelos com mandibula) */
 } SkinAnim;
 
 /* aparencia escolhida pelo jogador: tom de pele (multiplicador 0..1) e cor do cabelo */

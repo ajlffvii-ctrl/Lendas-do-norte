@@ -1388,27 +1388,37 @@ typedef struct {
     int guard, armed, variant_armed, target, atk_i, hit_pending;   /* guarda: lutando com um lobo */
     float fight_t, atk_t, swap_t, calm_t, spark_t;
     float blink_t;               /* tempo ate a proxima piscada (negativo: piscando) */
-    float talk_t, mouth_t;       /* falando ainda por talk_t s; troca da boca (aberta/fechada) */
-    int mouth_open;
+    float talk_t, mouth_t, mouth_tg;   /* falando ainda por talk_t s; proxima silaba; abertura alvo */
     SkinAnim sa;
 } Villager;
 
 static Villager vil[MAX_VIL];
 static int n_vil;
 
-/* boca: enquanto fala, abre e fecha em tempos variados (silabas); calado fica fechada */
-static float npc_talk_t, npc_mouth_t;
-static int npc_mouth_open;
-static void mouth_step(float *talk_t, float *mouth_t, int *open, int chatting, float dt)
+/* boca: enquanto fala, a mandibula vai para uma abertura nova a cada silaba (umas mais abertas, outras
+   quase fechadas, pausas entre palavras) e chega nela suavemente; calado, fecha */
+static float npc_talk_t, npc_mouth_t, npc_mouth_tg;
+static void mouth_step(float *talk_t, float *mouth_t, float *tg, float *jaw, int chatting, float dt)
 {
+    float k;
     if (*talk_t > 0.0f) *talk_t -= dt;
-    if (*talk_t <= 0.0f && !chatting) { *open = 0; *mouth_t = 0.0f; return; }
-    *mouth_t -= dt;
-    if (*mouth_t <= 0.0f) {
-        *open = !*open;
-        *mouth_t = *open ? 0.07f + fxr() * 0.1f : 0.05f + fxr() * 0.08f;
-        if (!*open && fxr() < 0.12f) *mouth_t += 0.18f;   /* pausa entre palavras */
+    if (*talk_t <= 0.0f && !chatting) *tg = 0.0f;
+    else {
+        *mouth_t -= dt;
+        if (*mouth_t <= 0.0f) {
+            if (*tg > 0.25f) {                       /* fecha entre as silabas */
+                *tg = fxr() * 0.12f;
+                *mouth_t = 0.045f + fxr() * 0.05f;
+                if (fxr() < 0.14f) { *tg = 0.0f; *mouth_t += 0.16f + fxr() * 0.12f; }   /* fim de palavra */
+            } else {
+                *tg = 0.35f + fxr() * 0.65f;
+                *mouth_t = 0.07f + fxr() * 0.09f;
+            }
+        }
     }
+    k = dt * 24.0f;
+    if (k > 1.0f) k = 1.0f;
+    *jaw += (*tg - *jaw) * k;
 }
 
 static int npc_blinking(void)
@@ -1422,9 +1432,9 @@ static int npc_blinking(void)
 static int npc_talking(void)
 {
 #ifdef HOST_BUILD
-    if (getenv("MOUTH")) return 1;
+    if (getenv("MOUTH")) { npc_sa.jaw = (float)atof(getenv("MOUTH")); return 1; }
 #endif
-    return npc_mouth_open;
+    return npc_sa.jaw > 0.03f;
 }
 
 /* fala de dialogo: o tempo de boca mexendo vem do tamanho do texto */
@@ -1758,7 +1768,7 @@ static void villagers_update(float dt)
         v->blink_t -= dt;                 /* piscar: 0,13 s a cada 2,5 a 6 s */
         if (v->blink_t < -0.13f) v->blink_t = 2.5f + fxr() * 3.5f;
         /* conversa com gestos com outro morador: fala em trechos, um de cada vez */
-        mouth_step(&v->talk_t, &v->mouth_t, &v->mouth_open,
+        mouth_step(&v->talk_t, &v->mouth_t, &v->mouth_tg, &v->sa.jaw,
                    v->sa.clip == CLIP_CHAT && !(state == ST_DIALOG && dlg_who == i) &&
                    fmodf(gtime * 0.37f + (float)i * 0.5f, 1.0f) < 0.5f, dt);
 #ifdef HOST_BUILD
@@ -1823,10 +1833,10 @@ static void draw_villagers(void)
         V3 o = v3(v->x, world_height(v->x, v->z), v->z);
         if (v->variant < 0 || dist2d(pl.x, pl.z, v->x, v->z) > 60.0f) continue;
         if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), 1.2f)) continue;
-        int blink = v->blink_t < 0.0f, talk = v->mouth_open;
+        int blink = v->blink_t < 0.0f, talk = v->sa.jaw > 0.03f;
 #ifdef HOST_BUILD
         blink |= getenv("BLINK") != 0;
-        talk |= getenv("MOUTH") != 0;
+        if (getenv("MOUTH")) { ((Villager *)v)->sa.jaw = (float)atof(getenv("MOUTH")); talk = 1; }
 #endif
         skin_draw_variant_hide(v->armed && v->variant_armed >= 0 ? v->variant_armed : v->variant, &v->sa, o, v->yaw, 1.0f,
                                (blink ? 1u << HP_LASHES : 1u << HP_LIDS) | (talk ? 0u : 1u << HP_MOUTH));
@@ -2121,7 +2131,7 @@ static void animate(float dt)
         else skin_play(&npc_sa, state == ST_DIALOG && dlg_who < 0 ? CLIP_CHAT : CLIP_FOLD, 0, 1.0f);
     }
     skin_update(&npc_sa, &skin_elder, dt);
-    mouth_step(&npc_talk_t, &npc_mouth_t, &npc_mouth_open, 0, dt);
+    mouth_step(&npc_talk_t, &npc_mouth_t, &npc_mouth_tg, &npc_sa.jaw, 0, dt);
 
     for (i = 0; i < n_en; i++) {
         Enemy *e = &en[i];
