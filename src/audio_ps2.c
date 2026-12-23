@@ -1,8 +1,9 @@
 /* Som no PS2 com o audsrv (PS2SDK), tudo na linha principal do jogo (sem linhas extras, sem retorno do IOP):
    - efeitos: SOM/SONS.PAK (ADPCM do SPU2) lido do disco no inicio e enviado a memoria do SPU2;
-   - musica: SOM/<NOME>.PCM (22050 Hz, 16 bits, estereo), os 4 arquivos abertos no inicio. A cada quadro,
+   - musica: SOM/<NOME>.PCM (22050 Hz, 16 bits, estereo), localizados no disco no inicio. A cada quadro,
      audio_update() pergunta ao audsrv quanto cabe no buffer dele (~0,1 s), mistura exatamente isso a partir
-     de um buffer grande na memoria (~1 s por faixa) e le no maximo um pedaco pequeno (8 KB) do disco.
+     de um buffer grande na memoria (~1 s por faixa) e cuida de UMA leitura do disco em segundo plano
+     (sceCdRead sem esperar: so confere no quadro seguinte se acabou), entao o jogo nunca para esperando o disco.
      Na troca de faixa a antiga some tocando o que ja esta na memoria (sem ler mais), entao o disco nunca
      fica alternando entre dois arquivos. */
 #include <kernel.h>
@@ -10,6 +11,7 @@
 #include <loadfile.h>
 #include <sbv_patches.h>
 #include <audsrv.h>
+#include <libcdvd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,26 +23,30 @@ extern unsigned int size_audsrv_irx;
 
 #define RATE      22050
 #define RING      (96 * 1024)          /* por faixa (~1,1 s) */
-#define READ_STEP (8 * 1024)           /* uma leitura do disco por quadro, no maximo */
+#define READ_SEC  16                   /* setores por leitura (32 KB) */
+#define READ_STEP (READ_SEC * 2048)
 #define MIX_MAX   9216                 /* o buffer do audsrv tem ~9,4 KB */
 #define START_AT  (24 * 1024)          /* so comeca a tocar com isto na memoria */
 #define FADE_S    0.6f
 
 typedef struct {
-    FILE *fp;
     unsigned char *ring;
     int wpos, rpos;                    /* bytes escritos / lidos (crescem sem parar) */
     int mus, reading, ready, fails;
+    unsigned int pos;                  /* proximo byte do arquivo a ler (multiplo de 2048) */
+    int gen;                           /* muda a cada troca de faixa (descarta leitura antiga) */
     float gain, target;
 } Stream;
 
 static int ok, music_ok, music_vol = 70, want_mus = -1, active, underruns;
 static audsrv_adpcm_t sfx[SFX_COUNT];
 static int sfx_loaded[SFX_COUNT];
-static FILE *files[MUS_COUNT];
+static unsigned int mus_lsn[MUS_COUNT], mus_size[MUS_COUNT];
+static int rd_busy, rd_stream, rd_gen, rd_bytes;   /* leitura em andamento */
 static Stream st[2];
 static short mixbuf[MIX_MAX / 2] __attribute__((aligned(64)));
 static unsigned char rdbuf[READ_STEP] __attribute__((aligned(64)));
+static sceCdRMode rd_mode = { 0, SCECdSpinNom, SCECdSecS2048, 0 };
 static const char *mus_names[MUS_COUNT] = MUS_ARQUIVOS;
 
 static int ring_used(const Stream *s) { return s->wpos - s->rpos; }
@@ -96,10 +102,12 @@ void audio_init(void)
     st[0].ring = memalign(64, RING);
     st[1].ring = memalign(64, RING);
     if (!st[0].ring || !st[1].ring) return;
+    sceCdInit(SCECdINoD);
     for (i = 0; i < MUS_COUNT; i++) {
         char path[48];
-        snprintf(path, sizeof(path), "cdrom0:\\SOM\\%s.PCM;1", mus_names[i]);
-        files[i] = fopen(path, "rb");
+        sceCdlFILE fl;
+        snprintf(path, sizeof(path), "\\SOM\\%s.PCM;1", mus_names[i]);
+        if (sceCdSearchFile(&fl, path)) { mus_lsn[i] = fl.lsn; mus_size[i] = fl.size; }
     }
     st[0].mus = st[1].mus = -1;
     music_ok = 1;
@@ -181,9 +189,9 @@ void audio_update(void)
         n->target = 1.0f;
         n->ready = 0;
         n->fails = 0;
-        n->fp = want_mus >= 0 ? files[want_mus] : 0;
-        n->reading = n->fp != 0;
-        if (n->fp) fseek(n->fp, 0, SEEK_SET);
+        n->pos = 0;
+        n->gen++;
+        n->reading = want_mus >= 0 && mus_size[want_mus] > 0;
         active ^= 1;
     }
 
@@ -196,22 +204,36 @@ void audio_update(void)
         audsrv_play_audio((const char *)mixbuf, bytes);
     }
 
-    /* uma leitura do disco por quadro, so da faixa atual */
-    s = &st[active];
-    if (s->reading && s->fp && RING - ring_used(s) >= READ_STEP) {
-        int got = (int)fread(rdbuf, 1, READ_STEP, s->fp), w, first;
-        if (got <= 0) {                                   /* fim: volta ao comeco (laco) */
-            if (++s->fails > 3) s->reading = 0;
-            else fseek(s->fp, 0, SEEK_SET);
-            return;
+    /* leitura do disco em segundo plano: confere se a anterior acabou; se nao ha nenhuma, pede a proxima */
+    if (rd_busy) {
+        if (sceCdSync(1) != 0) return;                    /* ainda lendo */
+        rd_busy = 0;
+        s = &st[rd_stream];
+        if (sceCdGetError() != 0 || s->gen != rd_gen || !s->reading) {
+            if (s->gen == rd_gen && ++s->fails > 8) s->reading = 0;
+        } else {
+            int got = rd_bytes, w = s->wpos % RING, first;
+            InvalidDCache(rdbuf, rdbuf + READ_STEP - 1);
+            s->fails = 0;
+            first = got < RING - w ? got : RING - w;
+            memcpy(s->ring + w, rdbuf, first);
+            if (got > first) memcpy(s->ring, rdbuf + first, got - first);
+            s->wpos += got;
+            s->pos += READ_STEP;
+            if (s->pos >= mus_size[s->mus]) s->pos = 0;      /* fim: volta ao comeco (laco) */
         }
-        s->fails = 0;
-        got &= ~3;
-        w = s->wpos % RING;
-        first = got < RING - w ? got : RING - w;
-        memcpy(s->ring + w, rdbuf, first);
-        if (got > first) memcpy(s->ring, rdbuf + first, got - first);
-        s->wpos += got;
+    }
+    s = &st[active];
+    if (s->reading && s->mus >= 0 && RING - ring_used(s) >= READ_STEP) {
+        unsigned int left = mus_size[s->mus] - s->pos, nsec;
+        rd_bytes = left < READ_STEP ? (int)left & ~3 : READ_STEP;
+        nsec = ((unsigned int)rd_bytes + 2047) / 2048;
+        SyncDCache(rdbuf, rdbuf + READ_STEP - 1);
+        if (rd_bytes > 0 && sceCdRead(mus_lsn[s->mus] + s->pos / 2048, nsec, rdbuf, &rd_mode)) {
+            rd_busy = 1;
+            rd_stream = active;
+            rd_gen = s->gen;
+        } else if (++s->fails > 600) s->reading = 0;     /* o disco recusa ha ~10 s: desiste da faixa */
     }
 }
 

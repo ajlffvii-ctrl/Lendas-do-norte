@@ -1,5 +1,6 @@
 /* Lendas do Norte - terreno procedural, objetos do cenario e colisao */
 #include <stdio.h>
+#include <string.h>
 #include <stdlib.h>
 #include "world.h"
 #include "render.h"
@@ -736,7 +737,9 @@ int world_collide(float *x, float *z, float r)
 void world_draw_terrain(void)
 {
     static VV vv[CHUNK + 1][CHUNK + 1];
-    int ci, cj, a, b, budget = 1;
+    static unsigned char ee_tri[CHUNK * CHUNK * 2];   /* triangulos do pedaco que vao pelo EE */
+    float V[12];
+    int ci, cj, a, b, budget = 1, vset = 0, ee_all, ee_any = 0;
     V3 cp0 = r_cam_pos();
     { int cci = (int)(cp0.x / (CHUNK * W_CELL)), ccj = (int)(cp0.z / (CHUNK * W_CELL));
     for (ci = cci - 6 < 0 ? 0 : cci - 6; ci < NCH && ci <= cci + 6; ci++)
@@ -752,12 +755,42 @@ void world_draw_terrain(void)
             }
             if (!r_sphere_visible(c, rad)) continue;
 
+            ee_all = 1;
             if (vu1_active() && ch_vu[ci][cj] >= 0) {
                 V3 cp = r_cam_pos();
+                int mesh = ch_vu[ci][cj], nb = vu1_mesh_batches(mesh);
                 if (dist2d(cp.x, cp.z, c.x, c.z) > 8.0f + (mx - mn) * 0.5f) {
-                    vu1_draw_static(ch_vu[ci][cj]);
+                    vu1_draw_static(mesh);
                     if (wvu[ci][cj] >= 0) vu1_draw_static(wvu[ci][cj]);
                     continue;
+                }
+                /* perto da camera: cada lote (~17 triangulos) que fica bem na frente do plano de perto vai pela
+                   VU1; so os que encostam na camera ou saem muito pelos lados vao pelo EE (que recorta).
+                   Antes o pedaco inteiro (128 triangulos) ia pelo EE: o terreno pesava ~8 ms no PS2 */
+                if (nb > 0 && vu1_room(nb * 3)) {
+                    int bb, begun = 0;
+                    if (!vset) { r_view_matrix(V); vset = 1; }
+                    memset(ee_tri, 0, sizeof(ee_tri));
+                    ee_all = 0;
+                    for (bb = 0; bb < nb; bb++) {
+                        const float *sp = vu1_batch_sphere(mesh, bb);
+                        float r = sp[3] * 1.05f;
+                        float vx = V[0] * sp[0] + V[1] * sp[1] + V[2] * sp[2] + V[3];
+                        float vy = V[4] * sp[0] + V[5] * sp[1] + V[6] * sp[2] + V[7];
+                        float vz = V[8] * sp[0] + V[9] * sp[1] + V[10] * sp[2] + V[11];
+                        if (vz + r < R_NEAR) continue;                              /* todo atras da camera */
+                        if (vz - r > 1.2f && fabsf(vx) + r < 3.0f * (vz - r) && fabsf(vy) + r < 3.0f * (vz - r)) {
+                            if (!begun) { vu1_begin_skinned((const float (*)[12])V, 1, 0.0f, 0, 0, 0, 0); begun = 1; }
+                            vu1_draw_batch(mesh, bb);
+                        } else {
+                            int cnt, k;
+                            const int *tl = vu1_batch_tris(mesh, bb, &cnt);
+                            for (k = 0; k < cnt; k++)
+                                if (tl[k] >= 0 && tl[k] < CHUNK * CHUNK * 2) ee_tri[tl[k]] = 1;
+                            ee_any = 1;
+                        }
+                    }
+                    if (!ee_any) goto water_ee;
                 }
             }
 
@@ -779,6 +812,7 @@ void world_draw_terrain(void)
                         VV q[3];
                         float suv[3][2];
                         int k;
+                        if (!ee_all && !ee_tri[(a * CHUNK + b) * 2 + t]) continue;   /* este foi pela VU1 */
                         for (k = 0; k < 3; k++) q[k] = vv[a + ter_tri[t * 3 + k][0]][b + ter_tri[t * 3 + k][1]];
                         if (steep_uv(i, j, t, suv))
                             for (k = 0; k < 3; k++) { q[k].u = suv[k][0]; q[k].v = suv[k][1]; r_vv_prep(&q[k]); }
@@ -787,6 +821,8 @@ void world_draw_terrain(void)
                 }
 
             /* agua perto da camera: pelo EE (recorta), com a mesma cor por profundidade */
+          water_ee:
+            ee_any = 0;
             if (mn < W_WATER)
                 for (a = 0; a < CHUNK; a += 2)
                     for (b = 0; b < CHUNK; b += 2) {

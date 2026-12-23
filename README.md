@@ -176,8 +176,9 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
   *Voice Clip Pack - Male Adventurer RPG* (wolfwoot) e da heroína *Female RPG Voice Starter Pack* (cicifyre),
   lobos *Dog Snarl Grunt Grumble* (qubodup) e *Wolf Monster Sound* (CaveboyTup), mortos-vivos *Zombie moans*
   (Darsycho) e *Zombie Pain* (Vinrax).
-- No PS2 o som usa o **audsrv** do PS2SDK (módulo embutido no ELF). A música vem de duas linhas de execução: uma lê
-  o disco para buffers grandes e outra só mistura e entrega ao audsrv, então a espera do disco não corta o som.
+- No PS2 o som usa o **audsrv** do PS2SDK (módulo embutido no ELF), tudo na linha principal do jogo: a cada
+  quadro a música é misturada de um buffer de ~1 s por faixa e entregue ao audsrv só no espaço livre dele, e o disco é
+  lido em segundo plano (`sceCdRead` sem esperar, 32 KB por vez), então o jogo nunca para esperando o disco.
   Se algo falhar (módulo, disco), o jogo segue mudo. `tools/build_sounds.py` refaz `SONS.PAK`, `src/sons.h` e as
   músicas em `assets/som/musica/` (o CI converte para PCM com ffmpeg).
 
