@@ -19,8 +19,6 @@ static short hgt[NV][NV];   /* altura x16 */
 #define HGT(i,j) ((float)hgt[i][j] * 0.0625f)
 static unsigned char vcol[NV][NV][3];
 static unsigned char vtex[NV][NV];          /* tipo de solo de cada vertice */
-static unsigned char ttex[W_CELLS][W_CELLS][2];   /* textura de cada triangulo do solo */
-static unsigned char clutter[W_CELLS][W_CELLS];   /* capim/flores da celula: 0 = nada; 1..4 modelo, bits 4-5 giro */
 static float ch_minh[NCH][NCH], ch_maxh[NCH][NCH];
 static int tree_vu[TREE_NMODELS * 2];   /* malha da VU1 de cada modelo da natureza (perto, longe) */
 static int prop_vu[PM_COUNT * 2];       /* malha da VU1 das casas e objetos da vila */
@@ -192,7 +190,7 @@ static int build_chunk(int i, int j)
                 float wx = (float)xi * W_CELL, wz = (float)zi * W_CELL, u = wx * T_UV, v = wz * T_UV;
                 if (t % 3 == 0) st = steep_uv(x0, z0, t / 3, suv);
                 if (st) { u = suv[t % 3][0]; v = suv[t % 3][1]; }
-                vu1_mesh_vertex_tex(wx, HGT(xi,zi), wz, c.r, c.g, c.b, u, v, ttex[x0][z0][t / 3]);
+                vu1_mesh_vertex_tex(wx, HGT(xi,zi), wz, c.r, c.g, c.b, u, v, vtex[x0][z0]);
             }
         }
     return vu1_mesh_end();
@@ -410,7 +408,7 @@ void world_init(void)
                     for (q = 0; q < 5; q++)
                         if (a0 == pri[q] || a1 == pri[q] || a2 == pri[q]) { best = pri[q]; break; }
                 }
-                ttex[i][j][t] = (unsigned char)best;
+                vtex[i][j] = (unsigned char)best;
             }
         }
 
@@ -552,34 +550,6 @@ void world_init(void)
     build_water();
     list_water_cells();
 
-    /* capim, flores e pedrinhas: celulas de grama, planas, longe de caminhos, casas e objetos */
-    for (i = 0; i < W_CELLS; i++)
-        for (j = 0; j < W_CELLS; j++) {
-            float x = ((float)i + 0.5f) * W_CELL, z = ((float)j + 0.5f) * W_CELL;
-            float dens = fbm(x * 0.12f + 70.0f, z * 0.12f + 40.0f), hsh;
-            int ok = vtex[i][j] == TX_GRASS && vtex[i + 1][j] == TX_GRASS && vtex[i][j + 1] == TX_GRASS &&
-                     vtex[i + 1][j + 1] == TX_GRASS && ttex[i][j][0] == TX_GRASS && ttex[i][j][1] == TX_GRASS;
-            clutter[i][j] = 0;
-            if (!ok || world_normal(x, z).y < 0.88f || path_dist(x, z) < 3.4f) continue;
-            if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 11.0f || dist2d(x, z, RUIN_X, RUIN_Z) < 12.0f) continue;
-            hsh = fbm(x * 3.1f + 5.0f, z * 2.7f + 9.0f) * 997.0f;
-            hsh -= (float)(int)hsh;
-            if (hsh > 0.4f + 0.6f * dens) continue;            /* ralo ou cheio, em manchas */
-            for (k = 0; k < w_nobjs; k++) {
-                const Obj *o = &w_objs[k];
-                float rr = o->type == OB_HOUSE || o->type == OB_TAVERN ? 6.0f :
-                           o->type == OB_PINE || o->type == OB_BUSH || o->type == OB_ROCK ? 0.9f * o->s : 2.0f;
-                if (dist2d(x, z, o->x, o->z) < rr + 1.2f) break;
-            }
-            if (k < w_nobjs) continue;
-            k = (int)(hsh * 4000.0f);
-            {   /* na floresta: samambaias; no campo: capim, flores e pedrinhas */
-                float forest = fbm(x * 0.05f + 50.0f, z * 0.05f + 30.0f);
-                int m = forest > 0.46f ? 5 + (k & 1) : 1 + (k % 5 == 4 ? 3 : k & 3);
-                if (forest > 0.4f && forest <= 0.46f) m = (k & 1) ? 6 : 1 + (k & 3);
-                clutter[i][j] = (unsigned char)(m + ((k >> 3) & 3) * 16);
-            }
-        }
 }
 
 /* capim perto da camera: cada celula e uma malha de 2 x 2 m, inclinada no plano do terreno */
@@ -597,7 +567,7 @@ void world_draw_clutter(void)
     r_view_matrix(V);
     for (i = i0; i <= i1; i++)
         for (j = j0; j <= j1; j++) {
-            int cl = clutter[i][j], idx, vu, rot, a, b;
+            int cl = (hash2(i * 7 + 1, j * 13 + 3) > 0.45f && vtex[i][j] == TX_GRASS) ? 1 + (int)(hash2(i, j) * 4.0f) + ((i + j) & 3) * 16 : 0, idx, vu, rot, a, b;
             float bx = ((float)i + 0.5f) * W_CELL, bz = ((float)j + 0.5f) * W_CELL, by, sx, sz, c, sn;
             float M[12], MV[12];
             const TreeLod *t;
@@ -776,7 +746,7 @@ void world_draw_terrain(void)
                         for (k = 0; k < 3; k++) q[k] = vv[a + ter_tri[t * 3 + k][0]][b + ter_tri[t * 3 + k][1]];
                         if (steep_uv(i, j, t, suv))
                             for (k = 0; k < 3; k++) { q[k].u = suv[k][0]; q[k].v = suv[k][1]; r_vv_prep(&q[k]); }
-                        r_tri_view_tex(&q[0], &q[1], &q[2], ttex[i][j][t]);
+                        r_tri_view_tex(&q[0], &q[1], &q[2], vtex[i][j]);
                     }
                 }
 
