@@ -2177,7 +2177,8 @@ static void update_create(const Input *in, unsigned pressed, float dt)
         if (in->buttons & BTN_L2) preview_yaw -= 2.0f * dt;
         if (in->buttons & BTN_R2) preview_yaw += 2.0f * dt;
     }
-    preview_zoom = clampf(preview_zoom + in->ry * 2.0f * dt, 1.2f, 5.0f);
+    skin_play(&pl_sa, CLIP_IDLE, 0, 1.0f);
+    preview_zoom = clampf(preview_zoom + in->ry * 2.0f * dt, 1.8f, 2.9f);
     pl.yaw = preview_yaw;
 
     if ((pressed & BTN_START) || ((pressed & BTN_CROSS) && create_row == 5)) {
@@ -2236,7 +2237,8 @@ static void update_equip(const Input *in, unsigned pressed, float dt)
         if (in->buttons & BTN_L2) preview_yaw -= 2.0f * dt;
         if (in->buttons & BTN_R2) preview_yaw += 2.0f * dt;
     }
-    preview_zoom = clampf(preview_zoom + in->ry * 2.0f * dt, 1.2f, 5.0f);
+    skin_play(&pl_sa, CLIP_IDLE, 0, 1.0f);
+    preview_zoom = clampf(preview_zoom + in->ry * 2.0f * dt, 1.8f, 2.9f);
     pl.yaw = preview_yaw;
     if (pressed & (BTN_CIRCLE | BTN_START | BTN_TRIANGLE)) {
         pl.yaw = eq_saved_yaw;
@@ -2978,9 +2980,9 @@ void game_render(void)
 #else
     if (state == ST_EQUIP) draw_equip();
 #endif
-    draw_shadows();
+    if (state != ST_CREATE && state != ST_EQUIP) draw_shadows();
     PROF_MARK(7);                       /* heroi (e telas de criacao/equipamento) */
-    draw_effects();
+    if (state != ST_CREATE && state != ST_EQUIP) draw_effects();
 
     switch (state) {
     case ST_TITLE:
