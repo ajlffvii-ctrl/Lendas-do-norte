@@ -457,7 +457,7 @@ static void spawn_particles(V3 p, int n, Col c, float speed)
 static int terrain_ok(float ox, float oz, float nx, float nz)
 {
     float hn = world_height(nx, nz);
-    if (nx < 5.0f || nz < 5.0f || nx > W_SIZE - 5.0f || nz > W_SIZE - 5.0f) return 0;
+    nx = fmodf(nx + W_SIZE, W_SIZE); nz = fmodf(nz + W_SIZE, W_SIZE); /* mapa em loop */
     if (hn < W_WATER - 0.9f) return 0;
     if (hn > world_height(ox, oz) && world_normal(nx, nz).y < 0.64f) return 0;
     return 1;

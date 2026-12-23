@@ -81,7 +81,6 @@ static float raw_height(float x, float z)
 {
     float h = 3.2f + fbm(x * 0.035f, z * 0.035f) * 6.5f;
     float d = dist2d(x, z, 512.0f, 512.0f), dl, dv, dr;
-    h += smooth(440.0f, 504.0f, d) * (16.0f + fbm(x * 0.09f, z * 0.09f) * 16.0f);
     dl = dist2d(x, z, LAKE_X, LAKE_Z);
     h -= smooth(17.0f, 5.0f, dl) * 7.5f;
     dv = dist2d(x, z, VILLAGE_X, VILLAGE_Z);
