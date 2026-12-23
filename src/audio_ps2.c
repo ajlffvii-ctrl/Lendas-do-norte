@@ -21,7 +21,8 @@ extern unsigned char audsrv_irx[];
 extern unsigned int size_audsrv_irx;
 
 #define RATE      22050
-#define CHUNK     4096                 /* bytes entregues por vez ao audsrv (~46 ms) */
+#define CHUNK     4096                 /* o audsrv chama de volta quando cabe isto (~46 ms) */
+#define MIX_MAX   8192                 /* no maximo isto por entrega (o buffer do audsrv tem ~9 KB) */
 #define RING      (128 * 1024)         /* buffer por faixa (~1,5 s) */
 #define READ_STEP (16 * 1024)
 #define FADE_S    1.5f
@@ -32,6 +33,7 @@ typedef struct {
     volatile int wpos, rpos;           /* bytes escritos / lidos (crescem sem parar) */
     volatile int mus;                  /* faixa (MUS_*) ou -1 */
     volatile int ready;
+    int fails;                         /* leituras seguidas sem dado (falha do disco): fecha a faixa */
     float gain, target;                /* ganho atual e alvo (mistura) */
 } Stream;
 
@@ -44,7 +46,7 @@ static volatile int music_vol = 70;
 static int fill_sema = -1, read_sema = -1;
 static unsigned char mix_stack[16 * 1024] __attribute__((aligned(16)));
 static unsigned char read_stack[16 * 1024] __attribute__((aligned(16)));
-static short mixbuf[CHUNK / 2] __attribute__((aligned(64)));
+static short mixbuf[MIX_MAX / 2] __attribute__((aligned(64)));
 
 static const char *mus_names[MUS_COUNT] = MUS_ARQUIVOS;
 
@@ -71,6 +73,7 @@ static void reader(void *arg)
             n->ready = 0;
             if (n->fp) { fclose(n->fp); n->fp = 0; }
             n->wpos = n->rpos = 0;
+            n->fails = 0;
             n->gain = 0.0f;
             n->mus = want;
             if (want >= 0) {
@@ -92,7 +95,12 @@ static void reader(void *arg)
             }
             if (RING - ring_used(s) >= READ_STEP) {
                 int got = (int)fread(tmp, 1, READ_STEP, s->fp), w, first;
-                if (got <= 0) { fseek(s->fp, 0, SEEK_SET); busy = 1; continue; }   /* fim: volta ao comeco */
+                if (got <= 0) {                                    /* fim: volta ao comeco (laco) */
+                    if (++s->fails > 2) { s->ready = 0; fclose(s->fp); s->fp = 0; continue; }
+                    fseek(s->fp, 0, SEEK_SET);
+                    continue;
+                }
+                s->fails = 0;
                 got &= ~3;
                 w = s->wpos % RING;
                 first = got < RING - w ? got : RING - w;
@@ -107,35 +115,46 @@ static void reader(void *arg)
     }
 }
 
-/* linha da mistura: entrega CHUNK bytes sempre que o audsrv tem espaco */
+/* linha da mistura: o audsrv avisa quando o buffer dele (~0,1 s) tem espaco; aqui se pergunta QUANTO espaco ha
+   e se entrega exatamente isso (o audsrv descarta o que nao cabe: mandar mais cortava a musica e fazia a
+   leitura do disco correr 4x mais rapido, roubando o processador do jogo) */
 static void mixer(void *arg)
 {
-    const float step = (float)(CHUNK / 4) / (float)RATE / FADE_S;
     (void)arg;
     for (;;) {
-        int i, k, n = CHUNK / 4;
-        float mv = (float)music_vol / 100.0f;
-        memset(mixbuf, 0, sizeof(mixbuf));
-        for (k = 0; k < 2; k++) {
-            Stream *s = &st[k];
-            float g0, g1;
-            if (!s->ready) continue;
-            g0 = s->gain;
-            if (s->gain < s->target) { s->gain += step; if (s->gain > s->target) s->gain = s->target; }
-            else if (s->gain > s->target) { s->gain -= step; if (s->gain < s->target) s->gain = s->target; }
-            g1 = s->gain;
-            if (ring_used(s) < CHUNK) continue;                 /* disco atrasou: este pedaco fica sem ela */
-            for (i = 0; i < n; i++) {
-                const short *src = (const short *)(s->ring + ((s->rpos + i * 4) % RING));
-                float g = (g0 + (g1 - g0) * (float)i / (float)n) * mv;
-                int l = mixbuf[i * 2] + (int)(src[0] * g), r = mixbuf[i * 2 + 1] + (int)(src[1] * g);
-                mixbuf[i * 2] = (short)(l > 32767 ? 32767 : l < -32768 ? -32768 : l);
-                mixbuf[i * 2 + 1] = (short)(r > 32767 ? 32767 : r < -32768 ? -32768 : r);
+        int avail = audsrv_available();
+        if (avail >= 1024) {
+            int bytes = avail & ~3, n, i, k, mv = music_vol * 256 / 100;
+            if (bytes > MIX_MAX) bytes = MIX_MAX;
+            n = bytes / 4;
+            memset(mixbuf, 0, bytes);
+            for (k = 0; k < 2; k++) {
+                Stream *s = &st[k];
+                int g0, g1, rp;
+                float step = (float)n / (float)RATE / FADE_S;
+                if (!s->ready) continue;
+                g0 = (int)(s->gain * 256.0f);
+                if (s->gain < s->target) { s->gain += step; if (s->gain > s->target) s->gain = s->target; }
+                else if (s->gain > s->target) { s->gain -= step; if (s->gain < s->target) s->gain = s->target; }
+                g1 = (int)(s->gain * 256.0f);
+                if (ring_used(s) < bytes) continue;               /* disco atrasou: este pedaco fica sem ela */
+                g0 = g0 * mv >> 8;
+                g1 = g1 * mv >> 8;
+                rp = s->rpos % RING;
+                for (i = 0; i < n; i++) {
+                    const short *src = (const short *)(s->ring + rp);
+                    int g = g0 + (g1 - g0) * i / n;
+                    int l = mixbuf[i * 2] + (src[0] * g >> 8), r = mixbuf[i * 2 + 1] + (src[1] * g >> 8);
+                    mixbuf[i * 2] = (short)(l > 32767 ? 32767 : l < -32768 ? -32768 : l);
+                    mixbuf[i * 2 + 1] = (short)(r > 32767 ? 32767 : r < -32768 ? -32768 : r);
+                    rp += 4;
+                    if (rp >= RING) rp = 0;
+                }
+                s->rpos += bytes;
             }
-            s->rpos += CHUNK;
+            audsrv_play_audio((const char *)mixbuf, bytes);
+            SignalSema(read_sema);
         }
-        audsrv_play_audio((const char *)mixbuf, CHUNK);
-        SignalSema(read_sema);
         WaitSema(fill_sema);
     }
 }
