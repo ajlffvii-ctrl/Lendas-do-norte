@@ -522,8 +522,8 @@ void world_init(void)
 
     /* pedras */
     rng_state = 777u;
-    for (k = 0; k < 3200 && w_nobjs < 120; k++) {
-        float x = 8.0f + frand() * 496.0f, z = 8.0f + frand() * 496.0f, s = 0.6f + frand() * 1.0f;
+    for (k = 0; k < 3200 && w_nobjs < 200; k++) {
+        float x = 8.0f + frand() * 1000.0f, z = 8.0f + frand() * 1000.0f, s = 0.6f + frand() * 1.0f;
         float h = world_height(x, z);
         if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 16.0f) continue;
         if (dist2d(x, z, RUIN_X, RUIN_Z) < 13.0f) continue;
@@ -534,8 +534,8 @@ void world_init(void)
     }
 
     /* arvores de copa (carvalhos), em manchas de floresta; os pinheiros sairam */
-    for (k = 0; k < 28000 && w_nobjs < 260; k++) {
-        float x = 6.0f + frand() * 500.0f, z = 6.0f + frand() * 500.0f, s = 0.8f + frand() * 0.5f;
+    for (k = 0; k < 28000 && w_nobjs < 700; k++) {
+        float x = 6.0f + frand() * 1006.0f, z = 6.0f + frand() * 1006.0f, s = 0.8f + frand() * 0.5f;
         float h = world_height(x, z), forest = fbm(x * 0.05f + 50.0f, z * 0.05f + 30.0f);
         if (forest < 0.48f && frand() > 0.08f) continue;
         if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 16.0f) continue;
@@ -554,8 +554,8 @@ void world_init(void)
     }
 
     /* arbustos: na beira das florestas e nos campos (sem colisao) */
-    for (k = 0; k < 20000 && w_nobjs < 340; k++) {
-        float x = 6.0f + frand() * 500.0f, z = 6.0f + frand() * 500.0f, s = 0.8f + frand() * 0.6f;
+    for (k = 0; k < 20000 && w_nobjs < 850; k++) {
+        float x = 6.0f + frand() * 1006.0f, z = 6.0f + frand() * 1006.0f, s = 0.8f + frand() * 0.6f;
         float h = world_height(x, z), forest = fbm(x * 0.05f + 50.0f, z * 0.05f + 30.0f);
         if (forest < 0.4f && frand() > 0.15f) continue;
         if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 12.0f) continue;
