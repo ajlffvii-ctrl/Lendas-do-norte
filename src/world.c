@@ -20,7 +20,9 @@ static short hgt[NV][NV];   /* altura x16 */
 static unsigned short vcol[NV][NV]; /* RGB565 */
 static Col vcol_get(int i,int j){unsigned s=vcol[i][j];return col(((s>>11)&31)*255/31,((s>>5)&63)*255/63,(s&31)*255/31);}
 static void vcol_set(int i,int j,Col c){vcol[i][j]=(unsigned short)(((int)c.r*31/255<<11)|((int)c.g*63/255<<5)|((int)c.b*31/255));}
-static unsigned char vtex[NV][NV];          /* tipo de solo de cada vertice */
+static unsigned char vtex[NV][(NV + 1) / 2]; /* tipo de solo, 2 por byte */
+static int vtex_get(int i,int j){return (vtex[i][j/2] >> ((j&1)*4)) & 15;}
+static void vtex_set(int i,int j,int t){vtex[i][j/2] = (unsigned char)((vtex[i][j/2] & (j&1?15:240)) | (t << ((j&1)*4)));}
 static float ch_minh[NCH][NCH], ch_maxh[NCH][NCH];
 static int tree_vu[TREE_NMODELS * 2];   /* malha da VU1 de cada modelo da natureza (perto, longe) */
 static int prop_vu[PM_COUNT * 2];       /* malha da VU1 das casas e objetos da vila */
@@ -192,7 +194,7 @@ static int build_chunk(int i, int j)
                 float wx = (float)xi * W_CELL, wz = (float)zi * W_CELL, u = wx * T_UV, v = wz * T_UV;
                 if (t % 3 == 0) st = steep_uv(x0, z0, t / 3, suv);
                 if (st) { u = suv[t % 3][0]; v = suv[t % 3][1]; }
-                vu1_mesh_vertex_tex(wx, HGT(xi,zi), wz, c.r, c.g, c.b, u, v, vtex[x0][z0]);
+                vu1_mesh_vertex_tex(wx, HGT(xi,zi), wz, c.r, c.g, c.b, u, v, vtex_get(x0, z0));
             }
         }
     return vu1_mesh_end();
@@ -386,7 +388,7 @@ void world_init(void)
                 tx = n.y > 0.72f ? TX_SNOW : TX_ROCK;
             }
             if (dist2d(x, z, RUIN_X, RUIN_Z) < 11.0f) { c = colmix(c, col(110, 106, 96), 0.55f); tx = TX_DIRT; }
-            vtex[i][j] = (unsigned char)tx;
+            vtex_set(i, j, tx);
             /* nas encostas a textura anda junto com a altura (sem esticar a pedra nos paredoes) */
             d = v3dot(n, sun);
             if (d < 0) d = 0;
@@ -399,8 +401,8 @@ void world_init(void)
             static const int tri[2][3][2] = { { {0,0}, {1,1}, {1,0} }, { {0,0}, {0,1}, {1,1} } };
             int t;
             for (t = 0; t < 2; t++) {
-                int a0 = vtex[i + tri[t][0][0]][j + tri[t][0][1]], a1 = vtex[i + tri[t][1][0]][j + tri[t][1][1]];
-                int a2 = vtex[i + tri[t][2][0]][j + tri[t][2][1]], best;
+                int a0 = vtex_get(i + tri[t][0][0], j + tri[t][0][1]), a1 = vtex_get(i + tri[t][1][0], j + tri[t][1][1]);
+                int a2 = vtex_get(i + tri[t][2][0], j + tri[t][2][1]), best;
                 if (a0 == a1 || a0 == a2) best = a0;
                 else if (a1 == a2) best = a1;
                 else {
@@ -410,7 +412,7 @@ void world_init(void)
                     for (q = 0; q < 5; q++)
                         if (a0 == pri[q] || a1 == pri[q] || a2 == pri[q]) { best = pri[q]; break; }
                 }
-                vtex[i][j] = (unsigned char)best;
+                vtex_set(i, j, best);
             }
         }
 
@@ -569,7 +571,7 @@ void world_draw_clutter(void)
     r_view_matrix(V);
     for (i = i0; i <= i1; i++)
         for (j = j0; j <= j1; j++) {
-            int cl = (hash2(i * 7 + 1, j * 13 + 3) > 0.45f && vtex[i][j] == TX_GRASS) ? 1 + (int)(hash2(i, j) * 4.0f) + ((i + j) & 3) * 16 : 0, idx, vu, rot, a, b;
+            int cl = (hash2(i * 7 + 1, j * 13 + 3) > 0.45f && vtex_get(i, j) == TX_GRASS) ? 1 + (int)(hash2(i, j) * 4.0f) + ((i + j) & 3) * 16 : 0, idx, vu, rot, a, b;
             float bx = ((float)i + 0.5f) * W_CELL, bz = ((float)j + 0.5f) * W_CELL, by, sx, sz, c, sn;
             float M[12], MV[12];
             const TreeLod *t;
@@ -748,7 +750,7 @@ void world_draw_terrain(void)
                         for (k = 0; k < 3; k++) q[k] = vv[a + ter_tri[t * 3 + k][0]][b + ter_tri[t * 3 + k][1]];
                         if (steep_uv(i, j, t, suv))
                             for (k = 0; k < 3; k++) { q[k].u = suv[k][0]; q[k].v = suv[k][1]; r_vv_prep(&q[k]); }
-                        r_tri_view_tex(&q[0], &q[1], &q[2], vtex[i][j]);
+                        r_tri_view_tex(&q[0], &q[1], &q[2], vtex_get(i, j));
                     }
                 }
 
