@@ -17,7 +17,9 @@
 
 static short hgt[NV][NV];   /* altura x16 */
 #define HGT(i,j) ((float)hgt[i][j] * 0.0625f)
-static unsigned char vcol[NV][NV][3];
+static unsigned short vcol[NV][NV]; /* RGB565 */
+static Col vcol_get(int i,int j){unsigned s=vcol[i][j];return col(((s>>11)&31)*255/31,((s>>5)&63)*255/63,(s&31)*255/31);}
+static void vcol_set(int i,int j,Col c){vcol[i][j]=(unsigned short)(((int)c.r*31/255<<11)|((int)c.g*63/255<<5)|((int)c.b*31/255));}
 static unsigned char vtex[NV][NV];          /* tipo de solo de cada vertice */
 static float ch_minh[NCH][NCH], ch_maxh[NCH][NCH];
 static int tree_vu[TREE_NMODELS * 2];   /* malha da VU1 de cada modelo da natureza (perto, longe) */
@@ -186,7 +188,7 @@ static int build_chunk(int i, int j)
             float suv[3][2];
             for (t = 0; t < 6; t++) {
                 int xi = x0 + ter_tri[t][0], zi = z0 + ter_tri[t][1];
-                Col c = col(vcol[xi][zi][0], vcol[xi][zi][1], vcol[xi][zi][2]);
+                Col c = vcol_get(xi, zi);
                 float wx = (float)xi * W_CELL, wz = (float)zi * W_CELL, u = wx * T_UV, v = wz * T_UV;
                 if (t % 3 == 0) st = steep_uv(x0, z0, t / 3, suv);
                 if (st) { u = suv[t % 3][0]; v = suv[t % 3][1]; }
@@ -220,7 +222,7 @@ static void bake_ground_shade(void)
                 a *= 1.0f - smooth(0.45f * r, r, d);
                 if (a > sh) sh = sh + (a - sh) * 0.7f;
             }
-            if (sh > 0.0f) { vcol[i][j][0] = (unsigned char)(vcol[i][j][0] * (1.0f - sh)); vcol[i][j][1] = (unsigned char)(vcol[i][j][1] * (1.0f - sh)); vcol[i][j][2] = (unsigned char)(vcol[i][j][2] * (1.0f - sh)); }
+            if (sh > 0.0f) vcol_set(i, j, colscale(vcol_get(i, j), 1.0f - sh));
         }
 }
 
@@ -388,7 +390,7 @@ void world_init(void)
             /* nas encostas a textura anda junto com a altura (sem esticar a pedra nos paredoes) */
             d = v3dot(n, sun);
             if (d < 0) d = 0;
-            { Col cc = colscale(c, 0.5f + 0.6f * d); vcol[i][j][0] = (unsigned char)cc.r; vcol[i][j][1] = (unsigned char)cc.g; vcol[i][j][2] = (unsigned char)cc.b; }
+            vcol_set(i, j, colscale(c, 0.5f + 0.6f * d));
         }
 
     /* textura de cada triangulo: a da maioria dos vertices (empate: a mais "forte") */
@@ -732,7 +734,7 @@ void world_draw_terrain(void)
                     VV *v = &vv[a][b];
                     v->x = p.x; v->y = p.y; v->z = p.z;
                     /* com textura a neblina e do GS: cor sem neblina */
-                    v->r = vcol[i][j][0]; v->g = vcol[i][j][1]; v->b = vcol[i][j][2];
+                    { Col cc = vcol_get(i, j); v->r = cc.r; v->g = cc.g; v->b = cc.b; }
                     v->u = (float)i * W_CELL * T_UV; v->v = (float)j * W_CELL * T_UV;
                     r_vv_prep(v);
                 }
