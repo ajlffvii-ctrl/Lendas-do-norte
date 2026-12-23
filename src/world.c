@@ -32,6 +32,21 @@ static int ch_vu[NCH][NCH];   /* malha da VU1 de cada pedaco de terreno */
 Obj w_objs[MAX_OBJS];
 int w_nobjs;
 
+/* ---------- vegetacao: arvores e arbustos em registros de 10 bytes, numa grade de 16 m ----------
+   (um Obj tem 72 bytes; com milhares de arvores nao caberia na memoria) */
+typedef struct {
+    unsigned short x, z;           /* posicao em 1/64 m */
+    short y;                       /* altura do chao em 1/64 m */
+    unsigned char yaw, s;          /* giro (256 = volta inteira) e escala (1/128) */
+    unsigned char model, flags;    /* TM_*; bit 0 = arvore (tronco colide) */
+} Plant;
+#define PG_N 64                    /* 1024 m / 16 m: a mesma grade dos pedacos de terreno */
+#define PG_CELL 16.0f
+static Plant *plants;
+static int n_plants;
+static int pg_start[PG_N * PG_N + 1];
+static void plants_build(void);
+
 /* ---------- ruido ---------- */
 
 static float hash2(int x, int z)
@@ -180,6 +195,166 @@ static int spot_free(float x, float z, float r)
     return 1;
 }
 
+/* ---------- vegetacao: geracao ---------- */
+static unsigned int phash(int a, int b, int c)
+{
+    unsigned int h = (unsigned int)a * 73856093u ^ (unsigned int)b * 19349663u ^ (unsigned int)c * 83492791u;
+    h ^= h >> 13;
+    h *= 0x5bd1e995u;
+    h ^= h >> 15;
+    return h;
+}
+
+static float prand(unsigned int *h)
+{
+    *h = *h * 1103515245u + 12345u;
+    return (float)((*h >> 8) & 0xFFFF) / 65536.0f;
+}
+
+/* manchas grandes de floresta (~100 m) com a borda recortada: 0..1 */
+static float forest_density(float x, float z)
+{
+    return fbm(x * 0.011f + 50.0f, z * 0.011f + 30.0f) * 0.8f + fbm(x * 0.06f + 11.0f, z * 0.06f + 7.0f) * 0.2f;
+}
+
+/* lugar livre para planta: longe das vilas, ruinas, trilhas, agua, neve, encostas e construcoes */
+static int plant_spot(float x, float z, float h, int tree)
+{
+    int i;
+    float pad = tree ? 1.0f : 0.0f;
+    if (dist2d(x, z, VILLAGE_X, VILLAGE_Z + 6.0f) < 28.0f + pad * 4.0f) return 0;
+    for (i = 1; i < 4; i++) if (dist2d(x, z, vilas[i][0], vilas[i][1]) < 17.0f + pad * 4.0f) return 0;
+    if (dist2d(x, z, RUIN_X, RUIN_Z) < 18.0f + pad * 3.0f) return 0;
+    if (dist2d(x, z, 264.0f, 292.0f) < 4.0f) return 0;            /* bau escondido */
+    if (h < W_WATER + 0.6f + pad * 0.1f || h > 13.0f - pad) return 0;
+    if (path_dist(x, z) < 2.8f + pad) return 0;
+    if (world_normal(x, z).y < 0.78f) return 0;
+    for (i = 0; i < w_nobjs; i++) {
+        const Obj *o = &w_objs[i];
+        float m = (o->type == OB_HOUSE || o->type == OB_TAVERN) ? (tree ? 9.0f : 6.5f) : o->radius + 1.0f + pad;
+        if (fabsf(o->x - x) < m && fabsf(o->z - z) < m && dist2d(x, z, o->x, o->z) < m) return 0;
+    }
+    return 1;
+}
+
+#define MAX_PLANTS 40000
+static void plants_build(void)
+{
+    int ci, cj, a, b;
+    Plant *buf = (Plant *)malloc(sizeof(Plant) * MAX_PLANTS);
+    n_plants = 0;
+    memset(pg_start, 0, sizeof(pg_start));
+    if (!buf) return;                                             /* sem memoria: sem vegetacao */
+    for (ci = 0; ci < PG_N; ci++)
+        for (cj = 0; cj < PG_N; cj++) {
+            int first = n_plants;
+            pg_start[ci * PG_N + cj] = n_plants;
+            /* arvores: 3 x 3 vagas de 5,3 m; a densidade da floresta decide quais tem arvore */
+            for (a = 0; a < 3; a++)
+                for (b = 0; b < 3; b++) {
+                    unsigned int h = phash(ci * 3 + a, cj * 3 + b, 1);
+                    float x = ((float)(ci * 3 + a) + 0.15f + 0.7f * prand(&h)) * (PG_CELL / 3.0f);
+                    float z = ((float)(cj * 3 + b) + 0.15f + 0.7f * prand(&h)) * (PG_CELL / 3.0f);
+                    float f = forest_density(x, z), pr = smooth(0.5f, 0.6f, f) * 0.92f + 0.015f, y;
+                    Plant *p;
+                    if (prand(&h) > pr || n_plants >= MAX_PLANTS) continue;
+                    y = world_height(x, z);
+                    if (!plant_spot(x, z, y, 1)) continue;
+                    p = &buf[n_plants++];
+                    p->x = (unsigned short)(x * 64.0f + 0.5f); p->z = (unsigned short)(z * 64.0f + 0.5f);
+                    p->y = (short)(y * 64.0f);
+                    p->model = (unsigned char)(TM_OAK1 + (int)(prand(&h) * 2.99f));
+                    p->s = (unsigned char)(128.0f * (0.75f + 0.55f * prand(&h)));
+                    p->yaw = (unsigned char)(prand(&h) * 255.0f);
+                    p->flags = 1;
+                }
+            /* arbustos: 5 x 5 vagas de 3,2 m: muitos na beira da floresta, alguns dentro, poucos no campo */
+            for (a = 0; a < 5; a++)
+                for (b = 0; b < 5; b++) {
+                    unsigned int h = phash(ci * 5 + a, cj * 5 + b, 2);
+                    float x = ((float)(ci * 5 + a) + 0.1f + 0.8f * prand(&h)) * (PG_CELL / 5.0f);
+                    float z = ((float)(cj * 5 + b) + 0.1f + 0.8f * prand(&h)) * (PG_CELL / 5.0f);
+                    float f = forest_density(x, z), y;
+                    float edge = smooth(0.42f, 0.5f, f) * (1.0f - smooth(0.56f, 0.64f, f));
+                    float pr = edge * 0.38f + smooth(0.55f, 0.62f, f) * 0.12f + 0.025f;
+                    int q, hit = 0;
+                    Plant *p;
+                    if (prand(&h) > pr || n_plants >= MAX_PLANTS) continue;
+                    for (q = first; q < n_plants && !hit; q++)
+                        hit = (buf[q].flags & 1) && dist2d(x, z, buf[q].x / 64.0f, buf[q].z / 64.0f) < 1.4f;
+                    if (hit) continue;
+                    y = world_height(x, z);
+                    if (!plant_spot(x, z, y, 0)) continue;
+                    p = &buf[n_plants++];
+                    p->x = (unsigned short)(x * 64.0f + 0.5f); p->z = (unsigned short)(z * 64.0f + 0.5f);
+                    p->y = (short)(y * 64.0f);
+                    p->model = (unsigned char)(TM_BUSH1 + (int)(prand(&h) * 2.99f));
+                    p->s = (unsigned char)(128.0f * (0.8f + 0.6f * prand(&h)));
+                    p->yaw = (unsigned char)(prand(&h) * 255.0f);
+                    p->flags = 0;
+                }
+        }
+    pg_start[PG_N * PG_N] = n_plants;
+    {   /* devolve a sobra do espaco reservado */
+        Plant *np = (Plant *)realloc(buf, sizeof(Plant) * (size_t)(n_plants ? n_plants : 1));
+        if (np) buf = np;
+    }
+    plants = buf;
+#ifdef HOST_BUILD
+    if (getenv("PLANTMAP")) {   /* mapa de cima (1 pixel = 1 m): chao, agua, arvores e arbustos */
+        static unsigned char img[1024][1024][3];
+        FILE *f;
+        int x, z, k, nt = 0;
+        for (x = 0; x < 1024; x++)
+            for (z = 0; z < 1024; z++) {
+                float h = world_height((float)x, (float)z);
+                unsigned char g = (unsigned char)clampf(90.0f + h * 6.0f, 0, 255);
+                if (h < W_WATER) { img[z][x][0] = 40; img[z][x][1] = 70; img[z][x][2] = 140; }
+                else { img[z][x][0] = g; img[z][x][1] = (unsigned char)clampf(g * 1.1f, 0, 255); img[z][x][2] = (unsigned char)(g * 0.8f); }
+            }
+        for (k = 0; k < n_plants; k++) {
+            const Plant *p = &plants[k];
+            int px = p->x / 64, pz = p->z / 64, r = (p->flags & 1) ? 2 : 0, dx, dz;
+            nt += p->flags & 1;
+            for (dx = -r; dx <= r; dx++)
+                for (dz = -r; dz <= r; dz++)
+                    if (px + dx >= 0 && px + dx < 1024 && pz + dz >= 0 && pz + dz < 1024 && dx * dx + dz * dz <= r * r) {
+                        unsigned char *c = img[pz + dz][px + dx];
+                        if (p->flags & 1) { c[0] = 20; c[1] = 70; c[2] = 25; }
+                        else { c[0] = 120; c[1] = 160; c[2] = 60; }
+                    }
+        }
+        f = fopen(getenv("PLANTMAP"), "wb");
+        if (f) { fprintf(f, "P6\n1024 1024\n255\n"); fwrite(img, 1, sizeof img, f); fclose(f); }
+        fprintf(stderr, "vegetacao: %d plantas (%d arvores, %d arbustos), %d KB\n", n_plants, nt, n_plants - nt,
+                (int)(n_plants * sizeof(Plant) / 1024));
+    }
+#endif
+}
+
+int world_plant_count(void) { return n_plants; }
+
+/* arvores perto de (x, z): x, y, z e escala de cada uma (camera que nao atravessa a copa) */
+int world_trees_near(float x, float z, float rad, float (*out)[4], int max)
+{
+    int i0 = (int)((x - rad) / PG_CELL), i1 = (int)((x + rad) / PG_CELL);
+    int j0 = (int)((z - rad) / PG_CELL), j1 = (int)((z + rad) / PG_CELL), i, j, k, n = 0;
+    if (i0 < 0) i0 = 0;
+    if (j0 < 0) j0 = 0;
+    if (i1 > PG_N - 1) i1 = PG_N - 1;
+    if (j1 > PG_N - 1) j1 = PG_N - 1;
+    for (i = i0; i <= i1; i++)
+        for (j = j0; j <= j1; j++)
+            for (k = pg_start[i * PG_N + j]; k < pg_start[i * PG_N + j + 1] && n < max; k++) {
+                const Plant *p = &plants[k];
+                float px = (float)p->x / 64.0f, pz = (float)p->z / 64.0f;
+                if (!(p->flags & 1) || fabsf(px - x) > rad || fabsf(pz - z) > rad) continue;
+                out[n][0] = px; out[n][1] = (float)p->y / 64.0f; out[n][2] = pz; out[n][3] = (float)p->s / 128.0f;
+                n++;
+            }
+    return n;
+}
+
 /* encosta ingreme: textura projetada de lado (no plano vertical mais de frente para a face), sem esticar */
 static const int ter_tri[6][2] = { {0,0}, {1,1}, {1,0}, {0,0}, {0,1}, {1,1} };
 static int steep_uv(int x0, int z0, int t, float uv[3][2])
@@ -227,26 +402,47 @@ static void build_chunks(void)
         for (j = 0; j < NCH; j++) ch_vu[i][j] = -1;
 }
 
-/* sombra assada no chao: debaixo das copas, dos arbustos e rente as paredes das casas */
+/* sombra assada no chao: debaixo das copas, dos arbustos e rente as paredes das casas.
+   Cada objeto carimba so os vertices em volta dele (com milhares de arvores, passar todos os
+   objetos em cada vertice levava muito tempo na carga) */
+static void shade_stamp(unsigned char *sh, float x, float z, float r, float a)
+{
+    int i0 = (int)((x - r) / W_CELL), i1 = (int)((x + r) / W_CELL) + 1;
+    int j0 = (int)((z - r) / W_CELL), j1 = (int)((z + r) / W_CELL) + 1, i, j;
+    if (i0 < 0) i0 = 0;
+    if (j0 < 0) j0 = 0;
+    if (i1 > NV - 1) i1 = NV - 1;
+    if (j1 > NV - 1) j1 = NV - 1;
+    for (i = i0; i <= i1; i++)
+        for (j = j0; j <= j1; j++) {
+            float d = dist2d((float)i * W_CELL, (float)j * W_CELL, x, z), v, cur;
+            if (d >= r) continue;
+            v = a * (1.0f - smooth(0.45f * r, r, d));
+            cur = (float)sh[i * NV + j] / 255.0f;
+            if (v > cur) cur = cur + (v - cur) * 0.7f;
+            sh[i * NV + j] = (unsigned char)(cur * 255.0f + 0.5f);
+        }
+}
+
 static void bake_ground_shade(void)
 {
+    unsigned char *sh = (unsigned char *)calloc((size_t)NV * NV, 1);
     int i, j, k;
+    if (!sh) return;
+    for (k = 0; k < w_nobjs; k++) {
+        const Obj *o = &w_objs[k];
+        if (o->type == OB_HOUSE || o->type == OB_TAVERN) shade_stamp(sh, o->x, o->z, 6.5f, 0.22f);
+    }
+    for (k = 0; k < n_plants; k++) {
+        const Plant *p = &plants[k];
+        float s = (float)p->s / 128.0f;
+        if (p->flags & 1) shade_stamp(sh, (float)p->x / 64.0f, (float)p->z / 64.0f, 3.2f * s, 0.38f);   /* copa */
+        else shade_stamp(sh, (float)p->x / 64.0f, (float)p->z / 64.0f, 1.4f * s, 0.25f);               /* arbusto */
+    }
     for (i = 0; i < NV; i++)
-        for (j = 0; j < NV; j++) {
-            float x = (float)i * W_CELL, z = (float)j * W_CELL, sh = 0.0f;
-            for (k = 0; k < w_nobjs; k++) {
-                const Obj *o = &w_objs[k];
-                float d = dist2d(x, z, o->x, o->z), r, a;
-                if (o->type == OB_PINE) { r = 3.2f * o->s; a = 0.38f; }        /* carvalho: sombra da copa */
-                else if (o->type == OB_BUSH) { r = 1.4f * o->s; a = 0.25f; }
-                else if (o->type == OB_HOUSE || o->type == OB_TAVERN) { r = 6.5f; a = 0.22f; }
-                else continue;
-                if (d >= r) continue;
-                a *= 1.0f - smooth(0.45f * r, r, d);
-                if (a > sh) sh = sh + (a - sh) * 0.7f;
-            }
-            if (sh > 0.0f) vcol_set(i, j, colscale(vcol_get(i, j), 1.0f - sh));
-        }
+        for (j = 0; j < NV; j++)
+            if (sh[i * NV + j]) vcol_set(i, j, colscale(vcol_get(i, j), 1.0f - (float)sh[i * NV + j] / 255.0f));
+    free(sh);
 }
 
 /* agua do lago: cor pela profundidade (raso esverdeado, fundo azul escuro); na VU1 uma malha por pedaco */
@@ -545,41 +741,8 @@ void world_init(void)
         w_objs[w_nobjs - 1].model = TM_ROCK1 + (k % 3);
     }
 
-    /* arvores de copa (carvalhos), em manchas de floresta; os pinheiros sairam */
-    for (k = 0; k < 28000 && w_nobjs < 1100; k++) {
-        float x = 6.0f + frand() * 1006.0f, z = 6.0f + frand() * 1006.0f, s = 0.8f + frand() * 0.5f;
-        float h = world_height(x, z), forest = fbm(x * 0.05f + 50.0f, z * 0.05f + 30.0f);
-        if (forest < 0.42f && frand() > 0.25f) continue;
-        if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 16.0f) continue;
-        if (dist2d(x, z, RUIN_X, RUIN_Z) < 13.0f) continue;
-        if (dist2d(x, z, 264.0f, 292.0f) < 4.0f) continue;   /* bau escondido */
-        if (path_dist(x, z) < 3.6f || h < W_WATER + 0.7f || h > 12.0f) continue;
-        if (world_normal(x, z).y < 0.78f) continue;
-        if (!spot_free(x, z, 1.9f)) continue;
-        s = 0.75f + frand() * 0.5f;
-        add_obj(OB_PINE, x, z, frand() * 6.28f, s);
-        {
-            Obj *o = &w_objs[w_nobjs - 1];
-            o->model = TM_OAK1 + (int)(frand() * 2.99f);
-            o->radius = 0.4f * s;
-        }
-    }
-
-    /* arbustos: na beira das florestas e nos campos (sem colisao) */
-    for (k = 0; k < 20000 && w_nobjs < 1550; k++) {
-        float x = 6.0f + frand() * 1006.0f, z = 6.0f + frand() * 1006.0f, s = 0.8f + frand() * 0.6f;
-        float h = world_height(x, z), forest = fbm(x * 0.05f + 50.0f, z * 0.05f + 30.0f);
-        if (forest < 0.35f && frand() > 0.35f) continue;
-        if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 12.0f) continue;
-        if (dist2d(x, z, RUIN_X, RUIN_Z) < 11.0f) continue;
-        if (dist2d(x, z, 264.0f, 292.0f) < 3.0f) continue;
-        if (path_dist(x, z) < 2.6f || h < W_WATER + 0.6f || h > 13.0f) continue;
-        if (world_normal(x, z).y < 0.8f) continue;
-        if (!spot_free(x, z, 0.6f)) continue;
-        add_obj(OB_BUSH, x, z, frand() * 6.28f, s);
-        w_objs[w_nobjs - 1].model = TM_BUSH1 + (int)(frand() * 2.99f);
-        w_objs[w_nobjs - 1].radius = 0.0f;
-    }
+    /* arvores e arbustos: florestas densas em registros compactos (ver "vegetacao") */
+    plants_build();
     bake_objects();
     bake_ground_shade();
     build_chunks();
@@ -728,6 +891,22 @@ int world_collide(float *x, float *z, float r)
             hit |= push_circle(x, z, r, p1.x, p1.z, 0.6f);
             hit |= push_circle(x, z, r, p2.x, p2.z, 0.6f);
         } else if (o->radius > 0.0f) hit |= push_circle(x, z, r, o->x, o->z, o->radius);
+    }
+    {   /* troncos das arvores (grade da vegetacao) */
+        int i0 = (int)((*x - 2.0f) / PG_CELL), i1 = (int)((*x + 2.0f) / PG_CELL);
+        int j0 = (int)((*z - 2.0f) / PG_CELL), j1 = (int)((*z + 2.0f) / PG_CELL), j, k;
+        if (i0 < 0) i0 = 0;
+        if (j0 < 0) j0 = 0;
+        if (i1 > PG_N - 1) i1 = PG_N - 1;
+        if (j1 > PG_N - 1) j1 = PG_N - 1;
+        for (i = i0; i <= i1; i++)
+            for (j = j0; j <= j1; j++)
+                for (k = pg_start[i * PG_N + j]; k < pg_start[i * PG_N + j + 1]; k++) {
+                    const Plant *p = &plants[k];
+                    float px = (float)p->x / 64.0f, pz = (float)p->z / 64.0f;
+                    if (!(p->flags & 1) || fabsf(px - *x) > 2.0f || fabsf(pz - *z) > 2.0f) continue;
+                    hit |= push_circle(x, z, r, px, pz, 0.4f * (float)p->s / 128.0f);
+                }
     }
     return hit;
 }
@@ -1076,17 +1255,17 @@ static void inst_tri(const TreeLod *t, int k, float bx, float by, float bz, floa
     r_tri_view_tex(&vv[0], &vv[1], &vv[2], t->tex[k / 3]);
 }
 
-static void draw_inst(const Obj *o, float d)
+/* modelo importado numa posicao (objeto ou planta); lodd = distancia da troca perto/longe */
+static void draw_model(int type, int model, float ox, float oy, float oz, float yaw, float sc, float d, float lodd)
 {
-    int prop = !(o->type == OB_PINE || o->type == OB_ROCK || o->type == OB_STUMP || o->type == OB_BUSH);
-    float lodd = prop ? (o->type == OB_HOUSE || o->type == OB_TAVERN ? 24.0f : 16.0f) : (o->type == OB_PINE ? 20.0f : 15.0f);
-    int idx = o->model * 2 + (d > lodd), k;
+    int prop = !(type == OB_PINE || type == OB_ROCK || type == OB_STUMP || type == OB_BUSH);
+    int idx = model * 2 + (d > lodd), k;
     const TreeLod *t = prop ? &prop_lods[idx] : &tree_lods[idx];
     int vu = prop ? prop_vu[idx] : tree_vu[idx];
-    float c = cosf(o->yaw) * o->s, sn = sinf(o->yaw) * o->s, s = o->s;
-    float bx = o->x, bz = o->z;
-    float by = o->y + (o->type == OB_PINE ? -0.15f : o->type == OB_ROCK ? -0.25f * s :
-                       o->type == OB_HOUSE || o->type == OB_TAVERN ? -0.08f : -0.03f);
+    float c = cosf(yaw) * sc, sn = sinf(yaw) * sc, s = sc;
+    float bx = ox, bz = oz;
+    float by = oy + (type == OB_PINE ? -0.15f : type == OB_ROCK ? -0.25f * s :
+                     type == OB_HOUSE || type == OB_TAVERN ? -0.08f : -0.03f);
     if (vu1_active() && vu >= 0) {
         /* modelo -> mundo: giro em y (como r_local), escala, posicao; depois mundo -> camera */
         float V[12], M[12], MV[12];
@@ -1132,6 +1311,13 @@ static void draw_inst(const Obj *o, float d)
         }
     }
     for (k = 0; k + 2 < t->nverts; k += 3) inst_tri(t, k, bx, by, bz, c, sn, s);
+}
+
+static void draw_inst(const Obj *o, float d)
+{
+    int prop = !(o->type == OB_PINE || o->type == OB_ROCK || o->type == OB_STUMP || o->type == OB_BUSH);
+    float lodd = prop ? (o->type == OB_HOUSE || o->type == OB_TAVERN ? 24.0f : 16.0f) : (o->type == OB_PINE ? 20.0f : 15.0f);
+    draw_model(o->type, o->model, o->x, o->y, o->z, o->yaw, o->s, d, lodd);
 }
 
 static float obj_bound(int type)
@@ -1205,4 +1391,64 @@ void world_draw_objects(float time)
             r_box(r_local(b, o->yaw, 0, 1.12f, 0), 0.25f, 0.25f, 0.25f, o->yaw + time, col(110, 190, 255), RF_EMISSIVE);
         }
     }
+}
+
+/* arvores e arbustos: modelo 3D perto da camera, impostor (sprite do atlas) mais longe.
+   A distancia do modelo se ajusta sozinha: no meio da mata fechada ela encolhe para o quadro
+   nao pesar; no campo aberto ela cresce */
+static float plant_model_d = 26.0f;
+static int plants_models, plants_sprites;
+void world_draw_plants(void)
+{
+    V3 cp = r_cam_pos();
+    float reach = R_DRAW_FAR + 6.0f;
+    int i0 = (int)((cp.x - reach) / PG_CELL), i1 = (int)((cp.x + reach) / PG_CELL);
+    int j0 = (int)((cp.z - reach) / PG_CELL), j1 = (int)((cp.z + reach) / PG_CELL), i, j, k;
+    int models = 0, sprites = 0;
+    if (i0 < 0) i0 = 0;
+    if (j0 < 0) j0 = 0;
+    if (i1 > PG_N - 1) i1 = PG_N - 1;
+    if (j1 > PG_N - 1) j1 = PG_N - 1;
+    for (i = i0; i <= i1; i++)
+        for (j = j0; j <= j1; j++) {
+            int c0 = pg_start[i * PG_N + j], c1 = pg_start[i * PG_N + j + 1];
+            float mn = ch_minh[i][j], mx = ch_maxh[i][j];
+            if (c0 == c1) continue;
+            if (!r_sphere_visible(v3(((float)i + 0.5f) * PG_CELL, (mn + mx) * 0.5f + 3.5f, ((float)j + 0.5f) * PG_CELL),
+                                  11.4f + (mx - mn) * 0.5f + 5.0f))
+                continue;
+            for (k = c0; k < c1; k++) {
+                const Plant *p = &plants[k];
+                float s = (float)p->s / 128.0f, x = (float)p->x / 64.0f, y = (float)p->y / 64.0f, z = (float)p->z / 64.0f;
+                int tree = p->flags & 1, cell = tree ? p->model - TM_OAK1 : 3;
+                float S = tex_imp_info[cell][0] * s, d;
+                V3 c = v3(x, y + S * 0.5f, z);
+                if (!r_sphere_visible(c, S * 0.62f)) continue;
+                d = r_view_dist(c);
+                if (tree ? d < plant_model_d : d < 15.0f) {
+                    draw_model(tree ? OB_PINE : OB_BUSH, p->model, x, y, z, (float)p->yaw * (6.2831853f / 256.0f), s, d,
+                               tree ? 10.0f : 7.0f);
+                    models += tree;
+                } else if (tree || d < 40.0f) {
+                    float sx, sy, hw, hh, q, fog;
+                    float by = y + (tree ? -0.15f : -0.03f) + tex_imp_info[cell][1] * s;
+                    if (!r_billboard(v3(x, by + S * 0.5f, z), S * 0.5f, S * 0.5f, &sx, &sy, &hw, &hh, &q, &fog)) continue;
+                    plat_tree_sprite(sx, sy, hw, hh, q, cell, tex_imp_shade, fog, hh < 20.0f);
+                    sprites++;
+                }
+            }
+        }
+    /* mata fechada: menos arvores em 3D; campo aberto: mais */
+    if (models > 22 && plant_model_d > 14.0f) plant_model_d -= 0.15f;
+    else if (models < 14 && plant_model_d < 30.0f) plant_model_d += 0.15f;
+    plants_models = models;
+    plants_sprites = sprites;
+#ifdef HOST_BUILD
+    if (getenv("PLANTSTAT")) fprintf(stderr, "arvores: %d em 3D, %d impostores, 3D ate %.1f m\n", models, sprites, plant_model_d);
+#endif
+}
+
+void world_plants_stats(int *models, int *sprites, float *model_d)
+{
+    *models = plants_models; *sprites = plants_sprites; *model_d = plant_model_d;
 }

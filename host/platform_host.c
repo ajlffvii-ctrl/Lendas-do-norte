@@ -236,9 +236,58 @@ static void fx_flush(void)
     nspr = 0;
 }
 
+/* arvores de longe (impostores): como no PS2, com recorte, neblina e Z gravado */
+static unsigned char hfog[3];
+#define MAX_TSPR 800
+typedef struct { float sx, sy, hw, hh, q, f; int cell, shade, mip; } TSpr;
+static TSpr tspr[MAX_TSPR];
+static int ntspr;
+
+void plat_tree_sprite(float sx, float sy, float hw, float hh, float q, int cell, int shade, float fog, int mip)
+{
+    TSpr *t;
+    if (ntspr >= MAX_TSPR || hh < 0.5f || hw < 0.25f) return;
+    t = &tspr[ntspr++];
+    t->sx = sx; t->sy = sy; t->hw = hw; t->hh = hh; t->q = q; t->f = fog; t->cell = cell & 3; t->shade = shade; t->mip = mip;
+}
+
+static void tspr_flush(void)
+{
+    const TexImage *t = &tex_images[TX_TREEIMP];
+    int i, x, y, k;
+    if (nodraw > 0) { ntspr = 0; return; }
+    for (i = 0; i < ntspr; i++) {
+        const TSpr *s = &tspr[i];
+        int x0 = (int)(s->sx - s->hw), x1 = (int)(s->sx + s->hw) + 1, y0 = (int)(s->sy - s->hh), y1 = (int)(s->sy + s->hh) + 1;
+        float u0 = (float)((s->cell & 1) * 64 + 1), v0 = (float)((s->cell >> 1) * 64 + 1);
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 > W) x1 = W;
+        if (y1 > H) y1 = H;
+        for (y = y0; y < y1; y++)
+            for (x = x0; x < x1; x++) {
+                int tu = (int)(u0 + ((x + 0.5f) - (s->sx - s->hw)) / (2.0f * s->hw) * 62.0f);
+                int tv = (int)(v0 + ((y + 0.5f) - (s->sy - s->hh)) / (2.0f * s->hh) * 62.0f);
+                unsigned int c;
+                if (tu < 0 || tv < 0 || tu > 127 || tv > 127) continue;
+                c = t->pal[t->idx[tv * 128 + tu]];
+                if ((c >> 24) < 0x10) continue;            /* teste de alfa */
+                if (s->q < zb[y][x]) continue;
+                zb[y][x] = s->q;
+                for (k = 0; k < 3; k++) {
+                    float v = (float)((c >> (8 * k)) & 255) * (float)s->shade / 128.0f;
+                    v = v + ((float)hfog[k] - v) * s->f;
+                    fb[y][x][k] = (unsigned char)(v > 255.0f ? 255.0f : v < 0.0f ? 0.0f : v);
+                }
+            }
+    }
+    ntspr = 0;
+}
+
 void plat_end(void)
 {
     int i;
+    tspr_flush();
     fx_flush();
     for (i = 0; i < nsnaps; i++)
         if (snaps[i] == host_frame) {
@@ -256,7 +305,7 @@ void plat_end(void)
 }
 
 /* ---------- texturas (igual ao GS: modula a cor do vertice e neblina por vertice) ---------- */
-static unsigned char hfog[3] = { 160, 170, 180 };
+static unsigned char hfog[3] = { 160, 170, 180 };   /* (declarada antes, para as arvores de longe) */
 
 int plat_tex_init(void) { return 1; }
 int plat_tex_ok(void) { return 1; }

@@ -57,6 +57,10 @@ void plat_refl_tri(const SV *a, const SV *b, const SV *c, int tex);
 void plat_shadow_tri(const SV *a, const SV *b, const SV *c, unsigned char alpha);
 void plat_sprite(float sx, float sy, float q, float half, int cell,
                  unsigned char r, unsigned char g, unsigned char b, unsigned char a, int additive);
+/* arvore de longe (impostor do atlas TX_TREEIMP): retangulo na tela (centro e meias medidas em pixels),
+   q da profundidade, quadro 0..3, cor neutra (tex_imp_shade), neblina 0..1 e nivel de mipmap (0 ou 1).
+   Grava o Z e recorta pelo alfa; desenhada no fim do quadro, antes das particulas */
+void plat_tree_sprite(float sx, float sy, float hw, float hh, float q, int cell, int shade, float fog, int mip);
 void plat_end(void);
 /* tempo do ultimo quadro em segundos */
 float plat_dt(void);

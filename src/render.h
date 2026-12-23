@@ -46,6 +46,7 @@ Col  r_fog_color(void);
 V3   r_to_view(V3 p);
 int  r_sphere_visible(V3 c, float radius);
 int  r_sprite(V3 p, float size, float *sx, float *sy, float *q, float *half, float *fog);
+int  r_billboard(V3 p, float half_w, float half_h, float *sx, float *sy, float *hw, float *hh, float *q, float *fog);
 float r_view_dist(V3 p);
 /* projeta um ponto do mundo na tela; retorna 0 se estiver atras da camera */
 int  r_project(V3 p, float *sx, float *sy);

@@ -13,6 +13,7 @@ enum {
     TX_BUSHLEAF,            /* folhas dos arbustos, com recorte */
     TX_IVY,                 /* hera que repete (paredes das ruinas, musgo), com recorte */
     TX_CLOUDS,              /* nuvens: indice = opacidade (desenhadas com mistura, logo depois do ceu) */
+    TX_TREEIMP,             /* arvores e arbusto de longe vistos de lado (2x2 quadros), com recorte */
     TX_FX,       /* atlas de particulas 2x2 (fogo, fumaca, brilho, sangue), com alfa */
     TX_COUNT
 };
@@ -26,5 +27,8 @@ typedef struct {
 } TexImage;
 
 extern const TexImage tex_images[TX_COUNT];
+/* impostores (TX_TREEIMP): por quadro, lado em metros e y da base do modelo; cor do vertice neutra */
+extern const float tex_imp_info[4][2];
+extern const int tex_imp_shade;
 
 #endif

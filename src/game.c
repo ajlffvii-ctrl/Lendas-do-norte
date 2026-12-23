@@ -2983,10 +2983,17 @@ void game_render(void)
            grandes e os baus. Objeto baixo so conta se o braco da camera
            passar na altura dele (senao barril e caixa puxariam a camera
            a toa quando ela esta por cima deles). */
-        for (i = 0; i < w_nobjs + 2; i++) {
+        {
+        static float tn[24][4];
+        int ntn = world_trees_near(target.x, target.z, 10.0f, tn, 24);
+        for (i = 0; i < w_nobjs + 2 + ntn; i++) {
             float dx = -sinf(cam.yaw), dz = -cosf(cam.yaw), ox, oz, t, px, pz;
             float r, top, bx, by, bz;
-            if (i < w_nobjs) {
+            if (i >= w_nobjs + 2) {      /* arvores da vegetacao */
+                const float *tr = tn[i - w_nobjs - 2];
+                bx = tr[0]; by = tr[1]; bz = tr[2];
+                r = 1.5f * tr[3]; top = 7.0f * tr[3];
+            } else if (i < w_nobjs) {
                 const Obj *o = &w_objs[i];
                 bx = o->x; by = o->y; bz = o->z;
                 switch (o->type) {
@@ -3023,6 +3030,7 @@ void game_render(void)
                 if (nd < 0.9f) nd = 0.9f;
                 if (nd < dist) dist = nd;
             }
+        }
         }
         cam_dist_now = lerpf(cam_dist_now, dist, dist < cam_dist_now ? 0.5f : 0.08f);
         dist = cam_dist_now;
@@ -3082,6 +3090,8 @@ void game_render(void)
     PROF_MARK(1);
     plat_where_game = "DESENHO DOS OBJETOS";
     if (state != ST_CREATE && state != ST_EQUIP) world_draw_objects(gtime);
+    plat_where_game = "DESENHO DAS ARVORES";
+    if (state != ST_CREATE && state != ST_EQUIP) world_draw_plants();
     plat_where_game = "DESENHO DA AGUA";
     if (state != ST_CREATE && state != ST_EQUIP) world_draw_water_fx(gtime);
     plat_where_game = "DESENHO DOS TUFOS E PEDRAS";
@@ -3150,8 +3160,13 @@ void game_render(void)
         font_draw(W - (float)font_width(pb, 1) - 10, 46, 1, pb, 255, 255, 120);
 #ifndef HOST_BUILD
         /* onde vai o tempo do EE: logica, terreno, cenario, personagens, efeitos+HUD */
-        sprintf(pb, "LOG %.1f  TER %.1f  CEN %.1f  PER %.1f  HUD %.1f%s", prof_ms[5], prof_ms[0], prof_ms[1],
-                prof_ms[6] + prof_ms[7] + prof_ms[8], prof_ms[3], plat_tex_ok() ? "" : "  SEM VRAM");
+        {   /* arvores: em 3D + de longe (impostores) e ate onde vai o 3D */
+            int am_, as_; float ad_;
+            world_plants_stats(&am_, &as_, &ad_);
+            sprintf(pb, "LOG %.1f  TER %.1f  CEN %.1f  PER %.1f  HUD %.1f  ARV %d+%d %dM%s", prof_ms[5], prof_ms[0],
+                    prof_ms[1], prof_ms[6] + prof_ms[7] + prof_ms[8], prof_ms[3], am_, as_, (int)ad_,
+                    plat_tex_ok() ? "" : "  SEM VRAM");
+        }
         font_draw(W - (float)font_width(pb, 1) - 10, 60, 1, pb, 255, 255, 120);
         /* personagens: moradores, NPC+inimigos, heroi; fila do GS; partes desenhadas pelo EE e malhas da VU1 */
         sprintf(pb, "MOR %.1f  OUT %.1f  JOG %.1f  FILA %.1f  EE %d/%d P%d  VU %d F%d", prof_ms[7], prof_ms[8], prof_ms[6],

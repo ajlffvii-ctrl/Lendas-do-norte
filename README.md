@@ -4,7 +4,7 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 
 ## Conteúdo da demo
 
-- Mapa aberto de 128 x 128 m: vila de Pedrafria, floresta de pinheiros, lago, trilha, montanhas nevadas e as ruínas de Valdrun
+- Mapa aberto de 1 x 1 km: vila de Pedrafria e mais três vilas, florestas densas (cerca de 10 mil árvores e 19 mil arbustos), lago, trilhas e as ruínas de Valdrun
 - Câmera em terceira pessoa, combate com espada, bola de fogo com mira assistida, corrida, pulo e poções
 - Vida, magia e vigor, com subida de nível pela experiência
 - Lobos, draugr e o chefe Senhor Draugr
@@ -90,7 +90,16 @@ sangue, aditiva para fogo e faíscas).
 perto e uma longe, feitas por `tools/build_trees.py` (redução QEM, cor já iluminada por face e coordenadas de
 textura): `python3 tools/build_trees.py PASTA/nature-pack/obj src`.
 
-As florestas são só de árvores de copa (os pinheiros saíram). As copas dos carvalhos e os arbustos são **planos com
+**Florestas densas sem pesar:** as árvores e os arbustos não são objetos comuns (72 bytes cada), e sim registros
+de 10 bytes numa grade de 16 m (cerca de 300 KB para 30 mil plantas), gerados na carga em manchas grandes de floresta
+com borda recortada. Perto da câmera cada um é o modelo 3D (versão perto até 10 m, longe até onde der); mais longe vira
+um **impostor**: um sprite do GS com a própria árvore vista de lado, desenhada na hora de compilar por
+`tools/build_textures.py` a partir dos modelos e texturas do jogo (atlas `treeimp` 128 x 128, 4 quadros), com recorte
+pelo alfa, neblina e Z gravado. Um sprite custa 2 vértices em vez de ~220 triângulos. A distância do 3D se ajusta
+sozinha (mata fechada: menos árvores em 3D; campo aberto: mais), e o HUD de desempenho mostra `ARV 3D+impostores` e
+essa distância. A sombra das copas no chão é carimbada por árvore na carga, e os troncos colidem pela mesma grade.
+
+As copas são só de árvores de copa (os pinheiros saíram). As copas dos carvalhos e os arbustos são **planos com
 textura recortada** (cachos de folhas, folhas miúdas com frutinhas, desenhados por `tools/make_textures.py`, com alfa): o GS descarta os pixels transparentes pelo
 teste de alfa, então não precisa ordenar nada. A copa original do pacote fica por dentro, afundada e mais escura,
 dando volume. Perto da câmera o chão ganha **tufos de capim (baixo e alto), flores do campo, pedrinhas e, na floresta,

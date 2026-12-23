@@ -507,7 +507,7 @@ int plat_tex_init(void)
         /* TCC=0 (so RGB; folhagem: TCC=1, usa o alfa da paleta para o recorte), TFX=0 (modula a cor do vertice);
            CLD=1 carrega a paleta junto */
         tex0v[i] = GS_SETREG_TEX0(lv[0] / 256, tbw[0], GS_PSM_T8, ilog2(w), ilog2(w),
-                                  (i >= TX_LEAVES && i <= TX_CLOUDS) ? 1 : 0, 0,
+                                  (i >= TX_LEAVES && i <= TX_TREEIMP) ? 1 : 0, 0,
                                   vclut / 256, GS_PSM_CT32, 0, 0, GS_CLUT_STOREMODE_LOAD);
         mipv[i] = GS_SETREG_MIPTBP1(lv[1] / 256, tbw[1], lv[2] / 256, tbw[2], lv[3] / 256, tbw[3]);
         /* LOD = log2(z) + K, com K = log2(texels por metro / distancia focal em pixels);
@@ -717,6 +717,78 @@ static void fx_flush(void)
     cur_tex = -1;
 }
 
+/* arvores de longe: sprites do atlas de impostores, com recorte (teste de alfa), neblina e Z gravado.
+   Ordenadas so pelo nivel de mipmap (o Z resolve o resto); vao antes das particulas */
+#define MAX_TSPR 800
+typedef struct { short x0, y0, x1, y1; int z; unsigned char cell, shade, f, mip; } TSpr;
+static TSpr tspr[MAX_TSPR];
+static int ntspr;
+
+void plat_tree_sprite(float sx, float sy, float hw, float hh, float q, int cell, int shade, float fog, int mip)
+{
+    TSpr *t;
+    if (ntspr >= MAX_TSPR || hh < 0.5f || hw < 0.25f) return;
+    if (sx + hw < -32.0f || sx - hw > (float)gs->Width + 32.0f || sy + hh < -32.0f || sy - hh > (float)gs->Height + 32.0f)
+        return;
+    t = &tspr[ntspr++];
+    t->x0 = (short)clampi((int)((sx - hw) * 16.0f), -8000, 18000);
+    t->x1 = (short)clampi((int)((sx + hw) * 16.0f), -8000, 18000);
+    t->y0 = (short)clampi((int)((sy - hh) * 16.0f), -8000, 15000);
+    t->y1 = (short)clampi((int)((sy + hh) * 16.0f), -8000, 15000);
+    t->z = zq(q);
+    t->cell = (unsigned char)(cell & 3);
+    t->shade = (unsigned char)clampi(shade, 0, 255);
+    t->f = (unsigned char)clampi((int)(255.0f * (1.0f - fog)), 0, 255);
+    t->mip = (unsigned char)(mip > 0);
+}
+
+static void tspr_flush(void)
+{
+    u64 *p, *p0;
+    int i, nq, band, nb = 0, cnt[2] = { 0, 0 };
+    if (ntspr == 0) return;
+    if (!tex0v[TX_TREEIMP] || !queue_room()) { ntspr = 0; return; }
+    for (i = 0; i < ntspr; i++) cnt[tspr[i].mip]++;
+    nb = (cnt[0] > 0) + (cnt[1] > 0);
+    nq = 4 + 2 * nb + 5 * ntspr;
+    p = p0 = gsKit_heap_alloc(gs, nq, nq * 16, GIF_AD);
+    if (p0 == gs->CurQueue->last_tag) { *p++ = GIF_TAG_AD(nq); *p++ = GIF_AD; }
+    *p++ = GS_SETREG_ZBUF(gs->ZBuffer / 8192, gs->PSMZ, 0);       /* testa e grava a profundidade */
+    *p++ = GS_ZBUF_1;
+    *p++ = tex0v[TX_TREEIMP];
+    *p++ = GS_TEX0_1;
+    *p++ = mipv[TX_TREEIMP];
+    *p++ = GS_MIPTBP1_1;
+    *p++ = GS_SETREG_CLAMP(GS_CMODE_CLAMP, GS_CMODE_CLAMP, 0, 0, 0, 0);
+    *p++ = GS_CLAMP_1;
+    for (band = 0; band < 2; band++) {
+        if (!cnt[band]) continue;
+        /* LOD fixo: nivel 0 (perto) ou 1 (longe), filtro bilinear */
+        *p++ = GS_SETREG_TEX1(1, 3, 1, 4, 0, 0, band * 16);
+        *p++ = GS_TEX1_1;
+        *p++ = GS_SETREG_PRIM(GS_PRIM_PRIM_SPRITE, 0, 1, 1, 0, 0, 1, 0, 0);   /* textura, neblina, UV */
+        *p++ = GS_PRIM;
+        for (i = 0; i < ntspr; i++) {
+            const TSpr *t = &tspr[i];
+            int u0 = (t->cell & 1) * 64, v0 = (t->cell >> 1) * 64;
+            if (t->mip != band) continue;
+            *p++ = GS_SETREG_RGBAQ(t->shade, t->shade, t->shade, 0x80, fbits(1.0f));
+            *p++ = GS_RGBAQ;
+            *p++ = GS_SETREG_UV((u0 + 1) * 16, (v0 + 1) * 16);
+            *p++ = GS_UV;
+            *p++ = GS_SETREG_XYZF2(t->x0 + gs->OffsetX, t->y0 + gs->OffsetY, t->z, t->f);
+            *p++ = GS_XYZF2;
+            *p++ = GS_SETREG_UV((u0 + 63) * 16, (v0 + 63) * 16);
+            *p++ = GS_UV;
+            *p++ = GS_SETREG_XYZF2(t->x1 + gs->OffsetX, t->y1 + gs->OffsetY, t->z, t->f);
+            *p++ = GS_XYZF2;
+        }
+    }
+    ad_close(p0, p, nq);
+    ntspr = 0;
+    cur_tex = -1;
+}
+
 /* sombras no chao: triangulos com o disco macio do atlas, escurecendo o que ja foi desenhado
    (Cd * (1 - As)); ficam para depois da VU1, como as particulas */
 #define MAX_SHD 600
@@ -875,10 +947,11 @@ void plat_end(void)
     now = read_count();
     wait_ms = wait_ms * 0.9f + 0.1f * ((float)(now - t0) / 294912.0f);
     plat_where = 9;
-    if (nspr || nshd || nrfl) {
-        /* reflexos, sombras e particulas por cima da cena (a VU1 ja desenhou) */
+    if (nspr || nshd || nrfl || ntspr) {
+        /* reflexos, sombras, arvores de longe e particulas por cima da cena (a VU1 ja desenhou) */
         rfl_flush();
         shd_flush();
+        tspr_flush();
         fx_flush();
         fx_end();
         queue_exec();
@@ -901,7 +974,7 @@ void plat_end(void)
         flip_screen();
     }
     flipped_early = 0;
-    if (nspr || nshd || nrfl) { rfl_flush(); shd_flush(); fx_flush(); fx_end(); }
+    if (nspr || nshd || nrfl || ntspr) { rfl_flush(); shd_flush(); tspr_flush(); fx_flush(); fx_end(); }
     queue_exec();                  /* fundo, triangulos do EE e HUD deste quadro */
     prims = 0;
     dma_wait();

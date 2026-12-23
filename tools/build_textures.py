@@ -53,6 +53,7 @@ TEXTURES = [
     ("bushleaf", 64, "alpha", 1.0, 100),  # folhas miudas dos arbustos, com frutinhas
     ("ivy", 64, "alpha", 1.0, 110),       # hera que repete sem emenda (ruinas) e musgo
     ("clouds", 128, "cloud", 1.0, 0),     # nuvens (indice = opacidade; paleta branca com alfa)
+    ("treeimp", 128, "imp", 1.0, 0),      # arvores e arbusto de longe: a propria arvore vista de lado (4 quadros 64x64)
 ]
 NMIP = 3     # niveis extras de mipmap (1/2, 1/4, 1/8)
 
@@ -92,10 +93,11 @@ def quantize(rgb):
     return np.asarray(q, np.uint8), pal, q
 
 
-def alpha_tex(name, n):
+def alpha_tex(name, n, a=None):
     """RGBA com recorte: 255 cores para os pixels opacos, indice 255 = transparente (alfa 0).
     Cor propria (como 'col'): escala para media 128; mipmaps pela media com alfa"""
-    a = getattr(mt, "tex_" + name)(n)
+    if a is None:
+        a = getattr(mt, "tex_" + name)(n)
     rgb, al = a[..., :3], a[..., 3] / 255.0
     op = al >= 0.5
     # cor dos pixels de borda: so dos opacos vizinhos (sem halo escuro)
@@ -136,6 +138,102 @@ def mips(rgb, qimg):
     return out
 
 
+# ---- arvores de longe (impostores): cada modelo desenhado de lado, com as texturas do jogo ----
+IMP_MODELS = ["oak1", "oak2", "oak3", "bush1"]   # quadros: (0,0) (1,0) (0,1) (1,1) do atlas 128x128
+IMP_TEX = {3: "rock", 6: "bark", 7: "needles", 8: "wood", 19: "leaves", 23: "bushleaf"}
+
+
+def tree_model(nm):
+    import re
+    src = open(os.path.join(HERE, "..", "src", "tree_data.c")).read()
+
+    def arr(name, typ):
+        m = re.search(r"static const (?:float|unsigned char) %s\[\d+\]\s*=\s*\{(.*?)\};" % name, src, re.S)
+        return np.array([typ(v.strip().rstrip("f")) for v in m.group(1).split(",") if v.strip()])
+    return arr("tr_%s_near_v" % nm, float).reshape(-1, 8), arr("tr_%s_near_t" % nm, int)
+
+
+def render_side(nm, tex, cell=64, ss=4):
+    """vista de lado (ortografica) do modelo, girado para a copa ficar mais centrada no tronco.
+    Devolve RGBA (cell x cell, alfa 0..255), o lado S do quadro em metros e o y da base"""
+    v, t = tree_model(nm)
+    best = None
+    for k in range(24):                      # giro com a copa mais simetrica em volta do tronco
+        a = k * np.pi / 12
+        xr = v[:, 0] * np.cos(a) + v[:, 2] * np.sin(a)
+        w = np.abs(xr).max()
+        if best is None or w < best[0]:
+            best = (w, a)
+    a = best[1]
+    xr = v[:, 0] * np.cos(a) + v[:, 2] * np.sin(a)
+    zr = -v[:, 0] * np.sin(a) + v[:, 2] * np.cos(a)
+    y0, y1 = v[:, 1].min(), v[:, 1].max()
+    S = max(y1 - y0, 2.0 * np.abs(xr).max()) * 1.03
+    inner = cell - 2                          # 1 pixel livre em volta (filtro bilinear sem vazar)
+    R = inner * ss
+    px = (xr / S + 0.5) * R
+    py = (1.0 - (v[:, 1] - y0) / S) * R
+    col = np.zeros((R, R, 3)); alp = np.zeros((R, R), bool); zb = np.full((R, R), np.inf)
+    for i in range(0, len(v) - 2, 3):
+        name = IMP_TEX.get(int(t[i // 3]))
+        if name is None:
+            continue
+        trgb, talp = tex[name]
+        n = trgb.shape[0]
+        xs, ys = px[i:i + 3], py[i:i + 3]
+        x0, x1 = int(max(0, np.floor(xs.min()))), int(min(R - 1, np.ceil(xs.max())))
+        yy0, yy1 = int(max(0, np.floor(ys.min()))), int(min(R - 1, np.ceil(ys.max())))
+        if x1 < x0 or yy1 < yy0:
+            continue
+        gx, gy = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(yy0, yy1 + 1) + 0.5)
+        d = (ys[1] - ys[2]) * (xs[0] - xs[2]) + (xs[2] - xs[1]) * (ys[0] - ys[2])
+        if abs(d) < 1e-9:
+            continue
+        w0 = ((ys[1] - ys[2]) * (gx - xs[2]) + (xs[2] - xs[1]) * (gy - ys[2])) / d
+        w1 = ((ys[2] - ys[0]) * (gx - xs[2]) + (xs[0] - xs[2]) * (gy - ys[2])) / d
+        w2 = 1.0 - w0 - w1
+        inside = (w0 >= 0) & (w1 >= 0) & (w2 >= 0)
+        if not inside.any():
+            continue
+        z = w0 * zr[i] + w1 * zr[i + 1] + w2 * zr[i + 2]
+        u = w0 * v[i, 6] + w1 * v[i + 1, 6] + w2 * v[i + 2, 6]
+        vv = w0 * v[i, 7] + w1 * v[i + 1, 7] + w2 * v[i + 2, 7]
+        tx = np.floor(u * n).astype(int) % n
+        ty = np.floor(vv * n).astype(int) % n
+        ok = inside & talp[ty, tx]
+        sub_z = zb[yy0:yy1 + 1, x0:x1 + 1]
+        ok &= z < sub_z
+        if not ok.any():
+            continue
+        vc = (w0[..., None] * v[i, 3:6] + w1[..., None] * v[i + 1, 3:6] + w2[..., None] * v[i + 2, 3:6])
+        c = np.clip(trgb[ty, tx] * vc / 128.0, 0, 255)
+        sub_c = col[yy0:yy1 + 1, x0:x1 + 1]
+        sub_c[ok] = c[ok]
+        sub_z[ok] = z[ok]
+        alp[yy0:yy1 + 1, x0:x1 + 1][ok] = True
+    # reduz: media com alfa (borda macia so na cobertura; a cor vem dos pixels opacos)
+    a4 = alp.reshape(inner, ss, inner, ss).astype(float)
+    c4 = (col * alp[..., None]).reshape(inner, ss, inner, ss, 3).sum(axis=(1, 3))
+    cov = a4.mean(axis=(1, 3))
+    cc = c4 / np.maximum(a4.sum(axis=(1, 3))[..., None], 1e-6)
+    out = np.zeros((cell, cell, 4))
+    out[1:-1, 1:-1, :3] = cc
+    out[1:-1, 1:-1, 3] = cov * 255.0
+    return out, S, y0
+
+
+def imp_atlas(tex):
+    n, c = 128, 64
+    a = np.zeros((n, n, 4))
+    info = []
+    for k, nm in enumerate(IMP_MODELS):
+        im, S, y0 = render_side(nm, tex, c)
+        y, x = (k // 2) * c, (k % 2) * c
+        a[y:y + c, x:x + c] = im
+        info.append((S, y0))
+    return a, info
+
+
 FX_CELLS = ["fire_01.png", "smoke_04.png", "circle_05.png", "dirt_01.png"]   # Kenney Particle Pack (CC0)
 
 
@@ -172,7 +270,27 @@ def main():
     lines = ["/* gerado por tools/build_textures.py: texturas do cenario (8 bits + paleta RGBA, A = 0x80) */",
              '#include "tex.h"', ""]
     gains, prev, total = {}, [], 0
+    texrgb, imp_info = {}, None
     for name, n, mode, k, dens in TEXTURES:
+        if mode == "imp":
+            atl, imp_info = imp_atlas(texrgb)
+            idx, pal, alpha, amips, s = alpha_tex(name, n, atl)
+            gains[name] = 128.0 / s
+            vals = pal[:, 0] | (pal[:, 1] << 8) | (pal[:, 2] << 16) | (alpha << 24)
+            lines.append("static const unsigned int tp_%s[256] __attribute__((aligned(16))) = {" % name)
+            for i in range(0, 256, 8):
+                lines.append("    " + ", ".join("0x%08x" % v for v in vals[i:i + 8]) + ",")
+            lines.append("};")
+            carr(lines, "ti_%s" % name, idx)
+            for lv, m in enumerate(amips):
+                carr(lines, "ti_%s_m%d" % (name, lv + 1), m)
+            lines.append("/* impostores: lado do quadro (m), y da base do modelo, cor do vertice que devolve o brilho */")
+            lines.append("const float tex_imp_info[4][2] = { %s };" %
+                         ", ".join("{ %.3ff, %.3ff }" % (S, y0) for S, y0 in imp_info))
+            lines.append("const int tex_imp_shade = %d;" % int(round(128.0 / s)))
+            prev.append((name, (pal[idx] * (idx[..., None] != 255) + 60 * (idx[..., None] == 255)).astype(np.uint8)))
+            total += (n * n * 4) // 3 + 1024
+            continue
         if mode == "cloud":
             al = getattr(mt, "tex_" + name)(n)
             idx = np.clip(np.round(al), 0, 255).astype(np.uint8)
@@ -202,6 +320,7 @@ def main():
             for lv, m in enumerate(amips):
                 carr(lines, "ti_%s_m%d" % (name, lv + 1), m)
             prev.append((name, (pal[idx] * (idx[..., None] != 255) + 60 * (idx[..., None] == 255)).astype(np.uint8)))
+            texrgb[name] = (pal[idx].astype(float), idx != 255)
             total += (n * n * 4) // 3 + 1024
             continue
         rgb, s = make(name, n, mode, k)
@@ -217,6 +336,7 @@ def main():
         for lv, m in enumerate(mips(rgb, qimg)):
             carr(lines, "ti_%s_m%d" % (name, lv + 1), m)
         prev.append((name, pal[idx].astype(np.uint8)))
+        texrgb[name] = (pal[idx].astype(float), np.ones(idx.shape, bool))
         total += (n * n * 4) // 3 + 1024
     fidx, fpal, fmips = fx_atlas()
     lines.append("static const unsigned int tp_fx[256] __attribute__((aligned(16))) = {")

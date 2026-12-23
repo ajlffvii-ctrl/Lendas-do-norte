@@ -120,6 +120,23 @@ int r_sprite(V3 p, float size, float *sx, float *sy, float *q, float *half, floa
     return *sx + *half > -64.0f && *sx - *half < CX * 2.0f + 64.0f && *sy + *half > -64.0f && *sy - *half < CY * 2.0f + 64.0f;
 }
 
+/* retangulo de pe virado para a camera (impostor): centro na tela, meias medidas em pixels pelo
+   tamanho em metros, q da profundidade e neblina */
+int r_billboard(V3 p, float half_w, float half_h, float *sx, float *sy, float *hw, float *hh, float *q, float *fog)
+{
+    V3 v = r_to_view(p);
+    float iz;
+    if (v.z < R_NEAR + 1.0f) return 0;
+    iz = 1.0f / v.z;
+    *sx = CX + FX * v.x * iz;
+    *sy = CY - FY * v.y * iz;
+    *hw = FX * half_w * iz;
+    *hh = FY * half_h * iz;
+    *q = R_NEAR * iz;
+    *fog = r_fog_factor(v.z);
+    return 1;
+}
+
 int r_sphere_visible(V3 c, float radius)
 {
     V3 v = r_to_view(c);

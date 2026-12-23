@@ -36,7 +36,7 @@ typedef struct {
     int model;              /* modelo importado: TM_* (trees.h) ou PM_* (props.h) */
 } Obj;
 
-#define MAX_OBJS 1600
+#define MAX_OBJS 600     /* construcoes, pedras e ruinas (arvores e arbustos ficam na vegetacao) */
 extern Obj  w_objs[MAX_OBJS];
 extern int  w_nobjs;
 
@@ -53,6 +53,10 @@ void  world_draw_terrain(void);
 void  world_draw_water_fx(float time);
 void  world_draw_objects(float time);
 void  world_draw_clutter(void);      /* capim, flores e pedrinhas perto da camera */
+void  world_draw_plants(void);       /* arvores e arbustos (modelo perto, impostor longe) */
+int   world_plant_count(void);
+void  world_plants_stats(int *models, int *sprites, float *model_d);
+int   world_trees_near(float x, float z, float rad, float (*out)[4], int max);
 
 int  world_fires(float px, float pz, float range, V3 *pos, float *size, int max);
 int  world_chimneys(float px, float pz, float range, V3 *pos, int max);
