@@ -1474,7 +1474,7 @@ static void villagers_init(void)
 
     /* Helga, a taverneira: porta, mesas e barris */
     v = add_vil("HELGA", "TAVERNA", 1, SHOP_TAVERN);
-    v->hair = 3; v->hcol = 2; v->skin = skin_vals[1]; v->pal = pal_helga; v->outfit = HP_OF_P2;
+    v->hair = 3; v->hcol = 2; v->skin = skin_vals[1]; v->pal = pal_helga; v->outfit = HP_OF_P1;
     v->stops[0] = mk_stop(wp(TAVERN_X, TAVERN_Z - 4.2f), 7.0f, CLIP_RIDLE, PI_F);
     v->stops[1] = mk_stop(wp(TAVERN_X - 3.4f, TAVERN_Z - 4.0f), 0.0f, CLIP_RIDLE, FACE_KEEP);
     v->stops[2] = mk_stop(wp(TAVERN_X - 5.2f, TAVERN_Z - 5.6f), 4.0f, CLIP_TALK, PI_F * 0.5f);
