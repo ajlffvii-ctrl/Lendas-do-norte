@@ -525,7 +525,7 @@ static void spawn_particles(V3 p, int n, Col c, float speed)
 static int terrain_ok(float ox, float oz, float nx, float nz)
 {
     float hn = world_height(nx, nz);
-    nx = fmodf(nx + W_SIZE, W_SIZE); nz = fmodf(nz + W_SIZE, W_SIZE); /* mapa em loop */
+    if (nx < 4.0f || nz < 4.0f || nx > W_SIZE - 4.0f || nz > W_SIZE - 4.0f) return 0;   /* fim do mundo */
     if (hn < W_WATER - 0.9f) return 0;
     if (hn > world_height(ox, oz) && world_normal(nx, nz).y < 0.64f) return 0;
     return 1;
@@ -541,7 +541,7 @@ static void move_body(float *x, float *z, float dx, float dz, float radius)
     nx = *x; nz = *z;
     world_collide(&nx, &nz, radius);
     if (terrain_ok(*x, *z, nx, nz)) { *x = nx; *z = nz; }
-    *x = fmodf(*x + W_SIZE, W_SIZE); *z = fmodf(*z + W_SIZE, W_SIZE);
+    *x = clampf(*x, 4.0f, W_SIZE - 4.0f); *z = clampf(*z, 4.0f, W_SIZE - 4.0f);   /* a cordilheira fecha o mapa */
 }
 
 static float turn_to(float cur, float target, float maxstep)
@@ -676,7 +676,7 @@ void game_init(void)
       for (p = 0; p < 4; p++) for (i = 0; i < (int)pk[p][2]; i++)
         add_enemy(EN_WOLF, pk[p][0] + (i % 3 - 1) * 3.0f, pk[p][1] + (i / 3) * 3.0f, 0);
       for (i = 0; i < 16; i++) {
-        float x = 30.0f + rnd() * 964.0f, z = 30.0f + rnd() * 964.0f;
+        float x = 85.0f + rnd() * 854.0f, z = 85.0f + rnd() * 854.0f;   /* longe da cordilheira */
         if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 35.0f) continue;
         add_enemy(EN_DRAUGR, x, z, 0);
       } }
@@ -1486,7 +1486,7 @@ static void update_enemies(float dt)
             e->dead_t += dt;
             { float noite = night_k();
             if (!e->boss && !e->qtag && e->dead_t > (e->type == EN_DRAUGR ? 4.0f - 3.0f * noite : 4.0f)) {
-                float x = 30.0f + rnd() * 964.0f, z = 30.0f + rnd() * 964.0f;
+                float x = 85.0f + rnd() * 854.0f, z = 85.0f + rnd() * 854.0f;   /* longe da cordilheira */
                 if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) > 35.0f && dist2d(x, z, pl.x, pl.z) > 60.0f) {
                     e->x = x; e->z = z; e->hp = e->maxhp; e->alive = 1; e->aggro = 0; e->dead_t = 0.0f;
                     skin_play(&e->sa, CLIP_IDLE, 1, 1.0f);
@@ -3705,6 +3705,7 @@ void game_render(void)
         else r_set_night(col(170, 120, 80), dk);
     }
     if (state != ST_CREATE && state != ST_EQUIP) r_sky();
+    if (state != ST_CREATE && state != ST_EQUIP) world_draw_skyline();
     if (state != ST_CREATE && state != ST_EQUIP) r_clouds(gtime);
     PROF_MARK(0);
     plat_where_game = "DESENHO DO TERRENO";

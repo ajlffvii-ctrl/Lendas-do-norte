@@ -16,8 +16,24 @@
 #define CHUNK 8
 #define NCH (W_CELLS / CHUNK)
 
-static unsigned char hgt[NV][NV]; /* (altura+2) x16 */
-#define HGT(i,j) ((float)hgt[i][j] * 0.0625f - 2.0f)
+/* altura em 1 byte: ate 10 m em passos de 1/16 m (todo o terreno de jogo, igual a antes); de 10 m a 60 m
+   (a cordilheira da borda) em passos que crescem ate ~1,2 m */
+static unsigned char hgt[NV][NV];
+static float hgt_lut[256];
+#define HGT(i,j) (hgt_lut[hgt[i][j]])
+static void hgt_lut_init(void)
+{
+    int v;
+    for (v = 0; v < 256; v++)
+        hgt_lut[v] = v < 192 ? (float)v * 0.0625f - 2.0f : 10.0f + 50.0f * powf((float)(v - 192) / 63.0f, 1.5f);
+}
+static unsigned char hgt_enc(float h)
+{
+    float hh;
+    if (h < 10.0f) { hh = (h + 2.0f) * 16.0f; return (unsigned char)(hh < 0 ? 0 : hh > 191 ? 191 : hh); }
+    hh = 192.0f + powf((h - 10.0f) / 50.0f, 1.0f / 1.5f) * 63.0f + 0.5f;
+    return (unsigned char)(hh > 255 ? 255 : hh);
+}
 static unsigned short vcol[NV][NV]; /* RGB565 */
 static Col vcol_get(int i,int j){unsigned s=vcol[i][j];return col(((s>>11)&31)*255/31,((s>>5)&63)*255/63,(s&31)*255/31);}
 static void vcol_set(int i,int j,Col c){vcol[i][j]=(unsigned short)(((int)c.r*31/255<<11)|((int)c.g*63/255<<5)|((int)c.b*31/255));}
@@ -122,7 +138,14 @@ static float path_dist(float x, float z)
 static float raw_height(float x, float z)
 {
     float h = 3.2f + fbm(x * 0.035f, z * 0.035f) * 6.5f;
-    float d = dist2d(x, z, 512.0f, 512.0f), dl, dv, dr;
+    float e = fminf(fminf(x, z), fminf(W_SIZE - x, W_SIZE - z)), dl, dv, dr;
+    if (e < 75.0f) {
+        /* borda do mapa: cordilheira nevada que fecha o mundo. Os ultimos ~45 m sao ingremes demais para
+           subir (o jogador para na encosta) e a crista fica na propria borda, entao nao se ve o fim do terreno */
+        float t = smooth(75.0f, 6.0f, e);
+        float ridge = 32.0f + fbm(x * 0.018f + 7.0f, z * 0.018f + 3.0f) * 26.0f;
+        h += t * t * ridge + t * fbm(x * 0.09f + 1.0f, z * 0.09f + 2.0f) * 5.0f;
+    }
     dl = dist2d(x, z, LAKE_X, LAKE_Z);
     h -= smooth(17.0f, 5.0f, dl) * 7.5f;
     dv = dist2d(x, z, VILLAGE_X, VILLAGE_Z);
@@ -383,7 +406,6 @@ static void villages_extra(void)
     for (k = 0; k < N_CAMPS; k++) {
         float cx = camps[k][0], cz = camps[k][1], yw = (float)k * 1.7f;
         add_obj(OB_FIRE, cx, cz, 0.0f, 1.0f);
-        add_obj(OB_STALL, cx + sinf(yw) * 5.5f, cz + cosf(yw) * 5.5f, yw + PI_F, 1.0f);
         add_obj(OB_CRATE, cx + sinf(yw + 2.0f) * 4.0f, cz + cosf(yw + 2.0f) * 4.0f, yw, 1.0f);
         add_obj(OB_CRATE, cx + sinf(yw + 2.3f) * 4.6f, cz + cosf(yw + 2.3f) * 4.6f, yw + 0.6f, 0.8f);
         add_obj(OB_BARREL, cx + sinf(yw - 2.0f) * 4.2f, cz + cosf(yw - 2.0f) * 4.2f, 0.0f, 1.0f);
@@ -735,14 +757,49 @@ void world_draw_water_fx(float time)
     r_blend = 0;
 }
 
+/* cordilheira ao longe: um anel de paredes na crista das montanhas da borda, na cor da neblina e sem limite
+   de distancia. O terreno de verdade so e desenhado ate ~50 m; sem isto, os pedacos de montanha cortados
+   apareciam como blocos retos contra o ceu */
+#define SKY_STEP 16.0f
+#define SKY_PER  64
+static float sky_pt[SKY_PER * 4][3];
+static void skyline_build(void)
+{
+    int s, k, n = 0;
+    for (s = 0; s < 4; s++)
+        for (k = 0; k < SKY_PER; k++) {
+            float t = 3.0f + (float)k * ((W_SIZE - 6.0f) / SKY_PER), x, z, nx, nz, e, top = -2.0f;
+            switch (s) {               /* volta no sentido anti-horario visto de cima */
+            case 0:  x = t;            z = 3.0f;          nx = 0;  nz = 1;  break;
+            case 1:  x = W_SIZE - 3.0f; z = t;            nx = -1; nz = 0;  break;
+            case 2:  x = W_SIZE - t;   z = W_SIZE - 3.0f; nx = 0;  nz = -1; break;
+            default: x = 3.0f;         z = W_SIZE - t;    nx = 1;  nz = 0;  break;
+            }
+            for (e = 0.0f; e <= 14.0f; e += 2.0f) {     /* a crista: o mais alto logo para dentro da borda */
+                float h = world_height(x + nx * e, z + nz * e);
+                if (h > top) top = h;
+            }
+            sky_pt[n][0] = x - nx * 4.0f;               /* um pouco para fora: nao briga com o terreno de perto */
+            sky_pt[n][1] = top - 1.0f;
+            sky_pt[n][2] = z - nz * 4.0f;
+            n++;
+        }
+}
+
+void world_draw_skyline(void)
+{
+    r_skyline((const float (*)[3])sky_pt, SKY_PER * 4, 40.0f);
+}
+
 void world_init(void)
 {
     int i, j, k;
     V3 n;
 
+    hgt_lut_init();
     for (i = 0; i < NV; i++)
         for (j = 0; j < NV; j++)
-            { float hh = (raw_height((float)i * W_CELL, (float)j * W_CELL) + 2.0f) * 16.0f; hgt[i][j] = (unsigned char)(hh < 0 ? 0 : hh > 255 ? 255 : hh); }
+            hgt[i][j] = hgt_enc(raw_height((float)i * W_CELL, (float)j * W_CELL));
 
     /* cores por vertice com luz pre-calculada */
     for (i = 0; i < NV; i++)
@@ -925,6 +982,7 @@ void world_init(void)
     plants_build();
     bake_objects();
     bake_ground_shade();
+    skyline_build();
     build_chunks();
     build_water();
     list_water_cells();

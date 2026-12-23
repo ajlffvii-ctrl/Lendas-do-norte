@@ -4,7 +4,7 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 
 ## Conteúdo da demo
 
-- Mapa aberto de 1 x 1 km: vila de Pedrafria e mais três vilas, florestas densas (cerca de 10 mil árvores e 19 mil arbustos), lago, trilhas e as ruínas de Valdrun
+- Mapa aberto de 1 x 1 km: vila de Pedrafria e mais três vilas, florestas densas (cerca de 10 mil árvores e 19 mil arbustos), lago, trilhas e as ruínas de Valdrun, cercado por uma cordilheira nevada
 - Câmera em terceira pessoa, combate com espada, bola de fogo com mira assistida, corrida, pulo e poções
 - Vida, magia e vigor, com subida de nível pela experiência
 - Lobos, draugr e o chefe Senhor Draugr
@@ -203,13 +203,27 @@ fogo). As nuvens escurecem, as sombras ficam fracas, aparecem estrelas (sprites 
 fogueiras iluminam em volta. Os draugr voltam mais depressa à noite. A pausa mostra a hora (ex.: `HORA 19:30 ENTARDECER`)
 e o jogo salvo guarda a hora.
 
+## Fim do mapa: cordilheira nevada
+
+O mapa não dá mais a volta (antes, ao passar da borda, o herói aparecia do outro lado). Agora uma cordilheira cerca
+o mundo inteiro: nos últimos 75 m o chão sobe até 35-60 m de altura, com pedra e neve no alto, e a encosta fica
+íngreme demais para subir, então o herói (e os bichos) param no pé da montanha. Os inimigos nascem só do lado de
+dentro (de 85 m a 939 m).
+
+- **Altura em 1 byte**: até 10 m de altura a precisão é a mesma de antes (1/16 m); acima disso (só as montanhas da
+  borda) o passo cresce até ~1,2 m, por uma tabela de 256 valores. O mapa de alturas continua com 263 KB.
+- **Cordilheira ao longe**: o terreno de verdade só é desenhado até ~50 m, então as montanhas cortadas apareciam
+  como blocos retos contra o céu. Um anel de 256 paredes na crista das montanhas, sem limite de distância, fecha o
+  horizonte: perto tem a cor exata da neblina (casa com o terreno), longe fica azulado com o topo claro, e de
+  qualquer ponto do mapa dá para ver a serra em volta. São no máximo 512 triângulos, e só os que ficam na frente da câmera são desenhados.
+
 ## Inimigos novos e níveis por região
 
 - **Ursos** (8, cada um numa toca na mata fechada, longe das vilas): grandes, lentos para virar e de golpe pesado.
   O urso é o lobo do pacote de Quaternius (CC0) remodelado por `tools/build_bear.py`: mesmo esqueleto e mesmas
   animações, com a cauda encolhida, focinho curto, orelhas redondas, tronco largo com corcova, patas grossas e
   pelagem marrom, desenhado 1,4x maior.
-- **Bandidos** (3 acampamentos com fogueira, barraca e caixotes, a uns 45 m das estradas entre as vilas; 3 bandidos em
+- **Bandidos** (3 acampamentos com fogueira, caixotes e barril, a uns 45 m das estradas entre as vilas; 3 bandidos em
   cada): usam o corpo e as animações de espada do herói, com três aparências (machado e couro escuro; espada, escudo
   e ferro enferrujado; uma bandida de couro vermelho). Gritam ao ver o herói, deixam ouro e às vezes uma poção.
 - Ursos e bandidos mortos voltam para a toca/acampamento depois de 2,5 minutos, se o herói estiver longe.

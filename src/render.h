@@ -57,6 +57,7 @@ Col  r_apply_fog(Col c, float z);
 
 /* triangulo em espaco de camera ja com cores (fog ja aplicado) */
 void r_tri_view(const VV *a, const VV *b, const VV *c);
+void r_skyline(const float (*pt)[3], int n, float near_skip);
 /* triangulo com textura: cores SEM neblina (o GS aplica a neblina pela distancia) */
 void r_tri_view_tex(const VV *a, const VV *b, const VV *c, int tex);
 

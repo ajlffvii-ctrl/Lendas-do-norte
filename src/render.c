@@ -553,6 +553,44 @@ void r_sky(void)
     }
 }
 
+/* paredes de horizonte (anel fechado de n pontos no chao com a altura do topo): cor da neblina, sem tinta
+   da noite, sem limite de distancia. Os trechos todos perto da camera ficam de fora: ali o terreno de verdade
+   ja aparece */
+void r_skyline(const float (*pt)[3], int n, float near_skip)
+{
+    static VV top[512], bot[512];
+    int i;
+    if (n > 512) n = 512;
+    for (i = 0; i < n; i++) {
+        V3 a = r_to_view(v3(pt[i][0], pt[i][1], pt[i][2]));
+        V3 b = r_to_view(v3(pt[i][0], -4.0f, pt[i][2]));
+        top[i].x = a.x; top[i].y = a.y; top[i].z = a.z;
+        bot[i].x = b.x; bot[i].y = b.y; bot[i].z = b.z;
+        {   /* perto: cor exata da neblina (casa com o terreno cortado); longe: base azulada e topo claro */
+            float k = clampf((dist2d(cam_pos.x, cam_pos.z, pt[i][0], pt[i][2]) - 70.0f) / 180.0f, 0.0f, 1.0f);
+            float fr = fog_col.r, fg = fog_col.g, fb = fog_col.b;
+            top[i].r = fr + (fminf(255.0f, fr * 1.15f + 14.0f) - fr) * k;
+            top[i].g = fg + (fminf(255.0f, fg * 1.15f + 14.0f) - fg) * k;
+            top[i].b = fb + (fminf(255.0f, fb * 1.15f + 18.0f) - fb) * k;
+            bot[i].r = fr + (sky_top_col.r - fr) * 0.3f * k;
+            bot[i].g = fg + (sky_top_col.g - fg) * 0.3f * k;
+            bot[i].b = fb + (sky_top_col.b - fb) * 0.3f * k;
+        }
+        top[i].u = top[i].v = bot[i].u = bot[i].v = 0.0f;
+        r_vv_prep(&top[i]);
+        r_vv_prep(&bot[i]);
+    }
+    emis_draw = 1;
+    for (i = 0; i < n; i++) {
+        int j = i + 1 < n ? i + 1 : 0;
+        if (dist2d(cam_pos.x, cam_pos.z, pt[i][0], pt[i][2]) < near_skip &&
+            dist2d(cam_pos.x, cam_pos.z, pt[j][0], pt[j][2]) < near_skip) continue;
+        r_tri_view(&bot[i], &top[j], &top[i]);
+        r_tri_view(&bot[i], &bot[j], &top[j]);
+    }
+    emis_draw = 0;
+}
+
 /* ---------- matrizes ---------- */
 
 void m_from(M34 *m, V3 pos, float yaw)

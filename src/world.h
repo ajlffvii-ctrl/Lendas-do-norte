@@ -5,7 +5,7 @@
 
 #define W_CELLS   512
 #define W_CELL    2.0f
-#define W_SIZE    (W_CELLS * W_CELL)   /* 128 m */
+#define W_SIZE    (W_CELLS * W_CELL)   /* 1024 m */
 #define W_WATER   2.0f
 
 /* locais importantes */
@@ -63,6 +63,7 @@ int   world_collide(float *x, float *z, float r);
 V3    world_house_point(int n, float lx, float lz);
 float world_house_yaw(int n);
 void  world_draw_terrain(void);
+void  world_draw_skyline(void);
 /* reflexo do ceu e das nuvens no lago (depois do terreno e dos objetos) */
 void  world_draw_water_fx(float time);
 void  world_draw_objects(float time);
