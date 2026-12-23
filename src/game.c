@@ -1070,11 +1070,7 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     if (pl.land_t > 0.0f) pl.land_t -= dt;
 
     /* vigor */
-    if (pl.sprinting) {
-        pl.sp -= 24.0f * dt;
-        if (pl.sp <= 0.0f) { pl.sp = 0.0f; pl.winded = 1; }   /* cansou: volta a correr normal, sem ficar alternando */
-    }
-    else pl.sp += (pl.atk_t <= 0.0f && !pl.blocking ? 18.0f : 7.0f) * dt;
+    if (!pl.sprinting) pl.sp += (pl.atk_t <= 0.0f && !pl.blocking ? 18.0f : 7.0f) * dt;
     pl.mp += 4.0f * dt;
     pl.hp += 0.8f * dt;
     pl.sp = clampf(pl.sp, 0.0f, pl.maxsp);
