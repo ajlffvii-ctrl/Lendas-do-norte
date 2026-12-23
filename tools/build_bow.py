@@ -237,7 +237,7 @@ def carr(name, q):
 def main():
     src_dir = sys.argv[1] if len(sys.argv) > 1 else "../src"
     txt = read_arrays(src_dir)
-    out = ["/* GERADO por tools/build_bow.py: poses do arco (mirar e soltar) compostas sobre o\n"
+    out = ["/* GERADO por tools/build_bow.py: animacao do arco (puxar, mirar e soltar) feita sobre o\n"
            "   repouso de cada modelo. Nao editar a mao. */\n#include \"skin.h\"\n"]
     entries_new = {}
     for key, (table, gl) in MODELS.items():

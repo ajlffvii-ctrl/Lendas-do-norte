@@ -1,4 +1,4 @@
-/* GERADO por tools/build_bow.py: poses do arco (mirar e soltar) compostas sobre o
+/* GERADO por tools/build_bow.py: animacao do arco (puxar, mirar e soltar) feita sobre o
    repouso de cada modelo. Nao editar a mao. */
 #include "skin.h"
 
