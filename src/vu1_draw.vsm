@@ -20,7 +20,8 @@
 ;     depois dos vertices: saida (GIFtag + 2 qwords por vertice)
 ;   vertice: (x y z peso0) (nx ny nz ambiente) (r g b 128) (osso0 osso1 - -)
 ;   lote com textura (cabecalho y = 1): +1 GIFtag A+D, +2 TEX0, +3 TEX1, +4 MIPTBP1,
-;     +5 GIFtag dos triangulos, +6 vertices (x y z -) (-) (r g b 128) (u v 1 -); geometria estatica ja iluminada (so o osso 0);
+;     +5 GIFtag dos triangulos, +6 vertices (x y z -) (-) (r g b 128) (u v 1 -); geometria estatica ja iluminada (so o osso 0),
+;     com a tinta (noite) aplicada na cor;
 ;     saida por vertice: ST (s t q) + RGBAQ + XYZF2 (neblina feita pelo GS: F = 255 sem neblina)
 ;   lote de skinning com reflexo (cabecalho y = 2): +1..+5 como o de textura, +6 (0.5, -0.5, 0.5, -),
 ;     +7 vertices como os de skinning (4 qwords); saida como a do lote com textura
@@ -265,42 +266,51 @@ texLoop:
          mulax         ACC,VF14,VF26x       NOP
          madday        ACC,VF15,VF26y       NOP
          maddaz        ACC,VF16,VF26z       NOP
-         mul.xy        VF25,VF23,VF06       NOP
          maddw         VF29,VF17,VF00w      NOP
          mul.xyz       VF18,VF13,VF04       NOP
+         mul.xy        VF25,VF23,VF06       NOP
          mulq.xyz      VF19,VF19,Q          NOP
          mulq.xyz      VF12,VF12,Q          div         Q,VF00w,VF23z
-         mulz.w        VF31,VF06,VF29z      NOP
          mul.xyz       VF24,VF23,VF04       NOP
-         mulz.w        VF19,VF06,VF13z      NOP
-         mulz.w        VF25,VF06,VF23z      sq.xyz      VF12,0(VI05)
          mul.xyz       VF30,VF29,VF04       NOP
-         mul.xy        VF31,VF29,VF06       NOP
-         addw.w        VF31,VF31,VF08w      NOP
+         add.xyz       VF18,VF18,VF05       NOP
+         mulz.w        VF18,VF00,VF13z      sq.xyz      VF12,0(VI05)
+         mulz.w        VF31,VF06,VF29z      NOP
+         add.xyz       VF24,VF24,VF05       NOP
+         mulz.w        VF24,VF00,VF23z      NOP
          mulq.xyz      VF25,VF25,Q          NOP
          mulq.xyz      VF22,VF22,Q          div         Q,VF00w,VF29z
-         add.xyz       VF18,VF18,VF05       NOP
-         mulz.w        VF18,VF00,VF13z      NOP
-         add.xyz       VF24,VF24,VF05       NOP
-         mulz.w        VF24,VF00,VF23z      sq.xyz      VF22,3(VI05)
-         addw.w        VF19,VF19,VF08w      NOP
-         addw.w        VF25,VF25,VF08w      NOP
          add.xyz       VF30,VF30,VF05       NOP
          mulz.w        VF30,VF00,VF29z      NOP
-         maxx.w        VF31,VF31,VF00x      NOP
-         mulq.xyz      VF31,VF31,Q          NOP
          clipw.xyz     VF18xyz,VF18w        NOP
+         mulz.w        VF19,VF06,VF13z      sq.xyz      VF22,3(VI05)
+         mulz.w        VF25,VF06,VF23z      NOP
+         mul.xy        VF31,VF29,VF06       NOP
+         addw.w        VF31,VF31,VF08w      NOP
          clipw.xyz     VF24xyz,VF24w        NOP
-         maxx.w        VF19,VF19,VF00x      NOP
-         maxx.w        VF25,VF25,VF00x      NOP
          clipw.xyz     VF30xyz,VF30w        NOP
+         sub.xyz       VF18,VF09,VF11       NOP
+         addw.w        VF19,VF19,VF08w      NOP
+         sub.xyz       VF24,VF09,VF21       NOP
+         addw.w        VF25,VF25,VF08w      NOP
+         sub.xyz       VF30,VF09,VF27       fcand       VI01,262143
+         maxx.w        VF31,VF31,VF00x      iadd        VI01,VI01,VI13
+         mulq.xyz      VF31,VF31,Q          iand        VI01,VI01,VI14
+         mulw.xyz      VF18,VF18,VF09w      NOP
+         maxx.w        VF19,VF19,VF00x      NOP
+         mulw.xyz      VF24,VF24,VF09w      NOP
+         maxx.w        VF25,VF25,VF00x      NOP
+         mulw.xyz      VF30,VF30,VF09w      NOP
          miniz.w       VF31,VF31,VF03z      NOP
          add.xy        VF31,VF31,VF08       NOP
+         add.xyz       VF11,VF11,VF18       NOP
          miniz.w       VF19,VF19,VF03z      NOP
          add.xy        VF19,VF19,VF08       NOP
-         miniz.w       VF25,VF25,VF03z      fcand       VI01,262143
-         add.xy        VF25,VF25,VF08       iadd        VI01,VI01,VI13
-         ftoi4.xyzw    VF31,VF31            iand        VI01,VI01,VI14
+         add.xyz       VF21,VF21,VF24       NOP
+         miniz.w       VF25,VF25,VF03z      NOP
+         add.xy        VF25,VF25,VF08       NOP
+         add.xyz       VF27,VF27,VF30       NOP
+         ftoi4.xyzw    VF31,VF31            NOP
          ftoi4.xyzw    VF19,VF19            NOP
          ftoi0.xyzw    VF11,VF11            NOP
          ftoi4.xyzw    VF25,VF25            NOP

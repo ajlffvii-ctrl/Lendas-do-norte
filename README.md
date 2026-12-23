@@ -198,8 +198,9 @@ chega a 64 m e soltas a 85 m. Antes só cabiam 8 aparências e os moradores novo
 
 Um dia inteiro dura cerca de 10,5 minutos (o jogo começa às 6h). O céu e a neblina mudam com a hora, com um
 entardecer e um amanhecer alaranjados; à noite tudo fica azul-escuro: o terreno, as casas e as árvores da VU1
-recebem a "tinta" da noite pelas constantes do microprograma (a mesma conta da tinta dos inimigos irritados, sem
-mudar o microprograma), e o que o EE desenha recebe a mesma conta na hora de projetar (menos o que brilha: brasas e
+recebem a "tinta" da noite pelas constantes do microprograma (a mesma conta da tinta dos inimigos irritados; o
+laço com textura, que desenha o chão, a grama, as casas e as pedras, também faz essa conta: antes ele pulava essa parte
+e no PS2 o chão ficava verde-claro de noite), e o que o EE desenha recebe a mesma conta na hora de projetar (menos o que brilha: brasas e
 fogo). As nuvens escurecem, as sombras ficam fracas, aparecem estrelas (sprites atrás de tudo) e as
 fogueiras iluminam em volta. As fogueiras dos acampamentos de bandidos só ficam acesas à noite (de dia ficam a
 lenha e a cinza fria, sem fumaça nem luz). A pausa mostra a hora (ex.: `HORA 19:30 ENTARDECER`)
