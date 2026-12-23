@@ -74,6 +74,13 @@ unsigned int plat_cycles(void);
 extern volatile int plat_where;
 extern const char *volatile plat_where_game;
 void plat_watchdog_start(void);
+void plat_watchdog_hold(int on);    /* 1: operacao demorada (Memory Card), o vigia nao conta */
+/* jogo salvo (PS2: Memory Card do slot 1; PC: arquivo). Gravar: 1 = ok, 0 = sem cartao/erro, -1 = cheio.
+   Ler: bytes lidos (0 = nada salvo). plat_save_error: motivo do ultimo problema */
+int  plat_save_init(void);
+int  plat_save_write(const void *data, int size);
+int  plat_save_read(void *data, int size);
+const char *plat_save_error(void);
 /* reinicia o caminho grafico (DMAs, VIF1, VU1, GIF, GS) quando uma espera passa de 0,5 s */
 void plat_gpu_reset(void);
 extern int plat_gpu_resets;

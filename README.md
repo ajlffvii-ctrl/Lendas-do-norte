@@ -193,6 +193,16 @@ As falas dizem para que lado ir ("ao norte", "a sudoeste"...), calculado pelo lu
 As malhas dos moradores (cada um com cores próprias) só existem perto do herói: são montadas uma por quadro quando ele
 chega a 64 m e soltas a 85 m. Antes só cabiam 8 aparências e os moradores novos ficavam invisíveis.
 
+## Jogo salvo (Memory Card)
+
+Na pausa, **R2 salva** no Memory Card do slot 1 (pasta `LENDASDONORTE`, cerca de 40 KB). No navegador do PS2 o jogo
+salvo aparece com o título "LENDAS DO NORTE / PROGRESSO" e um ícone 3D do escudo do herói (`icon.sys` e `lendas.ico`,
+gerados por `tools/build_icon.py`). Na tela de título, se houver jogo salvo, **X continua** e START começa um novo.
+Ficam guardados: posição, vida/magia/vigor, nível, ouro, poções, aparência do herói, equipamentos, a missão de
+Bjorn, os baús abertos, as missões das vilas (os inimigos que faltavam voltam ao lugar) e a hora do dia. O arquivo
+tem conferência (soma) e versão: um jogo salvo danificado é recusado com aviso. Usa os módulos `MCMAN`/`MCSERV` da ROM
+do console; no simulador de PC vira o arquivo `lendas_save.bin` (ou o de `SAVEFILE`).
+
 ## Som
 
 Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](https://opengameart.org) — obrigado aos autores!

@@ -1,8 +1,9 @@
-*.o
 *.elf
 *.iso
+*.o
+host/lendas_asan
 host/lendas_host
 host/out/
-tools/__pycache__/
+lendas_save.bin
 src/audsrv_irx.c
-host/lendas_asan
+tools/__pycache__/

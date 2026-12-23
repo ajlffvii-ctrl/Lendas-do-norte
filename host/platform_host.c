@@ -465,5 +465,28 @@ void plat_refl_tri(const SV *a, const SV *b, const SV *c, int tex) { plat_tri_te
 volatile int plat_where;
 const char *volatile plat_where_game = "";
 void plat_watchdog_start(void) {}
+void plat_watchdog_hold(int on) { (void)on; }
+/* jogo salvo no PC: um arquivo (SAVEFILE escolhe qual) */
+static const char *save_path(void) { return getenv("SAVEFILE") ? getenv("SAVEFILE") : "lendas_save.bin"; }
+int plat_save_init(void) { return 1; }
+int plat_save_write(const void *data, int size)
+{
+    FILE *f = fopen(save_path(), "wb");
+    int n;
+    if (!f) return 0;
+    n = (int)fwrite(data, 1, (size_t)size, f);
+    fclose(f);
+    return n == size;
+}
+int plat_save_read(void *data, int size)
+{
+    FILE *f = fopen(save_path(), "rb");
+    int n;
+    if (!f) return 0;
+    n = (int)fread(data, 1, (size_t)size, f);
+    fclose(f);
+    return n;
+}
+const char *plat_save_error(void) { return "NENHUM JOGO SALVO"; }
 int plat_gpu_resets;
 void plat_gpu_reset(void) { plat_gpu_resets++; }

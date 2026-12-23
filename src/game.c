@@ -339,6 +339,7 @@ static const char *const sq_place[N_SQ] = { "FREIXAL", "VENTOALTO", "BRUMAFUNDA"
 static const int sq_need[N_SQ] = { 1, 4, 3 };
 static const int sq_giver[N_SQ] = { 6, 8, 11 };     /* ERIK, LEIF e YRSA (ordem de villagers_init) */
 static int cur_place = -1;                           /* lugar com nome onde o jogador esta */
+static void save_probe(void);
 
 /* NPC */
 static float npc_x, npc_z, npc_yaw;
@@ -629,6 +630,7 @@ void game_init(void)
     quest = 0;
     state = ST_TITLE;
     gtime = 0.0f;
+    save_probe();      /* ha jogo salvo? (a tela de titulo oferece continuar) */
 }
 
 /* ------------------------------------------------------------------ */
@@ -799,6 +801,112 @@ static int objective_pos(float *x, float *z)
     case 3: *x = chests[0].x; *z = chests[0].z; return 1;
     default: return 0;
     }
+}
+
+/* ---------- jogo salvo (Memory Card) ---------- */
+#define SAVE_VERSION 1
+typedef struct {
+    char magic[4];
+    int version, size;
+    unsigned int sum;
+    float x, z, yaw, gtime;
+    float hp, maxhp, mp, maxmp, sp, maxsp;
+    int level, xp, gold, potions, mpots, spots;
+    int sex, hair, hcol, skin, beard;
+    int quest, wolves_killed, has_amulet, boss_dead;
+    int chest_opened[NCHEST];
+    int sq_state[N_SQ], sq_count[N_SQ];
+    unsigned char owned[N_ITEMS];
+    signed char equipped[EQ_NCAT];
+    int filtro, cam_mode;
+} SaveData;
+static int save_exists;
+
+static unsigned int save_sum(const SaveData *d)
+{
+    const unsigned char *p = (const unsigned char *)d;
+    unsigned int h = 2166136261u;
+    size_t i;
+    for (i = 16; i < sizeof(*d); i++) h = (h ^ p[i]) * 16777619u;
+    return h;
+}
+
+static int save_valid(const SaveData *d, int n)
+{
+    return n == (int)sizeof(*d) && !memcmp(d->magic, "LDN1", 4) && d->version == SAVE_VERSION &&
+           d->size == (int)sizeof(*d) && d->sum == save_sum(d);
+}
+
+static void game_save(void)
+{
+    SaveData d;
+    int i, r;
+    memset(&d, 0, sizeof(d));
+    memcpy(d.magic, "LDN1", 4);
+    d.version = SAVE_VERSION; d.size = (int)sizeof(d);
+    d.x = pl.x; d.z = pl.z; d.yaw = pl.yaw; d.gtime = gtime;
+    d.hp = pl.hp; d.maxhp = pl.maxhp; d.mp = pl.mp; d.maxmp = pl.maxmp; d.sp = pl.sp; d.maxsp = pl.maxsp;
+    d.level = pl.level; d.xp = pl.xp; d.gold = pl.gold; d.potions = pl.potions; d.mpots = pl.mpots; d.spots = pl.spots;
+    d.sex = hero_sex; d.hair = hero_hair; d.hcol = hero_hcol; d.skin = hero_skin; d.beard = hero_beard;
+    d.quest = quest; d.wolves_killed = wolves_killed; d.has_amulet = has_amulet; d.boss_dead = boss_dead;
+    for (i = 0; i < NCHEST; i++) d.chest_opened[i] = chests[i].opened;
+    for (i = 0; i < N_SQ; i++) { d.sq_state[i] = sq_state[i]; d.sq_count[i] = sq_count[i]; }
+    for (i = 0; i < N_ITEMS; i++) d.owned[i] = owned[i];
+    for (i = 0; i < EQ_NCAT; i++) d.equipped[i] = (signed char)equipped[i];
+    d.filtro = filtro; d.cam_mode = cam_mode;
+    d.sum = save_sum(&d);
+    r = plat_save_write(&d, (int)sizeof(d));
+    if (r > 0) { save_exists = 1; notice_show("JOGO SALVO NO MEMORY CARD"); }
+    else msg_push(plat_save_error());
+}
+
+static void save_probe(void)
+{
+    SaveData d;
+    save_exists = save_valid(&d, plat_save_read(&d, (int)sizeof(d)));
+}
+
+static void reset_player(void);
+static int game_load(void)
+{
+    SaveData d;
+    int i, n = plat_save_read(&d, (int)sizeof(d));
+    if (!save_valid(&d, n)) { msg_push(n ? "JOGO SALVO DANIFICADO" : plat_save_error()); return 0; }
+    hero_sex = d.sex; hero_hair = d.hair; hero_hcol = d.hcol; hero_skin = d.skin; hero_beard = d.beard;
+    pl.maxhp = d.maxhp; pl.maxmp = d.maxmp; pl.maxsp = d.maxsp;
+    reset_player();
+    pl.x = d.x; pl.z = d.z; pl.yaw = d.yaw; pl.y = world_height(pl.x, pl.z);
+    pl.hp = d.hp; pl.mp = d.mp; pl.sp = d.sp;
+    pl.level = d.level; pl.xp = d.xp; pl.gold = d.gold; pl.potions = d.potions; pl.mpots = d.mpots; pl.spots = d.spots;
+    gtime = d.gtime;
+    quest = d.quest; wolves_killed = d.wolves_killed; has_amulet = d.has_amulet; boss_dead = d.boss_dead;
+    for (i = 0; i < NCHEST; i++) chests[i].opened = d.chest_opened[i];
+    for (i = 0; i < N_ITEMS; i++) owned[i] = d.owned[i];
+    for (i = 0; i < EQ_NCAT; i++) {
+        equipped[i] = -1;
+        if (d.equipped[i] >= 0 && d.equipped[i] < N_ITEMS && owned[(int)d.equipped[i]]) equip_item(d.equipped[i]);
+    }
+    if (boss_dead)
+        for (i = 0; i < n_en; i++) if (en[i].boss) { en[i].alive = 0; en[i].dead_t = 999.0f; }
+    for (i = 0; i < N_SQ; i++) {
+        int k;
+        sq_state[i] = d.sq_state[i]; sq_count[i] = d.sq_count[i];
+        if (sq_state[i] == 1 && i != SQ_MACHADO) {   /* inimigos que faltavam na missao da vila */
+            float sx, sz;
+            world_quest_site(i, &sx, &sz);
+            for (k = sq_count[i]; k < sq_need[i]; k++) {
+                float a = (float)k * (6.2831853f / (float)sq_need[i]);
+                add_enemy(i == SQ_LOBOS ? EN_WOLF : EN_DRAUGR, sx + sinf(a) * 2.5f, sz + cosf(a) * 2.5f, 0);
+                en[n_en - 1].qtag = i + 1;
+            }
+        }
+    }
+    filtro = d.filtro & 3; cam_mode = d.cam_mode & 1;
+    cam_yaw = pl.yaw; cam_pitch = 0.2f;
+    state = ST_PLAY;
+    cur_place = world_place_at(pl.x, pl.z);
+    notice_show(cur_place >= 0 ? world_place_name(cur_place) : "JOGO CARREGADO");
+    return 1;
 }
 
 /* machado perdido de Erik, no chao da mata */
@@ -2629,7 +2737,9 @@ void game_update(const Input *in, float dt)
     switch (state) {
     case ST_TITLE:
         cam_yaw = wrap_angle(cam_yaw + 0.12f * dt);
-        if (pressed & (BTN_START | BTN_CROSS)) {
+        if ((pressed & BTN_CROSS) && save_exists) {
+            if (game_load()) return;
+        } else if (pressed & (BTN_START | BTN_CROSS)) {
             state = ST_CREATE;
             create_row = 0;
         }
@@ -2648,6 +2758,7 @@ void game_update(const Input *in, float dt)
         if (pressed & BTN_L1) filtro = (filtro + 3) % 4;
         if (pressed & BTN_R1) filtro = (filtro + 1) % 4;
         if ((pressed & BTN_SQUARE) && vu1_ready()) vu1_set_enabled(!vu1_enabled());
+        if (pressed & BTN_R2) game_save();
         return;
     case ST_DIALOG:
         if (pressed & (BTN_CROSS | BTN_CIRCLE)) {
@@ -3208,6 +3319,8 @@ static void draw_pause(void)
         font_draw(W - (float)font_width(t, 1) - 12, 22, 1, t, 240, 200, 90);
         t = "X: EQUIPAMENTOS";
         font_draw(W - (float)font_width(t, 2) - 12, 56, 2, t, 250, 220, 120);
+        t = "R2: SALVAR JOGO";
+        font_draw(W - (float)font_width(t, 2) - 12, 80, 2, t, 250, 220, 120);
         if (vu1_ready()) {
             t = vu1_enabled() ? "QUADRADO: DESENHO PELA VU1 (LIGADO)" : "QUADRADO: DESENHO PELA VU1 (DESLIGADO)";
             font_draw(W - (float)font_width(t, 1) - 12, 36, 1, t, 240, 200, 90);
@@ -3434,7 +3547,10 @@ void game_render(void)
         font_draw_centered(W * 0.5f + 3, H * 0.2f + 3, 5, "LENDAS DO NORTE", 30, 24, 16, 0);
         font_draw_centered(W * 0.5f, H * 0.2f, 5, "LENDAS DO NORTE", 245, 214, 120, 0);
         font_draw_centered(W * 0.5f, H * 0.2f + 70, 2, "UMA AVENTURA PARA PLAYSTATION 2", 235, 235, 230, 1);
-        if (((int)(gtime * 2.0f)) % 2 == 0)
+        if (save_exists) {
+            font_draw_centered(W * 0.5f, H * 0.68f, 2, "X: CONTINUAR (MEMORY CARD)", 255, 255, 255, 1);
+            font_draw_centered(W * 0.5f, H * 0.68f + 30, 2, "START: NOVO JOGO", 220, 216, 200, 1);
+        } else if (((int)(gtime * 2.0f)) % 2 == 0)
             font_draw_centered(W * 0.5f, H * 0.72f, 2, "PRESSIONE START", 255, 255, 255, 1);
         break;
     case ST_PLAY:

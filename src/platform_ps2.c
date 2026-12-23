@@ -42,6 +42,8 @@ static void flip_screen(void);
 volatile int plat_where;
 const char *volatile plat_where_game = "";
 static volatile unsigned int wd_frames;
+static volatile int wd_hold;
+void plat_watchdog_hold(int on) { wd_hold = on; }
 static int wd_sema = -1, wd_main = -1;
 static unsigned char wd_stack[16 * 1024] __attribute__((aligned(16)));
 extern void game_debug(char *buf, int len);
@@ -84,6 +86,7 @@ static void wd_thread(void *arg)
     (void)arg;
     for (;;) {
         WaitSema(wd_sema);
+        if (wd_hold) { stall = 0; last = wd_frames; continue; }    /* gravando no Memory Card */
         /* o video reiniciando sem parar (8 vezes em 5 s) tambem conta como travado */
         rs[k] = plat_gpu_resets;
         k = (k + 1) % 5;
@@ -345,6 +348,7 @@ int plat_init(void)
     gsKit_set_test(gs, GS_ATEST_ON);
 
     init_pad();
+    plat_save_init();            /* modulos do Memory Card (depois do SIO2MAN do controle) */
     plat_tex_init();
     vu1_init();
     if (AddIntcHandler(INTC_VBLANK_S, wd_vsync, 0) >= 0) {

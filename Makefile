@@ -2,11 +2,11 @@
 GSKIT ?= $(PS2DEV)/gsKit
 
 EE_BIN  = lendas.elf
-EE_OBJS = src/main.o src/game.o src/render.o src/world.o src/font.o src/models.o src/skin.o src/skin_data.o src/skin_data_b.o src/skin_data_c.o src/skin_data_d.o src/skin_data_e.o src/ual2_data.o src/wolf_data.o src/tex_data.o src/tree_data.o src/prop_data.o src/cloth.o src/vu1.o src/vu1_draw.o src/platform_ps2.o src/audio_ps2.o src/audsrv_irx.o
+EE_OBJS = src/main.o src/game.o src/render.o src/world.o src/font.o src/models.o src/skin.o src/skin_data.o src/skin_data_b.o src/skin_data_c.o src/skin_data_d.o src/skin_data_e.o src/ual2_data.o src/wolf_data.o src/tex_data.o src/tree_data.o src/prop_data.o src/cloth.o src/vu1.o src/vu1_draw.o src/platform_ps2.o src/audio_ps2.o src/audsrv_irx.o src/save_ps2.o src/icon_data.o
 
 EE_INCS    += -I$(GSKIT)/include -Isrc
 EE_LDFLAGS += -L$(GSKIT)/lib
-EE_LIBS    += -lgskit -ldmakit -lpacket2 -ldma -lpad -laudsrv -lpatches -lcdvd -ldebug -lm
+EE_LIBS    += -lgskit -ldmakit -lpacket2 -ldma -lpad -lmc -laudsrv -lpatches -lcdvd -ldebug -lm
 EE_DVP     ?= dvp-as
 EE_CFLAGS  += -O2 -Wall -fsingle-precision-constant $(VARIANT_FLAGS)
 VSM        ?= src/vu1_draw.vsm
