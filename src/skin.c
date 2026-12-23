@@ -758,6 +758,23 @@ V3 skin_anchor(const SkinModel *m, const SkinAnim *a, int idx, V3 pos, float yaw
     return v3(pos.x + q.x * cy + q.z * sy, pos.y + q.y, pos.z - q.x * sy + q.z * cy);
 }
 
+void skin_bone_frame(const SkinModel *m, const SkinAnim *a, int bone, V3 pos, float yaw, float scale, float out[12])
+{
+    /* out: 3x4 por linha (como os ossos), ja com o giro, a escala e a posicao do personagem */
+    float cy = cosf(yaw), sy = sinf(yaw);
+    const float *M;
+    int c;
+    pose(m, a);
+    M = bm[bone];
+    for (c = 0; c < 4; c++) {
+        float x = M[c] * scale, y = M[4 + c] * scale, z = M[8 + c] * scale;
+        out[c] = x * cy + z * sy;
+        out[4 + c] = y;
+        out[8 + c] = -x * sy + z * cy;
+    }
+    out[3] += pos.x; out[7] += pos.y; out[11] += pos.z;
+}
+
 void skin_anchors(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale, V3 out[ANC_COUNT])
 {
     float cy = cosf(yaw), sy = sinf(yaw);

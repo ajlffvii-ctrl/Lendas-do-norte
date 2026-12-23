@@ -5,9 +5,9 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 ## Conteúdo da demo
 
 - Mapa aberto de 1 x 1 km: vila de Pedrafria e mais três vilas, florestas densas (cerca de 10 mil árvores e 19 mil arbustos), lago, trilhas e as ruínas de Valdrun, cercado por uma cordilheira nevada
-- Câmera em terceira pessoa, combate com espada, bola de fogo com mira assistida, corrida, pulo e poções
+- Câmera em terceira pessoa, combate com espada, arco e flecha, bola de fogo com mira assistida, corrida, pulo e poções
 - Vida, magia e vigor, com subida de nível pela experiência
-- Lobos, draugr e o chefe Senhor Draugr
+- Lobos (com matilhas nas matas fechadas), ursos, bandidos com adagas e arcos, draugr (mais numerosos e perigosos à noite) e o chefe Senhor Draugr
 - Missão completa com o NPC Bjorn, bússola com marcador de objetivo e inimigos, baú escondido
 - Criação de personagem: sexo, cabelo, cor do cabelo, tom de pele e barba
 - Tecido simulado: a aba de pano da armadura de ferro balança e bate nas coxas (as capas estão desligadas por enquanto; `-DLDN_CAPES` liga de novo)
@@ -21,11 +21,12 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 | Analógico esquerdo | Andar |
 | Analógico direito | Câmera |
 | Quadrado | Sacar / guardar a arma (o herói começa com a espada na bainha e o escudo nas costas; com a arma guardada anda e corre normalmente). R1 ou L1 com a arma guardada também sacam |
-| R1 | Espada: toque para golpes leves em sequência (não gastam vigor); segure para o golpe forte (gasta vigor). Dá para golpear andando |
+| R1 | Espada: toque para golpes leves em sequência (não gastam vigor); segure para o golpe forte (gasta vigor). Dá para golpear andando. Com o arco: segure para puxar a corda e solte para atirar |
+| Direcional direita | Troca entre espada e arco (Quadrado no modo arco volta para a espada) |
 | L1 | Defender com o escudo (se houver escudo equipado): segura golpes de frente gastando vigor; sem vigor, a defesa cede |
 | L2 | Bola de fogo (20 de magia) |
 | R2 (segurar) | Correr |
-| Direcional | Poções: cima = cura (+50 vida), baixo = magia (+50 magia), esquerda = vigor (+80 vigor) |
+| Direcional | Poções: cima = cura (+50 vida), baixo = magia (+50 magia), esquerda = vigor (+80 vigor); direita = espada/arco |
 | X | Falar com NPCs / abrir baús / continuar diálogo |
 | Triângulo | Pular |
 | Bola | Inventário (equipamentos) |
@@ -200,7 +201,8 @@ entardecer e um amanhecer alaranjados; à noite tudo fica azul-escuro: o terreno
 recebem a "tinta" da noite pelas constantes do microprograma (a mesma conta da tinta dos inimigos irritados, sem
 mudar o microprograma), e o que o EE desenha recebe a mesma conta na hora de projetar (menos o que brilha: brasas e
 fogo). As nuvens escurecem, as sombras ficam fracas, aparecem estrelas (sprites atrás de tudo) e as
-fogueiras iluminam em volta. Os draugr voltam mais depressa à noite. A pausa mostra a hora (ex.: `HORA 19:30 ENTARDECER`)
+fogueiras iluminam em volta. As fogueiras dos acampamentos de bandidos só ficam acesas à noite (de dia ficam a
+lenha e a cinza fria, sem fumaça nem luz). A pausa mostra a hora (ex.: `HORA 19:30 ENTARDECER`)
 e o jogo salvo guarda a hora.
 
 ## Fim do mapa: cordilheira nevada
@@ -224,12 +226,46 @@ dentro (de 85 m a 939 m).
   animações, com a cauda encolhida, focinho curto, orelhas redondas, tronco largo com corcova, patas grossas e
   pelagem marrom, desenhado 1,4x maior.
 - **Bandidos** (3 acampamentos com fogueira, caixotes e barril, a uns 45 m das estradas entre as vilas; 3 bandidos em
-  cada): usam o corpo e as animações de espada do herói, com três aparências (machado e couro escuro; espada, escudo
-  e ferro enferrujado; uma bandida de couro vermelho). Gritam ao ver o herói, deixam ouro e às vezes uma poção.
-- Ursos e bandidos mortos voltam para a toca/acampamento depois de 2,5 minutos, se o herói estiver longe.
+  cada): usam o corpo e as animações do herói, com três aparências. Gritam ao ver o herói, deixam ouro e às vezes uma
+  poção.
+  - **Duas adagas** (couro escuro) e **uma adaga** (a bandida de couro vermelho): mais rápidos para correr e golpear,
+    com golpes mais fracos.
+  - **Arqueiro** (ferro enferrujado, aljava no quadril): vê o herói de mais longe (22 m), mantém distância (de 9 a
+    20 m, recuando de costas se o herói chega perto), para, puxa a corda e atira; a flecha erra mais de longe e o
+    escudo segura de frente. Se o herói chegar a 4,5 m, guarda o arco nas costas e luta de adaga. Morto, deixa de 3 a
+    6 flechas.
+- **Mais lobos nas matas fechadas**: 7 matilhas de 3 ou 4 lobos nas manchas de mata mais densa (longe das vilas,
+  tocas, acampamentos e ruínas). Mortos, voltam para a mata depois de 2,5 minutos, se o herói estiver longe.
+- **Draugr à noite**: de noite todos os draugr (menos o chefe) batem até 50% mais forte, andam 35% mais rápido,
+  veem o herói de mais longe e ficam com os olhos brilhando em azul. Além disso, até 6 draugr extras saem da terra a
+  22-36 m do herói (quase sempre na frente da câmera, com poeira e gemido; nunca dentro das vilas). Ao amanhecer os que
+  sobraram queimam e voltam para a terra. Os draugr mortos também voltam mais depressa à noite.
+- Ursos, bandidos e as matilhas da mata voltam para casa depois de 2,5 minutos mortos, se o herói estiver longe.
 - **Níveis por região**: perto de Pedrafria (até 170 m) os inimigos são nível 1; no meio do mapa, nível 2; nos
   cantos, nível 3 (+40% de vida e +30% de dano por nível, e mais ouro e XP). A trava de mira mostra o nível.
 - Os números de cada tipo (vida, corrida, alcance, dano, recarga...) ficam numa tabela só em `game.c` (`kinds`).
+
+## Arco e flecha
+
+O herói começa com o **arco de caça** e 20 flechas (aljava no quadril direito, arco atravessado nas costas).
+
+- **Direcional direita** troca entre espada e arco (a espada vai para a bainha). No modo arco, **segure R1** para
+  puxar a corda: o herói gira o tronco de lado, estende o braço do arco e puxa a corda até o queixo, a câmera chega
+  mais perto do ombro e aparece uma mira que fecha conforme a corda é puxada. **Solte R1** para atirar (precisa
+  puxar pelo menos 0,3 s; puxada cheia em ~0,9 s dá mais dano e uma flecha mais rápida). Dá para andar devagar
+  mirando.
+- A flecha vai para onde o centro da tela aponta (primeiro inimigo ou chão no raio da câmera, até 70 m), com
+  gravidade leve e compensada na saída, então acerta a mira. Com a mira travada (R3) ela vai no alvo.
+- **Ataque furtivo**: flecha em inimigo que ainda não viu o herói dá dano dobrado. Inimigo atingido de longe
+  persegue mesmo fora do alcance normal de visão.
+- As flechas fincam no chão e nas árvores; passar por cima de uma flecha sua pega de volta.
+- **Flechas** no Armazém da Ingrid (feixe de 10 por 15 de ouro) e na aljava dos arqueiros. O **arco longo** (Ferraria
+  do Ulf, 150 de ouro) tem mais dano (x1,45) e flecha mais rápida, mas puxa mais devagar.
+- As poses do arco (mirar e soltar) não vêm de nenhum pacote: `tools/build_bow.py` compõe sobre o repouso de cada
+  modelo, direto nas matrizes de pele, girando o tronco e levando cada braço por IK de dois ossos (ombro, cotovelo,
+  palma) até a corda e o arco; a mão do arco gira no antebraço para o punho ficar de pé. Os mesmos clipes servem
+  para o herói e os bandidos. Arco, corda, flechas, aljava e adagas são desenhados a parte, presos aos ossos das mãos
+  (`skin_bone_frame`).
 
 ## Jogo salvo (Memory Card)
 
@@ -237,8 +273,9 @@ Na pausa, **R2 salva** no Memory Card do slot 1 (pasta `LENDASDONORTE`, cerca de
 salvo aparece com o título "LENDAS DO NORTE / PROGRESSO" e um ícone 3D do escudo do herói (`icon.sys` e `lendas.ico`,
 gerados por `tools/build_icon.py`). Na tela de título, se houver jogo salvo, **X continua** e START começa um novo.
 Ficam guardados: posição, vida/magia/vigor, nível, ouro, poções, aparência do herói, equipamentos, a missão de
-Bjorn, os baús abertos, as missões das vilas (os inimigos que faltavam voltam ao lugar) e a hora do dia. O arquivo
-tem conferência (soma) e versão: um jogo salvo danificado é recusado com aviso. Usa os módulos `MCMAN`/`MCSERV` da ROM
+Bjorn, os baús abertos, as missões das vilas (os inimigos que faltavam voltam ao lugar), a hora do dia, o arco, as
+flechas e o modo (espada ou arco). O arquivo tem conferência (soma) e versão: um jogo salvo danificado é recusado com
+aviso. Um jogo salvo antes do arco (versão 1) continua abrindo e ganha o arco de caça com 20 flechas. Usa os módulos `MCMAN`/`MCSERV` da ROM
 do console; no simulador de PC vira o arquivo `lendas_save.bin` (ou o de `SAVEFILE`).
 
 ## Som
@@ -277,11 +314,12 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
 
 ## Equipamentos
 
-Na pausa, aperte **X** para abrir a tela de equipamentos. L1/R1 (ou o direcional para os lados) trocam a categoria (armaduras, armas e escudos), o direcional para cima e para baixo escolhe o item e **X** equipa ou tira. O analógico direito gira o personagem.
+Na pausa, aperte **X** para abrir a tela de equipamentos. L1/R1 (ou o direcional para os lados) trocam a categoria (armaduras, armas, escudos e arcos), o direcional para cima e para baixo escolhe o item e **X** equipa ou tira. O analógico direito gira o personagem.
 
 - Armaduras e escudos somam **defesa**, que reduz o dano recebido.
 - Cada arma tem **dano** e **velocidade** próprios (o machado e a maça batem mais forte, mas são mais lentos).
-- Começa com roupas de viajante, armadura de couro, espada de ferro e escudo de madeira. Os outros itens vêm das recompensas de Bjorn, dos baús e do Senhor Draugr.
+- Cada arco tem **dano** e **puxada** (velocidade de puxar a corda); a tela mostra também as flechas.
+- Começa com roupas de viajante, armadura de couro, espada de ferro, escudo de madeira e arco de caça. Os outros itens vêm das recompensas de Bjorn, dos baús e do Senhor Draugr.
 
 - **Ruínas com hera e musgo:** faixas de hera sobem pelos pilares e arcos (textura própria que repete sem emenda, recortada pelo teste de alfa) e há tapetes de musgo em cima das pedras; tudo vai junto na malha da VU1 de cada ruína.
 - **Reflexo no lago:** o céu e as nuvens (que andam com o vento) se refletem na água, mais forte quanto mais de lado se olha (efeito Fresnel) com um leve tremor de ondinhas. A camada é desenhada depois da VU1, testando a profundidade sem gravar.

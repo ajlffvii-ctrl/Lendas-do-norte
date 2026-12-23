@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stddef.h>
 #include "game.h"
 #include "mathx.h"
 #include "render.h"
@@ -66,6 +67,10 @@ typedef struct {
     int drawn;                    /* arma na mao (1) ou na bainha (0) */
     float draw_t, draw_len, draw_swap, shield_swap;   /* sacar/guardar: tempo restante, duracao, trocas */
     int draw_to, draw_q;          /* draw_q: Quadrado apertado durante o movimento (fica guardado) */
+    /* arco: modo (direcional direita), corda sendo puxada (R1 segurado), mao recuando depois do tiro,
+       arco ainda na mao depois do tiro, flechas na aljava */
+    int bow_mode, arrows;
+    float aim_t, shot_t, bow_out;
 } Player;
 
 typedef struct {
@@ -80,10 +85,17 @@ typedef struct {
     int qtag;                     /* missao de vila (1 + SQ_*): conta para ela e nao renasce */
     int lvl, look;                /* nivel da regiao (1..3); aparencia do bandido */
     float home_t;                 /* urso/bandido morto: tempo ate voltar para a toca/acampamento */
+    int fl;                       /* EF_*: nasce de novo em casa; draugr da noite */
+    float aim_t, shot_t;          /* arqueiro: puxando a corda; acabou de soltar */
+    float alert;                  /* atingido de longe: persegue mesmo fora do alcance de visao */
+    float rise;                   /* draugr da noite saindo da terra */
 } Enemy;
+enum { EF_HOME = 1, EF_NIGHT = 2 };
 
 typedef struct { float x, y, z, yaw; int opened, quest; } Chest;
 typedef struct { V3 p, v; float life; int active; } Fireball;
+/* flecha: voando (com gravidade) ou fincada no chao/arvore; foe = disparada por inimigo */
+typedef struct { V3 p, v; float life, dmg; int active, foe, stuck; } Arrow;
 /* particula com textura (atlas de efeitos): fogo, fumaca, brilho, sangue */
 typedef struct {
     V3 p, v;
@@ -92,8 +104,11 @@ typedef struct {
     unsigned char cell, add, a, kind;
 } Particle;
 
-#define MAX_EN 76
+#define MAX_EN 112
+#define NIGHT_DRAUGR 6      /* no maximo, quantos draugr da noite andam ao mesmo tempo */
 #define MAX_FB 6
+#define MAX_AR 24
+#define ARROW_G 6.0f        /* gravidade das flechas (menor que a real: voo mais reto) */
 #define MAX_PT 320
 #define MAX_MSG 4
 
@@ -118,6 +133,9 @@ static int n_en;
 #define NCHEST 2
 static Chest chests[NCHEST];
 static Fireball fb[MAX_FB];
+static Arrow ar[MAX_AR];
+static V3 aim_cam_p, aim_cam_f;
+static float g_dt = 1.0f / 30.0f;   /* duracao do ultimo quadro (para o desenho) */   /* camera do ultimo quadro: a flecha vai para onde o centro da tela aponta */
 static Particle pt[MAX_PT];
 
 static int state;
@@ -148,14 +166,14 @@ static const Col skin_vals[4] = {
 };
 
 /* ---------- equipamentos ---------- */
-enum { EQ_ARMOR, EQ_CAPE, EQ_WEAPON, EQ_SHIELD, EQ_NCAT };
+enum { EQ_ARMOR, EQ_CAPE, EQ_WEAPON, EQ_SHIELD, EQ_BOW, EQ_NCAT };
 /* capas desligadas por enquanto (itens, loja, menu e tecidos dos inimigos); -DLDN_CAPES liga de novo */
 #ifdef LDN_CAPES
 #define CAPES 1
 #else
 #define CAPES 0
 #endif
-static const char *eq_cat_names[EQ_NCAT] = { "ARMADURAS", "CAPAS", "ARMAS", "ESCUDOS" };
+static const char *eq_cat_names[EQ_NCAT] = { "ARMADURAS", "CAPAS", "ARMAS", "ESCUDOS", "ARCOS" };
 
 /* paletas da roupa: botas, barra da calca, calca, cinto, tronco, manga, antebraco */
 static const Col pal_travel[7] = { {70, 50, 36}, {150, 130, 100}, {90, 80, 64}, {60, 42, 28}, {136, 112, 80}, {136, 112, 80}, {120, 98, 70} };
@@ -177,7 +195,7 @@ typedef struct {
 enum { IT_TRAVEL, IT_LEATHER, IT_IRON, IT_STEEL,
        IT_CAPE_BROWN, IT_CAPE_RED, IT_CAPE_BLUE, IT_CAPE_FUR,
        IT_SWORD_IRON, IT_SWORD_STEEL, IT_AXE, IT_MACE,
-       IT_SHIELD_WOOD, IT_SHIELD_IRON, N_ITEMS };
+       IT_SHIELD_WOOD, IT_SHIELD_IRON, IT_BOW_HUNT, IT_BOW_LONG, N_ITEMS };
 
 static const Item items[N_ITEMS] = {
     { "ROUPAS DE VIAJANTE", EQ_ARMOR, HP_OF_P1, pal_travel, {0, 0, 0}, 0, 0, 4, "CAMISA DE LINHO, COLETE E BOTAS" },
@@ -194,6 +212,8 @@ static const Item items[N_ITEMS] = {
     { "MAÇA DE FERRO", EQ_WEAPON, HP_WPN_MACE, 0, {0, 0, 0}, 1.6f, 0.85f, 0, "PESADA E LENTA" },
     { "ESCUDO DE MADEIRA", EQ_SHIELD, HP_SHD_WOOD, 0, {0, 0, 0}, 0, 0, 10, "TÁBUAS DE CARVALHO COM ARO" },
     { "ESCUDO DE FERRO", EQ_SHIELD, HP_SHD_IRON, 0, {0, 0, 0}, 0, 0, 20, "COM O BRASÃO DE PEDRAFRIA" },
+    { "ARCO DE CAÇA", EQ_BOW, 0, 0, {0, 0, 0}, 1.0f, 1.0f, 0, "TEIXO LEVE, PUXADA RÁPIDA" },
+    { "ARCO LONGO", EQ_BOW, 0, 0, {0, 0, 0}, 1.45f, 0.8f, 0, "MAIS DANO E ALCANCE, PUXADA LENTA" },
 };
 
 static unsigned char owned[N_ITEMS];
@@ -260,12 +280,13 @@ static void equip_defaults(void)
     int i;
     for (i = 0; i < N_ITEMS; i++) owned[i] = 0;
     for (i = 0; i < EQ_NCAT; i++) equipped[i] = -1;
-    owned[IT_TRAVEL] = owned[IT_LEATHER] = owned[IT_SWORD_IRON] = owned[IT_SHIELD_WOOD] = 1;
+    owned[IT_TRAVEL] = owned[IT_LEATHER] = owned[IT_SWORD_IRON] = owned[IT_SHIELD_WOOD] = owned[IT_BOW_HUNT] = 1;
     owned[IT_CAPE_BROWN] = CAPES;
     equip_item(IT_LEATHER);
     equip_item(IT_CAPE_BROWN);
     equip_item(IT_SWORD_IRON);
     equip_item(IT_SHIELD_WOOD);
+    equip_item(IT_BOW_HUNT);
 #ifdef HOST_BUILD
     if (getenv("ALLITEMS")) for (i = 0; i < N_ITEMS; i++) owned[i] = CAPES || items[i].cat != EQ_CAPE;   /* teste no simulador */
     if (getenv("HEROSEX")) hero_sex = atoi(getenv("HEROSEX"));
@@ -567,12 +588,13 @@ static int region_level(float x, float z)
 static unsigned erng = 9137u;
 static float ernd(void) { erng = erng * 1103515245u + 12345u; return (float)((erng >> 8) & 0xFFFF) / 65536.0f; }
 
+static int add_quiet;   /* inimigos novos (matilhas da mata, draugr da noite): sorteio proprio, como ursos e bandidos */
 static void add_enemy(int type, float x, float z, int boss)
 {
     Enemy *e;
     if (n_en >= MAX_EN) return;
     e = &en[n_en++];
-    if (type == EN_BEAR || type == EN_BANDIT) {    /* sem mexer na sequencia do RNG do jogo */
+    if (type == EN_BEAR || type == EN_BANDIT || add_quiet) {    /* sem mexer na sequencia do RNG do jogo */
         memset(e, 0, sizeof(*e));
         e->type = type; e->alive = 1;
         e->x = e->homex = e->wx = x;
@@ -618,6 +640,7 @@ static void reset_player(void)
     pl.combo = pl.combo_queued = pl.jumped = pl.atk_pending = 0;
     pl.hold_t = 0.0f;
     pl.air_t = pl.land_t = 0.0f;
+    pl.aim_t = pl.shot_t = pl.bow_out = 0.0f;
     cam_yaw = 0.0f;
     cam_pitch = 0.08f;
     lock_t = -1;
@@ -647,7 +670,7 @@ void game_init(void)
 
     memset(&pl, 0, sizeof(pl));
     pl.maxhp = 100; pl.maxmp = 60; pl.maxsp = 100;
-    pl.level = 1; pl.potions = 3; pl.mpots = 1; pl.spots = 1;
+    pl.level = 1; pl.potions = 3; pl.mpots = 1; pl.spots = 1; pl.arrows = 20;
     reset_player();
     cam_dist = 3.4f;
 
@@ -692,6 +715,21 @@ void game_init(void)
                 add_enemy(EN_BANDIT, pts[i][0] + sinf(a) * 3.2f, pts[i][1] + cosf(a) * 3.2f, 0);
                 en[n_en - 1].look = k;
             }
+        /* mais lobos: matilhas de 3 ou 4 nas manchas de mata fechada (voltam para la depois de mortos) */
+        add_quiet = 1;
+        n = world_wolf_spots(pts, 7);
+        for (i = 0; i < n; i++)
+            for (k = 0; k < 3 + (i & 1); k++) {
+                float a = (float)k * 1.9f + (float)i;
+                add_enemy(EN_WOLF, pts[i][0] + sinf(a) * 2.6f, pts[i][1] + cosf(a) * 2.6f, 0);
+                en[n_en - 1].fl = EF_HOME;
+            }
+        /* draugr da noite: guardados mortos; saem da terra perto do jogador quando escurece */
+        for (i = 0; i < NIGHT_DRAUGR; i++) {
+            add_enemy(EN_DRAUGR, 100.0f, 100.0f, 0);
+            en[n_en - 1].fl = EF_NIGHT; en[n_en - 1].alive = 0; en[n_en - 1].dead_t = 999.0f;
+        }
+        add_quiet = 0;
     }
 
     chests[0].x = RUIN_X - 2.5f; chests[0].z = RUIN_Z + 2.5f; chests[0].yaw = 2.36f;
@@ -879,7 +917,10 @@ static int objective_pos(float *x, float *z)
 }
 
 /* ---------- jogo salvo (Memory Card) ---------- */
-#define SAVE_VERSION 1
+/* versao 2 = versao 1 + arco (itens novos, flechas, modo). Um jogo salvo na versao 1 continua abrindo */
+#define SAVE_VERSION 2
+#define V1_ITEMS 14
+#define V1_CATS 4
 typedef struct {
     char magic[4];
     int version, size;
@@ -891,25 +932,31 @@ typedef struct {
     int quest, wolves_killed, has_amulet, boss_dead;
     int chest_opened[NCHEST];
     int sq_state[N_SQ], sq_count[N_SQ];
-    unsigned char owned[N_ITEMS];
-    signed char equipped[EQ_NCAT];
+    unsigned char owned[V1_ITEMS];
+    signed char equipped[V1_CATS];
     int filtro, cam_mode;
+    /* versao 2 */
+    unsigned char owned2[8];          /* itens a partir de V1_ITEMS */
+    signed char bow_eq, bow_mode, pad[2];
+    int arrows;
 } SaveData;
+#define SAVE_V1_SIZE ((int)offsetof(SaveData, owned2))
 static int save_exists;
 
-static unsigned int save_sum(const SaveData *d)
+static unsigned int save_sum(const SaveData *d, int size)
 {
     const unsigned char *p = (const unsigned char *)d;
     unsigned int h = 2166136261u;
-    size_t i;
-    for (i = 16; i < sizeof(*d); i++) h = (h ^ p[i]) * 16777619u;
+    int i;
+    for (i = 16; i < size; i++) h = (h ^ p[i]) * 16777619u;
     return h;
 }
 
 static int save_valid(const SaveData *d, int n)
 {
-    return n == (int)sizeof(*d) && !memcmp(d->magic, "LDN1", 4) && d->version == SAVE_VERSION &&
-           d->size == (int)sizeof(*d) && d->sum == save_sum(d);
+    int sz = d->version == 1 ? SAVE_V1_SIZE : (int)sizeof(*d);
+    if (n < 16 || memcmp(d->magic, "LDN1", 4) || (d->version != 1 && d->version != SAVE_VERSION)) return 0;
+    return n == sz && d->size == sz && d->sum == save_sum(d, sz);
 }
 
 static void game_save(void)
@@ -926,10 +973,11 @@ static void game_save(void)
     d.quest = quest; d.wolves_killed = wolves_killed; d.has_amulet = has_amulet; d.boss_dead = boss_dead;
     for (i = 0; i < NCHEST; i++) d.chest_opened[i] = chests[i].opened;
     for (i = 0; i < N_SQ; i++) { d.sq_state[i] = sq_state[i]; d.sq_count[i] = sq_count[i]; }
-    for (i = 0; i < N_ITEMS; i++) d.owned[i] = owned[i];
-    for (i = 0; i < EQ_NCAT; i++) d.equipped[i] = (signed char)equipped[i];
+    for (i = 0; i < N_ITEMS; i++) { if (i < V1_ITEMS) d.owned[i] = owned[i]; else d.owned2[i - V1_ITEMS] = owned[i]; }
+    for (i = 0; i < V1_CATS; i++) d.equipped[i] = (signed char)equipped[i];
+    d.bow_eq = (signed char)equipped[EQ_BOW]; d.bow_mode = (signed char)pl.bow_mode; d.arrows = pl.arrows;
     d.filtro = filtro; d.cam_mode = cam_mode;
-    d.sum = save_sum(&d);
+    d.sum = save_sum(&d, (int)sizeof(d));
     r = plat_save_write(&d, (int)sizeof(d));
     if (r > 0) { save_exists = 1; notice_show("JOGO SALVO NO MEMORY CARD"); }
     else msg_push(plat_save_error());
@@ -956,11 +1004,17 @@ static int game_load(void)
     gtime = d.gtime;
     quest = d.quest; wolves_killed = d.wolves_killed; has_amulet = d.has_amulet; boss_dead = d.boss_dead;
     for (i = 0; i < NCHEST; i++) chests[i].opened = d.chest_opened[i];
-    for (i = 0; i < N_ITEMS; i++) owned[i] = d.owned[i];
-    for (i = 0; i < EQ_NCAT; i++) {
-        equipped[i] = -1;
-        if (d.equipped[i] >= 0 && d.equipped[i] < N_ITEMS && owned[(int)d.equipped[i]]) equip_item(d.equipped[i]);
+    if (d.version == 1) {        /* jogo de antes do arco: ganha o arco de caca e 20 flechas */
+        memset(d.owned2, 0, sizeof(d.owned2));
+        d.owned2[IT_BOW_HUNT - V1_ITEMS] = 1; d.bow_eq = IT_BOW_HUNT; d.bow_mode = 0; d.arrows = 20;
     }
+    for (i = 0; i < N_ITEMS; i++) owned[i] = i < V1_ITEMS ? d.owned[i] : d.owned2[i - V1_ITEMS];
+    for (i = 0; i < EQ_NCAT; i++) {
+        int it = i < V1_CATS ? d.equipped[i] : i == EQ_BOW ? d.bow_eq : -1;
+        equipped[i] = -1;
+        if (it >= 0 && it < N_ITEMS && owned[it] && items[it].cat == i) equip_item(it);
+    }
+    pl.arrows = d.arrows; pl.bow_mode = d.bow_mode && equipped[EQ_BOW] >= 0;
     if (boss_dead)
         for (i = 0; i < n_en; i++) if (en[i].boss) { en[i].alive = 0; en[i].dead_t = 999.0f; }
     for (i = 0; i < N_SQ; i++) {
@@ -1025,6 +1079,8 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
     e->alive = 0;
     skin_play(&e->sa, CLIP_DEATH, 1, 1.0f);
     e->dead_t = 0.0f;
+    e->home_t = 150.0f;           /* matilha da mata, urso e bandido voltam para casa depois de um tempo */
+    e->aim_t = e->shot_t = 0.0f;
     if (e->qtag) {
         int q = e->qtag - 1;
         if (sq_state[q] == 1 && sq_count[q] + 1 < sq_need[q]) {
@@ -1061,8 +1117,13 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
         sprintf(buf, "%s %s  +%d OURO", kinds[e->type].name, e->type == EN_BEAR ? "ABATIDO" : "DERROTADO", g);
         msg_push(buf);
         if (e->type == EN_BANDIT && ernd() < 0.3f) { pl.potions++; msg_push("+1 POÇÃO DE CURA"); }
+        if (e->type == EN_BANDIT && e->look == 1 && equipped[EQ_BOW] >= 0) {   /* aljava do arqueiro */
+            int n = 3 + (int)(ernd() * 4.0f);
+            pl.arrows += n;
+            sprintf(buf, "+%d FLECHAS", n);
+            msg_push(buf);
+        }
         if (e->type == EN_BANDIT) sfx_at(e->look == 2 ? SFX_M_MORTE : SFX_H_MORTE, e->x, e->y + 1.4f, e->z, 85);
-        e->home_t = 150.0f;
         gain_xp(kinds[e->type].xp * (1 + e->lvl) / 2);
     } else if (e->boss) {
         boss_dead = 1;
@@ -1222,6 +1283,173 @@ static void cast_fireball(void)
     fb[i].life = 1.6f;
 }
 
+/* ---------- arco e flechas ---------- */
+static float target_height(const Enemy *e);
+static void enemy_damage(Enemy *e, float dmg, float kx, float kz);
+static void player_damage(float dmg, float sx, float sz);
+
+/* alvo do corpo de um inimigo para as flechas: raio e faixa de altura */
+static void enemy_hitbox(const Enemy *e, float *r, float *y0, float *y1)
+{
+    float sc = e->boss ? 1.3f : 1.0f;
+    *r = (kinds[e->type].body + 0.15f) * sc;
+    *y0 = e->y + 0.1f;
+    *y1 = e->y + (kinds[e->type].beast ? kinds[e->type].height * 1.7f : 1.95f * sc);
+}
+
+/* a flecha sai de 'from' e passa por 'to' (sobe um pouco para compensar a queda) */
+static void spawn_arrow(V3 from, V3 to, float speed, float dmg, int foe)
+{
+    int i;
+    V3 d = v3sub(to, from);
+    float l = sqrtf(v3dot(d, d)) + 1e-4f, t = l / speed;
+    for (i = 0; i < MAX_AR; i++) if (!ar[i].active) break;
+    if (i == MAX_AR) {                        /* sem vaga: reaproveita a fincada mais velha */
+        float lo = 1e9f; int k;
+        for (k = 0; k < MAX_AR; k++) if (ar[k].stuck && ar[k].life < lo) { lo = ar[k].life; i = k; }
+        if (i == MAX_AR) return;
+    }
+    ar[i].active = 1; ar[i].stuck = 0; ar[i].foe = foe; ar[i].dmg = dmg;
+    ar[i].p = from;
+    ar[i].v = v3scale(d, 1.0f / t);
+    ar[i].v.y += 0.5f * ARROW_G * t;
+    ar[i].life = 3.0f;
+}
+
+/* para onde o centro da tela aponta: primeiro inimigo ou chao no raio da camera (ate 70 m) */
+static V3 aim_point(void)
+{
+    V3 p = aim_cam_p, f = aim_cam_f;
+    float t, best = 1e9f;
+    int k, hit = -1;
+    for (k = 0; k < n_en; k++) {          /* inimigo no raio (com uma folga: mira assistida leve) */
+        const Enemy *e = &en[k];
+        float r, y0, y1, tt, px, pz, dd, yy;
+        if (!e->alive || e->rise > 0.0f) continue;
+        enemy_hitbox(e, &r, &y0, &y1);
+        tt = (e->x - p.x) * f.x + (e->z - p.z) * f.z;
+        tt /= (f.x * f.x + f.z * f.z) + 1e-6f;
+        if (tt < 2.0f || tt > 60.0f) continue;
+        px = p.x + f.x * tt - e->x; pz = p.z + f.z * tt - e->z;
+        dd = sqrtf(px * px + pz * pz);
+        yy = p.y + f.y * tt;
+        if (dd < r + 0.02f * tt && yy > y0 - 0.3f && yy < y1 + 0.3f && tt < best) { best = tt; hit = k; }
+    }
+    for (t = 2.0f; t < 70.0f; t += 1.0f) {
+        V3 q = v3add(p, v3scale(f, t));
+        if (hit >= 0 && t >= best) {
+            const Enemy *e = &en[hit];
+            float r, y0, y1;
+            enemy_hitbox(e, &r, &y0, &y1);
+            return v3(e->x, clampf(q.y, y0 + 0.2f, y1 - 0.15f), e->z);
+        }
+        if (q.y < world_height(q.x, q.z)) return q;
+    }
+    return v3add(p, v3scale(f, 70.0f));
+}
+
+static void shoot_arrow(void)
+{
+    const Item *b = &items[equipped[EQ_BOW]];
+    float k = clampf((pl.aim_t - 0.2f) / 0.7f, 0.25f, 1.0f);
+    V3 from = skin_anchor(hero_model(), &pl_sa, ANC_HAND_L, v3(pl.x, pl.y, pl.z), pl.yaw, 1.0f), to;
+    from = v3add(from, v3(sinf(pl.yaw) * 0.15f, 0.03f, cosf(pl.yaw) * 0.15f));
+    if (lock_t >= 0 && en[lock_t].alive) {
+        const Enemy *e = &en[lock_t];
+        to = v3(e->x, e->y + target_height(e), e->z);
+    } else to = aim_point();
+    spawn_arrow(from, to, 28.0f + 26.0f * k * (b->dmg > 1.2f ? 1.15f : 1.0f),
+                (14.0f + (float)pl.level * 3.0f) * b->dmg * (0.35f + 0.65f * k), 0);
+    pl.arrows--;
+    pl.shot_t = 0.32f;
+    pl.bow_out = 1.6f;
+    skin_play(&pl_sa, CLIP_BOW_SHOT, 1, 1.0f);
+    audio_sfx(SFX_GOLPE1 + (int)(srnd() * 3.0f) % 3, 55, 0);
+    if (pl.arrows == 0) msg_push("ACABARAM AS FLECHAS");
+}
+
+/* bandido arqueiro solta a flecha no peito do jogador (com um erro que cresce com a distancia) */
+static void enemy_shoot(Enemy *e)
+{
+    const SkinModel *m = e->look == 2 ? &skin_hero_f : &skin_hero_m;
+    V3 from = skin_anchor(m, &e->sa, ANC_HAND_L, v3(e->x, e->y, e->z), e->yaw, 1.0f);
+    float d = dist2d(pl.x, pl.z, e->x, e->z), err = 0.035f * d;
+    V3 to = v3(pl.x + (ernd() - 0.5f) * err, pl.y + 1.15f + (ernd() - 0.5f) * err * 0.6f, pl.z + (ernd() - 0.5f) * err);
+    from = v3add(from, v3(sinf(e->yaw) * 0.15f, 0.03f, cosf(e->yaw) * 0.15f));
+    spawn_arrow(from, to, 30.0f, 9.0f * (1.0f + 0.3f * (float)(e->lvl - 1)), 1);
+    sfx_at(SFX_GOLPE1 + (int)(srnd() * 3.0f) % 3, e->x, e->y + 1.4f, e->z, 60);
+}
+
+static void update_arrows(float dt)
+{
+    int i, k;
+    for (i = 0; i < MAX_AR; i++) {
+        Arrow *a = &ar[i];
+        V3 p0;
+        float gy;
+        if (!a->active) continue;
+        a->life -= dt;
+        if (a->life <= 0.0f) { a->active = 0; continue; }
+        if (a->stuck) {
+            /* flecha do jogador fincada: passar por cima pega de volta */
+            if (!a->foe && dist2d(pl.x, pl.z, a->p.x, a->p.z) < 1.1f && fabsf(pl.y - a->p.y) < 1.6f) {
+                a->active = 0; pl.arrows++;
+                msg_push("+1 FLECHA");
+            }
+            continue;
+        }
+        p0 = a->p;
+        a->v.y -= ARROW_G * dt;
+        a->p = v3add(a->p, v3scale(a->v, dt));
+        if (!a->foe) {
+            for (k = 0; k < n_en; k++) {
+                Enemy *e = &en[k];
+                float r, y0, y1, sx, sz, t, cx, cz, cy;
+                if (!e->alive || e->rise > 0.0f) continue;
+                if (fabsf(e->x - a->p.x) > 4.0f || fabsf(e->z - a->p.z) > 4.0f) continue;
+                enemy_hitbox(e, &r, &y0, &y1);
+                sx = a->p.x - p0.x; sz = a->p.z - p0.z;
+                t = clampf(((e->x - p0.x) * sx + (e->z - p0.z) * sz) / (sx * sx + sz * sz + 1e-6f), 0.0f, 1.0f);
+                cx = p0.x + sx * t - e->x; cz = p0.z + sz * t - e->z; cy = p0.y + (a->p.y - p0.y) * t;
+                if (cx * cx + cz * cz < r * r && cy > y0 && cy < y1) {
+                    float dmg = a->dmg, vl = sqrtf(a->v.x * a->v.x + a->v.z * a->v.z) + 1e-4f;
+                    if (!e->aggro && e->hp > 0.0f) { dmg *= 2.0f; msg_push("ATAQUE FURTIVO! DANO x2"); }
+                    enemy_damage(e, dmg, a->v.x / vl * 0.25f, a->v.z / vl * 0.25f);
+                    e->alert = 8.0f;
+                    a->active = 0;
+                    break;
+                }
+            }
+            if (!a->active) continue;
+        } else if (state == ST_PLAY) {
+            float sx = a->p.x - p0.x, sz = a->p.z - p0.z, t, cx, cz, cy;
+            t = clampf(((pl.x - p0.x) * sx + (pl.z - p0.z) * sz) / (sx * sx + sz * sz + 1e-6f), 0.0f, 1.0f);
+            cx = p0.x + sx * t - pl.x; cz = p0.z + sz * t - pl.z; cy = p0.y + (a->p.y - p0.y) * t;
+            if (cx * cx + cz * cz < 0.42f * 0.42f && cy > pl.y + 0.2f && cy < pl.y + 1.9f) {
+                player_damage(a->dmg, p0.x - sx * 20.0f, p0.z - sz * 20.0f);
+                a->active = 0;
+                continue;
+            }
+        }
+        gy = world_height(a->p.x, a->p.z);
+        if (a->p.y < gy + 0.03f) {                      /* chao: finca (e o jogador pode pegar de volta) */
+            a->p = v3add(p0, v3scale(v3sub(a->p, p0), clampf((p0.y - gy) / (p0.y - a->p.y + 1e-4f), 0.0f, 1.0f)));
+            a->p.y = gy + 0.02f;
+            a->stuck = 1; a->life = a->foe ? 5.0f : 30.0f;
+            continue;
+        }
+        {   /* troncos das arvores */
+            float tn[4][4];
+            int n = world_trees_near(a->p.x, a->p.z, 1.2f, tn, 4);
+            for (k = 0; k < n; k++)
+                if (dist2d(a->p.x, a->p.z, tn[k][0], tn[k][2]) < 0.32f * tn[k][3] + 0.05f && a->p.y < tn[k][1] + 4.5f * tn[k][3]) {
+                    a->stuck = 1; a->life = a->foe ? 5.0f : 12.0f;
+                    break;
+                }
+        }
+    }
+}
+
 /* ------------------------------------------------------------------ */
 /* atualizacao                                                         */
 /* ------------------------------------------------------------------ */
@@ -1287,6 +1515,13 @@ static void update_lock(const Input *in, unsigned pressed, float dt)
     }
 }
 
+/* direcao da mira do arco: o alvo travado ou o centro da tela */
+static float bow_yaw(void)
+{
+    if (lock_t >= 0 && en[lock_t].alive) return atan2f(en[lock_t].x - pl.x, en[lock_t].z - pl.z);
+    return cam_yaw;
+}
+
 static void update_player(const Input *in, unsigned pressed, float dt)
 {
     float mx = in->lx, mz = -in->ly, len, speed;
@@ -1320,15 +1555,42 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     }
     if ((pressed & BTN_SQUARE) && pl.draw_t > 0.0f) pl.draw_q = 1;
     {
-        int free_ = pl.atk_t <= 0.0f && pl.cast_t <= 0.0f && pl.draw_t <= 0.0f && pl.onground && state == ST_PLAY;
-        if ((pressed & BTN_SQUARE) && free_) start_draw(!pl.drawn);
+        int free_ = pl.atk_t <= 0.0f && pl.cast_t <= 0.0f && pl.draw_t <= 0.0f && pl.onground && state == ST_PLAY &&
+                    pl.aim_t <= 0.0f;
+        /* direcional direita: troca espada e arco (o arco so fica na mao para atirar; a espada vai para a bainha) */
+        if ((pressed & BTN_RIGHT) && state == ST_PLAY) {
+            if (equipped[EQ_BOW] < 0) msg_push("NENHUM ARCO EQUIPADO (BOLA: INVENTÁRIO)");
+            else if (free_) {
+                pl.bow_mode ^= 1;
+                msg_push(pl.bow_mode ? "ARCO: SEGURE R1 PARA PUXAR, SOLTE PARA ATIRAR" : "ESPADA: QUADRADO SACA");
+                if (pl.bow_mode && pl.drawn) start_draw(0);
+            }
+        }
+        if ((pressed & BTN_SQUARE) && free_) {
+            if (pl.bow_mode) { pl.bow_mode = 0; start_draw(1); }   /* Quadrado no modo arco: volta para a espada */
+            else start_draw(!pl.drawn);
+        }
         /* atacar ou defender com a arma guardada: saca primeiro */
-        else if ((pressed & (BTN_R1 | BTN_L1)) && free_ && !pl.drawn) start_draw(1);
+        else if ((pressed & (BTN_R1 | BTN_L1)) && free_ && !pl.drawn && !pl.bow_mode) start_draw(1);
     }
+    /* arco: R1 segurado puxa a corda; soltar atira (mais forca quanto mais tempo puxou) */
+    if (pl.bow_mode && equipped[EQ_BOW] < 0) pl.bow_mode = 0;
+    if (pl.bow_mode && state == ST_PLAY) {
+        int can = pl.draw_t <= 0.0f && pl.atk_t <= 0.0f && pl.cast_t <= 0.0f && !pl.drawn;
+        if ((in->buttons & BTN_R1) && can) {
+            if (pl.arrows <= 0) { if (pressed & BTN_R1) msg_push("SEM FLECHAS (ARMAZÉM DA INGRID)"); }
+            else pl.aim_t += dt * items[equipped[EQ_BOW]].speed;
+        } else if (pl.aim_t > 0.0f) {
+            if (pl.aim_t >= 0.32f && can) shoot_arrow();
+            pl.aim_t = 0.0f;
+        }
+    } else pl.aim_t = 0.0f;
+    if (pl.shot_t > 0.0f) pl.shot_t -= dt;
+    if (pl.bow_out > 0.0f) pl.bow_out -= dt;
     pl.blocking = (in->buttons & BTN_L1) && equipped[EQ_SHIELD] >= 0 && pl.atk_t <= 0.0f && pl.cast_t <= 0.0f &&
                   pl.onground && state == ST_PLAY && pl.drawn && pl.draw_t <= 0.0f;
     if (!(in->buttons & BTN_R2) || pl.sp >= 40.0f) pl.winded = 0;
-    pl.sprinting = (in->buttons & BTN_R2) && len > 0.2f && pl.sp > 0.0f && !pl.winded && !pl.blocking;
+    pl.sprinting = (in->buttons & BTN_R2) && len > 0.2f && pl.sp > 0.0f && !pl.winded && !pl.blocking && pl.aim_t <= 0.0f;
     {   /* direcao do passo em relacao ao corpo (para a velocidade e para escolher as pernas) */
         float s_ = sinf(pl.yaw), c_ = cosf(pl.yaw);
         if (len > 0.05f) { pl.mfwd = (wx * s_ + wz * c_) / len; pl.mright = -(wx * c_ - wz * s_) / len; }
@@ -1338,10 +1600,12 @@ static void update_player(const Input *in, unsigned pressed, float dt)
         speed = pl.mfwd < -0.5f ? 2.0f : (pl.mfwd < 0.6f ? 2.4f : 2.6f);
     if (pl.atk_t > 0.0f || pl.cast_t > 0.0f || pl.draw_t > 0.0f) speed = 2.3f;   /* golpeando andando */
     if (pl.blocking) speed = 1.6f;
+    if (pl.aim_t > 0.0f) speed = 1.9f;                                /* mirando: passos curtos */
     if (pl.y < W_WATER - 0.2f) speed *= 0.6f;
 
     if (len > 0.05f) {
-        if (lock_t >= 0 && !pl.sprinting)
+        if (pl.aim_t > 0.0f || pl.shot_t > 0.0f) pl.yaw = turn_to(pl.yaw, bow_yaw(), 14.0f * dt);
+        else if (lock_t >= 0 && !pl.sprinting)
             pl.yaw = turn_to(pl.yaw, atan2f(en[lock_t].x - pl.x, en[lock_t].z - pl.z), 12.0f * dt);
         else pl.yaw = turn_to(pl.yaw, atan2f(wx, wz), 10.0f * dt);
         move_body(&pl.x, &pl.z, wx * speed * dt, wz * speed * dt, 0.45f);
@@ -1409,7 +1673,7 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     }
 
     /* magia */
-    if ((pressed & BTN_L2) && pl.cast_t <= 0.0f && pl.atk_t <= 0.0f) {
+    if ((pressed & BTN_L2) && pl.cast_t <= 0.0f && pl.atk_t <= 0.0f && pl.aim_t <= 0.0f) {
         if (pl.mp >= 20.0f) {
             pl.mp -= 20.0f;
             pl.cast_t = 0.5f;
@@ -1447,8 +1711,10 @@ static void update_player(const Input *in, unsigned pressed, float dt)
 
     if (pl.hurt > 0.0f) pl.hurt -= dt;
     if (shake_t > 0.0f) shake_t -= dt;
+    /* mirando com o arco: de frente para a mira */
+    if ((pl.aim_t > 0.0f || pl.shot_t > 0.0f) && len <= 0.05f) pl.yaw = turn_to(pl.yaw, bow_yaw(), 14.0f * dt);
     /* parado com alvo travado: continua de frente para ele */
-    if (lock_t >= 0 && len <= 0.05f)
+    else if (lock_t >= 0 && len <= 0.05f)
         pl.yaw = turn_to(pl.yaw, atan2f(en[lock_t].x - pl.x, en[lock_t].z - pl.z), 10.0f * dt);
 }
 
@@ -1472,14 +1738,22 @@ static void update_enemies(float dt)
         float dx, dz, d, spd, range, aggro_r, dmg, cd;
         int wolf = e->type == EN_WOLF;
 
-        if (!e->alive && (e->type == EN_BEAR || e->type == EN_BANDIT)) {
+        if (!e->alive && (e->fl & EF_NIGHT)) { e->dead_t += dt; continue; }   /* volta pelo night_draugr() */
+        if (!e->alive && (e->type == EN_BEAR || e->type == EN_BANDIT || (e->fl & EF_HOME))) {
             e->dead_t += dt;
             e->home_t -= dt;
             if (e->home_t <= 0.0f && !e->qtag && dist2d(pl.x, pl.z, e->homex, e->homez) > 80.0f) {
                 e->x = e->homex; e->z = e->homez; e->y = world_height(e->x, e->z);
-                e->hp = e->maxhp; e->alive = 1; e->aggro = 0; e->dead_t = 0.0f;
+                e->hp = e->maxhp; e->alive = 1; e->aggro = 0; e->dead_t = 0.0f; e->alert = 0.0f;
                 skin_play(&e->sa, CLIP_IDLE, 1, 1.0f);
             }
+            continue;
+        }
+        if (e->rise > 0.0f) {      /* draugr saindo da terra: sem IA ate ficar de pe */
+            e->rise -= dt;
+            e->y = world_height(e->x, e->z) - (e->rise > 0.0f ? e->rise * 1.25f : 0.0f);
+            if (fxr() < 0.25f) fx_smoke(v3(e->x + rsym(0.5f), world_height(e->x, e->z) + 0.1f, e->z + rsym(0.5f)), 0.5f, 70);
+            if (e->rise <= 0.0f) { e->rise = 0.0f; e->aggro = 1; sfx_at(SFX_ZUMBI_GEME, e->x, e->y + 1.5f, e->z, 90); }
             continue;
         }
         if (!e->alive) {
@@ -1512,6 +1786,14 @@ static void update_enemies(float dt)
                 spd = wolf ? 6.8f : 3.1f; range = wolf ? 2.1f : 2.4f; aggro_r = wolf ? 17.0f : 12.0f;
                 dmg = wolf ? 14.0f : 18.0f; cd = wolf ? 1.3f : 1.7f;
             }
+            if (e->type == EN_BANDIT) {
+                if (e->look == 1) { dmg *= 0.7f; aggro_r = 22.0f; }           /* arqueiro (de perto: adaga) */
+                else { spd *= 1.15f; cd = 0.85f; dmg *= 0.75f; range = 1.8f; }  /* adagas: rapido e leve */
+            }
+            if (e->type == EN_DRAUGR && !e->boss) {   /* a noite os mortos ficam mais fortes, rapidos e atentos */
+                float nk = night_k();
+                dmg *= 1.0f + 0.5f * nk; spd *= 1.0f + 0.35f * nk; aggro_r *= 1.0f + 0.6f * nk;
+            }
             dmg *= 1.0f + 0.3f * (float)(e->lvl - 1);
         }
 
@@ -1531,15 +1813,38 @@ static void update_enemies(float dt)
                 }
             }
         }
+        if (e->alert > 0.0f) e->alert -= dt;
         if (state == ST_PLAY && d < aggro_r) e->aggro = 1;
         if (e->foe) e->aggro = 1;
         if (state != ST_PLAY && state != ST_DIALOG) e->aggro = 0;
-        if (dist2d(e->x, e->z, e->homex, e->homez) > 34.0f) e->aggro = 0;
-        if (d > aggro_r * 2.2f) e->aggro = 0;
-        if (!e->aggro) e->foe = 0;
+        /* longe de casa ou do jogador desiste (atingido por flecha: persegue mais longe) */
+        if (dist2d(e->x, e->z, e->homex, e->homez) > (e->alert > 0.0f ? 70.0f : 34.0f)) e->aggro = 0;
+        if (d > (e->alert > 0.0f ? 60.0f : aggro_r * 2.2f)) e->aggro = 0;
+        if (!e->aggro) { e->foe = 0; e->aim_t = 0.0f; }
+        if (e->shot_t > 0.0f) e->shot_t -= dt;
 
         e->move = 0.0f;
-        if (e->aggro && state == ST_PLAY) {
+        if (e->aggro && state == ST_PLAY && e->type == EN_BANDIT && e->look == 1 && !e->foe && d > 4.5f) {
+            /* arqueiro: guarda distancia (9 a 20 m), para e atira; perto demais saca a adaga (abaixo) */
+            e->yaw = turn_to(e->yaw, atan2f(dx, dz), 7.0f * dt);
+            if (e->aim_t > 0.0f) {
+                e->aim_t -= dt;
+                if (e->aim_t <= 0.0f) {
+                    e->aim_t = 0.0f; e->shot_t = 0.45f; e->atk_cd = 1.8f + ernd() * 1.4f;
+                    enemy_shoot(e);
+                    skin_play(&e->sa, CLIP_BOW_SHOT, 1, 1.0f);
+                }
+            } else if (e->shot_t <= 0.0f) {
+                if (d > 20.0f) {
+                    move_body(&e->x, &e->z, dx / d * spd * dt, dz / d * spd * dt, kinds[e->type].body);
+                    e->move = 1.0f;
+                } else if (d < 9.0f) {
+                    move_body(&e->x, &e->z, -dx / d * 2.4f * dt, -dz / d * 2.4f * dt, kinds[e->type].body);
+                    e->move = 0.4f;
+                } else if (e->atk_cd <= 0.0f) e->aim_t = 0.95f;
+            }
+        } else if (e->aggro && state == ST_PLAY) {
+            e->aim_t = 0.0f;
             e->yaw = turn_to(e->yaw, atan2f(dx, dz), 7.0f * dt);
             if (d > range * 0.85f) {
                 move_body(&e->x, &e->z, dx / d * spd * dt, dz / d * spd * dt, kinds[e->type].body);
@@ -1599,9 +1904,72 @@ static void update_enemies(float dt)
     }
 }
 
+/* a noite os mortos se levantam: draugr extras saem da terra perto do jogador (fora das vilas);
+   ao amanhecer os que sobraram queimam e voltam para a terra */
+static void night_draugr(float dt)
+{
+    static float spawn_t = 1.5f;
+    static int was_night;
+    float nk = night_k();
+    int i, alive = 0, want = nk > 0.55f ? (int)(nk * (float)NIGHT_DRAUGR + 0.5f) : 0;
+    world_set_campfires(nk > 0.25f);
+    if (nk > 0.6f && !was_night) { notice_show("OS MORTOS SE LEVANTAM"); was_night = 1; }
+    if (nk < 0.3f) was_night = 0;
+    for (i = 0; i < n_en; i++) {
+        Enemy *e = &en[i];
+        if (!(e->fl & EF_NIGHT) || !e->alive) continue;
+        if (nk < 0.12f || dist2d(pl.x, pl.z, e->x, e->z) > 110.0f) {   /* dia (ou muito longe): volta para a terra */
+            if (dist2d(pl.x, pl.z, e->x, e->z) < 45.0f) {
+                fx_burst(v3(e->x, e->y + 1.0f, e->z));
+                fx_smoke(v3(e->x, e->y + 1.2f, e->z), 1.2f, 90);
+            }
+            e->alive = 0; e->dead_t = 2.0f; e->aggro = 0; e->rise = 0.0f;
+            skin_play(&e->sa, CLIP_DEATH, 1, 1.4f);
+            if (lock_t == i) lock_t = -1;
+            continue;
+        }
+        alive++;
+    }
+    if (state != ST_PLAY) return;
+    spawn_t -= dt;
+    if (alive >= want || spawn_t > 0.0f) return;
+    spawn_t = 0.25f;                    /* lugar ruim: tenta de novo logo */
+    for (i = 0; i < n_en; i++) {
+        Enemy *e = &en[i];
+        float a, r, x, z, h;
+        int v, ok = 1;
+        if (!(e->fl & EF_NIGHT) || e->alive || e->dead_t < 4.0f) continue;
+        /* mais da metade das vezes na frente da camera, para o jogador ver o morto saindo da terra */
+        a = ernd() < 0.6f ? cam_yaw + (ernd() - 0.5f) * 2.4f : ernd() * 6.2831853f;
+        r = 22.0f + ernd() * 14.0f;
+        x = pl.x + sinf(a) * r; z = pl.z + cosf(a) * r;
+        if (x < 85.0f || z < 85.0f || x > W_SIZE - 85.0f || z > W_SIZE - 85.0f) ok = 0;
+        for (v = 0; v < 4 && ok; v++) {
+            float vx, vz;
+            world_place_pos(v, &vx, &vz);
+            if (dist2d(x, z, vx, vz) < (v == 0 ? 70.0f : 50.0f)) ok = 0;
+        }
+        h = world_height(x, z);
+        if (!ok || h < W_WATER + 0.5f || h > 12.0f || world_normal(x, z).y < 0.8f) return;   /* tenta de novo logo */
+        e->x = e->homex = e->wx = x; e->z = e->homez = e->wz = z;
+        e->lvl = region_level(x, z);
+        e->maxhp = e->hp = kinds[EN_DRAUGR].hp * (1.0f + 0.4f * (float)(e->lvl - 1));
+        e->alive = 1; e->dead_t = 0.0f; e->aggro = 0; e->alert = 0.0f; e->hurt = 0.0f;
+        e->atk_cd = 1.0f; e->atk_anim = 0.0f; e->pending = 0;
+        e->rise = 1.6f;
+        e->yaw = atan2f(pl.x - x, pl.z - z);
+        e->y = h - 2.0f;
+        skin_play(&e->sa, CLIP_IDLE, 1, 1.0f);
+        sfx_at(SFX_ZUMBI_GEME, x, h + 0.5f, z, 80);
+        spawn_t = 6.0f + ernd() * 5.0f;
+        return;
+    }
+}
+
 static void update_projectiles(float dt)
 {
     int i, k;
+    update_arrows(dt);
     for (i = 0; i < MAX_FB; i++) {
         Fireball *f = &fb[i];
         if (!f->active) continue;
@@ -2099,7 +2467,8 @@ static void vil_greet(Villager *v)
     skin_play(&v->sa, CLIP_GREET, 1, 1.0f);
 }
 
-/* bandidos: tres aparencias (machado e couro; espada, escudo e ferro enferrujado; espada e couro, mulher) */
+/* bandidos: tres aparencias (duas adagas e couro escuro; arqueiro de ferro enferrujado; adaga e couro, mulher).
+   As adagas e o arco sao desenhados a parte (presos aos ossos das maos) */
 static int bandit_var[3] = { -1, -1, -1 };
 static const Col pal_bandit_a[7] = { {34, 26, 20}, {60, 46, 34}, {52, 44, 36}, {30, 22, 16}, {70, 52, 36}, {58, 44, 32}, {40, 30, 22} };
 static const Col pal_bandit_b[7] = { {38, 30, 24}, {84, 66, 50}, {64, 58, 52}, {44, 30, 20}, {120, 96, 74}, {110, 86, 64}, {96, 80, 64} };
@@ -2109,13 +2478,13 @@ static void bandits_init(void)
     SkinLook l;
     l.under = col(150, 136, 110);
     l.skin = skin_vals[1]; l.hair = hcol_vals[3]; l.armor = pal_bandit_a;
-    bandit_var[0] = skin_variant(&skin_hero_m, &l, (1u << HP_HEAD) | (1u << HP_OF_R) | (1u << HP_WPN_AXE) |
+    bandit_var[0] = skin_variant(&skin_hero_m, &l, (1u << HP_HEAD) | (1u << HP_OF_R) |
                                  (1u << 3) | (1u << 4) | (1u << HP_LASHES));
     l.skin = skin_vals[0]; l.hair = hcol_vals[2]; l.armor = pal_bandit_b;
-    bandit_var[1] = skin_variant(&skin_hero_m, &l, 1u | (1u << HP_COVER) | (1u << HP_ARM_IRON) | (1u << HP_WPN_IRON) |
-                                 (1u << HP_SHD_WOOD) | (1u << 1) | (1u << 4) | (1u << HP_LASHES));
+    bandit_var[1] = skin_variant(&skin_hero_m, &l, 1u | (1u << HP_COVER) | (1u << HP_ARM_IRON) |
+                                 (1u << 1) | (1u << 4) | (1u << HP_LASHES));
     l.skin = skin_vals[2]; l.hair = hcol_vals[3]; l.armor = pal_bandit_c;
-    bandit_var[2] = skin_variant(&skin_hero_f, &l, (1u << HP_HEAD) | (1u << HP_OF_R) | (1u << HP_WPN_IRON) |
+    bandit_var[2] = skin_variant(&skin_hero_f, &l, (1u << HP_HEAD) | (1u << HP_OF_R) |
                                  (1u << 2) | (1u << HP_LASHES));
 }
 
@@ -2327,13 +2696,14 @@ static int near_villager(void)
 }
 
 /* ---------- lojas ---------- */
-enum { W_POT, W_MPOT, W_SPOT, W_ITEM, W_MEAD, W_STEW, W_ROOM };
+enum { W_POT, W_MPOT, W_SPOT, W_ITEM, W_MEAD, W_STEW, W_ROOM, W_ARROWS };
 typedef struct { const char *name; int price, kind, arg; const char *desc; } Ware;
 
 static const Ware wares_store[] = {
     { "POÇÃO DE CURA", 25, W_POT, 0, "RESTAURA 50 DE VIDA (DIRECIONAL CIMA)" },
     { "POÇÃO DE MAGIA", 30, W_MPOT, 0, "RESTAURA 50 DE MAGIA (DIRECIONAL BAIXO)" },
     { "POÇÃO DE VIGOR", 20, W_SPOT, 0, "RESTAURA 80 DE VIGOR (DIRECIONAL ESQUERDA)" },
+    { "FEIXE DE 10 FLECHAS", 15, W_ARROWS, 10, "PONTAS DE FERRO E PENAS DE GANSO" },
 #if CAPES
     { "CAPA AZUL", 90, W_ITEM, IT_CAPE_BLUE, "TINGIDA COM ANIL DO SUL. DEFESA +2" },
 #endif
@@ -2343,6 +2713,7 @@ static const Ware wares_smith[] = {
     { "MACHADO DE GUERRA", 170, W_ITEM, IT_AXE, "MAIS DANO, UM POUCO MAIS LENTO. DANO x1,45" },
     { "MAÇA DE FERRO", 160, W_ITEM, IT_MACE, "PESADA E LENTA. DANO x1,6" },
     { "ESCUDO DE FERRO", 140, W_ITEM, IT_SHIELD_IRON, "COM O BRASÃO DE PEDRAFRIA. DEFESA +20" },
+    { "ARCO LONGO", 150, W_ITEM, IT_BOW_LONG, "TEIXO DO NORTE. DANO x1,45, PUXADA MAIS LENTA" },
     { "ARMADURA DE FERRO", 190, W_ITEM, IT_IRON, "COTA DE MALHA, PEITORAL E OMBREIRAS. DEFESA +22" },
     { "ARMADURA DE AÇO", 420, W_ITEM, IT_STEEL, "PLACAS DE AÇO EM LAMELAS. DEFESA +34" },
 };
@@ -2395,6 +2766,7 @@ static void shop_buy(const Ware *w)
     case W_POT: pl.potions++; shop_say("+1 POÇÃO DE CURA"); break;
     case W_MPOT: pl.mpots++; shop_say("+1 POÇÃO DE MAGIA"); break;
     case W_SPOT: pl.spots++; shop_say("+1 POÇÃO DE VIGOR"); break;
+    case W_ARROWS: pl.arrows += w->arg; shop_say("+10 FLECHAS"); break;
     case W_ITEM:
         owned[w->arg] = 1;
         shop_say("COMPRADO! EQUIPE NO INVENTÁRIO (BOLA)");
@@ -2640,6 +3012,10 @@ static void animate(float dt)
         if (pl_sa.clip != CLIP_DEATH) skin_play(&pl_sa, CLIP_DEATH, 1, 1.0f);
     } else if (pl.atk_t > 0.0f || pl.cast_t > 0.0f || pl.draw_t > 0.0f) {
         /* clipe ja iniciado no golpe / ao sacar ou guardar */
+    } else if (pl.aim_t > 0.0f) {
+        skin_play(&pl_sa, CLIP_BOW_AIM, 0, 1.0f);          /* puxa a corda (vindo do tiro: pega outra flecha) */
+    } else if (pl.shot_t > 0.0f) {
+        /* soltando a flecha (clipe iniciado no tiro) */
     } else if (pl.blocking) {
         skin_play(&pl_sa, CLIP_BLOCK, 0, 1.0f);
     } else if (pl_sa.clip == CLIP_HIT && !skin_finished(&pl_sa, hero_model()) && pl.move < 0.2f) {
@@ -2658,7 +3034,8 @@ static void animate(float dt)
     {
         int walking = state == ST_PLAY && pl.onground && pl.move > 0.15f && pl.spd > 0.05f && !pl.sprinting &&
                       pl.land_t <= 0.0f;
-        int busy = pl.atk_t > 0.0f || pl.cast_t > 0.0f || pl.blocking || pl.draw_t > 0.0f;
+        int busy = pl.atk_t > 0.0f || pl.cast_t > 0.0f || pl.blocking || pl.draw_t > 0.0f || pl.aim_t > 0.0f ||
+                   pl.shot_t > 0.0f;
         int locked = lock_t >= 0 && en[lock_t].alive;
         float want = 0.0f;
         if (walking && state != ST_DEAD && (busy || locked)) {
@@ -2700,10 +3077,16 @@ static void animate(float dt)
                               e->type == EN_BANDIT ? (e->look == 2 ? &skin_hero_f : &skin_hero_m) : &skin_draugr;
         if (e->alive) {
             if (e->type == EN_BANDIT) {
-                if (e->atk_anim > 0.0f) {
+                float dp = dist2d(pl.x, pl.z, e->x, e->z);
+                if (e->aim_t > 0.0f) skin_play(&e->sa, CLIP_BOW_AIM, 0, 1.0f);
+                else if (e->shot_t > 0.0f) { /* soltando a flecha */ }
+                else if (e->atk_anim > 0.0f) {
                     if (e->sa.clip != CLIP_ATTACK && e->sa.clip != CLIP_ATTACK2)
-                        skin_play(&e->sa, ((i + (int)(gtime * 0.7f)) & 1) ? CLIP_ATTACK2 : CLIP_ATTACK, 1, 1.2f);
+                        skin_play(&e->sa, ((i + (int)(gtime * 0.7f)) & 1) ? CLIP_ATTACK2 : CLIP_ATTACK, 1,
+                                  e->look == 1 ? 1.2f : 1.55f);                  /* adaga: golpes rapidos */
                 } else if (e->sa.clip == CLIP_HIT && !skin_finished(&e->sa, em)) {
+                } else if (e->look == 1 && e->aggro && dp < 9.0f && dp > 4.5f && e->move > 0.05f) {
+                    skin_play_sync(&e->sa, em, CLIP_SBACK, 1.0f);                  /* arqueiro recuando */
                 } else if (e->move > 0.5f) skin_play_sync(&e->sa, em, CLIP_RUN, 1.0f);
                 else if (e->move > 0.05f) skin_play_sync(&e->sa, em, CLIP_WALK, 1.0f);
                 else skin_play(&e->sa, CLIP_IDLE, 0, 1.0f);
@@ -2829,6 +3212,7 @@ static void update_equip(const Input *in, unsigned pressed, float dt)
 
 void game_update(const Input *in, float dt)
 {
+    g_dt = dt;
     PROF_MARK(0);
     unsigned pressed = in->buttons & ~prev_buttons;
     int i;
@@ -2985,6 +3369,7 @@ void game_update(const Input *in, float dt)
 
     plat_where_game = "INIMIGOS";
     update_enemies(dt);
+    night_draugr(dt);
     plat_where_game = "JOGO";
     update_projectiles(dt);
 }
@@ -3024,6 +3409,159 @@ static void hero_vu_trim(void)
     last = k; last_m = m;
 }
 
+/* ---------- arco, flechas, aljava e adagas: desenhados a parte, presos aos ossos ---------- */
+static void seg_box(V3 a, V3 b, V3 side, float w, float d, Col c)
+{
+    M34 m;
+    V3 y = v3sub(b, a), x, z;
+    float l = sqrtf(v3dot(y, y)), xl;
+    if (l < 1e-5f) return;
+    y = v3scale(y, 1.0f / l);
+    x = v3sub(side, v3scale(y, v3dot(side, y)));
+    xl = sqrtf(v3dot(x, x));
+    if (xl < 1e-4f) { x = fabsf(y.y) < 0.9f ? v3cross(v3(0, 1, 0), y) : v3cross(v3(1, 0, 0), y); xl = sqrtf(v3dot(x, x)); }
+    x = v3scale(x, 1.0f / xl);
+    z = v3cross(x, y);
+    m.c[0][0] = x.x; m.c[0][1] = x.y; m.c[0][2] = x.z;
+    m.c[1][0] = y.x; m.c[1][1] = y.y; m.c[1][2] = y.z;
+    m.c[2][0] = z.x; m.c[2][1] = z.y; m.c[2][2] = z.z;
+    m.t = a;
+    r_mbox(&m, -w, 0.0f, -d, w, l, d, c, 0);
+}
+
+/* ponto da pose de ligacao preso ao osso F (skin_bone_frame) */
+static V3 fpt(const float *F, float x, float y, float z)
+{
+    return v3(F[0] * x + F[1] * y + F[2] * z + F[3], F[4] * x + F[5] * y + F[6] * z + F[7],
+              F[8] * x + F[9] * y + F[10] * z + F[11]);
+}
+static V3 fcol(const float *F, int c) { return v3norm(v3(F[c], F[4 + c], F[8 + c])); }
+
+/* arco: empunhadura em grip, bracos ao longo de up, curvados para tras (contra fwd); corda ate nock */
+static void draw_bow(V3 grip, V3 up, V3 fwd, float bend, const V3 *nock, float hl)
+{
+    V3 side, pts[7], n;
+    int i;
+    Col wood = col(122, 80, 44), str = col(214, 206, 186);
+    up = v3norm(v3sub(up, v3scale(fwd, v3dot(up, fwd))));
+    side = v3cross(up, fwd);
+    for (i = 0; i < 7; i++) {
+        float t = (float)(i - 3) / 3.0f;
+        pts[i] = v3add(grip, v3sub(v3scale(up, t * hl), v3scale(fwd, bend * t * t)));
+    }
+    for (i = 0; i < 6; i++) {
+        float w = (i == 2 || i == 3) ? 0.017f : (i == 1 || i == 4) ? 0.014f : 0.010f;
+        seg_box(pts[i], pts[i + 1], side, w * 0.75f, w, wood);
+    }
+    seg_box(v3sub(grip, v3scale(up, 0.065f)), v3add(grip, v3scale(up, 0.065f)), side, 0.019f, 0.022f, col(58, 38, 26));
+    n = nock ? *nock : v3scale(v3add(pts[0], pts[6]), 0.5f);
+    seg_box(pts[0], n, side, 0.004f, 0.004f, str);
+    seg_box(n, pts[6], side, 0.004f, 0.004f, str);
+}
+
+static void draw_arrow_at(V3 tail, V3 dir, int foe)
+{
+    V3 side = fabsf(dir.y) < 0.9f ? v3norm(v3cross(v3(0, 1, 0), dir)) : v3(1, 0, 0), up2 = v3cross(dir, side);
+    V3 tip = v3add(tail, v3scale(dir, 0.74f)), f0 = v3add(tail, v3scale(dir, 0.02f)), f1 = v3add(tail, v3scale(dir, 0.14f));
+    Col fe = foe ? col(46, 40, 36) : col(214, 204, 186);
+    seg_box(tail, tip, side, 0.007f, 0.007f, col(156, 116, 72));
+    seg_box(tip, v3add(tip, v3scale(dir, 0.065f)), side, 0.017f, 0.004f, col(74, 76, 82));
+    seg_box(f0, f1, side, 0.024f, 0.002f, fe);
+    seg_box(f0, f1, up2, 0.024f, 0.002f, fe);
+}
+
+static void draw_arrows(void)
+{
+    int i;
+    for (i = 0; i < MAX_AR; i++) {
+        const Arrow *a = &ar[i];
+        V3 d, tail;
+        if (!a->active) continue;
+        if (r_view_dist(a->p) > 32.0f || !r_sphere_visible(a->p, 0.6f)) continue;
+        d = v3norm(a->v);
+        tail = v3sub(a->p, v3scale(d, a->stuck ? 0.55f : 0.8f));   /* fincada: a ponta fica enterrada */
+        draw_arrow_at(tail, d, a->foe);
+    }
+}
+
+/* aljava no quadril direito, com as penas das flechas para fora */
+static void draw_quiver(const SkinModel *m, const SkinAnim *a, V3 o, float yaw, int arrows)
+{
+    float F[12];
+    V3 b, t, side;
+    int k;
+    skin_bone_frame(m, a, 1, o, yaw, 1.0f, F);           /* osso da bacia */
+    b = fpt(F, -0.215f, 0.60f, -0.07f); t = fpt(F, -0.17f, 1.0f, -0.18f);
+    side = fcol(F, 0);
+    seg_box(b, t, side, 0.045f, 0.045f, col(92, 60, 36));
+    seg_box(v3add(t, v3scale(v3sub(b, t), 0.08f)), t, side, 0.05f, 0.05f, col(60, 40, 26));
+    seg_box(v3add(b, v3scale(v3sub(t, b), 0.45f)), v3add(b, v3scale(v3sub(t, b), 0.52f)), side, 0.048f, 0.048f, col(60, 40, 26));
+    for (k = 0; k < 3 && k < arrows; k++) {
+        V3 dir = v3norm(v3sub(t, b)), off = v3scale(side, ((float)k - 1.0f) * 0.022f);
+        V3 f0 = v3add(t, off), f1 = v3add(f0, v3scale(dir, 0.12f));
+        seg_box(f0, f1, side, 0.012f, 0.002f, col(214, 204, 186));
+    }
+}
+
+/* arco nas costas (atravessado do ombro direito ao quadril esquerdo) */
+static void draw_bow_back(const SkinModel *m, const SkinAnim *a, V3 o, float yaw, float hl)
+{
+    float F[12];
+    const float *c = m->anchors[ANC_CAPE_R].p;
+    V3 top, bot;
+    skin_bone_frame(m, a, 4, o, yaw, 1.0f, F);           /* spine_03 */
+    top = fpt(F, c[0] - 0.05f, c[1] + 0.30f, c[2] - 0.12f);
+    bot = fpt(F, -c[0] + 0.14f, c[1] - 0.60f, c[2] - 0.12f);
+    draw_bow(v3scale(v3add(top, bot), 0.5f), v3sub(top, bot), fcol(F, 2), 0.09f, 0, hl);
+}
+
+/* arco na mao esquerda; mirando, a corda vai ate a mao direita com a flecha */
+static void draw_bow_hand(const SkinModel *m, const SkinAnim *a, V3 o, float yaw, float hl, float aim)
+{
+    float F[12];
+    V3 grip = skin_anchor(m, a, ANC_HAND_L, o, yaw, 1.0f), up, fwd;
+    skin_bone_frame(m, a, m->anchors[ANC_HAND_L].bone, o, yaw, 1.0f, F);
+    up = fcol(F, 2);
+    if (aim > 0.0f) {
+        V3 nock = skin_anchor(m, a, ANC_HAND_R, o, yaw, 1.0f);
+        fwd = v3norm(v3sub(grip, nock));
+        draw_bow(grip, up, fwd, 0.09f + 0.15f * clampf(aim / 0.3f, 0.0f, 1.0f), &nock, hl);
+        draw_arrow_at(nock, fwd, 0);
+    } else {
+        fwd = fcol(F, 0);
+        draw_bow(grip, up, fwd, 0.09f, 0, hl);
+    }
+}
+
+/* adaga na mao (lamina ao longo de +z da mao na pose de ligacao, como as espadas do heroi) */
+static void draw_dagger(const SkinModel *m, const SkinAnim *a, V3 o, float yaw, int left)
+{
+    float F[12];
+    const SkinAnchor *an = &m->anchors[left ? ANC_HAND_L : ANC_HAND_R];
+    float gx = an->p[0] + (left ? -0.016f : 0.016f), gy = an->p[1] - 0.005f, gz = an->p[2] - 0.02f;
+    V3 side;
+    skin_bone_frame(m, a, an->bone, o, yaw, 1.0f, F);
+    side = fcol(F, 1);
+    seg_box(fpt(F, gx, gy, gz - 0.06f), fpt(F, gx, gy, gz + 0.06f), side, 0.015f, 0.016f, col(58, 40, 28));
+    seg_box(fpt(F, gx, gy, gz + 0.06f), fpt(F, gx, gy, gz + 0.075f), side, 0.05f, 0.013f, col(120, 112, 100));
+    seg_box(fpt(F, gx, gy, gz + 0.075f), fpt(F, gx, gy, gz + 0.29f), side, 0.017f, 0.004f, col(196, 200, 208));
+    seg_box(fpt(F, gx, gy, gz + 0.29f), fpt(F, gx, gy, gz + 0.33f), side, 0.008f, 0.003f, col(196, 200, 208));
+}
+
+static void draw_hero_gear(void)
+{
+    const SkinModel *m = hero_model();
+    V3 o = v3(pl.x, pl.y, pl.z);
+    float hl;
+    if (equipped[EQ_BOW] < 0 || state == ST_EQUIP || state == ST_CREATE) return;
+    if (r_view_dist(o) > 30.0f) return;
+    hl = equipped[EQ_BOW] == IT_BOW_LONG ? 0.74f : 0.62f;
+    draw_quiver(m, &pl_sa, o, pl.yaw, pl.arrows);
+    if (pl.bow_mode && (pl.aim_t > 0.0f || pl.shot_t > 0.0f || pl.bow_out > 0.0f) && state != ST_DEAD)
+        draw_bow_hand(m, &pl_sa, o, pl.yaw, hl, pl.aim_t);
+    else draw_bow_back(m, &pl_sa, o, pl.yaw, hl);
+}
+
 static void draw_player(void)
 {
     V3 o = v3(pl.x, pl.y, pl.z);
@@ -3034,6 +3572,7 @@ static void draw_player(void)
               hero_parts() | (fmodf(gtime, 4.3f) < 0.13f ? 1u << HP_LIDS : 1u << HP_LASHES), &look);   /* pisca */
     if (equipped[EQ_CAPE] >= 0) cloth_draw(&pl_cloth, col(0, 0, 0), 0.0f);
     if (hero_flap()) flap_draw(&pl_flap, col(0, 0, 0), 0.0f);
+    draw_hero_gear();
     if (pl.cast_t > 0.0f) {
         V3 h = skin_anchor(hero_model(), &pl_sa, 2, o, pl.yaw, 1.0f);
         /* bola de fogo se formando na mao */
@@ -3072,8 +3611,23 @@ static void draw_enemies(void)
             continue;
         }
         if (e->type == EN_BANDIT) {
-            if (skin_variant_ready(bandit_var[e->look]))
+            if (skin_variant_ready(bandit_var[e->look])) {
+                const SkinModel *bm_ = e->look == 2 ? &skin_hero_f : &skin_hero_m;
                 skin_draw_variant_hide(bandit_var[e->look], &e->sa, o, e->yaw, 1.0f, (1u << HP_LIDS) | (1u << HP_MOUTH));
+                if (r_view_dist(o) < 28.0f) {
+                    if (e->look == 1) {        /* arqueiro: arco na mao a distancia, adaga de perto */
+                        float dp = dist2d(pl.x, pl.z, e->x, e->z);
+                        int melee = e->alive && e->aggro && dp <= 4.5f && e->aim_t <= 0.0f && e->shot_t <= 0.0f;
+                        draw_quiver(bm_, &e->sa, o, e->yaw, 3);
+                        if (melee) { draw_dagger(bm_, &e->sa, o, e->yaw, 0); draw_bow_back(bm_, &e->sa, o, e->yaw, 0.62f); }
+                        else if (e->alive && e->aggro) draw_bow_hand(bm_, &e->sa, o, e->yaw, 0.62f, e->aim_t > 0.0f ? 1.0f - e->aim_t : 0.0f);
+                        else draw_bow_back(bm_, &e->sa, o, e->yaw, 0.62f);
+                    } else {
+                        draw_dagger(bm_, &e->sa, o, e->yaw, 0);
+                        if (e->look == 0) draw_dagger(bm_, &e->sa, o, e->yaw, 1);   /* duas adagas */
+                    }
+                }
+            }
             continue;
         }
         if (e->type == EN_WOLF) {
@@ -3083,6 +3637,18 @@ static void draw_enemies(void)
         }
         if (e->boss) skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(70, 40, 60), 0.35f, SKIN_ALL_PARTS, 0);
         else skin_draw(&skin_draugr, &e->sa, o, e->yaw, sc, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
+        {   /* a noite os olhos brilham (azul gelado) */
+            float nk = night_k();
+            if (nk > 0.3f && e->alive && r_view_dist(o) < 34.0f) {
+                int k2;
+                for (k2 = ANC_EYE_R; k2 <= ANC_EYE_L; k2++) {
+                    V3 ey = skin_anchor(&skin_draugr, &e->sa, k2, o, e->yaw, sc);
+                    ey = v3add(ey, v3(sinf(e->yaw) * 0.02f, 0.0f, cosf(e->yaw) * 0.02f));
+                    sprite_at(ey, 0.11f, FX_GLOW, col(140, 210, 255), (int)(nk * 120.0f), 1);
+                    sprite_at(ey, 0.045f, FX_GLOW, col(230, 245, 255), (int)(nk * 128.0f), 1);
+                }
+            }
+        }
         if (CAPES) cloth_draw(&e->cloth, col(0, 0, 0), 0.0f);
     }
 }
@@ -3314,6 +3880,9 @@ static void draw_equip(void)
         font_draw(x + 14, y + 10, 1, t->desc, 200, 196, 186);
         if (t->cat == EQ_WEAPON) sprintf(buf, "DANO %d   VELOCIDADE %d%%", (int)((14.0f + (float)pl.level * 3.0f) * t->dmg + 0.5f),
                                          (int)(t->speed * 100.0f + 0.5f));
+        else if (t->cat == EQ_BOW) sprintf(buf, "DANO ATÉ %d   PUXADA %d%%   FLECHAS %d",
+                                           (int)((14.0f + (float)pl.level * 3.0f) * t->dmg + 0.5f), (int)(t->speed * 100.0f + 0.5f),
+                                           pl.arrows);
         else sprintf(buf, "DEFESA +%d", t->def);
         font_draw(x + 14, y + 30, 2, buf, 240, 226, 190);
         font_draw(x + 14, y + 58, 1, equipped[eq_cat] == list[eq_row] ? "X: TIRAR" : "X: EQUIPAR", 120, 210, 110);
@@ -3389,7 +3958,19 @@ static void draw_hud(void)
         sprintf(buf, "MAGIA %d ", pl.mpots);
         font_draw_shadow(px, H - 66, 1, buf, 140, 170, 250); px += (float)font_width(buf, 1) + 6;
         sprintf(buf, "VIGOR %d", pl.spots);
-        font_draw_shadow(px, H - 66, 1, buf, 140, 220, 140);
+        font_draw_shadow(px, H - 66, 1, buf, 140, 220, 140); px += (float)font_width(buf, 1) + 12;
+        if (equipped[EQ_BOW] >= 0) {
+            sprintf(buf, "%s FLECHAS %d", pl.bow_mode ? "[ARCO]" : "", pl.arrows);
+            font_draw_shadow(px, H - 66, 1, buf, pl.bow_mode ? 250 : 200, pl.bow_mode ? 226 : 196, pl.bow_mode ? 150 : 180);
+        }
+    }
+    if (pl.aim_t > 0.0f && state == ST_PLAY) {   /* mira do arco: fecha conforme a corda e puxada */
+        float k = clampf((pl.aim_t - 0.2f) / 0.7f, 0.0f, 1.0f), g = 3.0f + 9.0f * (1.0f - k), cx = W * 0.5f, cy = H * 0.5f;
+        unsigned char r_ = k >= 1.0f ? 255 : 235, g_ = k >= 1.0f ? 220 : 235, b_ = k >= 1.0f ? 120 : 230;
+        plat_rect(cx - g - 7.0f, cy - 1.0f, 7.0f, 2.0f, r_, g_, b_);
+        plat_rect(cx + g, cy - 1.0f, 7.0f, 2.0f, r_, g_, b_);
+        plat_rect(cx - 1.0f, cy - g - 7.0f, 2.0f, 7.0f, r_, g_, b_);
+        plat_rect(cx - 1.0f, cy + g, 2.0f, 7.0f, r_, g_, b_);
     }
     sprintf(buf, "NÍVEL %d", pl.level);
     font_draw_shadow(W - 190, H - 66, 2, buf, 230, 220, 190);
@@ -3504,17 +4085,17 @@ static void draw_pause(void)
         }
     }
     {
-        static const char *c1[7] = { "QUADRADO: SACAR / GUARDAR ARMA", "ANALÓGICO DIR.: CÂMERA", "R1: ATACAR (SEGURE: FORTE)",
+        static const char *c1[8] = { "QUADRADO: SACAR / GUARDAR ARMA", "ANALÓGICO DIR.: CÂMERA", "R1: ATACAR (SEGURE: FORTE)",
                                      "L1: DEFENDER COM ESCUDO", "L2: BOLA DE FOGO", "R2 (SEGURE): CORRER",
-                                     "X: FALAR / ABRIR" };
-        static const char *c2[7] = { "TRIÂNGULO: PULAR", "BOLA: INVENTÁRIO", "CIMA: POÇÃO DE CURA",
+                                     "X: FALAR / ABRIR", "DIREITA: ESPADA / ARCO" };
+        static const char *c2[8] = { "TRIÂNGULO: PULAR", "BOLA: INVENTÁRIO", "CIMA: POÇÃO DE CURA",
                                      "BAIXO: POÇÃO DE MAGIA", "ESQUERDA: POÇÃO DE VIGOR",
-                                     "R3: TRAVAR MIRA   L3: CÂMERA", "START: VOLTAR AO JOGO" };
+                                     "R3: TRAVAR MIRA   L3: CÂMERA", "START: VOLTAR AO JOGO", "ARCO: SEGURE R1 E SOLTE" };
         int k;
-        font_draw(x, H - 140, 2, "CONTROLES", 240, 200, 90);
-        for (k = 0; k < 7; k++) {
-            font_draw(x, H - 114 + k * 14, 1, c1[k], 200, 196, 186);
-            font_draw(W * 0.5f + 10, H - 114 + k * 14, 1, c2[k], 200, 196, 186);
+        font_draw(x, H - 170, 2, "CONTROLES", 240, 200, 90);
+        for (k = 0; k < 8; k++) {
+            font_draw(x, H - 146 + k * 14, 1, c1[k], 200, 196, 186);
+            font_draw(W * 0.5f + 10, H - 146 + k * 14, 1, c2[k], 200, 196, 186);
         }
     }
     {
@@ -3588,10 +4169,13 @@ void game_render(void)
             cam.yaw += sinf(gtime * 71.0f) * 0.014f * k;
             cam.pitch += cosf(gtime * 83.0f) * 0.011f * k;
         }
-        /* sobre o ombro direito */
+        /* sobre o ombro direito (mirando com o arco: mais perto do ombro) */
         {
+            static float aimk;
             float sh = cam_mode ? 0.55f : 0.62f, ht = cam_mode ? 1.55f : 1.64f;
+            aimk += ((pl.aim_t > 0.0f ? 1.0f : 0.0f) - aimk) * clampf(6.0f * g_dt, 0.0f, 1.0f);
             dist = cam_mode ? cam_dist : 1.85f;
+            sh = lerpf(sh, 0.5f, aimk); ht = lerpf(ht, 1.66f, aimk); dist = lerpf(dist, 1.3f, aimk);
             target = v3(pl.x - cosf(cam.yaw) * sh, pl.y + ht, pl.z + sinf(cam.yaw) * sh);
         }
         /* aproxima a camera se houver algo solido entre ela e o jogador:
@@ -3659,6 +4243,8 @@ void game_render(void)
             hd = cosf(cam.pitch) * dist;
             cam.pitch = atan2f(cam.pos.y - target.y, hd);
         }
+        aim_cam_p = cam.pos;
+        aim_cam_f = v3(sinf(cam.yaw) * cosf(cam.pitch), -sinf(cam.pitch), cosf(cam.yaw) * cosf(cam.pitch));
     }
 
     if (dlg_blend > 0.0f && state != ST_TITLE && state != ST_CREATE && state != ST_EQUIP && state != ST_PAUSE) {
@@ -3740,7 +4326,7 @@ void game_render(void)
     PROF_MARK(8);                       /* moradores */
     if (state != ST_CREATE && state != ST_EQUIP) draw_npc();
     plat_where_game = "DESENHO DOS INIMIGOS";
-    if (state != ST_CREATE && state != ST_EQUIP) draw_enemies();
+    if (state != ST_CREATE && state != ST_EQUIP) { draw_enemies(); draw_arrows(); }
     PROF_MARK(9);                       /* NPC e inimigos */
     plat_where_game = "DESENHO DO HEROI";
     if (state != ST_TITLE && dlg_blend < 0.6f) draw_player();

@@ -63,7 +63,9 @@ typedef enum { CLIP_IDLE, CLIP_WALK, CLIP_RUN, CLIP_ATTACK, CLIP_DEATH, CLIP_HIT
                CLIP_GREET, CLIP_CHAT,   /* aceno; conversa com gestos */
                /* Universal Animation Library 2 (tools/build_ual2.py) */
                CLIP_BASH, CLIP_CHEST, CLIP_CONSUME, CLIP_FARM, CLIP_CHOP,
-               CLIP_FOLD, CLIP_CARRY, CLIP_YES, CLIP_WATER } SkinClipId;
+               CLIP_FOLD, CLIP_CARRY, CLIP_YES, CLIP_WATER,
+               /* arco (tools/build_bow.py): mirando com a corda puxada; soltando a flecha */
+               CLIP_BOW_AIM, CLIP_BOW_SHOT } SkinClipId;
 
 /* estado de animacao de uma instancia, com transicao suave entre clipes */
 typedef struct SkinAnim_ {
@@ -129,5 +131,9 @@ void skin_draw_variant(int v, const SkinAnim *a, V3 pos, float yaw, float scale)
 /* como skin_draw_variant, sem as partes em hide (ex.: palpebras fora da piscada) */
 void skin_draw_variant_hide(int v, const SkinAnim *a, V3 pos, float yaw, float scale, unsigned hide);
 void skin_anchors(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale, V3 out[ANC_COUNT]);
+/* osso no mundo (ultimo pose desse modelo): um ponto p da pose de ligacao preso ao osso vai para
+   o->t + o->c[0]*p.x + o->c[1]*p.y + o->c[2]*p.z (render.h: m_pt). Para armas desenhadas a parte (arco, adaga) */
+void skin_bone_frame(const SkinModel *m, const SkinAnim *a, int bone, V3 pos, float yaw, float scale,
+                     float out[12]);
 
 #endif

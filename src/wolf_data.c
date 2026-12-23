@@ -1,6 +1,11 @@
 /* GERADO por tools/build_wolf.py a partir do lobo do pacote Ultimate
    Animated Animals (Quaternius, CC0). Nao editar a mao. */
 #include "skin.h"
+/* poses do arco (tools/build_bow.py) */
+extern const short bow_aim_m[];
+extern const short bow_shot_m[];
+extern const short bow_aim_f[];
+extern const short bow_shot_f[];
 
 /* clipes do UAL2 (tools/build_ual2.py) */
 extern const short ual2_sword_a[];
@@ -4544,7 +4549,7 @@ static const short wolf_anim_idle_hitreact_left[5520] = {
     0, 0, 32767, 0, 32767, 0, 0, 0, 0, 32767, 0, 0, 0, 0, 32767, 0,
 };
 
-const SkinClip wolf_clips[41] = {
+const SkinClip wolf_clips[43] = {
     { 50, 15.0f, 1, wolf_anim_idle },
     { 16, 15.36f, 1, wolf_anim_walk },
     { 8, 14.769f, 1, wolf_anim_gallop },
@@ -4553,6 +4558,8 @@ const SkinClip wolf_clips[41] = {
     { 10, 13.5f, 0, wolf_anim_idle_hitreact_left },
     { 50, 15.0f, 1, wolf_anim_idle },
     { 8, 14.769f, 1, wolf_anim_gallop },
+    { 50, 15.0f, 1, wolf_anim_idle },
+    { 50, 15.0f, 1, wolf_anim_idle },
     { 50, 15.0f, 1, wolf_anim_idle },
     { 50, 15.0f, 1, wolf_anim_idle },
     { 50, 15.0f, 1, wolf_anim_idle },

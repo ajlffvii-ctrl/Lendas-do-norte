@@ -1,5 +1,10 @@
 /* GERADO: continuacao de skin_data.c (tools/split_skin_data.py). */
 #include "skin.h"
+/* poses do arco (tools/build_bow.py) */
+extern const short bow_aim_m[];
+extern const short bow_shot_m[];
+extern const short bow_aim_f[];
+extern const short bow_shot_f[];
 extern const SkinClip draugr_clips[];
 extern const SkinModel skin_draugr;
 extern const short ual2_zidle[];
@@ -26257,7 +26262,7 @@ const short anim_31[34320] = {
     22623, 0, 23704, -1612, 23704, 0, -22623, -1267, 0, 32767, 0, -118, 22623, 0, 23704, -1612,
 };
 
-const SkinClip hero_m_clips[41] = {
+const SkinClip hero_m_clips[43] = {
     { 38, 15.2f, 1, anim_0 },
     { 20, 15.0f, 1, anim_1 },
     { 14, 15.0f, 1, anim_2 },
@@ -26298,7 +26303,9 @@ const SkinClip hero_m_clips[41] = {
     { 38, 15.200f, 1, ual2_fold },
     { 1, 15.000f, 1, ual2_fold },
     { 1, 15.000f, 1, ual2_fold },
-    { 1, 15.000f, 1, ual2_fold }
+    { 1, 15.000f, 1, ual2_fold },
+    { 10, 4.000f, 1, bow_aim_m },
+    { 6, 15.000f, 0, bow_shot_m }
 };
 
 const SkinAnchor hero_m_anchors[17] = { { 6, { -0.033776f, 1.6985f, 0.069586f } }, { 6, { 0.033776f, 1.6985f, 0.069586f } }, { 10, { 0.78649f, 1.4555f, -0.0454f } }, { 34, { -0.78649f, 1.4555f, -0.0454f } }, { 6, { 0.0f, 1.9498f, -0.0274f } }, { 4, { 0.19001f, 1.4609f, -0.19345f } }, { 4, { -0.19001f, 1.4609f, -0.19345f } }, { 3, { 0.0f, 1.1978f, -0.0061f } }, { 1, { 0.0f, 0.9291f, -0.043f } }, { 55, { 0.11431f, 0.7568f, -0.03605f } }, { 60, { -0.11431f, 0.7568f, -0.03605f } }, { 56, { 0.11431f, 0.31445f, -0.0618f } }, { 61, { -0.11431f, 0.31445f, -0.0618f } }, { 1, { 0.085f, 1.012f, 0.12091f } }, { 1, { -0.085f, 1.012f, 0.12091f } }, { 56, { 0.11431f, 0.5424f, -0.0161f } }, { 61, { -0.11431f, 0.5424f, -0.0161f } } };

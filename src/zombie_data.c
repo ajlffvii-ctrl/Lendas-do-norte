@@ -1,6 +1,11 @@
 /* GERADO por tools/build_zombie.py a partir do 'Animated Zombie'
    de Quaternius (CC-BY 3.0). Nao editar a mao. */
 #include "skin.h"
+/* poses do arco (tools/build_bow.py) */
+extern const short bow_aim_m[];
+extern const short bow_shot_m[];
+extern const short bow_aim_f[];
+extern const short bow_shot_f[];
 
 static const float zombie_l0_pos[2238] = {
     -0.55127f, 0.018754f, 0.11522f, -0.55126f, 0.0010559f, 0.11522f, -0.55058f, 0.0019702f, 0.087169f, -0.55058f, 0.017823f, 0.087175f,
@@ -5569,7 +5574,7 @@ static const short zombie_anim_attack2[7344] = {
     5433, 3142, 32161, 4783, 32549, -1657, -3389, -87, 1490, 32690, -1673, 260, 3466, 1508, 32548, 4538,
 };
 
-static const SkinClip zombie_clips[41] = {
+static const SkinClip zombie_clips[43] = {
     { 42, 15.162f, 1, zombie_anim_idle },
     { 60, 15.0f, 1, zombie_anim_walk },
     { 12, 15.19f, 1, zombie_anim_run },
@@ -5580,6 +5585,8 @@ static const SkinClip zombie_clips[41] = {
     { 12, 15.19f, 1, zombie_anim_run },
     { 42, 15.162f, 1, zombie_anim_idle },
     { 18, 14.167f, 0, zombie_anim_attack2 },
+    { 42, 15.162f, 1, zombie_anim_idle },
+    { 42, 15.162f, 1, zombie_anim_idle },
     { 42, 15.162f, 1, zombie_anim_idle },
     { 42, 15.162f, 1, zombie_anim_idle },
     { 42, 15.162f, 1, zombie_anim_idle },

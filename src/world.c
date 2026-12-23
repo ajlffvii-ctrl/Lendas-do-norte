@@ -18,6 +18,7 @@
 
 /* altura em 1 byte: ate 10 m em passos de 1/16 m (todo o terreno de jogo, igual a antes); de 10 m a 60 m
    (a cordilheira da borda) em passos que crescem ate ~1,2 m */
+static int camp_lit = 1;          /* fogueiras dos acampamentos acesas (so a noite; game.c decide) */
 static unsigned char hgt[NV][NV];
 static float hgt_lut[256];
 #define HGT(i,j) (hgt_lut[hgt[i][j]])
@@ -361,6 +362,28 @@ static void pick_camps_dens(void)
         dens[n][0] = x; dens[n][1] = z; n++;
     }
     for (; n < N_DENS; n++) { dens[n][0] = dens[0][0]; dens[n][1] = dens[0][1]; }
+}
+
+/* matilhas extras: manchas de mata mais fechada, longe das vilas, tocas, acampamentos e ruinas */
+int world_wolf_spots(float (*pts)[2], int max)
+{
+    int k, i, n = 0;
+    for (k = 0; k < 6000 && n < max; k++) {
+        unsigned int h = phash(k, 91, 13);
+        float x = 95.0f + prand(&h) * 834.0f, z = 95.0f + prand(&h) * 834.0f, y;
+        int ok = forest_density(x, z) > 0.64f;
+        for (i = 0; i < 4 && ok; i++) if (dist2d(x, z, vilas[i][0], vilas[i][1]) < (i == 0 ? 175.0f : 100.0f)) ok = 0;
+        for (i = 0; i < N_DENS && ok; i++) if (dist2d(x, z, dens[i][0], dens[i][1]) < 70.0f) ok = 0;
+        for (i = 0; i < N_CAMPS && ok; i++) if (dist2d(x, z, camps[i][0], camps[i][1]) < 80.0f) ok = 0;
+        for (i = 0; i < n && ok; i++) if (dist2d(x, z, pts[i][0], pts[i][1]) < 110.0f) ok = 0;
+        if (!ok || dist2d(x, z, RUIN_X, RUIN_Z) < 100.0f || path_dist(x, z) < 10.0f) continue;
+        for (i = 0; i < 3 && ok; i++) if (dist2d(x, z, qsite[i][0], qsite[i][1]) < 50.0f) ok = 0;
+        if (!ok) continue;
+        y = world_height(x, z);
+        if (y < W_WATER + 1.0f || y > 11.0f || world_normal(x, z).y < 0.85f) continue;
+        pts[n][0] = x; pts[n][1] = z; n++;
+    }
+    return n;
 }
 
 #define MAX_SIGNS 16
@@ -1454,11 +1477,16 @@ static void draw_obj(const Obj *o, float time, int idx)
         break;
     }
     case OB_FIRE:
-        /* as chamas e a fumaca sao particulas (game.c, world_fires); aqui so a lenha e as brasas */
+        /* as chamas e a fumaca sao particulas (game.c, world_fires); aqui so a lenha e as brasas.
+           As fogueiras dos acampamentos (s = 1) so ficam acesas a noite: de dia, lenha e cinza fria */
         if (o->s >= 0.99f) {
             r_box(b, 0.7f, 0.12f, 0.2f, 0.4f, col(80, 56, 36), 0);
             r_box(b, 0.7f, 0.12f, 0.2f, 2.0f, col(80, 56, 36), 0);
-            r_cone(v3(b.x, b.y + 0.04f, b.z), 0.42f, 0.16f, 6, col(230, 80, 24), RF_EMISSIVE);
+            if (camp_lit) r_cone(v3(b.x, b.y + 0.04f, b.z), 0.42f, 0.16f, 6, col(230, 80, 24), RF_EMISSIVE);
+            else {
+                r_cone(v3(b.x, b.y + 0.02f, b.z), 0.46f, 0.12f, 6, col(78, 74, 70), 0);
+                r_box(v3(b.x, b.y + 0.08f, b.z), 0.5f, 0.07f, 0.09f, 1.2f, col(34, 28, 24), 0);
+            }
         } else r_cone(v3(b.x, b.y, b.z), 0.3f, 0.1f, 6, col(230, 80, 24), RF_EMISSIVE);
         break;
     default: break;
@@ -1586,13 +1614,16 @@ static float obj_bound(int type)
     }
 }
 
-/* fogueiras (posicao da base e tamanho) e chamines das casas perto de (px, pz) */
+void world_set_campfires(int lit) { camp_lit = lit; }
+
+/* fogueiras acesas (posicao da base e tamanho) e chamines das casas perto de (px, pz) */
 int world_fires(float px, float pz, float range, V3 *pos, float *size, int max)
 {
     int i, n = 0;
     for (i = 0; i < w_nobjs && n < max; i++) {
         const Obj *o = &w_objs[i];
         if (o->type != OB_FIRE || dist2d(o->x, o->z, px, pz) > range) continue;
+        if (o->s >= 0.99f && !camp_lit) continue;
         pos[n] = v3(o->x, o->y, o->z);
         size[n++] = o->s;
     }
