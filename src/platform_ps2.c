@@ -34,6 +34,9 @@ static int flipped_early;
 #endif
 
 static unsigned int read_count(void);
+static void queue_exec(void);
+static void dma_wait(void);
+static void flip_screen(void);
 
 /* ---- vigia de travamento ---- */
 volatile int plat_where;
@@ -44,10 +47,23 @@ static unsigned char wd_stack[16 * 1024] __attribute__((aligned(16)));
 extern void game_debug(char *buf, int len);
 extern void *_gp;
 
+/* vsync: conta os quadros da TV (trava de 30 FPS), guarda onde o EE estava (PC) para a tela de
+   travamento e acorda o vigia uma vez por segundo */
+static volatile unsigned int vs_count, vs_time;
+static volatile unsigned int wd_pc[4];
+static int vs_ok;
+int plat_gpu_resets;
+
 static s32 wd_vsync(s32 cause)
 {
     static int n;
+    unsigned int epc, c;
     (void)cause;
+    __asm__ volatile("mfc0 %0, $14" : "=r"(epc));
+    __asm__ volatile("mfc0 %0, $9" : "=r"(c));
+    vs_time = c;
+    vs_count++;
+    wd_pc[vs_count & 3] = epc;
     if (++n >= 60) { n = 0; if (wd_sema >= 0) iSignalSema(wd_sema); }
     ExitHandler();
     return 0;
@@ -57,19 +73,23 @@ static const char *where_name(int w)
 {
     static const char *names[] = { "?", "ENTRADA", "LOGICA DO JOGO", "SOM", "DESENHO DO JOGO", "FILA DO GS",
                                    "ESPERA DMA DO GS", "ENVIO PARA A VU1", "ESPERA DA VU1", "EFEITOS/SOMBRAS",
-                                   "TROCA DE TELA" };
+                                   "TROCA DE TELA", "FILA DO GS (MEIO DO QUADRO)" };
     return w >= 0 && w < (int)(sizeof(names) / sizeof(names[0])) ? names[w] : "?";
 }
 
 static void wd_thread(void *arg)
 {
     unsigned int last = wd_frames;
-    int stall = 0;
+    int stall = 0, rs[5] = { 0, 0, 0, 0, 0 }, k = 0, storm;
     (void)arg;
     for (;;) {
         WaitSema(wd_sema);
-        if (wd_frames != last) { last = wd_frames; stall = 0; continue; }
-        if (++stall < 5) continue;
+        /* o video reiniciando sem parar (8 vezes em 5 s) tambem conta como travado */
+        rs[k] = plat_gpu_resets;
+        k = (k + 1) % 5;
+        storm = plat_gpu_resets - rs[k] >= 8;
+        if (wd_frames != last && !storm) { last = wd_frames; stall = 0; continue; }
+        if (!storm && ++stall < 5) continue;
         if (wd_main >= 0) SuspendThread(wd_main);
         {
             char buf[256];
@@ -78,8 +98,14 @@ static void wd_thread(void *arg)
             scr_printf("   ETAPA DO QUADRO: %s\n", where_name(plat_where));
             scr_printf("   ETAPA DO JOGO:   %s\n\n", plat_where_game ? plat_where_game : "");
             scr_printf("   QUADRO %u   MEMORIA LIVRE %.1f MB\n", last, plat_free_mb());
-            scr_printf("   VU1: %d MALHAS, %d SEM MEMORIA, %d TRAVAMENTOS\n\n", vu1_mesh_count(), vu1_fail_count,
-                       vu1_hang_count);
+            scr_printf("   VU1: %d MALHAS, %d SEM MEMORIA, %d TRAVAMENTOS   GS REINICIADO %d\n", vu1_mesh_count(),
+                       vu1_fail_count, vu1_hang_count, plat_gpu_resets);
+            scr_printf("   DMA %X/%X ST %X PCR %X VIF %X GIF %X CSR %X\n",
+                       (unsigned)(*(volatile u32 *)0x10009000), (unsigned)(*(volatile u32 *)0x1000A000),
+                       (unsigned)(*(volatile u32 *)0x1000E010 & 0x3FF), (unsigned)(*(volatile u32 *)0x1000E020 & 0x3FF),
+                       (unsigned)(*(volatile u32 *)0x10003C00), (unsigned)(*(volatile u32 *)0x10003020),
+                       (unsigned)(*(volatile u64 *)0x12001000 & 0xFFFF));
+            scr_printf("   PC %08X %08X %08X %08X\n\n", wd_pc[0], wd_pc[1], wd_pc[2], wd_pc[3]);
             game_debug(buf, sizeof(buf));
             scr_printf("   %s\n\n", buf);
             scr_printf("   TIRE UMA FOTO DESTA TELA E MANDE NO CHAT\n");
@@ -108,8 +134,6 @@ void plat_watchdog_start(void)
         int t = CreateThread(&th);
         if (t >= 0) StartThread(t, NULL);
     }
-    AddIntcHandler(INTC_VBLANK_S, wd_vsync, 0);
-    EnableIntc(INTC_VBLANK_S);
 }
 static float queue_ms, queue_acc;
 float plat_queue_ms(void) { return queue_ms; }
@@ -119,7 +143,10 @@ static void count_prim(void)
 #if defined(LDN_SERIAL) || defined(LDN_SINGLEBUF)
     if (++prims >= 1200) {
         unsigned int t0 = read_count();
-        gsKit_queue_exec(gs);
+        int w = plat_where;
+        plat_where = 11;
+        queue_exec();
+        plat_where = w;
         queue_acc += (float)(read_count() - t0) / 294912.0f;
         prims = 0;
     }
@@ -131,14 +158,124 @@ static void count_prim(void)
     if ((u32)q->pool_cur + 262144 >= (u32)q->pool_max[q->dbuf]) {
         if (!flipped_early) {
             vu1_frame_wait();
-            gsKit_sync_flip(gs);
+            flip_screen();
             flipped_early = 1;
         }
-        gsKit_queue_exec(gs);
-        dmaKit_wait_fast();
+        queue_exec();
+        dma_wait();
         prims = 0;
     }
 #endif
+}
+
+/* ---- esperas do GS/DMA com limite ----
+   O gsKit espera sem limite (FINISH do GS e fim dos DMAs). Se a VU1, o GIF ou o GS travarem, o jogo
+   congelava para sempre. Aqui cada espera tem 0,5 s; passou disso, o caminho grafico e reiniciado
+   (perde-se um quadro) e o jogo segue. */
+#define R32(a) (*(volatile u32 *)(a))
+#define GS_CSR_REG (*(volatile u64 *)0x12001000)
+#define HALF_SEC 147456000u
+
+static int dma_idle(void)
+{
+    /* mesma condicao do bc0f do dmaKit: todo canal marcado no PCR terminou (CIS) */
+    return (R32(0x1000E020) & 0x3FF & ~R32(0x1000E010)) == 0 && !(R32(0x1000A000) & 0x100);
+}
+
+static void sync_gs_packet(u64 *pk)
+{
+    unsigned int t0;
+    SyncDCache(pk, pk + 4);
+    GS_CSR_REG = 2;                                    /* limpa o FINISH antigo */
+    R32(0x1000E010) = 1 << 2;                          /* CIS do GIF */
+    R32(0x1000A020) = 2;                               /* D2_QWC */
+    R32(0x1000A010) = (u32)pk & 0x0FFFFFFF;            /* D2_MADR */
+    R32(0x1000A000) = 0x101;                           /* D2_CHCR: da memoria, normal, comeca */
+    t0 = read_count();
+    while ((R32(0x1000A000) & 0x100) || !(GS_CSR_REG & 2))
+        if (read_count() - t0 > HALF_SEC / 25) break;  /* 20 ms */
+}
+
+void plat_gpu_reset(void)
+{
+    static u64 pk[4] __attribute__((aligned(64)));
+    plat_gpu_resets++;
+    /* para os DMAs do VIF1 (cena da VU1) e do GIF (fila do EE) */
+    R32(0x1000F590) = R32(0x1000F520) | 0x10000;       /* D_ENABLEW: suspende o DMAC */
+    R32(0x10009000) &= ~0x100u;
+    R32(0x1000A000) &= ~0x100u;
+    R32(0x1000F590) = R32(0x1000F520) & ~0x10000u;
+    R32(0x10003C10) = 1;                               /* VIF1_FBRST: reinicia o VIF1 */
+    __asm__ volatile("ctc2 %0, $vi28" : : "r"(0x200)); /* FBRST: reinicia a VU1 */
+    R32(0x10003000) = 1;                               /* GIF_CTRL: reinicia o GIF */
+    GS_CSR_REG = 1;                                    /* GS parado num SIGNAL: libera */
+    vu1_after_reset();                                 /* VIF1 de novo pronto (e o canal termina normal) */
+    /* um FINISH pelo GIF: o canal 2 termina normal e o GS avisa que esta livre */
+    pk[0] = GIF_TAG(1, 1, 0, 0, 0, 1);
+    pk[1] = GIF_AD;
+    pk[2] = 0;
+    pk[3] = GS_FINISH;
+    sync_gs_packet(pk);
+    gs->FirstFrame = GS_SETTING_ON;
+}
+
+/* espera os DMAs terminarem (antes de mandar outro) */
+static void dma_wait(void)
+{
+    unsigned int t0 = read_count();
+    while (!dma_idle())
+        if (read_count() - t0 > HALF_SEC) { plat_gpu_reset(); break; }
+}
+
+/* manda a fila do EE ao GS: antes espera a fila anterior chegar inteira ao GS (FINISH) */
+static void queue_exec(void)
+{
+    unsigned int t0 = read_count();
+    while ((!gs->FirstFrame && !(GS_CSR_REG & 2)) || !dma_idle())
+        if (read_count() - t0 > HALF_SEC) { plat_gpu_reset(); break; }
+    gs->FirstFrame = GS_SETTING_ON;    /* ja esperamos: o gsKit nao espera de novo (sem limite) */
+    gsKit_queue_exec(gs);
+}
+
+/* fecha um pacote A+D: se escrevemos menos do que o GIFtag diz, completa com NOP (0x7F);
+   um registrador a menos fazia o GS ler lixo como registrador (podia travar o GS) */
+static void ad_close(u64 *p0, u64 *p, int nq)
+{
+    u64 *end = p0 + 2 * (nq + 1);
+    while (p < end) { *p++ = 0; *p++ = 0x7F; }
+}
+
+/* troca a tela travada em 30 quadros por segundo: a cada 2 vsyncs (se o quadro atrasar, no
+   proximo vsync, como antes). Assim o FPS nao fica pulando entre 30 e 60 */
+#ifdef LDN_60FPS
+#define FRAME_VS 1
+#else
+#define FRAME_VS 2
+#endif
+static unsigned int flip_vs, flip_n = FRAME_VS;
+
+static void flip_screen(void)
+{
+    if (!vs_ok || gs->FirstFrame) {
+        gsKit_sync_flip(gs);
+        flip_vs = vs_count;
+    } else {
+        unsigned int t0 = read_count(), target = flip_vs + FRAME_VS, v, tv;
+        for (;;) {
+            v = vs_count; tv = vs_time;
+            /* dentro do apagamento vertical (1 ms) de um vsync que ja e o alvo */
+            if ((int)(v - target) >= 0 && read_count() - tv < 294912u) break;
+            if (read_count() - t0 > HALF_SEC / 5) break;     /* 100 ms: seguranca */
+        }
+        flip_n = v - flip_vs;
+        flip_vs = v;
+        if (gs->DoubleBuffering == GS_SETTING_ON) {
+            GS_SET_DISPFB2(gs->ScreenBuffer[gs->ActiveBuffer & 1] / 8192, gs->Width / 64, gs->PSM, 0, 0);
+            gs->ActiveBuffer ^= 1;
+        }
+        dma_wait();
+        gsKit_setactive(gs);
+    }
 }
 
 /* a fila so vai ao GS no fim do quadro (enquanto isso a VU1 desenha o quadro anterior);
@@ -210,6 +347,10 @@ int plat_init(void)
     init_pad();
     plat_tex_init();
     vu1_init();
+    if (AddIntcHandler(INTC_VBLANK_S, wd_vsync, 0) >= 0) {
+        EnableIntc(INTC_VBLANK_S);
+        vs_ok = 1;
+    }
     last_count = frame_start = read_count();
     return 1;
 }
@@ -416,6 +557,7 @@ static void tex_frame_state(void)
     *p++ = GS_CLAMP_1;
     *p++ = (u64)fog_r | ((u64)fog_g << 8) | ((u64)fog_b << 16);
     *p++ = GS_FOGCOL;
+    ad_close(p0, p, 3);
     cur_tex = -1;
 }
 
@@ -455,6 +597,7 @@ void plat_tri_tex_blend(const SV *a, const SV *b, const SV *c, int tex)
         *p++ = GS_SETREG_XYZ2((int)(v[k]->x * 16.0f) + gs->OffsetX, (int)(v[k]->y * 16.0f) + gs->OffsetY, zq(v[k]->q));
         *p++ = GS_XYZ2;
     }
+    ad_close(p0, p, nq);
     count_prim();
 }
 
@@ -495,6 +638,7 @@ void plat_tri_tex(const SV *a, const SV *b, const SV *c, int tex)
                                zq(v[k]->q), v[k]->f);
         *p++ = GS_XYZF2;
     }
+    ad_close(p0, p, nq);
     count_prim();
 }
 
@@ -568,6 +712,7 @@ static void fx_flush(void)
         *p++ = GS_SETREG_XYZ2(x1 + gs->OffsetX, y1 + gs->OffsetY, z);
         *p++ = GS_XYZ2;
     }
+    ad_close(p0, p, nq);
     nspr = 0;
     cur_tex = -1;
 }
@@ -619,7 +764,7 @@ static void rfl_flush(void)
     int i, k, nq;
     if (nrfl == 0) return;
     if (!tex0v[TX_CLOUDS] || !queue_room()) { nrfl = 0; return; }
-    nq = 7 + nrfl * 10;
+    nq = 6 + nrfl * 10;          /* 6 de preparo (ZBUF, TEX0, TEX1, MIPTBP1, CLAMP, ALPHA); cada triangulo 10 */
     p = p0 = gsKit_heap_alloc(gs, nq, nq * 16, GIF_AD);
     if (p0 == gs->CurQueue->last_tag) { *p++ = GIF_TAG_AD(nq); *p++ = GIF_AD; }
     *p++ = GS_SETREG_ZBUF(gs->ZBuffer / 8192, gs->PSMZ, 1);       /* testa a profundidade, nao grava */
@@ -651,6 +796,7 @@ static void rfl_flush(void)
             *p++ = GS_XYZ2;
         }
     }
+    ad_close(p0, p, nq);
     nrfl = 0;
     cur_tex = -1;
 }
@@ -688,6 +834,7 @@ static void shd_flush(void)
             *p++ = GS_XYZ2;
         }
     }
+    ad_close(p0, p, nq);
     nshd = 0;
     cur_tex = -1;
 }
@@ -698,6 +845,7 @@ static void fx_end(void)
     if (p0 == gs->CurQueue->last_tag) { *p++ = GIF_TAG_AD(1); *p++ = GIF_AD; }
     *p++ = GS_SETREG_ZBUF(gs->ZBuffer / 8192, gs->PSMZ, 0);
     *p++ = GS_ZBUF_1;
+    ad_close(p0, p, 1);
 }
 
 void plat_rect(float x, float y, float w, float h, unsigned char r, unsigned char g, unsigned char b)
@@ -713,10 +861,10 @@ void plat_end(void)
     /* modo antigo (teste): tudo em serie */
     unsigned int now, t0;
     plat_where = 5;
-    gsKit_queue_exec(gs);
+    queue_exec();
     prims = 0;
     plat_where = 6;
-    dmaKit_wait_fast();
+    dma_wait();
     now = read_count();
     work_ms = work_ms * 0.9f + 0.1f * ((float)(now - frame_start) / 294912.0f);
     t0 = now;
@@ -733,11 +881,10 @@ void plat_end(void)
         shd_flush();
         fx_flush();
         fx_end();
-        gsKit_queue_exec(gs);
-        dmaKit_wait_fast();
+        queue_exec();
     }
     plat_where = 10;
-    gsKit_sync_flip(gs);
+    flip_screen();
     wd_frames++;
 #else
 
@@ -751,19 +898,23 @@ void plat_end(void)
         vu1_frame_wait();
         now = read_count();
         wait_ms = wait_ms * 0.9f + 0.1f * ((float)(now - t0) / 294912.0f);
-        gsKit_sync_flip(gs);
+        flip_screen();
     }
     flipped_early = 0;
     if (nspr || nshd || nrfl) { rfl_flush(); shd_flush(); fx_flush(); fx_end(); }
-    gsKit_queue_exec(gs);          /* fundo, triangulos do EE e HUD deste quadro */
+    queue_exec();                  /* fundo, triangulos do EE e HUD deste quadro */
     prims = 0;
-    dmaKit_wait_fast();
+    dma_wait();
     vu1_frame_kick();              /* cena 3D deste quadro (o Z-buffer ordena) */
 #endif
     queue_ms = queue_ms * 0.9f + 0.1f * queue_acc;
     queue_acc = 0.0f;
     now = read_count();
-    frame_dt = (float)(now - last_count) / 294912000.0f;
+    if (vs_ok && !gs->FirstFrame)
+        /* tempo do quadro pela contagem de vsyncs: passo do jogo sempre igual (movimento liso) */
+        frame_dt = (float)flip_n / (gs->Mode == GS_MODE_PAL ? 50.0f : 60.0f);
+    else
+        frame_dt = (float)(now - last_count) / 294912000.0f;
     if (frame_dt < 1.0f / 120.0f) frame_dt = 1.0f / 120.0f;
     if (frame_dt > 1.0f / 15.0f) frame_dt = 1.0f / 15.0f;
     last_count = now;

@@ -70,6 +70,9 @@ unsigned int plat_cycles(void);
 extern volatile int plat_where;
 extern const char *volatile plat_where_game;
 void plat_watchdog_start(void);
+/* reinicia o caminho grafico (DMAs, VIF1, VU1, GIF, GS) quando uma espera passa de 0,5 s */
+void plat_gpu_reset(void);
+extern int plat_gpu_resets;
 int plat_tex_ok(void);
 float plat_queue_ms(void);          /* espera da fila do GS no meio do quadro (triangulos do EE) */              /* 0 = faltou memoria de video para as texturas */  /* contador de ciclos do EE (294,912 MHz) */
 

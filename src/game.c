@@ -3082,8 +3082,11 @@ void game_render(void)
     PROF_MARK(1);
     plat_where_game = "DESENHO DOS OBJETOS";
     if (state != ST_CREATE && state != ST_EQUIP) world_draw_objects(gtime);
+    plat_where_game = "DESENHO DA AGUA";
     if (state != ST_CREATE && state != ST_EQUIP) world_draw_water_fx(gtime);
+    plat_where_game = "DESENHO DOS TUFOS E PEDRAS";
     if (state != ST_CREATE && state != ST_EQUIP) world_draw_clutter();
+    plat_where_game = "DESENHO DOS BAUS";
     if (state != ST_CREATE && state != ST_EQUIP) draw_chests();
     PROF_MARK(2);
     skin_stat_reset();
@@ -3156,7 +3159,7 @@ void game_render(void)
         font_draw(W - (float)font_width(pb, 1) - 10, 74, 1, pb, 255, 255, 120);
 #endif
         audio_debug(pb, sizeof(pb));      /* musica tocando, memoria dela e vezes que faltou dado do disco */
-        { int n_ = (int)strlen(pb); snprintf(pb + n_, sizeof(pb) - n_, "  VU REINICIOU %d", vu1_hang_count); }
+        { int n_ = (int)strlen(pb); snprintf(pb + n_, sizeof(pb) - n_, "  VU REINICIOU %d GS %d", vu1_hang_count, plat_gpu_resets); }
         font_draw(W - (float)font_width(pb, 1) - 10, 88, 1, pb, 255, 255, 120);
     }
     if (filtro == 1 || filtro == 2) { float yy; for (yy = 0; yy < H; yy += filtro == 1 ? 3 : 4) plat_rect(0, yy, W, 1, 0, 0, 0); }

@@ -191,7 +191,10 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
 - `src/cloth.c`: tecido simulado (Verlet) para capas e para a aba de pano da armadura
 - `src/skin.c`: animação por esqueleto (skinning) com transição suave entre animações
 - `src/skin_data.c`: modelos e animações convertidos (gerado)
-- `src/platform_ps2.c`: vídeo (gsKit) e controle (libpad)
+- `src/platform_ps2.c`: vídeo (gsKit) e controle (libpad). A tela troca a cada 2 vsyncs (30 FPS fixos; compile com
+  `-DLDN_60FPS` para soltar). Toda espera pelo GS/VU1/DMA tem limite de 0,5 s: se o vídeo travar, o caminho
+  gráfico é reiniciado (contado no HUD como `GS`) em vez de congelar o jogo; se ainda assim o jogo parar, um vigia
+  mostra uma tela com a etapa, os registradores do DMA/VIF/GIF/GS e o PC do EE (endereços do `lendas.elf`)
 - `host/`: versão de teste para PC, que gera capturas de tela
 
 ## Equipamentos

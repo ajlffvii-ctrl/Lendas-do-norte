@@ -578,13 +578,32 @@ void vu1_frame_wait(void)
     t0 = cycles();
     while (*(volatile u32 *)0x10009000 & 0x100) {
         if (cycles() - t0 > 147456000u) {
-            *(volatile u32 *)0x10009000 &= ~0x100u;          /* D1_CHCR: para o DMA do VIF1 */
-            *(volatile u32 *)0x10003C10 = 1;                 /* VIF1_FBRST: reinicia o VIF1 */
-            __asm__ volatile("ctc2 %0, $vi28" : : "r"(0x200));   /* FBRST: reinicia a VU1 */
-            *(volatile u32 *)0x10003000 = 1;                 /* GIF_CTRL: reinicia o GIF */
             vu1_hang_count++;
+            plat_gpu_reset();          /* DMAs, VIF1, VU1, GIF e GS (e deixa os canais prontos de novo) */
             break;
         }
     }
     in_flight = 0;
+}
+
+/* depois de reiniciar o VIF1/VU1: refaz o buffer duplo (BASE/OFFSET) com um DMA normal de 1 qword.
+   Ele termina normalmente, entao o bit de fim do canal (CIS) volta a 1 e as esperas do dmaKit nao
+   ficam presas (parar o DMA a forca deixava esse bit em 0 para sempre) */
+void vu1_after_reset(void)
+{
+    static u32 q[4] __attribute__((aligned(64)));
+    unsigned int t0;
+    if (!ready) return;
+    q[0] = (0x03u << 24) | VU_BUF_BASE;     /* BASE */
+    q[1] = (0x02u << 24) | VU_BUF_SIZE;     /* OFFSET */
+    q[2] = 0;                               /* NOP */
+    q[3] = 0;
+    SyncDCache(q, q + 4);
+    *(volatile u32 *)0x1000E010 = 1 << 1;   /* D_STAT: limpa o CIS do VIF1 */
+    *(volatile u32 *)0x10009020 = 1;        /* D1_QWC */
+    *(volatile u32 *)0x10009010 = (u32)q & 0x0FFFFFFF;
+    *(volatile u32 *)0x10009000 = 0x101;    /* da memoria, modo normal, comeca */
+    t0 = cycles();
+    while ((*(volatile u32 *)0x10009000 & 0x100) && cycles() - t0 < 5898240u) {}   /* 20 ms */
+    in_flight = 0;     /* o pacote do quadro e completo em si: o que ainda nao foi mandado segue valido */
 }

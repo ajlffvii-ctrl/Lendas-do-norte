@@ -416,3 +416,5 @@ void plat_refl_tri(const SV *a, const SV *b, const SV *c, int tex) { plat_tri_te
 volatile int plat_where;
 const char *volatile plat_where_game = "";
 void plat_watchdog_start(void) {}
+int plat_gpu_resets;
+void plat_gpu_reset(void) { plat_gpu_resets++; }
