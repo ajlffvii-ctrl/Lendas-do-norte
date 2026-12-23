@@ -23,6 +23,8 @@ int   world_place_at(float x, float z);          /* lugar onde o jogador esta (-
 void  world_quest_site(int k, float *x, float *z);
 /* placas: texto de cada tabua e o ponto dela no mundo */
 int   world_sign_count(void);
+int   world_camps(float (*out)[2]);   /* acampamentos de bandidos (3) */
+int   world_dens(float (*out)[2]);    /* tocas dos ursos (8, na mata fechada) */
 const char *world_sign_label(int i, V3 *p);
 #define RUIN_X    538.0f
 #define RUIN_Z    482.0f

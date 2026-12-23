@@ -212,7 +212,7 @@ def main():
             baked[clip] = (nm, n, n / dur if loop else (n - 1) / dur, loop)
             print("clipe %-18s %2d quadros, %.2f s" % (clip, n, dur), file=sys.stderr)
         refs.append(baked[clip])
-    out.append("static const SkinClip wolf_clips[%d] = {\n    %s\n};" % (
+    out.append("const SkinClip wolf_clips[%d] = {\n    %s\n};" % (
         len(SLOTS), ",\n    ".join("{ %d, %s, %d, %s }" % (n, ff(fps), 1 if lp else 0, nm)
                                    for nm, n, fps, lp in refs)))
 
@@ -243,10 +243,10 @@ def main():
         anchor("FrontLowerLeg.L", jp("FrontLowerLeg.L")),
         anchor("FrontLowerLeg.R", jp("FrontLowerLeg.R")),
     ]
-    out.append("static const SkinAnchor wolf_anchors[%d] = { %s };" %
+    out.append("const SkinAnchor wolf_anchors[%d] = { %s };" %
                (len(anchors), ", ".join(anchors)))
     low = [1 if any(k in n for k in ("Leg", "FF", "Shoulder")) else 0 for n in names]
-    out.append("static const unsigned char wolf_lower[%d] = { %s };" %
+    out.append("const unsigned char wolf_lower[%d] = { %s };" %
                (len(low), ", ".join(map(str, low))))
     out.append("const SkinModel skin_wolf = { %d, 1, wolf_parts, wolf_clips, "
                "wolf_anchors, wolf_lower };" % len(used))

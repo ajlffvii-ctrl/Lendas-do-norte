@@ -47,6 +47,10 @@ static int n_plants;
 static int pg_start[PG_N * PG_N + 1];
 static void plants_build(void);
 static float qsite[3][2];          /* lugares das missoes das vilas (escolhidos na carga) */
+#define N_CAMPS 3
+#define N_DENS 8
+static float camps[N_CAMPS][2];    /* acampamentos de bandidos */
+static float dens[N_DENS][2];      /* tocas dos ursos (na mata fechada) */
 
 /* ---------- ruido ---------- */
 
@@ -231,6 +235,8 @@ static int plant_spot(float x, float z, float h, int tree)
     if (dist2d(x, z, qsite[0][0], qsite[0][1]) < 3.0f) return 0;   /* machado perdido (na mata, mas visivel) */
     if (dist2d(x, z, qsite[1][0], qsite[1][1]) < 9.0f + pad * 3.0f) return 0;    /* toca dos lobos */
     if (dist2d(x, z, qsite[2][0], qsite[2][1]) < 10.0f + pad * 3.0f) return 0;   /* tumulo */
+    for (i = 0; i < N_CAMPS; i++)
+        if (dist2d(x, z, camps[i][0], camps[i][1]) < 9.0f + pad * 4.0f) return 0;      /* acampamentos */
     if (h < W_WATER + 0.6f + pad * 0.1f || h > 13.0f - pad) return 0;
     if (path_dist(x, z) < 2.8f + pad) return 0;
     if (world_normal(x, z).y < 0.78f) return 0;
@@ -286,6 +292,54 @@ static void pick_site(int k, int vila, int in_forest)
     qsite[k][0] = bx; qsite[k][1] = bz;
 }
 
+int world_camps(float (*out)[2])
+{
+    int i;
+    for (i = 0; i < N_CAMPS; i++) { out[i][0] = camps[i][0]; out[i][1] = camps[i][1]; }
+    return N_CAMPS;
+}
+int world_dens(float (*out)[2])
+{
+    int i;
+    for (i = 0; i < N_DENS; i++) { out[i][0] = dens[i][0]; out[i][1] = dens[i][1]; }
+    return N_DENS;
+}
+
+/* acampamentos: longe das trilhas (a uns 45 m do meio de cada estrada entre as vilas), em campo aberto;
+   tocas: mata fechada, longe das vilas e das ruinas */
+static void pick_camps_dens(void)
+{
+    int k, i, n = 0;
+    for (k = 0; k < N_CAMPS; k++) {
+        float ax = VILLAGE_X, az = VILLAGE_Z, bx = vilas[k + 1][0], bz = vilas[k + 1][1];
+        float mx = (ax + bx) * 0.5f, mz = (az + bz) * 0.5f, dx = bx - ax, dz = bz - az, l = sqrtf(dx * dx + dz * dz);
+        float nx = dz / l, nz = -dx / l, best = -1e9f, cx = mx + nx * 45.0f, cz = mz + nz * 45.0f;
+        int a;
+        for (a = 0; a < 40; a++) {
+            float side = (a & 1) ? 1.0f : -1.0f, off = 38.0f + (float)(a / 2 % 5) * 5.0f, along = ((float)(a / 10) - 1.5f) * 18.0f;
+            float x = mx + nx * off * side + dx / l * along, z = mz + nz * off * side + dz / l * along, h, sc;
+            if (x < 30.0f || z < 30.0f || x > 994.0f || z > 994.0f) continue;
+            h = world_height(x, z);
+            if (h < W_WATER + 1.0f || h > 11.0f || world_normal(x, z).y < 0.9f || path_dist(x, z) < 14.0f) continue;
+            sc = -forest_density(x, z) - (h > 9.0f ? 1.0f : 0.0f);
+            if (sc > best) { best = sc; cx = x; cz = z; }
+        }
+        camps[k][0] = cx; camps[k][1] = cz;
+    }
+    for (k = 0; k < 4000 && n < N_DENS; k++) {
+        unsigned int h = phash(k, 77, 5);
+        float x = 40.0f + prand(&h) * 944.0f, z = 40.0f + prand(&h) * 944.0f, y;
+        int ok = forest_density(x, z) > 0.62f;
+        for (i = 0; i < 4 && ok; i++) if (dist2d(x, z, vilas[i][0], vilas[i][1]) < (i == 0 ? 150.0f : 90.0f)) ok = 0;
+        for (i = 0; i < n && ok; i++) if (dist2d(x, z, dens[i][0], dens[i][1]) < 120.0f) ok = 0;
+        if (!ok || dist2d(x, z, RUIN_X, RUIN_Z) < 70.0f || path_dist(x, z) < 12.0f) continue;
+        y = world_height(x, z);
+        if (y < W_WATER + 1.0f || y > 11.0f || world_normal(x, z).y < 0.85f) continue;
+        dens[n][0] = x; dens[n][1] = z; n++;
+    }
+    for (; n < N_DENS; n++) { dens[n][0] = dens[0][0]; dens[n][1] = dens[0][1]; }
+}
+
 #define MAX_SIGNS 16
 static struct { float x, y, z; const char *text; } signs[MAX_SIGNS];
 static int nsigns;
@@ -318,6 +372,22 @@ static void villages_extra(void)
     pick_site(0, 1, 1);    /* machado: na mata perto de Freixal */
     pick_site(1, 2, 0);    /* toca dos lobos: campo perto de Ventoalto */
     pick_site(2, 3, 0);    /* tumulo: campo perto de Brumafunda */
+    pick_camps_dens();
+#ifdef HOST_BUILD
+    if (getenv("SITES")) {
+        int q;
+        for (q = 0; q < N_CAMPS; q++) fprintf(stderr, "acampamento %.1f %.1f\n", camps[q][0], camps[q][1]);
+        for (q = 0; q < N_DENS; q++) fprintf(stderr, "toca %.1f %.1f\n", dens[q][0], dens[q][1]);
+    }
+#endif
+    for (k = 0; k < N_CAMPS; k++) {
+        float cx = camps[k][0], cz = camps[k][1], yw = (float)k * 1.7f;
+        add_obj(OB_FIRE, cx, cz, 0.0f, 1.0f);
+        add_obj(OB_STALL, cx + sinf(yw) * 5.5f, cz + cosf(yw) * 5.5f, yw + PI_F, 1.0f);
+        add_obj(OB_CRATE, cx + sinf(yw + 2.0f) * 4.0f, cz + cosf(yw + 2.0f) * 4.0f, yw, 1.0f);
+        add_obj(OB_CRATE, cx + sinf(yw + 2.3f) * 4.6f, cz + cosf(yw + 2.3f) * 4.6f, yw + 0.6f, 0.8f);
+        add_obj(OB_BARREL, cx + sinf(yw - 2.0f) * 4.2f, cz + cosf(yw - 2.0f) * 4.2f, 0.0f, 1.0f);
+    }
 #ifdef HOST_BUILD
     if (getenv("SITES")) fprintf(stderr, "locais: machado %.1f %.1f  toca %.1f %.1f  tumulo %.1f %.1f\n",
                                  qsite[0][0], qsite[0][1], qsite[1][0], qsite[1][1], qsite[2][0], qsite[2][1]);

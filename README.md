@@ -193,6 +193,20 @@ As falas dizem para que lado ir ("ao norte", "a sudoeste"...), calculado pelo lu
 As malhas dos moradores (cada um com cores próprias) só existem perto do herói: são montadas uma por quadro quando ele
 chega a 64 m e soltas a 85 m. Antes só cabiam 8 aparências e os moradores novos ficavam invisíveis.
 
+## Inimigos novos e níveis por região
+
+- **Ursos** (8, cada um numa toca na mata fechada, longe das vilas): grandes, lentos para virar e de golpe pesado.
+  O urso é o lobo do pacote de Quaternius (CC0) remodelado por `tools/build_bear.py`: mesmo esqueleto e mesmas
+  animações, com a cauda encolhida, focinho curto, orelhas redondas, tronco largo com corcova, patas grossas e
+  pelagem marrom, desenhado 1,4x maior.
+- **Bandidos** (3 acampamentos com fogueira, barraca e caixotes, a uns 45 m das estradas entre as vilas; 3 bandidos em
+  cada): usam o corpo e as animações de espada do herói, com três aparências (machado e couro escuro; espada, escudo
+  e ferro enferrujado; uma bandida de couro vermelho). Gritam ao ver o herói, deixam ouro e às vezes uma poção.
+- Ursos e bandidos mortos voltam para a toca/acampamento depois de 2,5 minutos, se o herói estiver longe.
+- **Níveis por região**: perto de Pedrafria (até 170 m) os inimigos são nível 1; no meio do mapa, nível 2; nos
+  cantos, nível 3 (+40% de vida e +30% de dano por nível, e mais ouro e XP). A trava de mira mostra o nível.
+- Os números de cada tipo (vida, corrida, alcance, dano, recarga...) ficam numa tabela só em `game.c` (`kinds`).
+
 ## Jogo salvo (Memory Card)
 
 Na pausa, **R2 salva** no Memory Card do slot 1 (pasta `LENDASDONORTE`, cerca de 40 KB). No navegador do PS2 o jogo
