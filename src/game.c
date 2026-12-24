@@ -4692,7 +4692,7 @@ static void fire_lights(void)
         V3 lp[6];
         int nl = world_lamps(pl.x, pl.z, 34.0f, lp, 6);
         for (i = 0; i < nl; i++, m++) {
-            float I = w_window_light * 0.62f;
+            float I = world_lamp_k() * 0.62f;
             L[m][0] = lp[i].x; L[m][1] = lp[i].y; L[m][2] = lp[i].z; L[m][3] = 7.0f;
             L[m][4] = 245.0f * I; L[m][5] = 150.0f * I; L[m][6] = 66.0f * I;
         }

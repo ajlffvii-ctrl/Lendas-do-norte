@@ -94,6 +94,7 @@ int  world_in_cemetery(float x, float z, float folga);
 V3   world_cem_point(float lx, float lz);            /* ponto local (x lado, z para o portao) no mundo */
 /* janelas e lampioes: 0 = dia (apagados) ... 1 = noite */
 extern float w_window_light;
+float world_lamp_k(void);                          /* forca da luz dos lampioes nas coisas em volta (0 a 1) */
 int  world_lamps(float px, float pz, float range, V3 *pos, int max);     /* lampioes perto de um ponto */
 
 #endif

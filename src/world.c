@@ -862,6 +862,8 @@ static float lamps[MAX_LAMPS][3];
 static int nlamps;
 static int lamp_lv, lamp_key;
 #define LAMP_K ((float)lamp_lv * (1.0f / 16.0f))
+/* luz dos lampioes no que esta em volta: fraca enquanto ainda ha claridade do dia (os vidros acendem antes) */
+float world_lamp_k(void) { float a = r_night_amount() / 0.55f; return LAMP_K * (0.2f + 0.8f * (a < 1.0f ? a : 1.0f)); }
 #define LAMP_R 7.0f
 
 static void list_lamps(void)
@@ -993,7 +995,7 @@ static void emit_poly(const CV *p, int n, const Col *c, float lift, int tex, flo
             q[i].r = c[0].r * p[i].l * k.r / 128.0f; q[i].g = c[0].g * p[i].l * k.g / 104.0f; q[i].b = c[0].b * p[i].l * k.b / 72.0f;
             q[i].u = u0 + (p[i].d - d0) * ku; q[i].v = p[i].s * kv + v0;
         }
-        q[i].nl = tex == TX_DIRT ? p[i].nl : p[i].nl * 0.72f;      /* a folha ja e parda: a mesma luz pareceria mais forte */
+        q[i].nl = tex == TX_DIRT ? p[i].nl : p[i].nl * 0.58f;      /* a folha ja e parda: a mesma luz pareceria mais forte */
     }
     if (n == 4) { emit(q, 4, tex); return; }
     for (i = 1; i + 1 < n; i += 2) {                 /* leque: de dois em dois triangulos */
@@ -1125,7 +1127,7 @@ static void chunk_plaza(int ci, int cj, int detail, GEmit emit)
                         f[q].u = anel == 3 ? (o ? TXU(54.5f) : TXU(1.5f)) : (o ? TXU(126.5f) : TXU(93.5f));
                         f[q].v = (float)(k + h) * rep / (float)N + hash2(anel, v);
                     }
-                    f[q].nl = nl > 0 ? lamp_ground(v3(f[q].x, f[q].y, f[q].z), L, nl) * (anel == 3 ? 0.72f : 1.0f) : 0.0f;
+                    f[q].nl = nl > 0 ? lamp_ground(v3(f[q].x, f[q].y, f[q].z), L, nl) * (anel == 3 ? 0.58f : 1.0f) : 0.0f;
                 }
                 if (tri) { f[0] = f[3]; f[0].x = vx; f[0].z = vz; emit(f, 3, tex); }
                 else emit(f, 4, tex);
@@ -1746,7 +1748,7 @@ static void terrain_lights(void)
 {
     int k, i, ci, cj, n = r_light_count();
     for (k = 0; k < nlit_ch; k++)
-        if (ch_vu[lit_ch[k].ci][lit_ch[k].cj] == lit_ch[k].mesh) vu1_mesh_lamps(lit_ch[k].mesh, LAMP_K);
+        if (ch_vu[lit_ch[k].ci][lit_ch[k].cj] == lit_ch[k].mesh) vu1_mesh_lamps(lit_ch[k].mesh, world_lamp_k(), LAMP_K);
     nlit_ch = 0;
     if (!vu1_active()) return;
     for (i = 0; i < n; i++) {
@@ -1757,7 +1759,7 @@ static void terrain_lights(void)
             for (cj = cj0 < 0 ? 0 : cj0; cj <= cj1 && cj < NCH; cj++) {
                 int mesh = ch_vu[ci][cj], seen = 0;
                 if (mesh < 0) continue;
-                if (ch_lamp[ci][cj] == 1) { vu1_mesh_lamps(mesh, LAMP_K); ch_lamp[ci][cj] = 2; }
+                if (ch_lamp[ci][cj] == 1) { vu1_mesh_lamps(mesh, world_lamp_k(), LAMP_K); ch_lamp[ci][cj] = 2; }
                 for (k = 0; k < nlit_ch; k++) if (lit_ch[k].mesh == mesh) seen = 1;
                 if (!seen) {
                     if (nlit_ch >= 64) continue;
@@ -1875,7 +1877,7 @@ static void add_lamp(VV *o, float nl, float k)
 }
 
 /* face do chao direto na tela */
-static float ee_V[12], ee_lampk;
+static float ee_V[12], ee_lampk, ee_linv;
 static void emit_ee(const GVert *q, int n, int tex)
 {
     VV vv[4];
@@ -1888,9 +1890,9 @@ static void emit_ee(const GVert *q, int n, int tex)
         if (q[i].nl > 0.0f) add_lamp(o, q[i].nl, ee_lampk);
         if (r_light_count()) {            /* fogueiras, como no resto do chao */
             static const V3 up_n = { 0.0f, 1.0f, 0.0f };
-            float lt[3], linv = ee_lampk / LAMP_K;
+            float lt[3];
             r_light_point(v3(q[i].x, q[i].y, q[i].z), &up_n, lt);
-            o->r += lt[0] * linv; o->g += lt[1] * linv; o->b += lt[2] * linv;
+            o->r += lt[0] * ee_linv; o->g += lt[1] * ee_linv; o->b += lt[2] * ee_linv;
         }
         r_vv_prep(o);
     }
@@ -1911,7 +1913,8 @@ void world_draw_terrain(void)
     static const V3 up_n = { 0.0f, 1.0f, 0.0f };
     r_view_matrix(V);
     memcpy(ee_V, V, sizeof(V));
-    ee_lampk = LAMP_K * linv;
+    ee_linv = linv;
+    ee_lampk = world_lamp_k() * linv;
     {   /* memoria apertada (ou uma malha que nao coube): o chao de longe e o primeiro a ceder o lugar */
         static int fails, hold;
         float mb = plat_free_mb();
@@ -1966,7 +1969,7 @@ void world_draw_terrain(void)
                 /* distancia ate a beirada do pedaco (nao ate o centro): a VU1 larga o triangulo que passa por tras da camera, e
                    perto da divisa sobrava um buraco no chao, no canto de baixo da tela */
                 float ex = fabsf(cp0.x - c.x) - 8.0f, ez = fabsf(cp0.z - c.z) - 8.0f;
-                if (ch_lamp[ci][cj] == 1) { vu1_mesh_lamps(mesh, LAMP_K); ch_lamp[ci][cj] = 2; }
+                if (ch_lamp[ci][cj] == 1) { vu1_mesh_lamps(mesh, world_lamp_k(), LAMP_K); ch_lamp[ci][cj] = 2; }
                 if (ex > 6.0f || ez > 6.0f) {
                     vu1_draw_static(mesh);
                     if (wvu[ci][cj] >= 0) vu1_draw_static(wvu[ci][cj]);
@@ -2161,7 +2164,7 @@ static void draw_nature(int type, int model, float ox, float oy, float oz, float
 static void ee_prop(const PropLod *t, const float *MV, int mir)
 {
     int f, k, i = 0, n = t->nq + t->nt;
-    float lk = LAMP_K * inv_night();
+    float lk = world_lamp_k() * inv_night(), lg = LAMP_K * inv_night();
     for (f = 0; f < n; f++) {
         VV vv[4];
         int nv = f < t->nq ? 4 : 3, tex = t->tex[f] & 0x7f;
@@ -2170,7 +2173,7 @@ static void ee_prop(const PropLod *t, const float *MV, int mir)
             const unsigned char *c = t->col + i * 4;
             view_pt(&vv[k], MV, (float)p[0] * PROP_SCALE, (float)p[1] * PROP_SCALE, (float)p[2] * PROP_SCALE);
             vv[k].r = c[0]; vv[k].g = c[1]; vv[k].b = c[2];
-            if (c[3]) add_lamp(&vv[k], t->tex[f] & 0x80 ? -(float)c[3] : (float)c[3], lk);
+            if (c[3]) { if (t->tex[f] & 0x80) add_lamp(&vv[k], -(float)c[3], lg); else add_lamp(&vv[k], (float)c[3], lk); }
             vv[k].u = (float)u[0] * PROP_SCALE; vv[k].v = (float)u[1] * PROP_SCALE;
             r_vv_prep(&vv[k]);
         }
@@ -2262,7 +2265,7 @@ static void draw_prop(const Obj *o, float d)
     inst_matrix(M, o->x, o->y, o->z, o->yaw, o->tilt, o->s, o->mir);
     inst_view(MV, M);
     vu = prop_vu[idx];
-    if (vu >= 0 && prop_lit[idx] == 1) { vu1_mesh_lamps(vu, LAMP_K); prop_lit[idx] = 2; }
+    if (vu >= 0 && prop_lit[idx] == 1) { vu1_mesh_lamps(vu, world_lamp_k(), LAMP_K); prop_lit[idx] = 2; }
     if (vu_model(vu, MV, o->s, d, prop_lods[idx].radius, o->mir < 0.0f, cam_inside(o))) return;
     ee_prop(&prop_lods[idx], MV, o->mir < 0.0f);
 }

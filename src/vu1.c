@@ -554,7 +554,7 @@ static float amb_tint[4];
 
 /* luz fixa dos lampioes (4o float do 2o qword de cada vertice: 0 a 255; negativo = vidro de janela ou lampiao, que acende na
    cor do vidro): escreve lamp * k na luz somada, no lugar do que houver la. k = 0 apaga tudo (e tira a das fogueiras) */
-void vu1_mesh_lamps(int mesh, float k)
+void vu1_mesh_lamps(int mesh, float k, float glass)
 {
     static const float cor[2][3] = { { 0.92f, 0.57f, 0.265f }, { 1.0f, 0.76f, 0.38f } };
     VuMesh *m;
@@ -570,7 +570,7 @@ void vu1_mesh_lamps(int mesh, float k)
         if (hdr[1] != 1 && hdr[1] != 4) continue;   /* so lotes de cenario (o 2o qword dos outros e a normal) */
         v = blk + TEX_HQ * 4;
         for (i = 0; i < hdr[0]; i++, v += 16) {
-            float w = v[7] * k;
+            float w = v[7] * (v[7] < 0.0f ? glass : k);
             const float *f = cor[w < 0.0f];
             if (w == 0.0f) { v[4] = v[5] = v[6] = 0.0f; continue; }
             if (w < 0.0f) w = -w;

@@ -46,8 +46,8 @@ extern int vu1_fail_count;            /* malhas que nao couberam na memoria (med
 void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b);
 /* luz das fogueiras nos vertices com textura de uma malha estatica (posicoes no mundo): soma uma luz pontual
    (L = x, y, z, raio, r, g, b) com queda suave e meia-Lambert. A VU soma isso depois da tinta da noite; aqui a soma e
-   limitada para a cor final nao passar de 255. vu1_mesh_lamps poe so a luz dos lampioes, com forca k (0 = nada) */
-void vu1_mesh_lamps(int mesh, float k);
+   limitada para a cor final nao passar de 255. vu1_mesh_lamps poe so a luz dos lampioes, com forca k (0 = nada) e glass nos vidros */
+void vu1_mesh_lamps(int mesh, float k, float glass);
 void vu1_mesh_light_add(int mesh, const float L[7]);
 void vu1_static_dirty(void);   /* a proxima malha estatica reenvia as constantes (tinta mudou) */
 /* reescreve posicao e normal (malha sem textura, ja no espaco do osso 0) */
