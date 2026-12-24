@@ -8,6 +8,7 @@ O resultado e conferido contra o programa antigo por tools/vu_check.py.
 uso: python3 tools/vu_gen.py [saida.vsm]
 """
 import os
+import random
 import re
 import sys
 
@@ -172,7 +173,7 @@ def visible(op, res):
     return 1
 
 
-def schedule(ops):
+def schedule(ops, noise=0.0, rnd=None):
     n = len(ops)
     preds = [[] for _ in range(n)]     # (i, distancia minima)
     last_w, readers = {}, {}
@@ -207,6 +208,8 @@ def schedule(ops):
     prio = [0] * n
     for i in reversed(range(n)):
         prio[i] = max([d + prio[j] for j, d in succ[i]] + [0]) + 1
+    if noise:
+        prio = [p + rnd.uniform(0.0, noise) for p in prio]
     t = [None] * n
     cyc = 0
     done = 0
@@ -241,6 +244,17 @@ def schedule(ops):
         rows.append(row)
         cyc += 1
     return rows, t
+
+
+def search(ops, tries=1500):
+    """varias ordens com um pouco de sorteio nas prioridades (sempre as mesmas); fica a mais curta"""
+    rnd = random.Random(1)
+    best = schedule(ops)
+    for _ in range(tries):
+        r = schedule(ops, rnd.choice([3.0, 8.0, 15.0, 30.0, 60.0]), rnd)
+        if len(r[0]) < len(best[0]):
+            best = r
+    return best
 
 
 def emit(ops, rows):
@@ -306,6 +320,68 @@ def tex_loop():
     L("iaddiu      VI05,VI05,9")
     L("isubiu      VI03,VI03,3")
     L("ibne        VI03,VI00,texLoop")
+    return ops
+
+
+def quad_loop():
+    """o mesmo laco para quadrilateros: 4 vertices por volta, em vez de 6, saindo como faixa de triangulos (1 0 2 3 do
+    quadrilatero = triangulos 0 1 2 e 0 2 3). Os dois primeiros vertices nunca disparam desenho (ADC), o 3o e o 4o levam o
+    recorte do seu triangulo. Cinco registradores por vertice (a posicao da o lugar ao resultado; luz e cor da neblina nao
+    sao usadas aqui, entao VF01 e VF02 ficam livres)"""
+    ops = []
+    regs = [("VF01", "VF02", "VF10", "VF11", "VF12"), ("VF13", "VF18", "VF19", "VF20", "VF21"),
+            ("VF22", "VF23", "VF24", "VF25", "VF26"), ("VF27", "VF28", "VF29", "VF30", "VF31")]
+    U = lambda s, **k: ops.append(Op("U", s, **k))
+    L = lambda s, **k: ops.append(Op("L", s, **k))
+    for i, (P, C, T, V, K) in enumerate(regs):
+        R = P
+        L("lq          %s,%d(VI04)" % (P, 4 * i))
+        L("lq          %s,%d(VI04)" % (C, 4 * i + 2))
+        L("lq          %s,%d(VI04)" % (T, 4 * i + 3))
+        U("mulax         ACC,VF14,%sx" % P)
+        U("madday        ACC,VF15,%sy" % P)
+        U("maddaz        ACC,VF16,%sz" % P)
+        U("maddw         %s,VF17,VF00w" % V)
+        U("mul.xyz       %s,%s,VF04" % (K, V))
+        U("add.xyz       %s,%s,VF05" % (K, K))
+        U("mulz.w        %s,VF00,%sz" % (K, V))
+        U("clipw.xyz     %sxyz,%sw" % (K, K))
+        U("sub.xyz       %s,VF09,%s" % (K, C))
+        U("mulw.xyz      %s,%s,VF09w" % (K, K))
+        U("add.xyz       %s,%s,%s" % (C, C, K))
+        L("lq.xyz      %s,%d(VI04)" % (K, 4 * i + 1))
+        U("add.xyz       %s,%s,%s" % (C, C, K))
+        L("div         Q,VF00w,%sz" % V)
+        U("mul.xy        %s,%s,VF06" % (R, V))
+        U("add.z         %s,VF00,VF07" % R)
+        U("mulz.w        %s,VF06,%sz" % (R, V))
+        U("addw.w        %s,%s,VF08w" % (R, R))
+        U("maxx.w        %s,%s,VF00x" % (R, R))
+        U("miniz.w       %s,%s,VF03z" % (R, R))
+        U("mulq.xyz      %s,%s,Q" % (R, R))
+        U("mulq.xyz      %s,%s,Q" % (T, T))
+        U("add.xy        %s,%s,VF08" % (R, R))
+        U("ftoi4.xyzw    %s,%s" % (R, R))
+        U("ftoi0.xyzw    %s,%s" % (C, C))
+        L("sq.xyz      %s,%d(VI05)" % (T, 3 * i))
+        L("sq          %s,%d(VI05)" % (C, 3 * i + 1))
+        L("sq          %s,%d(VI05)" % (R, 3 * i + 2), mem_w=("o%d" % i,))
+        if i < 2:                                          # ADC sempre
+            v = ("VI07", "VI08")[i]
+            L("mtir        %s,%sw" % (v, R))
+            L("ior         %s,%s,VI14" % (v, v))
+            L("isw.w       %s,%d(VI05)" % (v, 3 * i + 2), mem_w=("o%d" % i,))
+    for i, mask, v in ((2, 0xffffc0, "VI09"), (3, 0x03ffff, "VI10")):      # recorte dos 3 primeiros e dos 3 ultimos
+        L("fcand       VI01,%d" % mask)
+        L("iadd        VI01,VI01,VI13")
+        L("iand        VI01,VI01,VI14")
+        L("mtir        %s,%sw" % (v, regs[i][0]))
+        L("ior         %s,%s,VI01" % (v, v))
+        L("isw.w       %s,%d(VI05)" % (v, 3 * i + 2), mem_w=("o%d" % i,))
+    L("iaddiu      VI04,VI04,16")
+    L("iaddiu      VI05,VI05,12")
+    L("isubiu      VI03,VI03,4")
+    L("ibne        VI03,VI00,quadLoop")
     return ops
 
 
@@ -506,6 +582,8 @@ HEADER = """; Lendas do Norte - microprograma da VU1 (gerado por tools/vu_gen.py
 ;     +5 GIFtag dos triangulos, +6 vertices (x y z -) (-) (r g b 128) (u v 1 -); geometria estatica ja iluminada (so o osso 0),
 ;     com a tinta (noite) aplicada na cor e depois somada a luz das fogueiras (xyz do 2o qword, 0 = sem luz);
 ;     saida por vertice: ST (s t q) + RGBAQ + XYZF2 (neblina feita pelo GS: F = 255 sem neblina)
+;   lote de quadrilateros com textura (cabecalho y = 4): igual, com 4 vertices por quadrilatero na ordem 1 0 2 3 e PRIM =
+;     faixa de triangulos (o ADC dos dois primeiros vertices separa um quadrilatero do outro)
 ;   lote de skinning com reflexo (cabecalho y = 2): +1..+5 como o de textura, +6 (0.5, -0.5, 0.5, -),
 ;     +7 vertices como os de skinning (4 qwords); saida como a do lote com textura
 ;   lote de skinning com textura propria (cabecalho y = 3): +1..+5 como o de textura, +6 vertices
@@ -548,7 +626,8 @@ TEXSETUP = [
     ("NOP", "iaddiu      VI13,VI00,0x7fff"), ("NOP", "iaddiu      VI14,VI13,1"),
     ("NOP", "lq          VF14,9(VI00)"), ("NOP", "lq          VF15,10(VI00)"),
     ("NOP", "lq          VF16,11(VI00)"), ("NOP", "lq          VF17,12(VI00)"),
-    ("NOP", "NOP"), ("NOP", "NOP"), ("NOP", "NOP"),
+    ("NOP", "iaddiu      VI12,VI00,4"), ("NOP", "NOP"), ("NOP", "NOP"),
+    ("NOP", "ibeq        VI11,VI12,quadLoop"), ("NOP", "NOP"),
 ]
 
 SKINTEXSETUP = [
@@ -604,6 +683,13 @@ def main():
     text.append("texLoop:")
     text += emit(tx, rows_t)
     text += lines(TAIL)
+    qd = quad_loop()
+    rows_q, _ = search(qd)
+    text.append("")
+    text.append("; ---------- lote de quadrilateros com textura (mesma preparacao do lote com textura) ----------")
+    text.append("quadLoop:")
+    text += emit(qd, rows_q)
+    text += lines(TAIL)
     st = skin_tex_loop()
     rows_st, _ = schedule(st)
     text.append("")
@@ -633,6 +719,7 @@ def main():
     print("programa: %d de 2048 instrucoes" % n)
     print("textura:  %d ciclos por triangulo (%d de cima, %d de baixo)" %
           (len(rows_t) + 1, sum(1 for o in tx if o.pipe == "U"), sum(1 for o in tx if o.pipe == "L")))
+    print("quadrilatero: %d ciclos (%.1f por triangulo)" % (len(rows_q) + 1, (len(rows_q) + 1) / 2.0))
 
 
 if __name__ == "__main__":

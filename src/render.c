@@ -22,18 +22,19 @@ float r_night_amount(void) { return night_amt; }
 /* ---------- luz das fogueiras ----------
    Cada luz: x, y, z, raio, r, g, b (cor ja multiplicada pela intensidade, em 0..255). O chao recebe a luz por
    vertice (world.c); personagens e objetos inteiros recebem uma luz so, no meio deles (r_firelight_begin) */
-#define R_MAXL 8
+#define R_MAXL 14
 static float lights[R_MAXL][7];
-static int nlights, fl_on;
+static int nlights, nfires, fl_on;
 static float fl_save[4];
 
-void r_set_lights(const float (*l)[7], int n)
+void r_set_lights(const float (*l)[7], int n, int nfire)
 {
     int i, k;
     nlights = n > R_MAXL ? R_MAXL : n;
+    nfires = nfire < nlights ? nfire : nlights;
     for (i = 0; i < nlights; i++) for (k = 0; k < 7; k++) lights[i][k] = l[i][k];
 }
-int r_light_count(void) { return nlights; }
+int r_light_count(void) { return nfires; }
 const float *r_light(int i) { return lights[i]; }
 
 /* soma das luzes num ponto; com normal, meia-Lambert (o lado de tras fica escuro) */
@@ -41,7 +42,7 @@ void r_light_point(V3 p, const V3 *n, float out[3])
 {
     int i;
     out[0] = out[1] = out[2] = 0.0f;
-    for (i = 0; i < nlights; i++) {
+    for (i = 0; i < nfires; i++) {
         const float *L = lights[i];
         float ex = L[0] - p.x, ey = L[1] - p.y, ez = L[2] - p.z, d2 = ex * ex + ey * ey + ez * ez, d, w;
         if (d2 >= L[3] * L[3]) continue;
@@ -268,6 +269,13 @@ static float plane_d(const VV *v, int p)
     case 3: return v->y + GY * v->z;
     default: return GY * v->z - v->y;
     }
+}
+
+int r_vu_inside(const VV *v)
+{
+    /* os mesmos limites do microprograma (GUARD em vu1.c), com uma folga: a face na divisa e desenhada pelos dois */
+    float g = 1580.0f * v->z;
+    return v->z > R_NEAR * 1.04f && fabsf(v->x) * FX < g && fabsf(v->y) * FY < g;
 }
 
 void r_vv_prep(VV *v)

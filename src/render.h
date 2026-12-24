@@ -18,6 +18,8 @@ typedef struct {
 
 /* calcula outcode e projecao de um vertice ja em espaco de camera */
 void r_vv_prep(VV *v);
+/* a VU1 aceita este vertice? (na frente do plano de perto e dentro da banda de guarda; ela larga a face que tem um fora) */
+int  r_vu_inside(const VV *v);
 /* matriz mundo -> camera (3x4 por linha), luz do sol em espaco de camera, neblina */
 void r_view_matrix(float m[12]);
 V3   r_sun_view(void);
@@ -50,9 +52,10 @@ int  r_sprite(V3 p, float size, float *sx, float *sy, float *q, float *half, flo
 /* noite (e entardecer): cores do mundo puxadas para tint na proporcao amt (0 = dia) */
 void r_set_night(Col tint, float amt);
 float r_night_amount(void);
-/* luz das fogueiras (x, y, z, raio, r, g, b com a intensidade) */
-void r_set_lights(const float (*l)[7], int n);
-int  r_light_count(void);
+/* luzes (x, y, z, raio, r, g, b com a intensidade): primeiro as nfire fogueiras, que tremem e clareiam o chao a cada quadro; depois
+   os lampioes, que aqui so contam para pessoas e objetos soltos (no chao e nas casas a luz deles e fixa, ver world.c) */
+void r_set_lights(const float (*l)[7], int n, int nfire);
+int  r_light_count(void);                  /* so as fogueiras */
 const float *r_light(int i);
 void r_light_point(V3 p, const V3 *n, float out[3]);
 int  r_firelight_begin(V3 c, float rad);   /* personagem/objeto inteiro perto do fogo: ate r_firelight_end */

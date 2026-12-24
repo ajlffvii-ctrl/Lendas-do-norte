@@ -14,6 +14,8 @@ int vu1_enabled(void) { return 0; }
 int vu1_mesh_begin(int max_verts) { (void)max_verts; return vprof(); }
 int vu1_mesh_begin2(int max_tris) { (void)max_tris; return vprof(); }
 void vu1_mesh_tri(int kind) { (void)kind; }
+void vu1_mesh_quad(int kind) { (void)kind; }
+int vu1_tex_static(int tex) { return tex; }
 int vu1_mesh_layout(void) { return vprof(); }
 int vu1_tex_metal(int tex) { (void)tex; return 0; }
 int vu1_tex_fit(int tex) { (void)tex; return 0; }
@@ -22,6 +24,8 @@ void vu1_mesh_vertex(float x, float y, float z, float w0, float nx, float ny, fl
 { (void)x; (void)y; (void)z; (void)w0; (void)nx; (void)ny; (void)nz; (void)amb; (void)r; (void)g; (void)b; (void)bone0; (void)bone1; vp_verts++; }
 void vu1_mesh_vertex_tex(float x, float y, float z, float r, float g, float b, float u, float v, int tex)
 { (void)x; (void)y; (void)z; (void)r; (void)g; (void)b; (void)u; (void)v; (void)tex; vp_verts++; }
+void vu1_mesh_vertex_lamp(float x, float y, float z, float r, float g, float b, float u, float v, int tex, float lamp)
+{ (void)lamp; vu1_mesh_vertex_tex(x, y, z, r, g, b, u, v, tex); }
 int vu1_mesh_end(void) { return vprof() && vp_n < 1000 ? vp_n++ : -1; }
 void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b) { (void)mesh; (void)vertex; (void)r; (void)g; (void)b; }
 void vu1_frame_begin(void) { vp_fid++; }
@@ -30,7 +34,7 @@ void vu1_set_camera(const float view[12], float fx, float fy, float cx, float cy
 { (void)view; (void)fx; (void)fy; (void)cx; (void)cy; (void)near_; (void)fog_near; (void)fog_far; (void)fog_rgb; (void)light_view; }
 void vu1_draw_static(int mesh) { (void)mesh; }
 void vu1_set_ambient_tint(float r, float g, float b, float amt) { (void)r; (void)g; (void)b; (void)amt; }
-void vu1_mesh_light_clear(int mesh) { (void)mesh; }
+void vu1_mesh_lamps(int mesh, float k) { (void)mesh; (void)k; }
 void vu1_mesh_light_add(int mesh, const float L[7]) { (void)mesh; (void)L; }
 void vu1_static_dirty(void) {}
 void vu1_begin_skinned(const float (*bone_view)[12], int nbones, float kd, float tr, float tg, float tb, float ta)
@@ -47,7 +51,7 @@ void vu1_mesh_set_positions(int mesh, const unsigned short *idx, const unsigned 
 { (void)mesh; (void)idx; (void)tri_flags; (void)p; (void)n; }
 int vu1_mesh_batches(int mesh) { (void)mesh; return 0; }
 const float *vu1_batch_sphere(int mesh, int b) { (void)mesh; (void)b; return 0; }
-const int *vu1_batch_tris(int mesh, int b, int *count) { (void)mesh; (void)b; *count = 0; return 0; }
+const float *vu1_batch_verts(int mesh, int b, int *n, int *quad, int *tex) { (void)mesh; (void)b; *n = *quad = *tex = 0; return 0; }
 int vu1_room(int qw) { (void)qw; return vprof(); }
 void vu1_draw_batch(int mesh, int b) { (void)mesh; (void)b; }
 void vu1_mesh_vertex_metal(float x, float y, float z, float w0, float nx, float ny, float nz, float amb,

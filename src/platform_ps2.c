@@ -603,7 +603,7 @@ int plat_tex_init(void)
         /* TCC=0 (so RGB; folhagem: TCC=1, usa o alfa da paleta para o recorte), TFX=0 (modula a cor do vertice);
            CLD=1 carrega a paleta junto */
         tex0v[i] = GS_SETREG_TEX0(lv[0] / 256, tbw[0], GS_PSM_T8, ilog2(w), ilog2(w),
-                                  (i >= TX_LEAVES && i <= TX_TREEIMP) ? 1 : 0, 0,
+                                  ((i >= TX_LEAVES && i <= TX_TREEIMP) || i == TX_NORDICO || i == TX_ESTRADA || i == TX_LAPIDE) ? 1 : 0, 0,
                                   vclut / 256, GS_PSM_CT32, 0, 0, GS_CLUT_STOREMODE_LOAD);
         mipv[i] = GS_SETREG_MIPTBP1(lv[1] / 256, tbw[1], lv[2] / 256, tbw[2], lv[3] / 256, tbw[3]);
         /* +0,25 nivel no chao (visto de lado ele encolhe mais do que a distancia diz).

@@ -4551,7 +4551,7 @@ static const short wolf_anim_idle_hitreact_left[5520] = {
     0, 0, 32767, 0, 32767, 0, 0, 0, 0, 32767, 0, 0, 0, 0, 32767, 0,
 };
 
-const SkinClip wolf_clips[44] = {
+const SkinClip wolf_clips[46] = {
     { 50, 15.0f, 1, wolf_anim_idle },
     { 16, 15.36f, 1, wolf_anim_walk },
     { 8, 14.769f, 1, wolf_anim_gallop },
@@ -4560,6 +4560,8 @@ const SkinClip wolf_clips[44] = {
     { 10, 13.5f, 0, wolf_anim_idle_hitreact_left },
     { 50, 15.0f, 1, wolf_anim_idle },
     { 8, 14.769f, 1, wolf_anim_gallop },
+    { 50, 15.0f, 1, wolf_anim_idle },
+    { 50, 15.0f, 1, wolf_anim_idle },
     { 50, 15.0f, 1, wolf_anim_idle },
     { 50, 15.0f, 1, wolf_anim_idle },
     { 50, 15.0f, 1, wolf_anim_idle },

@@ -89,9 +89,22 @@ typedef struct {
     int fl;                       /* EF_*: nasce de novo em casa; draugr da noite */
     float aim_t, shot_t;          /* arqueiro: puxando a corda; acabou de soltar */
     float alert;                  /* atingido de longe: persegue mesmo fora do alcance de visao */
-    float rise;                   /* draugr da noite saindo da terra */
+    float rise, rise_k;           /* morto-vivo saindo da terra: tempo que falta e ritmo do clipe */
+    int cem, grave;               /* mortos do cemiterio: CEM_* e a cova de cada um */
+    /* chefe: salto (tempo que falta, de onde e para onde), golpe pesado (tempo que falta), ha quanto tempo o jogador esta longe,
+       golpes dados e quantas vezes ja cambaleou */
+    float leap, lx0, ly0, lz0, lx1, lz1, slam, far_t;
+    int golpes, stag, rage;
+    float stuck, side_t, side;    /* preso numa pedra ou cerca: contorna por um lado durante um instante */
 } Enemy;
-enum { EF_HOME = 1, EF_NIGHT = 2 };
+/* EF_HOME: nasce de novo em casa; EF_NIGHT: draugr da noite; EF_CEM: morto do cemiterio; EF_SLEEP: enterrado ate o jogador chegar perto */
+enum { EF_HOME = 1, EF_NIGHT = 2, EF_CEM = 4, EF_SLEEP = 8 };
+enum { CEM_BURIED, CEM_UP, CEM_KILLED };
+#define RISE_T   2.9f         /* duracao dos clipes de tools/build_rise.py e o instante do impacto */
+#define SLAM_T   1.6f
+#define SLAM_HIT 0.86f
+#define BOSS_HP  780.0f       /* o Senhor Draugr: bem mais vida e dano que os outros (62 e 11); cresce com o nivel do heroi */
+#define BOSS_DMG 45.0f
 
 typedef struct { float x, y, z, yaw; int opened, quest; } Chest;
 typedef struct { V3 p, v; float life; int active; } Fireball;
@@ -595,6 +608,33 @@ static void move_body(float *x, float *z, float dx, float dz, float radius)
     *x = clampf(*x, 4.0f, W_SIZE - 4.0f); *z = clampf(*z, 4.0f, W_SIZE - 4.0f);   /* a cordilheira fecha o mapa */
 }
 
+static float turn_to(float cur, float target, float maxstep);
+static float ernd(void);
+
+/* inimigo andando para o alvo (dx, dz a distancia d). Quando uma pedra, lapide ou cerca segura o passo, contorna por um lado */
+static void chase_step(Enemy *e, float dx, float dz, float d, float step, float dt)
+{
+    float ux = dx / d, uz = dz / d, ox = e->x, oz = e->z, mx, mz;
+    if (e->side_t > 0.0f) {
+        float vx = ux * 0.2f + uz * 0.98f * e->side, vz = uz * 0.2f - ux * 0.98f * e->side;
+        ux = vx; uz = vz;
+        e->side_t -= dt;
+        e->yaw = turn_to(e->yaw, atan2f(ux, uz), 9.0f * dt);
+    }
+    move_body(&e->x, &e->z, ux * step, uz * step, kinds[e->type].body);
+    mx = e->x - ox; mz = e->z - oz;
+    if (mx * mx + mz * mz < step * step * 0.2f) {
+        e->stuck += dt;
+        if (e->stuck > 0.12f) {
+            float c = mx * uz - mz * ux;             /* para que lado o obstaculo ja empurrava */
+            e->stuck = 0.0f;
+            if (e->side_t > 0.0f) e->side = -e->side;
+            else e->side = fabsf(c) > step * 0.05f ? (c > 0.0f ? 1.0f : -1.0f) : ernd() < 0.5f ? 1.0f : -1.0f;
+            e->side_t = 0.45f + ernd() * 0.5f;
+        }
+    } else if (e->stuck > 0.0f) e->stuck -= dt * 0.5f;
+}
+
 static float turn_to(float cur, float target, float maxstep)
 {
     float d = wrap_angle(target - cur);
@@ -619,6 +659,8 @@ static unsigned erng = 9137u;
 static float ernd(void) { erng = erng * 1103515245u + 12345u; return (float)((erng >> 8) & 0xFFFF) / 65536.0f; }
 
 static int add_quiet;   /* inimigos novos (matilhas da mata, draugr da noite): sorteio proprio, como ursos e bandidos */
+static void rise_start(Enemy *e, float k);
+static void cemetery_reset(void);
 static void add_enemy(int type, float x, float z, int boss)
 {
     Enemy *e;
@@ -649,7 +691,7 @@ static void add_enemy(int type, float x, float z, int boss)
     e->yaw = rnd() * 6.28f;
     e->lvl = boss ? 1 : region_level(x, z);
     if (type == EN_WOLF) e->maxhp = 34.0f;
-    else e->maxhp = boss ? 160.0f : 62.0f;
+    else e->maxhp = boss ? BOSS_HP : 62.0f;
     e->maxhp *= 1.0f + 0.4f * (float)(e->lvl - 1);
     e->hp = e->maxhp;
     e->wander_t = rnd() * 3.0f;
@@ -721,16 +763,26 @@ void game_init(void)
     add_enemy(EN_WOLF, 527.0f, 506.0f, 0);
     add_enemy(EN_WOLF, 512.0f, 534.0f, 0);
     add_enemy(EN_WOLF, 533.0f, 518.0f, 0);
-    add_enemy(EN_DRAUGR, RUIN_X - 6.0f, RUIN_Z + 7.0f, 0);
-    add_enemy(EN_DRAUGR, RUIN_X + 6.0f, RUIN_Z - 6.0f, 0);
-    add_enemy(EN_DRAUGR, RUIN_X + 4.0f, RUIN_Z + 7.0f, 0);
-    add_enemy(EN_DRAUGR, RUIN_X - 1.0f, RUIN_Z + 1.0f, 1);
+    {   /* cemiterio: todos enterrados, um em cada cova marcada, e o chefe no tumulo do fundo (cemetery_update) */
+        V3 p;
+        float a;
+        int g;
+        for (g = 0; g < CEM_GRAVES; g++) {
+            world_grave(g, &p, &a);
+            add_enemy(EN_DRAUGR, p.x, p.z, 0);
+            en[n_en - 1].fl = EF_CEM; en[n_en - 1].grave = g;
+        }
+        world_boss_tomb(&p, &a);
+        add_enemy(EN_DRAUGR, p.x, p.z, 1);
+        en[n_en - 1].fl = EF_CEM;
+        cemetery_reset();
+    }
     { int i, p; static const float pk[4][3] = { {150,650,4},{700,700,3},{850,850,5},{120,350,4} };
       for (p = 0; p < 4; p++) for (i = 0; i < (int)pk[p][2]; i++)
         add_enemy(EN_WOLF, pk[p][0] + (i % 3 - 1) * 3.0f, pk[p][1] + (i / 3) * 3.0f, 0);
       for (i = 0; i < 16; i++) {
         float x = 85.0f + rnd() * 854.0f, z = 85.0f + rnd() * 854.0f;   /* longe da cordilheira */
-        if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 35.0f) continue;
+        if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 35.0f || dist2d(x, z, CEM_X, CEM_Z) < 40.0f) continue;
         add_enemy(EN_DRAUGR, x, z, 0);
       } }
 
@@ -762,7 +814,10 @@ void game_init(void)
         add_quiet = 0;
     }
 
-    chests[0].x = RUIN_X - 2.5f; chests[0].z = RUIN_Z + 2.5f; chests[0].yaw = 2.36f;
+    {   /* o bau do amuleto fica ao lado do tumulo do chefe */
+        V3 p = world_cem_point(3.5f, -9.6f);
+        chests[0].x = p.x; chests[0].z = p.z; chests[0].yaw = CEM_YAW - 0.5f;
+    }
     chests[0].quest = 1;
     chests[1].x = 520.0f; chests[1].z = 548.0f; chests[1].yaw = 1.0f;
     { int ci; for (ci = 0; ci < NCHEST; ci++) chests[ci].y = world_height(chests[ci].x, chests[ci].z); }
@@ -814,13 +869,15 @@ static void talk_npc(void)
         break;
     case 2:
         dlg_lines[0] = "Você conseguiu! Tome estas moedas\ne duas poções.";
-        dlg_lines[1] = "Mas há algo pior. Nas ruínas de\nValdrun, a nordeste, os mortos despertaram.";
-        dlg_lines[2] = "Um Senhor Draugr guarda o Amuleto\nde Valdrun. Traga-o até mim.";
-        dlg_n = 3; dialog_start(3);
+        dlg_lines[1] = "Mas há algo pior. No cemitério de\nValdrun, a nordeste, os mortos despertaram.";
+        dlg_lines[2] = "O Senhor Draugr dorme no túmulo do\nfundo e só se levanta se os outros caírem.";
+        dlg_lines[3] = "Ele é muito mais forte que os outros e\nguarda o Amuleto de Valdrun. Traga-o a mim.";
+        dlg_n = 4; dialog_start(3);
         break;
     case 3:
-        dlg_lines[0] = "As ruínas ficam a nordeste.\nSiga a trilha de terra, e cuidado.";
-        dlg_n = 1; dialog_start(0);
+        dlg_lines[0] = "O cemitério fica a nordeste. Saia pelo\nportão leste e siga a placa da estrada.";
+        dlg_lines[1] = "Se o Senhor Draugr erguer os braços,\nafaste-se: aquele golpe derruba qualquer um.";
+        dlg_n = 2; dialog_start(0);
         break;
     case 4:
         dlg_lines[0] = "O Amuleto de Valdrun! Agora os mortos\nvoltarão a dormir.";
@@ -854,6 +911,18 @@ static void gain_xp(int amount)
 
 static void open_shop(int kind);
 
+/* inimigo de missao: os lobos rondam a toca; os mortos esperam enterrados nas covas em volta da pedra com runas */
+static void add_quest_enemy(int q, float sx, float sz, float a)
+{
+    if (q == SQ_LOBOS) add_enemy(EN_WOLF, sx + sinf(a) * 2.5f, sz + cosf(a) * 2.5f, 0);
+    else {
+        a = floorf(a / 1.0472f + 0.5f) * 1.0472f + 0.3f;       /* a cova mais perto dessa direcao (graveyard_build em world.c) */
+        add_enemy(EN_DRAUGR, sx + sinf(a) * 6.85f, sz + cosf(a) * 6.85f, 0);
+        en[n_en - 1].fl = EF_SLEEP; en[n_en - 1].alive = 0; en[n_en - 1].dead_t = 999.0f;
+    }
+    en[n_en - 1].qtag = q + 1;
+}
+
 static void dialog_finished(void)
 {
     state = ST_PLAY;
@@ -866,8 +935,7 @@ static void dialog_finished(void)
         world_quest_site(q, &sx, &sz);
         for (n = 0; q != SQ_MACHADO && n < sq_need[q]; n++) {
             float a = (float)n * (6.2831853f / (float)sq_need[q]);
-            add_enemy(q == SQ_LOBOS ? EN_WOLF : EN_DRAUGR, sx + sinf(a) * 2.5f, sz + cosf(a) * 2.5f, 0);
-            en[n_en - 1].qtag = q + 1;
+            add_quest_enemy(q, sx, sz, a);
         }
         sprintf(nb, "NOVA MISSÃO: %s", sq_title[q]);
         notice_show(nb);
@@ -915,6 +983,11 @@ static void dialog_finished(void)
     }
 }
 
+/* cemiterio: calmo, ondas de mortos, pausa antes de o tumulo abrir, tampa abrindo, chefe de pe, acabou */
+enum { CS_CALM, CS_WAVES, CS_PAUSE, CS_TREMOR, CS_BOSS, CS_DONE };
+static int cem_st, cem_kills;
+static float cem_t, cem_lid_t, cem_away;
+
 static const char *objective(void)
 {
     static char buf[64];
@@ -922,7 +995,11 @@ static const char *objective(void)
     case 0: return "FALE COM BJORN NA VILA";
     case 1: sprintf(buf, "CACE OS LOBOS (%d/3)", wolves_killed); return buf;
     case 2: return "VOLTE E FALE COM BJORN";
-    case 3: return boss_dead ? "PEGUE O AMULETO NO BAÚ" : "DERROTE O SENHOR DRAUGR";
+    case 3:
+        if (boss_dead) return "PEGUE O AMULETO NO BAÚ";
+        if (cem_st >= CS_TREMOR || cem_kills >= CEM_GRAVES) return "DERROTE O SENHOR DRAUGR";
+        if (cem_kills > 0 || cem_st > CS_CALM) { sprintf(buf, "DERROTE OS MORTOS (%d/%d)", cem_kills, CEM_GRAVES); return buf; }
+        return "VÁ AO CEMITÉRIO DE VALDRUN";
     case 4: return "LEVE O AMULETO A BJORN";
     default: return "MISSÃO CONCLUÍDA";
     }
@@ -1032,7 +1109,9 @@ static int game_load(void)
     hero_sex = d.sex; hero_hair = d.hair; hero_hcol = d.hcol; hero_skin = d.skin; hero_beard = d.beard;
     pl.maxhp = d.maxhp; pl.maxmp = d.maxmp; pl.maxsp = d.maxsp;
     reset_player();
-    pl.x = d.x; pl.z = d.z; pl.yaw = d.yaw; pl.y = world_height(pl.x, pl.z);
+    pl.x = d.x; pl.z = d.z; pl.yaw = d.yaw;
+    world_collide(&pl.x, &pl.z, 0.45f);        /* jogo salvo antes de as casas mudarem de lugar */
+    pl.y = world_height(pl.x, pl.z);
     pl.hp = d.hp; pl.mp = d.mp; pl.sp = d.sp;
     pl.level = d.level; pl.xp = d.xp; pl.gold = d.gold; pl.potions = d.potions; pl.mpots = d.mpots; pl.spots = d.spots;
     gtime = d.gtime;
@@ -1050,8 +1129,7 @@ static int game_load(void)
     }
     owned[IT_TRAVEL] = 1;
     pl.arrows = d.arrows; pl.bow_mode = d.bow_mode && equipped[EQ_BOW] >= 0;
-    if (boss_dead)
-        for (i = 0; i < n_en; i++) if (en[i].boss) { en[i].alive = 0; en[i].dead_t = 999.0f; }
+    cemetery_reset();
     for (i = 0; i < N_SQ; i++) {
         int k;
         sq_state[i] = d.sq_state[i]; sq_count[i] = d.sq_count[i];
@@ -1060,8 +1138,7 @@ static int game_load(void)
             world_quest_site(i, &sx, &sz);
             for (k = sq_count[i]; k < sq_need[i]; k++) {
                 float a = (float)k * (6.2831853f / (float)sq_need[i]);
-                add_enemy(i == SQ_LOBOS ? EN_WOLF : EN_DRAUGR, sx + sinf(a) * 2.5f, sz + cosf(a) * 2.5f, 0);
-                en[n_en - 1].qtag = i + 1;
+                add_quest_enemy(i, sx, sz, a);
             }
         }
     }
@@ -1090,9 +1167,22 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
 {
     char buf[48];
     if (!e->alive) return;
+    if ((e->rise > 0.0f || e->leap > 0.0f) && dmg > e->hp - 1.0f) dmg = e->hp - 1.0f;     /* saindo da terra ou no salto nao morre */
     e->hp -= dmg;
     e->hurt = 0.25f;
-    if (e->hp > 0.0f && e->atk_anim <= 0.0f) skin_play(&e->sa, CLIP_HIT, 1, 1.3f);
+    if (e->boss) {        /* so cambaleia tres vezes (3/4, metade e 1/4 da vida); na metade se enfurece */
+        kx *= 0.2f; kz *= 0.2f;
+        if (e->hp > 0.0f && e->rise <= 0.0f && e->leap <= 0.0f && e->hp < e->maxhp * (0.75f - 0.25f * (float)e->stag)) {
+            e->stag++;
+            e->slam = 0.0f; e->atk_anim = 0.0f; e->pending = 0; e->atk_cd = 0.9f;
+            skin_play(&e->sa, CLIP_HIT, 1, 0.9f);
+            if (e->stag == 2) {
+                e->rage = 1;
+                notice_show("O SENHOR DRAUGR SE ENFURECE");
+                sfx_at(SFX_RUGIDO, e->x, e->y + 1.8f, e->z, 100);
+            }
+        }
+    } else if (e->hp > 0.0f && e->atk_anim <= 0.0f && e->rise <= 0.0f) skin_play(&e->sa, CLIP_HIT, 1, 1.3f);
     if (!e->aggro || srnd() < 0.5f || e->hp <= 0.0f)
         sfx_at(kinds[e->type].beast ? SFX_LOBO_DOR : e->type == EN_BANDIT ? sfx_pick(e->look == 2 ? SFX_M_DOR1 : SFX_H_DOR1, 3)
                : SFX_ZUMBI_DOR, e->x, e->y + 0.8f, e->z, 80);
@@ -1112,8 +1202,18 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
     if (e->hp > 0.0f) return;
 
     e->alive = 0;
+    e->slam = 0.0f;
     skin_play(&e->sa, CLIP_DEATH, 1, 1.0f);
     e->dead_t = 0.0f;
+    if (e->fl & EF_CEM) {
+        e->cem = CEM_KILLED;
+        if (!e->boss) {
+            cem_kills++;
+            sprintf(buf, "MORTOS DO CEMITÉRIO: %d/%d", cem_kills, CEM_GRAVES);
+            msg_push(buf);
+            if (fxr() < 0.35f) { pl.potions++; msg_push("+1 POÇÃO DE CURA"); }
+        }
+    }
     e->home_t = 150.0f;           /* matilha da mata, urso e bandido voltam para casa depois de um tempo */
     e->aim_t = e->shot_t = 0.0f;
     if (e->qtag) {
@@ -1163,10 +1263,13 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
     } else if (e->boss) {
         boss_dead = 1;
         notice_show("SENHOR DRAUGR DERROTADO!");
+        sfx_at(SFX_RUGIDO, e->x, e->y + 1.8f, e->z, 95);
         give_item(IT_CAPE_RED);
-        gain_xp(90);
+        pl.gold += 150; pl.potions += 3;
+        msg_push("+150 OURO  +3 POÇÕES DE CURA");
+        gain_xp(180);
     } else {
-        msg_push("DRAUGR DESTRUÍDO");
+        if (!(e->fl & EF_CEM)) msg_push("DRAUGR DESTRUÍDO");
         gain_xp(35);
     }
 }
@@ -1753,6 +1856,276 @@ static void update_player(const Input *in, unsigned pressed, float dt)
         pl.yaw = turn_to(pl.yaw, atan2f(en[lock_t].x - pl.x, en[lock_t].z - pl.z), 10.0f * dt);
 }
 
+/* ------------------------------------------------------------------ */
+/* mortos que saem da terra, o cemiterio de Valdrun e o Senhor Draugr   */
+/* ------------------------------------------------------------------ */
+
+/* terra jogada para cima: torroes que caem e poeira */
+static void fx_earth(V3 p, int n, float force, float spread)
+{
+    int k;
+    for (k = 0; k < n; k++) {
+        float c = 0.7f + fxr() * 0.6f;
+        V3 v = v3(rsym(1.3f) * force, (1.4f + fxr() * 2.2f) * force, rsym(1.3f) * force);
+        Particle *q = fx(v3(p.x + rsym(spread), p.y + 0.05f, p.z + rsym(spread)), v, 0.7f + fxr() * 0.5f, 0.05f + fxr() * 0.13f, 0.0f, 9.0f,
+                         col(78 * c, 58 * c, 40 * c), col(62 * c, 46 * c, 32 * c), FX_BLOOD, 0, 128);
+        q->drag = 0.6f;
+    }
+    for (k = 0; k <= n / 7; k++) {
+        Particle *q = fx(v3(p.x + rsym(spread), p.y + 0.1f, p.z + rsym(spread)), v3(rsym(0.6f) * force, 0.5f * force, rsym(0.6f) * force),
+                         0.8f + fxr() * 0.6f, 0.3f + 0.3f * spread, 0.6f, 0.35f, col(98, 84, 68), col(120, 112, 100), FX_SMOKE, 0, 46);
+        q->kind = 1; q->drag = 2.0f;                 /* a poeira assenta logo: nao tapa quem esta saindo */
+    }
+}
+
+static void leap_start(Enemy *e, float x, float z);
+/* comeca a sair da terra; k = ritmo (1 = 2,9 s) */
+static void rise_start(Enemy *e, float k)
+{
+    if (e->boss) e->maxhp = BOSS_HP * (1.0f + 0.1f * (float)(pl.level - 1));
+    e->alive = 1; e->dead_t = 0.0f; e->hp = e->maxhp; e->aggro = 0; e->alert = 0.0f; e->hurt = 0.0f;
+    e->atk_cd = 0.8f; e->atk_anim = 0.0f; e->pending = 0; e->foe = 0; e->move = 0.0f;
+    e->rise = RISE_T / k; e->rise_k = k;
+    e->leap = e->slam = e->far_t = 0.0f; e->golpes = e->stag = e->rage = 0;
+    e->yaw = atan2f(pl.x - e->x, pl.z - e->z);
+    e->y = world_height(e->x, e->z);
+    skin_play(&e->sa, CLIP_RISE, 1, k);
+    e->sa.blend = 1.0f;                    /* sem mistura com a pose de antes: apareceria de pe por um instante */
+}
+
+static void rise_step(Enemy *e, float dt)
+{
+    float a = RISE_T - e->rise * e->rise_k, b, sc = e->boss ? 1.3f : 1.0f, s = sinf(e->yaw), c = cosf(e->yaw), y;
+    e->rise -= dt;
+    b = RISE_T - e->rise * e->rise_k;
+    y = world_height(e->x, e->z);
+#define PASSOU(t) (a < (t) && b >= (t))
+    if (PASSOU(0.05f)) {                   /* a mao direita rasga a terra */
+        fx_earth(v3(e->x - c * 0.18f * sc, y, e->z + s * 0.18f * sc), 14, 0.9f * sc, 0.12f);
+        sfx_at(SFX_TERRA, e->x, y, e->z, 85);
+    }
+    if (PASSOU(0.40f)) {                   /* a cova se abre: cabeca e mao esquerda */
+        world_mound_open(e->x, e->z, 1);
+        fx_earth(v3(e->x, y, e->z), 26, 1.15f * sc, 0.45f);
+        sfx_at(SFX_TERRA, e->x, y, e->z, 95);
+    }
+    if (PASSOU(0.95f)) fx_earth(v3(e->x + c * 0.34f * sc + s * 0.33f * sc, y, e->z - s * 0.34f * sc + c * 0.33f * sc), 7, 0.5f, 0.12f);
+    if (b > 0.6f && b < 2.4f && fxr() < dt * 14.0f)              /* a terra escorre do corpo */
+        fx_earth(v3(e->x + rsym(0.25f), y + clampf((b - 0.6f) * 0.7f, 0.0f, 1.2f), e->z + rsym(0.25f)), 2, 0.25f, 0.2f);
+    if (PASSOU(1.5f)) sfx_at(SFX_ZUMBI_GEME, e->x, y + 1.0f, e->z, e->boss ? 100 : 85);
+#undef PASSOU
+    if (state == ST_PLAY && b > 0.3f) {    /* quem estiver em cima da cova e empurrado para fora */
+        float px = pl.x - e->x, pz = pl.z - e->z, d = sqrtf(px * px + pz * pz);
+        if (d < 0.05f) { px = s; pz = c; d = 1.0f; }
+        if (d < 1.2f * sc) move_body(&pl.x, &pl.z, px / d * 3.0f * dt, pz / d * 3.0f * dt, 0.45f);
+    }
+    e->y = y;
+    if (e->rise > 0.0f) return;
+    e->rise = 0.0f;
+    e->aggro = 1;
+    if (e->fl & EF_CEM) e->cem = CEM_UP;
+    if (e->boss) {                         /* salta para fora da fossa e desce com os punhos no chao */
+        V3 p = world_cem_point(0.0f, -4.6f);
+        sfx_at(SFX_RUGIDO, e->x, y + 1.8f, e->z, 100);
+        leap_start(e, p.x, p.z);
+    }
+}
+
+static float boss_dmg(const Enemy *e) { return BOSS_DMG * (1.0f + 0.05f * (float)(pl.level - 1)) * (e->rage ? 1.15f : 1.0f); }
+
+/* os punhos do chefe batem no chao: poeira em volta, tremor e dano em quem estiver perto (no ar, a onda passa por baixo) */
+static void slam_land(Enemy *e)
+{
+    float s = sinf(e->yaw), c = cosf(e->yaw), px = e->x + s * 1.3f, pz = e->z + c * 1.3f, y = world_height(px, pz);
+    int k;
+    for (k = 0; k < 14; k++) {
+        float a = (float)k * 0.4488f;
+        fx_earth(v3(px + sinf(a) * 1.5f, y, pz + cosf(a) * 1.5f), 3, 1.0f, 0.3f);
+        {
+            Particle *q = fx(v3(px + sinf(a) * 0.8f, y + 0.15f, pz + cosf(a) * 0.8f), v3(sinf(a) * 4.2f, 0.3f, cosf(a) * 4.2f), 0.7f, 0.5f, 1.4f, 0.0f,
+                             col(112, 98, 80), col(130, 122, 110), FX_SMOKE, 0, 80);
+            q->drag = 2.4f;
+        }
+    }
+    sfx_at(SFX_IMPACTO, px, y, pz, 100);
+    k = (int)dist2d(pl.x, pl.z, px, pz);
+    if (k < 14) shake_t = 0.5f - 0.03f * (float)k;
+    if (state == ST_PLAY && dist2d(pl.x, pl.z, px, pz) < 3.3f && pl.y < world_height(pl.x, pl.z) + 0.7f) {
+        player_damage(boss_dmg(e) * 1.55f, e->x, e->z);
+        if (state == ST_PLAY) {            /* joga o jogador para tras */
+            float dx = pl.x - e->x, dz = pl.z - e->z, l = sqrtf(dx * dx + dz * dz) + 1e-4f;
+            move_body(&pl.x, &pl.z, dx / l * 1.4f, dz / l * 1.4f, 0.45f);
+        }
+    }
+}
+
+static void leap_start(Enemy *e, float x, float z)
+{
+    e->leap = SLAM_HIT;
+    e->lx0 = e->x; e->ly0 = e->y; e->lz0 = e->z; e->lx1 = x; e->lz1 = z;
+    e->yaw = atan2f(x - e->x, z - e->z);
+    e->far_t = 0.0f; e->slam = 0.0f; e->atk_anim = 0.0f; e->pending = 0;
+    skin_play(&e->sa, CLIP_SLAM, 1, 1.0f);
+}
+
+static void leap_step(Enemy *e, float dt)
+{
+    float k;
+    e->leap -= dt;
+    k = clampf(1.0f - e->leap / SLAM_HIT, 0.0f, 1.0f);
+    k = smooth(0.18f, 1.0f, k);                       /* junta forca antes de sair do chao */
+    e->x = lerpf(e->lx0, e->lx1, k); e->z = lerpf(e->lz0, e->lz1, k);
+    e->y = lerpf(e->ly0, world_height(e->x, e->z), k) + 5.2f * k * (1.0f - k);
+    if (e->leap > 0.0f) return;
+    e->leap = 0.0f;
+    world_collide(&e->x, &e->z, 0.55f);
+    e->y = world_height(e->x, e->z);
+    e->slam = SLAM_T - SLAM_HIT;                      /* so a recuperacao do golpe */
+    e->atk_cd = 1.0f;
+    slam_land(e);
+}
+
+/* golpes especiais do chefe; 1 = esta ocupado com um */
+static int boss_special(Enemy *e, float d, float dx, float dz, float range, float dt)
+{
+    if (e->slam > 0.0f) {
+        float a = SLAM_T - e->slam;
+        e->slam -= dt;
+        if (a < 0.55f) e->yaw = turn_to(e->yaw, atan2f(dx, dz), 3.5f * dt);      /* mira enquanto ergue os bracos */
+        if (a < SLAM_HIT && SLAM_T - e->slam >= SLAM_HIT) slam_land(e);
+        if (e->slam < 0.0f) e->slam = 0.0f;
+        return 1;
+    }
+    if (!e->aggro) { e->far_t = 0.0f; return 0; }
+    e->far_t = d > 5.0f ? e->far_t + dt : 0.0f;
+    if (e->atk_cd > 0.0f || e->atk_anim > 0.0f) return 0;
+    if (d > 5.0f && d < 15.0f && e->far_t > (e->rage ? 1.3f : 2.4f)) {           /* o jogador foge ou atira de longe: salta nele */
+        float x = pl.x - dx / d * 0.9f, z = pl.z - dz / d * 0.9f;
+        if (world_height(x, z) > W_WATER) { leap_start(e, x, z); return 1; }
+    }
+    if (d <= range * 0.85f && ++e->golpes % 3 == 0) {                             /* a cada tres golpes, um pesado */
+        e->slam = SLAM_T; e->atk_cd = 1.2f;
+        skin_play(&e->sa, CLIP_SLAM, 1, 1.0f);
+        sfx_at(SFX_RUGIDO, e->x, e->y + 1.8f, e->z, 70);
+        return 1;
+    }
+    return 0;
+}
+
+/* tudo de volta para debaixo da terra (jogo novo, jogo carregado, ou o jogador ficou muito tempo longe) */
+static void cemetery_reset(void)
+{
+    int i;
+    for (i = 0; i < n_en; i++) {
+        Enemy *e = &en[i];
+        if (!(e->fl & EF_CEM)) continue;
+        e->alive = 0; e->dead_t = 999.0f; e->aggro = 0; e->rise = e->leap = e->slam = 0.0f; e->cem = CEM_BURIED;
+        e->x = e->homex; e->z = e->homez;
+        if (!e->boss) world_grave_open(e->grave, 0);
+        else if (boss_dead) e->cem = CEM_KILLED;
+    }
+    cem_st = CS_CALM; cem_kills = 0; cem_t = 0.0f; cem_away = 0.0f;
+    cem_lid_t = boss_dead ? 1.0f : 0.0f;
+    world_boss_lid(cem_lid_t);
+}
+
+/* As covas marcadas acordam quando o jogador se aproxima; dai em diante os outros vao saindo aos poucos. So depois que todos
+   caem a tampa do tumulo se arrasta e o Senhor Draugr sobe. Quem foge do cemiterio deixa os que sobraram voltarem para a terra */
+static void cemetery_update(float dt)
+{
+    int i, up = 0, perto = 0, outros = 0, best = -1, boss = -1, noite = night_k() > 0.55f, max_up = noite ? 4 : 3;
+    float bd = 1e9f, dc = dist2d(pl.x, pl.z, CEM_X, CEM_Z);
+    for (i = 0; i < n_en; i++) {
+        Enemy *e = &en[i];
+        float d;
+        if (!(e->fl & EF_CEM)) {           /* morto que veio de fora e esta no cemiterio tambem conta: o chefe espera */
+            if (e->alive && e->type == EN_DRAUGR && dist2d(e->x, e->z, CEM_X, CEM_Z) < 20.0f) outros++;
+            continue;
+        }
+        if (e->alive && dist2d(pl.x, pl.z, e->x, e->z) < 30.0f) perto++;
+        if (e->boss) { boss = i; continue; }
+        if (e->alive) up++;
+        if (e->cem != CEM_BURIED || e->alive) continue;
+        d = dist2d(pl.x, pl.z, e->homex, e->homez);
+        if (d < bd) { bd = d; best = i; }
+    }
+#ifdef HOST_BUILD
+    if (getenv("CEMCHEFE") && cem_st == CS_CALM && !cem_kills) {       /* teste: os oito ja cairam */
+        for (i = 0; i < n_en; i++) if ((en[i].fl & EF_CEM) && !en[i].boss) { en[i].cem = CEM_KILLED; world_grave_open(en[i].grave, 1); }
+        cem_kills = CEM_GRAVES; cem_st = CS_PAUSE; best = -1;
+    }
+#endif
+    if (dc > 52.0f && !perto && cem_st > CS_CALM && cem_st < CS_DONE) {        /* fugiu (ou caiu e acordou na vila) */
+        for (i = 0; i < n_en; i++) {
+            Enemy *e = &en[i];
+            if (!(e->fl & EF_CEM) || !e->alive) continue;
+            e->alive = 0; e->dead_t = 999.0f; e->aggro = 0; e->rise = e->leap = e->slam = 0.0f; e->cem = CEM_BURIED;
+            e->x = e->homex; e->z = e->homez;
+            if (!e->boss) world_grave_open(e->grave, 0);
+            if (lock_t == i) lock_t = -1;
+        }
+        cem_st = cem_kills >= CEM_GRAVES ? CS_PAUSE : CS_CALM;
+        cem_t = 1.5f; cem_lid_t = 0.0f;
+        world_boss_lid(0.0f);
+    }
+    if (dc > 90.0f && (cem_kills > 0 || cem_st == CS_DONE)) {         /* longe por 4 minutos: as covas se enchem de novo */
+        cem_away += dt;
+        if (cem_away > 240.0f) cemetery_reset();
+    } else cem_away = 0.0f;
+    if (dc < 40.0f && fxr() < dt * 2.6f) {                            /* nevoa rasteira */
+        V3 p = world_cem_point(rsym(CEM_HX), rsym(CEM_HZ));
+        float nk = night_k();
+        if (dist2d(p.x, p.z, pl.x, pl.z) > 4.5f) {
+            Particle *q = fx(v3(p.x, p.y + 0.35f, p.z), v3(rsym(0.25f), 0.02f, rsym(0.25f)), 7.0f, 1.3f, 0.22f, 0.0f,
+                             colmix(col(150, 158, 162), col(120, 138, 160), nk), colmix(col(160, 166, 168), col(110, 126, 150), nk), FX_SMOKE, 0, 22 + (int)(12.0f * nk));
+            q->kind = 1;
+        }
+    }
+    if (state != ST_PLAY) return;
+    if (cem_t > 0.0f) cem_t -= dt;
+    switch (cem_st) {
+    case CS_CALM: case CS_WAVES:
+        if (best >= 0 && up < max_up && cem_t <= 0.0f && world_in_cemetery(pl.x, pl.z, 1.5f) && (cem_st == CS_WAVES || bd < 9.0f)) {
+            if (cem_st == CS_CALM) { cem_st = CS_WAVES; notice_show("OS MORTOS SAEM DAS COVAS"); }
+            rise_start(&en[best], 1.15f + ernd() * 0.25f);
+            cem_t = up ? 1.6f + ernd() * 1.4f : 0.7f;
+        }
+        if (cem_st == CS_WAVES && best < 0 && up == 0 && !outros) { cem_st = CS_PAUSE; cem_t = 2.0f; }
+        break;
+    case CS_PAUSE:
+        if (boss_dead) { cem_st = CS_DONE; break; }
+        if (cem_t <= 0.0f && dc < 24.0f) {
+            V3 p;
+            float a;
+            cem_st = CS_TREMOR; cem_lid_t = 0.0f;
+            world_boss_tomb(&p, &a);
+            notice_show("O TÚMULO DO SENHOR DRAUGR SE ABRE");
+            sfx_at(SFX_PEDRA, p.x, p.y, p.z, 100);
+        }
+        break;
+    case CS_TREMOR: {
+        float a = cem_lid_t;
+        cem_lid_t += dt / 2.3f;
+        world_boss_lid(cem_lid_t < 1.0f ? cem_lid_t : 1.0f);
+        if (cem_lid_t < 0.85f) {
+            if (shake_t < 0.07f) shake_t = 0.07f;
+            if (fxr() < dt * 26.0f) { V3 p = world_cem_point(rsym(1.2f) - 1.6f * a, -8.6f + rsym(1.8f)); fx_earth(v3(p.x, p.y + 0.25f, p.z), 2, 0.5f, 0.3f); }
+        }
+        if (a < 0.8f && cem_lid_t >= 0.8f) { V3 p = world_cem_point(-2.3f, -8.6f); fx_earth(p, 24, 0.9f, 1.0f); if (dc < 20.0f) shake_t = 0.3f; }
+        if (cem_lid_t >= 1.0f && boss >= 0) {
+            Enemy *e = &en[boss];
+            e->x = e->homex; e->z = e->homez;
+            rise_start(e, 0.9f);
+            e->yaw = CEM_YAW;
+            cem_st = CS_BOSS;
+        }
+        break;
+    }
+    case CS_BOSS: if (boss_dead) cem_st = CS_DONE; break;
+    default: break;
+    }
+}
+
 static void update_enemies(float dt)
 {
     int i, j;
@@ -1774,6 +2147,11 @@ static void update_enemies(float dt)
         int wolf = e->type == EN_WOLF;
 
         if (!e->alive && (e->fl & EF_NIGHT)) { e->dead_t += dt; continue; }   /* volta pelo night_draugr() */
+        if (!e->alive && (e->fl & EF_CEM)) { e->dead_t += dt; continue; }     /* cemetery_update() */
+        if (!e->alive && (e->fl & EF_SLEEP)) {                                 /* cova da missao: levanta quando o jogador chega */
+            if (dist2d(pl.x, pl.z, e->x, e->z) < 10.0f && state == ST_PLAY) { e->fl &= ~EF_SLEEP; rise_start(e, 1.2f); }
+            continue;
+        }
         if (!e->alive && (e->type == EN_BEAR || e->type == EN_BANDIT || (e->fl & EF_HOME))) {
             e->dead_t += dt;
             e->home_t -= dt;
@@ -1785,18 +2163,16 @@ static void update_enemies(float dt)
             continue;
         }
         if (e->rise > 0.0f) {      /* draugr saindo da terra: sem IA ate ficar de pe */
-            e->rise -= dt;
-            e->y = world_height(e->x, e->z) - (e->rise > 0.0f ? e->rise * 1.25f : 0.0f);
-            if (fxr() < 0.25f) fx_smoke(v3(e->x + rsym(0.5f), world_height(e->x, e->z) + 0.1f, e->z + rsym(0.5f)), 0.5f, 70);
-            if (e->rise <= 0.0f) { e->rise = 0.0f; e->aggro = 1; sfx_at(SFX_ZUMBI_GEME, e->x, e->y + 1.5f, e->z, 90); }
+            rise_step(e, dt);
             continue;
         }
+        if (e->leap > 0.0f) { leap_step(e, dt); continue; }
         if (!e->alive) {
             e->dead_t += dt;
             { float noite = night_k();
             if (!e->boss && !e->qtag && e->dead_t > (e->type == EN_DRAUGR ? 4.0f - 3.0f * noite : 4.0f)) {
                 float x = 85.0f + rnd() * 854.0f, z = 85.0f + rnd() * 854.0f;   /* longe da cordilheira */
-                if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) > 35.0f && dist2d(x, z, pl.x, pl.z) > 60.0f) {
+                if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) > 35.0f && dist2d(x, z, pl.x, pl.z) > 60.0f && dist2d(x, z, CEM_X, CEM_Z) > 40.0f) {
                     e->x = x; e->z = z; e->hp = e->maxhp; e->alive = 1; e->aggro = 0; e->dead_t = 0.0f;
                     skin_play(&e->sa, CLIP_IDLE, 1, 1.0f);
                 }
@@ -1818,8 +2194,7 @@ static void update_enemies(float dt)
             const EnemyKind *k = &kinds[e->type];
             spd = k->spd; range = k->range; aggro_r = k->aggro; dmg = k->dmg; cd = k->cd;
             if (e->boss) {
-                spd = wolf ? 6.8f : 3.1f; range = wolf ? 2.1f : 2.4f; aggro_r = wolf ? 17.0f : 12.0f;
-                dmg = wolf ? 14.0f : 18.0f; cd = wolf ? 1.3f : 1.7f;
+                spd = e->rage ? 4.5f : 3.4f; range = 2.7f; aggro_r = 24.0f; dmg = boss_dmg(e); cd = e->rage ? 1.0f : 1.45f;
             }
             if (e->type == EN_BANDIT) {
                 if (e->look == 1) { dmg *= 0.7f; aggro_r = 22.0f; }           /* arqueiro (de perto: adaga) */
@@ -1859,7 +2234,9 @@ static void update_enemies(float dt)
         if (e->shot_t > 0.0f) e->shot_t -= dt;
 
         e->move = 0.0f;
-        if (e->aggro && state == ST_PLAY && e->type == EN_BANDIT && e->look == 1 && !e->foe && d > 4.5f) {
+        if (e->boss && state == ST_PLAY && boss_special(e, d, dx, dz, range, dt)) {
+            /* golpe pesado ou salto em andamento */
+        } else if (e->aggro && state == ST_PLAY && e->type == EN_BANDIT && e->look == 1 && !e->foe && d > 4.5f) {
             /* arqueiro: guarda distancia (9 a 20 m), para e atira; perto demais saca a adaga (abaixo) */
             e->yaw = turn_to(e->yaw, atan2f(dx, dz), 7.0f * dt);
             if (e->aim_t > 0.0f) {
@@ -1871,7 +2248,7 @@ static void update_enemies(float dt)
                 }
             } else if (e->shot_t <= 0.0f) {
                 if (d > 20.0f) {
-                    move_body(&e->x, &e->z, dx / d * spd * dt, dz / d * spd * dt, kinds[e->type].body);
+                    chase_step(e, dx, dz, d, spd * dt, dt);
                     e->move = 1.0f;
                 } else if (d < 9.0f) {
                     move_body(&e->x, &e->z, -dx / d * 2.4f * dt, -dz / d * 2.4f * dt, kinds[e->type].body);
@@ -1882,7 +2259,7 @@ static void update_enemies(float dt)
             e->aim_t = 0.0f;
             e->yaw = turn_to(e->yaw, atan2f(dx, dz), 7.0f * dt);
             if (d > range * 0.85f) {
-                move_body(&e->x, &e->z, dx / d * spd * dt, dz / d * spd * dt, kinds[e->type].body);
+                chase_step(e, dx, dz, d, spd * dt, dt);
                 e->move = 1.0f;
             } else if (e->atk_cd <= 0.0f) {
                 e->atk_cd = cd;
@@ -1903,6 +2280,7 @@ static void update_enemies(float dt)
                 e->wx = e->homex + ((novo ? ernd() : rnd()) - 0.5f) * 10.0f;
                 e->wz = e->homez + ((novo ? ernd() : rnd()) - 0.5f) * 10.0f;
                 if (e->type == EN_DRAUGR) { e->wx = e->homex; e->wz = e->homez; }
+                if (e->boss) { V3 p = world_cem_point(0.0f, -4.6f); e->wx = p.x; e->wz = p.z; }      /* na frente do tumulo */
             }
             dx = e->wx - e->x; dz = e->wz - e->z;
             d = sqrtf(dx * dx + dz * dz);
@@ -1968,6 +2346,7 @@ static void night_draugr(float dt)
     if (state != ST_PLAY) return;
     spawn_t -= dt;
     if (alive >= want || spawn_t > 0.0f) return;
+    if (dist2d(pl.x, pl.z, CEM_X, CEM_Z) < 32.0f) return;      /* no cemiterio so saem os de la */
     spawn_t = 0.25f;                    /* lugar ruim: tenta de novo logo */
     for (i = 0; i < n_en; i++) {
         Enemy *e = &en[i];
@@ -1979,6 +2358,8 @@ static void night_draugr(float dt)
         r = 22.0f + ernd() * 14.0f;
         x = pl.x + sinf(a) * r; z = pl.z + cosf(a) * r;
         if (x < 85.0f || z < 85.0f || x > W_SIZE - 85.0f || z > W_SIZE - 85.0f) ok = 0;
+        if (dist2d(x, z, CEM_X, CEM_Z) < 34.0f) ok = 0;                 /* o cemiterio tem os seus */
+        { float cx = x, cz = z; if (ok && world_collide(&cx, &cz, 0.6f)) ok = 0; }
         for (v = 0; v < 4 && ok; v++) {
             float vx, vz;
             world_place_pos(v, &vx, &vz);
@@ -1989,12 +2370,7 @@ static void night_draugr(float dt)
         e->x = e->homex = e->wx = x; e->z = e->homez = e->wz = z;
         e->lvl = region_level(x, z);
         e->maxhp = e->hp = kinds[EN_DRAUGR].hp * (1.0f + 0.4f * (float)(e->lvl - 1));
-        e->alive = 1; e->dead_t = 0.0f; e->aggro = 0; e->alert = 0.0f; e->hurt = 0.0f;
-        e->atk_cd = 1.0f; e->atk_anim = 0.0f; e->pending = 0;
-        e->rise = 1.6f;
-        e->yaw = atan2f(pl.x - x, pl.z - z);
-        e->y = h - 2.0f;
-        skin_play(&e->sa, CLIP_IDLE, 1, 1.0f);
+        rise_start(e, 1.25f);
         sfx_at(SFX_ZUMBI_GEME, x, h + 0.5f, z, 80);
         spawn_t = 6.0f + ernd() * 5.0f;
         return;
@@ -2323,8 +2699,9 @@ static void villagers_init(void)
     v->stops[2] = mk_stop(wp(VILLAGE_X + 1.9f, VILLAGE_Z - 3.4f), 8.0f, CLIP_TALK, -PI_F * 0.5f);
     v->stops[2].meet = 4;
     v->stops[3] = mk_stop(wp(VILLAGE_X - 2.4f, VILLAGE_Z - 9.0f), 4.0f, CLIP_FOLD, 1.2f);
-    v->stops[4] = mk_stop(wp(VILLAGE_X - 6.0f, VILLAGE_Z - 1.6f), 0.0f, CLIP_RIDLE, FACE_KEEP);
-    v->nstops = 5;
+    v->stops[4] = mk_stop(wp(VILLAGE_X - 0.7f, VILLAGE_Z - 6.8f), 0.0f, CLIP_RIDLE, FACE_KEEP);      /* contorna os caixotes */
+    v->stops[5] = mk_stop(wp(VILLAGE_X - 6.0f, VILLAGE_Z - 1.6f), 0.0f, CLIP_RIDLE, FACE_KEEP);
+    v->nstops = 6;
 
     /* Astrid: vai a banca da Ingrid, conversa com Sven e volta para casa */
     v = add_vil("ASTRID", "MORADORA", 1, SHOP_NONE);
@@ -2614,7 +2991,8 @@ static int deads_stream(int can_build)
     for (k = 0; k < 4; k++) {
         float best = 1e9f;
         for (i = 0; i < n_en; i++)
-            if (en[i].type == EN_DRAUGR && dead_look(i) == k && (en[i].alive || en[i].dead_t < 3.5f)) {
+            if (en[i].type == EN_DRAUGR && dead_look(i) == k && (en[i].alive || en[i].dead_t < 3.5f || (en[i].fl & EF_SLEEP) ||
+                                                                 ((en[i].fl & EF_CEM) && en[i].cem == CEM_BURIED && !(en[i].boss && boss_dead)))) {
                 float d = dist2d(pl.x, pl.z, en[i].x, en[i].z);
                 if (d < best) best = d;
             }
@@ -2777,7 +3155,10 @@ static void draw_shadows(void)
         if (vil[i].variant >= 0) draw_shadow(vil[i].x, vil[i].z, 0.5f, 100);
     draw_shadow(npc_x, npc_z, 0.5f, 100);
     for (i = 0; i < MAX_EN; i++)
-        if (en[i].alive) draw_shadow(en[i].x, en[i].z, en[i].boss && en[i].type == EN_WOLF ? 1.15f : kinds[en[i].type].shadow, 100);
+        if (en[i].alive) {
+            float k = en[i].rise > 0.0f ? clampf(1.3f - en[i].rise * en[i].rise_k * 0.6f, 0.0f, 1.0f) : 1.0f;      /* saindo da terra */
+            if (k > 0.05f) draw_shadow(en[i].x, en[i].z, kinds[en[i].type].shadow * k * (en[i].boss ? 1.35f : 1.0f), (int)(100.0f * k));
+        }
 }
 
 /* um morador (i = -1: Bjorn) */
@@ -3030,12 +3411,12 @@ static void talk_quest(int q, Villager *v, int k)
                              : "Desde que você limpou a toca, não\nsumiu mais nenhuma ovelha."; dlg_n = 1; break;
     case SQ_TUMULO * 4 + 0:
         dlg_lines[0] = "Sou Yrsa, a curandeira. Algo acordou\nno túmulo antigo da vila.";
-        dlg_lines[1] = "Três draugr andam entre as pedras.\nMinhas ervas não servem contra eles.";
+        dlg_lines[1] = "Três mortos saem das covas quando\nalguém chega perto. Ervas não servem\ncontra eles.";
         sprintf(l1, "O túmulo fica %s daqui. Destrua\nos mortos e eu lhe dou meus remédios.", dir_words(v->x, v->z, sx, sz));
         dlg_lines[2] = l1;
         dlg_n = 3; dialog_start(40 + q); return;
     case SQ_TUMULO * 4 + 1:
-        sprintf(l0, "Os mortos ainda andam no túmulo.\nFaltam %d. Vá %s.", sq_need[q] - sq_count[q], dir_words(v->x, v->z, sx, sz));
+        sprintf(l0, "Ainda há mortos nas covas do túmulo.\nFaltam %d. Vá %s.", sq_need[q] - sq_count[q], dir_words(v->x, v->z, sx, sz));
         dlg_lines[0] = l0; dlg_n = 1; break;
     case SQ_TUMULO * 4 + 2:
         dlg_lines[0] = "Sinto que os mortos descansam de\nnovo. Obrigada, viajante.";
@@ -3078,7 +3459,7 @@ static void talk_villager(int i)
         break;
     case 0:   /* Ulf */
         if (quest >= 4) dlg_lines[0] = "Dizem que você derrubou o Senhor\nDraugr! Minha forja é sua.";
-        else if (quest == 3) dlg_lines[0] = "Vai às ruínas? Os draugr têm ossos\nduros. Uma maça quebra o que a espada\nnão corta.";
+        else if (quest == 3) dlg_lines[0] = "Vai ao cemitério? O Senhor Draugr\nderruba um homem com dois golpes.\nVá de escudo e com o cinto cheio de poções.";
         else dlg_lines[0] = k % 2 ? "Ferro de Pedrafria, temperado na neve.\nNão há lâmina melhor no norte."
                                   : "O aço não mente, viajante.\nVeja o que tenho na forja.";
         dlg_n = 1;
@@ -3243,6 +3624,7 @@ static void animate(float dt)
                 } else if (e->move > 0.5f) skin_play_sync(&e->sa, em, CLIP_RUN, e->type == EN_BEAR ? 1.55f / 1.4f : 1.55f);   /* galope */
                 else if (e->move > 0.05f) skin_play_sync(&e->sa, em, CLIP_WALK, e->type == EN_BEAR ? 1.45f / 1.4f : 1.45f);
                 else skin_play(&e->sa, CLIP_IDLE, 0, 1.0f);
+            } else if (e->rise > 0.0f || e->leap > 0.0f || e->slam > 0.0f) {      /* clipe ja iniciado */
             } else if (e->atk_anim > 0.0f) {
                 if (e->sa.clip != CLIP_ATTACK && e->sa.clip != CLIP_ATTACK2)
                 {
@@ -3250,7 +3632,7 @@ static void animate(float dt)
                     skin_play(&e->sa, alt ? CLIP_ATTACK2 : CLIP_ATTACK, 1, 1.15f / 0.9f);
                 }
             } else if (e->sa.clip == CLIP_HIT && !skin_finished(&e->sa, em)) {
-            } else if (e->move > 0.5f) skin_play(&e->sa, CLIP_WALK, 0, e->boss ? 1.35f : 1.55f);
+            } else if (e->move > 0.5f) skin_play(&e->sa, CLIP_WALK, 0, e->boss ? (e->rage ? 1.75f : 1.4f) : 1.55f);
             else if (e->move > 0.05f) skin_play(&e->sa, CLIP_WALK, 0, 0.9f);
             else skin_play(&e->sa, CLIP_IDLE, 0, 1.0f);
         }
@@ -3411,7 +3793,7 @@ void game_update(const Input *in, float dt)
         if (fight && state == ST_PLAY) combat_hold = 5.0f;
         else if (combat_hold > 0.0f) combat_hold -= dt;
         if (state == ST_TITLE || state == ST_CREATE) m = MUS_VILA;
-        else if (boss && state == ST_PLAY) m = MUS_CHEFE;
+        else if ((boss || cem_st == CS_TREMOR) && state == ST_PLAY) m = MUS_CHEFE;
         else if (combat_hold > 0.0f) m = MUS_COMBATE;
         else m = world_village_dist(pl.x, pl.z) < 90.0f ? MUS_VILA : MUS_EXPLORA;
         audio_music(m);
@@ -3486,11 +3868,19 @@ void game_update(const Input *in, float dt)
 
     if (pressed & BTN_START) { state = ST_PAUSE; return; }
 
+#ifdef HOST_BUILD
+    if (getenv("ROBO")) {      /* teste (host/roteiro_missao.txt): nao morre e golpeia sempre o inimigo mais perto */
+        float d, bd = 5.0f;
+        pl.hp = pl.maxhp;
+        for (i = 0; i < n_en; i++)
+            if (en[i].alive && (d = dist2d(pl.x, pl.z, en[i].x, en[i].z)) < bd) { bd = d; pl.yaw = atan2f(en[i].x - pl.x, en[i].z - pl.z); }
+    }
+#endif
     plat_where_game = "JOGADOR";
     update_player(in, pressed, dt);
     if (state != ST_PLAY) return;
 
-    {   /* entrou numa vila (ou nas ruinas): mostra o nome */
+    {   /* entrou numa vila (ou no cemiterio): mostra o nome */
         int pp = world_place_at(pl.x, pl.z);
         if (pp != cur_place) { if (pp >= 0) notice_show(world_place_name(pp)); cur_place = pp; }
     }
@@ -3517,6 +3907,7 @@ void game_update(const Input *in, float dt)
     plat_where_game = "INIMIGOS";
     update_enemies(dt);
     night_draugr(dt);
+    cemetery_update(dt);
     plat_where_game = "JOGO";
     update_projectiles(dt);
 }
@@ -3809,8 +4200,8 @@ static void draw_enemy(int i)
             for (k2 = ANC_EYE_R; k2 <= ANC_EYE_L; k2++) {
                 V3 ey = skin_anchor(&skin_draugr, &e->sa, k2, o, e->yaw, sc);
                 ey = v3add(ey, v3(sinf(e->yaw) * 0.02f, 0.0f, cosf(e->yaw) * 0.02f));
-                sprite_at(ey, 0.11f, FX_GLOW, col(140, 210, 255), (int)(nk * 120.0f), 1);
-                sprite_at(ey, 0.045f, FX_GLOW, col(230, 245, 255), (int)(nk * 128.0f), 1);
+                sprite_at(ey, e->boss ? 0.16f : 0.11f, FX_GLOW, e->rage ? col(255, 70, 40) : col(140, 210, 255), (int)(nk * 120.0f), 1);
+                sprite_at(ey, e->boss ? 0.06f : 0.045f, FX_GLOW, e->rage ? col(255, 210, 170) : col(230, 245, 255), (int)(nk * 128.0f), 1);
             }
         }
     }
@@ -3835,7 +4226,11 @@ static void draw_chests(void)
         const Chest *c = &chests[i];
         V3 o = v3(c->x, c->y, c->z);
         if (!r_sphere_visible(v3(o.x, o.y + 0.4f, o.z), 1.0f)) continue;
-        mdl_chest(o, c->yaw, c->opened);
+        {
+            int lit = r_firelight_begin(v3(o.x, o.y + 0.5f, o.z), 0.5f);      /* fogueira ou velas por perto */
+            mdl_chest(o, c->yaw, c->opened);
+            if (lit) r_firelight_end();
+        }
     }
 }
 
@@ -4207,7 +4602,7 @@ static void draw_pause(void)
     font_draw(x, y + 82, 2, buf, 230, 226, 214);
     {   /* diario da missao: passos feitos (apagados) e o atual */
         static const char *steps[6] = { "FALE COM BJORN NA VILA", "CACE OS LOBOS", "VOLTE E FALE COM BJORN",
-                                         "DERROTE O SENHOR DRAUGR", "PEGUE O AMULETO NO BAÚ", "LEVE O AMULETO A BJORN" };
+                                         "ACABE COM OS MORTOS DE VALDRUN", "PEGUE O AMULETO NO BAÚ", "LEVE O AMULETO A BJORN" };
         int cur = quest == 0 ? 0 : quest == 1 ? 1 : quest == 2 ? 2 : quest == 3 ? (boss_dead ? 4 : 3) : quest == 4 ? 5 : 6;
         int k;
         float yy = y + 120;
@@ -4280,7 +4675,7 @@ static void draw_pause(void)
 static void fire_lights(void)
 {
     V3 fp[8];
-    float fs[8], L[8][7], k = clampf(night_k() * 1.25f + dusk() * 0.25f, 0.0f, 1.0f);
+    float fs[8], L[14][7], k = clampf(night_k() * 1.25f + dusk() * 0.25f, 0.0f, 1.0f);
     int n = world_fires(pl.x, pl.z, 50.0f, fp, fs, 8), i, m = 0;
     if (k > 0.02f)
         for (i = 0; i < n; i++) {
@@ -4292,7 +4687,17 @@ static void fire_lights(void)
             L[m][4] = 245.0f * I; L[m][5] = 132.0f * I; L[m][6] = 48.0f * I;
             m++;
         }
-    r_set_lights((const float (*)[7])L, m);
+    n = m;
+    if (w_window_light > 0.02f) {        /* lampioes: so para as pessoas (no chao e nas casas a luz deles e fixa) */
+        V3 lp[6];
+        int nl = world_lamps(pl.x, pl.z, 34.0f, lp, 6);
+        for (i = 0; i < nl; i++, m++) {
+            float I = w_window_light * 0.62f;
+            L[m][0] = lp[i].x; L[m][1] = lp[i].y; L[m][2] = lp[i].z; L[m][3] = 7.0f;
+            L[m][4] = 245.0f * I; L[m][5] = 150.0f * I; L[m][6] = 66.0f * I;
+        }
+    }
+    r_set_lights((const float (*)[7])L, m, n);
 }
 
 void game_render(void)
@@ -4372,6 +4777,7 @@ void game_render(void)
         for (i = 0; i < w_nobjs + 2 + ntn; i++) {
             float dx = -sinf(cam.yaw), dz = -cosf(cam.yaw), ox, oz, t, px, pz;
             float r, top, bx, by, bz;
+            int kind = 1;
             if (i >= w_nobjs + 2) {      /* arvores da vegetacao */
                 const float *tr = tn[i - w_nobjs - 2];
                 bx = tr[0]; by = tr[1]; bz = tr[2];
@@ -4379,24 +4785,8 @@ void game_render(void)
             } else if (i < w_nobjs) {
                 const Obj *o = &w_objs[i];
                 bx = o->x; by = o->y; bz = o->z;
-                switch (o->type) {
-                case OB_PINE:          r = 1.5f * o->s;  top = 7.0f * o->s;  break;
-                case OB_ROCK:          r = 0.95f * o->s; top = 1.15f * o->s; break;
-                case OB_HOUSE:         r = 3.2f;         top = 5.2f;         break;
-                case OB_TAVERN:        r = 5.0f;         top = 6.5f;         break;
-                case OB_WELL:          r = 1.35f;        top = 2.5f;         break;
-                case OB_PILLAR:        r = 0.9f;         top = 4.2f;         break;
-                case OB_PILLAR_BROKEN: r = 0.85f;        top = 1.9f;         break;
-                case OB_ARCH:          r = 0.9f;         top = 3.4f;         break;
-                case OB_ALTAR:         r = 1.6f;         top = 1.15f;        break;
-                case OB_STALL:         r = 1.7f;         top = 2.5f;         break;
-                case OB_FORGE:         r = 1.9f;         top = 2.7f;         break;
-                case OB_TABLE:         r = 1.25f;        top = 1.05f;        break;
-                case OB_CRATE:         r = 0.72f * o->s; top = 0.95f * o->s; break;
-                case OB_BARREL:        r = 0.58f;        top = 0.95f;        break;
-                case OB_STUMP:         r = 0.6f;         top = 0.75f;        break;
-                default: continue;   /* moita, cerca e fogueira nao seguram a camera */
-                }
+                kind = world_cam_block(i, &r, &top);
+                if (!kind) continue;   /* cerca, placa e fogueira nao seguram a camera */
             } else {
                 const Chest *c = &chests[i - w_nobjs];
                 bx = c->x; by = c->y; bz = c->z;
@@ -4404,6 +4794,15 @@ void game_render(void)
             }
             ox = bx - target.x; oz = bz - target.z;
             if (fabsf(ox) > 10.0f || fabsf(oz) > 10.0f) continue;
+            if (kind == 2) {                             /* casa: para na parede */
+                float nd;
+                t = world_cam_wall(i, target.x, target.z, dx, dz);
+                if (t > dist * cosf(cam.pitch) + 0.3f || target.y + tanf(cam.pitch) * t > by + top) continue;
+                nd = (t - 0.25f) / cosf(cam.pitch);
+                if (nd < 0.7f) nd = 0.7f;
+                if (nd < dist) dist = nd;
+                continue;
+            }
             t = ox * dx + oz * dz;                       /* distancia ao longo do braco da camera */
             if (t < 0.5f || t > dist * cosf(cam.pitch) + 1.5f) continue;
             if (target.y + tanf(cam.pitch) * t > by + top + 0.25f) continue;
@@ -4490,11 +4889,12 @@ void game_render(void)
     PROF_MARK(6);                       /* logica (game_update ate aqui) */
     if (state == ST_CREATE || state == ST_EQUIP) { sky = col(0,0,0); fog = col(0,0,0); }
     r_begin(&cam, sky, fog);
-    if (state == ST_CREATE || state == ST_EQUIP) { r_set_night(col(0, 0, 0), 0.0f); r_set_lights(0, 0); }
+    if (state == ST_CREATE || state == ST_EQUIP) { r_set_night(col(0, 0, 0), 0.0f); r_set_lights(0, 0, 0); }
     else {   /* noite: tudo puxado para um azul escuro; no entardecer, um pouco de laranja */
         float nk = night_k() * 0.64f, dk = ent * 0.16f;
         if (nk >= dk) r_set_night(colmix(col(10, 14, 34), col(110, 70, 50), ent), nk);
         else r_set_night(col(170, 120, 80), dk);
+        w_window_light = clampf(night_k() * 1.6f + ent * 0.5f - 0.1f, 0.0f, 1.0f);      /* janelas e lampioes acendem */
         fire_lights();
     }
     if (state != ST_CREATE && state != ST_EQUIP) r_sky();
@@ -4505,7 +4905,7 @@ void game_render(void)
     if (state != ST_CREATE && state != ST_EQUIP) world_draw_terrain();
     PROF_MARK(1);
     plat_where_game = "DESENHO DOS OBJETOS";
-    if (state != ST_CREATE && state != ST_EQUIP) world_draw_objects(gtime);
+    if (state != ST_CREATE && state != ST_EQUIP) world_draw_objects();
     plat_where_game = "DESENHO DAS ARVORES";
     if (state != ST_CREATE && state != ST_EQUIP) world_draw_plants();
     plat_where_game = "DESENHO DA AGUA";

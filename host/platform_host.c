@@ -18,7 +18,7 @@ int host_frame;
 
 typedef struct { int frames; unsigned buttons; float lx, ly, rx, ry; int tp; } Step;
 extern void game_teleport(float x, float z, float yaw);
-static Step steps[512];
+static Step steps[2048];
 static int nsteps, cur_step, step_left;
 static int snaps[256], nsnaps;
 static const char *outdir = "out";
@@ -53,7 +53,7 @@ int plat_init(void)
     FILE *f;
     if (o) outdir = o;
     if (script && (f = fopen(script, "r"))) {
-        while (fgets(line, sizeof line, f) && nsteps < 512) {
+        while (fgets(line, sizeof line, f) && nsteps < 2048) {
             Step s;
             char btn[128];
             memset(&s, 0, sizeof s);

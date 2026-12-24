@@ -13,7 +13,7 @@
 #define VILLAGE_Z 518.0f
 /* distancia ate a vila mais perto (musica da vila) */
 float world_village_dist(float x, float z);
-/* lugares com nome: 0 Pedrafria, 1 Freixal, 2 Ventoalto, 3 Brumafunda, 4 ruinas de Valdrun */
+/* lugares com nome: 0 Pedrafria, 1 Freixal, 2 Ventoalto, 3 Brumafunda, 4 cemiterio de Valdrun */
 #define N_PLACES 5
 const char *world_place_name(int i);
 void  world_place_pos(int i, float *x, float *z);
@@ -26,31 +26,34 @@ int   world_sign_count(void);
 int   world_camps(float (*out)[2]);   /* acampamentos de bandidos (3) */
 int   world_dens(float (*out)[2]);    /* tocas dos ursos (8, na mata fechada) */
 const char *world_sign_label(int i, V3 *p);
-#define RUIN_X    538.0f
-#define RUIN_Z    482.0f
+#define CEM_X     538.0f       /* cemiterio de Valdrun: centro, altura do chao, giro (o portao fica no lado +z local) e meias-medidas */
+#define CEM_Z     482.0f
+#define CEM_Y     7.5f
+#define CEM_YAW   (-1.0069f)
+#define CEM_HX    10.5f
+#define CEM_HZ    13.5f
 #define TAVERN_X  488.0f
 #define TAVERN_Z  532.5f
 #define LAKE_X    534.0f
 #define LAKE_Z    540.0f
 
 enum {
-    OB_PINE, OB_ROCK, OB_HOUSE, OB_WELL, OB_PILLAR, OB_PILLAR_BROKEN,
-    OB_ARCH, OB_ALTAR, OB_FIRE, OB_FENCE, OB_STUMP, OB_BUSH, OB_CRATE,
-    OB_TAVERN, OB_STALL, OB_FORGE, OB_TABLE, OB_BARREL,
-    OB_SIGN           /* placa de estrada: s >= 1 poste + tabua; s < 1 so outra tabua no mesmo poste (mais baixa) */
+    OB_PINE, OB_ROCK, OB_STUMP, OB_BUSH,      /* natureza (trees.h) */
+    OB_HOUSE, OB_TAVERN, OB_PROP,             /* construcoes e objetos (props.h) */
+    OB_FIRE,
+    OB_BLOCK                                  /* nao aparece: so barra a passagem */
 };
 
 typedef struct {
     int type;
     float x, y, z, yaw, s;
-    float radius;      /* raio de colisao (0 = sem colisao) */
-    int bv, bnv, bt, bnt;   /* geometria pre-iluminada (perto) */
-    int lv, lnv, lt, lnt;   /* versao simplificada (longe), so pinheiros */
-    int vu_near, vu_far;    /* malhas da VU1 (-1 = nenhuma) */
-    int model;              /* modelo importado: TM_* (trees.h) ou PM_* (props.h) */
+    float mir;         /* -1 = espelhado */
+    float tilt;        /* tombado para o lado (so a tampa do tumulo) */
+    float radius;      /* raio de colisao (0 = sem colisao); as pecas retangulares usam prop_info em world.c */
+    int model;         /* modelo importado: TM_* (trees.h) ou PM_* (props.h) */
 } Obj;
 
-#define MAX_OBJS 600     /* construcoes, pedras e ruinas (arvores e arbustos ficam na vegetacao) */
+#define MAX_OBJS 700     /* construcoes, tumulos e pedras (arvores e arbustos ficam na vegetacao) */
 extern Obj  w_objs[MAX_OBJS];
 extern int  w_nobjs;
 
@@ -61,12 +64,15 @@ V3    world_normal(float x, float z);
 int   world_collide(float *x, float *z, float r);
 /* indice da casa n (0..3, na ordem em que foram postas) e ponto no seu sistema local (x lado, z frente) */
 V3    world_house_point(int n, float lx, float lz);
+/* objeto que estorva a camera: 1 = redondo (raio), 2 = retangular (ver world_cam_wall); altura acima de w_objs[i].y */
+int   world_cam_block(int i, float *r, float *top);
+float world_cam_wall(int i, float x, float z, float dx, float dz);
 float world_house_yaw(int n);
 void  world_draw_terrain(void);
 void  world_draw_skyline(void);
 /* reflexo do ceu e das nuvens no lago (depois do terreno e dos objetos) */
 void  world_draw_water_fx(float time);
-void  world_draw_objects(float time);
+void  world_draw_objects(void);
 void  world_draw_clutter(void);      /* capim, flores e pedrinhas perto da camera */
 void  world_draw_plants(void);       /* arvores e arbustos (modelo perto, impostor longe) */
 int   world_plant_count(void);
@@ -77,5 +83,17 @@ int  world_fires(float px, float pz, float range, V3 *pos, float *size, int max)
 void world_set_campfires(int lit);   /* fogueiras dos acampamentos: acesas so a noite */
 int  world_wolf_spots(float (*pts)[2], int max);   /* matilhas extras na mata fechada */
 int  world_chimneys(float px, float pz, float range, V3 *pos, int max);
+/* cemiterio de Valdrun: covas de onde saem os mortos e o tumulo do chefe */
+#define CEM_GRAVES 8
+void world_grave(int i, V3 *pos, float *yaw);        /* meio da cova i e a frente dela (para o portao) */
+void world_grave_open(int i, int aberta);            /* monte fechado ou buraco com a terra revirada */
+void world_mound_open(float x, float z, int aberta); /* o mesmo para o monte que estiver ali (se houver) */
+void world_boss_tomb(V3 *pos, float *yaw);
+void world_boss_lid(float t);                        /* tampa do tumulo: 0 no lugar ... 1 caida ao lado */
+int  world_in_cemetery(float x, float z, float folga);
+V3   world_cem_point(float lx, float lz);            /* ponto local (x lado, z para o portao) no mundo */
+/* janelas e lampioes: 0 = dia (apagados) ... 1 = noite */
+extern float w_window_light;
+int  world_lamps(float px, float pz, float range, V3 *pos, int max);     /* lampioes perto de um ponto */
 
 #endif

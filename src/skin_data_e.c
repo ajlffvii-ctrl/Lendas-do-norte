@@ -1,5 +1,7 @@
 /* GERADO: continuacao de skin_data.c (tools/split_skin_data.py). */
 #include "skin.h"
+/* mortos-vivos (tools/build_rise.py) */
+extern const short anim_rise[], anim_slam[];
 /* poses do arco (tools/build_bow.py) */
 extern const short bow_aim_m[];
 extern const short bow_shot_m[];
@@ -3720,7 +3722,7 @@ const short anim_67[19500] = {
     23704, 0, -22623, -1205, 0, 32767, 0, -163, 22623, 0, 23704, -1601,
 };
 
-const SkinClip draugr_clips[44] = {
+const SkinClip draugr_clips[46] = {
     { 20, 15.000f, 1, ual2_zidle },
     { 20, 15.000f, 1, ual2_zwalk },
     { 20, 15.000f, 1, ual2_zwalk },
@@ -3764,7 +3766,9 @@ const SkinClip draugr_clips[44] = {
     { 20, 15.000f, 1, ual2_zidle },
     { 20, 15.000f, 1, ual2_zidle },
     { 20, 15.000f, 1, ual2_zidle },
-    { 20, 15.000f, 1, ual2_zidle }
+    { 20, 15.000f, 1, ual2_zidle },
+    { 45, 15.000f, 0, anim_rise },
+    { 25, 15.000f, 0, anim_slam }
 };
 
 const SkinAnchor draugr_anchors[17] = { { 6, { -0.033776f, 1.6985f, 0.069586f } }, { 6, { 0.033776f, 1.6985f, 0.069586f } }, { 10, { 0.78649f, 1.4555f, -0.0454f } }, { 34, { -0.78649f, 1.4555f, -0.0454f } }, { 6, { 0.0f, 1.9498f, -0.0274f } }, { 4, { 0.19001f, 1.4609f, -0.19345f } }, { 4, { -0.19001f, 1.4609f, -0.19345f } }, { 3, { 0.0f, 1.1978f, -0.0061f } }, { 1, { 0.0f, 0.9291f, -0.043f } }, { 55, { 0.11431f, 0.7568f, -0.03605f } }, { 60, { -0.11431f, 0.7568f, -0.03605f } }, { 56, { 0.11431f, 0.31445f, -0.0618f } }, { 61, { -0.11431f, 0.31445f, -0.0618f } }, { 1, { 0.085005f, 1.012f, 0.13117f } }, { 1, { -0.085005f, 1.012f, 0.13117f } }, { 56, { 0.11431f, 0.5424f, -0.0161f } }, { 61, { -0.11431f, 0.5424f, -0.0161f } } };

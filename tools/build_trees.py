@@ -32,14 +32,14 @@ MODELS = [
 ]
 
 # textura e cor base por material (a cor do vertice; a textura so da o detalhe)
-TX_BARK, TX_NEEDLES, TX_SNOW, TX_ROCK, TX_WOOD = 6, 7, 4, 3, 8
+TX_BARK, TX_NEEDLES, TX_SNOW, TX_ROCK, TX_KWOOD = 6, 7, 4, 3, 14
 TX_LEAVES, TX_PINEBR, TX_TUFT, TX_FLOWERS, TX_BUSHLEAF = 19, 20, 21, 22, 23    # folhagem com recorte (src/tex.h)
 LEAFY = ("leaves", "leaves_dark", "DarkGreen")
 # folhagem por planos com recorte: (base perto, base longe, planos perto, planos longe)
 FOLIAGE = {"oak": (240, 110, 36, 14), "pine": (130, 60, 12, 7), "bush": (50, 24, 22, 9)}
 MAT = {
     "Gray": (TX_ROCK, (132, 129, 122), 0.9),
-    "trunk_inner": (TX_WOOD, (178, 144, 100), 1.2),
+    "trunk_inner": (TX_KWOOD, (150, 122, 86), 1.2),
     "DarkGreen": (TX_NEEDLES, (60, 96, 46), 1.3),
     "Red": (0, (176, 32, 36), 1.0),
     "trunk": (TX_BARK, (104, 74, 48), 1.6),

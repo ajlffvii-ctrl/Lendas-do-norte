@@ -18,6 +18,9 @@ extern u32 VU1Lendas_CodeEnd __attribute__((section(".vudata")));
 #define VU_BUF_SIZE   376
 #define BATCH_VERTS   60          /* 3 + 6*60 = 363 <= 376 */
 #define BATCH_TEX     51          /* com textura: 6 + 4*51 entrada, 5 + 3*51 saida = 368 <= 376 */
+#define BATCH_QUAD    52          /* quadrilateros com textura: 6 + 4*52 entrada, 5 + 3*52 saida = 375 <= 376 */
+#define KIND_QUAD     0x40        /* dois triangulos seguidos que formam um quadrilatero: 4 vertices em vez de 6 */
+#define IS_QUAD(kind) (((kind) & (KIND_QUAD | 0x80)) == KIND_QUAD)
 #define CONST_QW      9
 #define MAX_MESHES    700
 #define GUARD         1600.0f
@@ -30,8 +33,7 @@ typedef struct {
     int textured;          /* tem lotes com textura (vertices reordenados por textura) */
     int nb;                /* lotes */
     float *sph;            /* por lote: centro (x, y, z) e raio, no espaco do modelo */
-    int *bdata;            /* por lote: inicio (qwords contados de data), qwords, 1o triangulo, triangulos */
-    int *order;            /* triangulo na ordem dos lotes -> triangulo original */
+    int *bdata;            /* por lote: inicio (qwords contados de data), qwords, textura, triangulos */
 } VuMesh;
 
 static VuMesh meshes[MAX_MESHES];
@@ -42,8 +44,10 @@ static int ready, enabled;
 static float *build_buf;           /* vertices na ordem em que chegam (so na montagem com copia) */
 static unsigned char *build_tex;   /* textura de cada triangulo */
 static float **build_dst;          /* lugar de cada triangulo na malha pronta */
+static int *build_ord;             /* triangulos na ordem dos lotes */
 static int build_n, build_max;     /* vertices recebidos e maximo */
 static int build_ntri;             /* duas passadas: triangulos anunciados na primeira */
+static int build_t, build_k;       /* duas passadas: triangulo e vertice (dentro da face) que chega agora */
 static int build_slot = -1;
 
 /* quadro */
@@ -80,8 +84,8 @@ static void mesh_drop(VuMesh *m)
     m->data = 0;
     if (m->chain) packet2_free(m->chain);
     m->chain = 0;
-    free(m->sph); free(m->bdata); free(m->order);
-    m->sph = 0; m->bdata = 0; m->order = 0;
+    free(m->sph); free(m->bdata);
+    m->sph = 0; m->bdata = 0;
     m->nb = 0; m->nverts = 0;
 }
 
@@ -133,12 +137,14 @@ int vu1_init(void)
    - com copia (vu1_mesh_begin): os vertices chegam junto com a textura, ficam num buffer e vao para os lotes no fim. Chao,
      casas, arvores;
    - em duas passadas (vu1_mesh_begin2): primeiro so a textura de cada triangulo (vu1_mesh_tri), que ja diz quantos lotes sao e
-     onde cada um fica (vu1_mesh_layout); depois os vertices, escritos direto no lugar, sem buffer. Personagens. */
+     onde cada um fica (vu1_mesh_layout); depois os vertices, escritos direto no lugar, sem buffer. Personagens e casas.
+   Quadrilateros com textura levam 4 vertices em vez de 6 (menos memoria e menos conta na VU1): na montagem com copia eles sao
+   achados sozinhos (dois triangulos seguidos com um lado igual); na outra quem monta avisa (vu1_mesh_quad) */
 
 static void build_drop(void)
 {
-    free(build_buf); free(build_tex); free(build_dst);
-    build_buf = 0; build_tex = 0; build_dst = 0;
+    free(build_buf); free(build_tex); free(build_dst); free(build_ord);
+    build_buf = 0; build_tex = 0; build_dst = 0; build_ord = 0;
     build_slot = -1;
 }
 
@@ -148,6 +154,7 @@ static int build_start(int max_verts, int copy)
     build_max = max_verts;
     build_n = 0;
     build_ntri = 0;
+    build_t = build_k = 0;
     if (copy) build_buf = (float *)malloc((size_t)max_verts * 16 * sizeof(float));
     build_tex = (unsigned char *)malloc((size_t)max_verts / 3 + 1);
     if ((copy && !build_buf) || !build_tex) { build_drop(); vu1_fail_count++; return 0; }
@@ -166,11 +173,28 @@ void vu1_mesh_tri(int kind)
     if (build_tex && !build_buf && build_ntri * 3 < build_max) build_tex[build_ntri++] = (unsigned char)kind;
 }
 
+/* um quadrilatero: 4 vertices em volta (triangulos 0 1 2 e 0 2 3), com textura de cenario (kind = vu1_tex_static) */
+void vu1_mesh_quad(int kind)
+{
+    vu1_mesh_tri(kind | KIND_QUAD);
+    vu1_mesh_tri(kind | KIND_QUAD);
+}
+
+int vu1_tex_static(int tex) { return plat_tex0(tex) ? tex : 0; }
+
+/* o quadrilatero 0 1 2 3 vai como a faixa 1 0 2 3 */
+static const unsigned char strip4[4] = { 1, 0, 2, 3 };
+
 /* onde vai o proximo vertice */
 static float *build_next(void)
 {
     if (build_buf) return build_n < build_max ? build_buf + build_n * 16 : 0;
-    if (build_dst && build_n < build_ntri * 3) return build_dst[build_n / 3] + (build_n % 3) * 16;
+    if (build_dst && build_t < build_ntri) {
+        int quad = IS_QUAD(build_tex[build_t]);
+        float *d = build_dst[build_t] + (quad ? strip4[build_k] : build_k) * 16;
+        if (++build_k == 3 + quad) { build_k = 0; build_t += 1 + quad; }
+        return d;
+    }
     return 0;
 }
 
@@ -219,8 +243,13 @@ void vu1_mesh_vertex_skin_tex(float x, float y, float z, float w0, float nx, flo
 
 void vu1_mesh_vertex_tex(float x, float y, float z, float r, float g, float b, float u, float v, int tex)
 {
+    vu1_mesh_vertex_lamp(x, y, z, r, g, b, u, v, tex, 0.0f);
+}
+
+void vu1_mesh_vertex_lamp(float x, float y, float z, float r, float g, float b, float u, float v, int tex, float lamp)
+{
     int kind = plat_tex0(tex) ? tex : 0;
-    float *d = build_vertex(x, y, z, 1.0f, 0, 0, 0, 1.0f, r, g, b, 0, 0, kind);
+    float *d = build_vertex(x, y, z, 1.0f, 0, 0, 0, kind ? lamp : 1.0f, r, g, b, 0, 0, kind);
     if (!d) return;
     /* (u, v, 1): a VU faz (u, v, 1) * q = STQ; sem textura na VRAM o vertice fica no laco
        comum, que le os ossos daqui, entao so troca quando tiver textura */
@@ -240,8 +269,9 @@ static void gif_tag(u64 *t, int nloop)
 
 #ifdef LDN_OLDVU
 #define TEX_HQ 4
-static void tex_tags(u64 *t, int nloop, int tex)
+static void tex_tags(u64 *t, int nloop, int tex, int quad)
 {
+    (void)quad;
     t[0] = 1ull | (1ull << 60);
     t[1] = 0x0Eull;
     t[2] = plat_tex0(tex);
@@ -251,9 +281,9 @@ static void tex_tags(u64 *t, int nloop, int tex)
 }
 #else
 #define TEX_HQ 6
-static void tex_tags(u64 *t, int nloop, int tex)
+static void tex_tags(u64 *t, int nloop, int tex, int quad)
 {
-    /* A+D com TEX0, TEX1 (mipmap) e MIPTBP1 da textura, depois triangulos com textura (STQ)
+    /* A+D com TEX0, TEX1 (mipmap) e MIPTBP1 da textura, depois triangulos (ou faixa) com textura (STQ)
        e neblina: ST, RGBAQ, XYZF2 */
     unsigned long long r[3] = { 0, 0, 0 };
     plat_tex_regs(tex, r);
@@ -262,10 +292,13 @@ static void tex_tags(u64 *t, int nloop, int tex)
     t[2] = r[0]; t[3] = 0x06ull;              /* TEX0_1 */
     t[4] = r[1]; t[5] = 0x14ull;              /* TEX1_1 */
     t[6] = r[2]; t[7] = 0x34ull;              /* MIPTBP1_1 */
-    t[8] = (u64)nloop | (1ull << 15) | (1ull << 46) | (0x3Bull << 47) | (3ull << 60);
+    t[8] = (u64)nloop | (1ull << 15) | (1ull << 46) | ((quad ? 0x3Cull : 0x3Bull) << 47) | (3ull << 60);
     t[9] = 0x412ull;
 }
 #endif
+
+/* triangulos por lote */
+static int kind_per(int kind) { return !kind ? BATCH_VERTS / 3 : IS_QUAD(kind) ? BATCH_QUAD / 2 : BATCH_TEX / 3; }
 
 /* qwords antes dos vertices num lote com esta textura */
 static int kind_head(int kind) { return !kind ? 2 : (kind & 0x80) ? TEX_HQ + 1 : TEX_HQ; }
@@ -327,26 +360,35 @@ static int mesh_layout(int ntri)
     memset(cnt, 0, sizeof(cnt));
     for (i = 0; i < ntri; i++) cnt[build_tex[i]]++;
     for (t = k = 0; t < 256; t++) {
-        int per = (t ? BATCH_TEX : BATCH_VERTS) / 3;
+        int per = kind_per(t);
         first[t] = k; k += cnt[t];
         nb += (cnt[t] + per - 1) / per;
         if (t && cnt[t]) m->textured = 1;
     }
-    m->order = (int *)malloc((size_t)ntri * sizeof(int));
+    build_ord = (int *)malloc((size_t)ntri * sizeof(int));
     m->sph = (float *)malloc((size_t)nb * 4 * sizeof(float));
     m->bdata = (int *)malloc((size_t)nb * 4 * sizeof(int));
     m->chain = packet2_create(nb * 2 + 4, P2_TYPE_NORMAL, P2_MODE_CHAIN, 1);
     build_dst = (float **)malloc((size_t)ntri * sizeof(float *));
-    if (!m->order || !m->sph || !m->bdata || !m->chain || !build_dst) { mesh_drop(m); goto fail; }
-    for (i = 0; i < ntri; i++) m->order[first[build_tex[i]]++] = i;
+    if (!build_ord || !m->sph || !m->bdata || !m->chain || !build_dst) { mesh_drop(m); goto fail; }
+    for (i = 0; i < ntri; i++) build_ord[first[build_tex[i]]++] = i;
     if (build_buf)
-        for (t = 1; t < 256; t++) if (cnt[t] > BATCH_TEX / 3) cluster(m->order + first[t] - cnt[t], cnt[t], BATCH_TEX / 3);
+        for (t = 1; t < 256; t++) {
+            int per = kind_per(t), *o = build_ord + first[t] - cnt[t];
+            if (cnt[t] <= per) continue;
+            if (IS_QUAD(t)) {                    /* os pares andam juntos: agrupa so o primeiro de cada um */
+                int nq = cnt[t] / 2;
+                for (i = 0; i < nq; i++) o[i] = o[i * 2];
+                cluster(o, nq, per / 2);
+                for (i = nq - 1; i >= 0; i--) { o[i * 2 + 1] = o[i] + 1; o[i * 2] = o[i]; }
+            } else cluster(o, cnt[t], per);
+        }
     for (t = b = k = 0; t < 256; t++) {
-        int per = (t ? BATCH_TEX : BATCH_VERTS) / 3, left = cnt[t];
+        int per = kind_per(t), left = cnt[t];
         for (; left > 0; left -= per, b++) {
             int n = left < per ? left : per;
             m->bdata[b * 4] = t;                 /* por enquanto a textura; vira o inicio do lote logo abaixo */
-            m->bdata[b * 4 + 1] = kind_head(t) + 12 * n;
+            m->bdata[b * 4 + 1] = kind_head(t) + (IS_QUAD(t) ? 8 : 12) * n;
             m->bdata[b * 4 + 2] = k; m->bdata[b * 4 + 3] = n;
             k += n;
         }
@@ -362,19 +404,22 @@ static int mesh_layout(int ntri)
         link = (float **)blk;
         blk += SEG_HEAD;
         for (; b < e; b++) {
-            int kind = m->bdata[b * 4], n = m->bdata[b * 4 + 3], hq = kind_head(kind);
+            int kind = m->bdata[b * 4], n = m->bdata[b * 4 + 3], hq = kind_head(kind), quad = IS_QUAD(kind);
             int *hdr = (int *)blk;
-            hdr[0] = n * 3; hdr[1] = kind ? (kind & 0x80 ? 2 : TX_IS_FIT(kind) ? 3 : 1) : 0; hdr[2] = 0; hdr[3] = 0;
-            if (kind) tex_tags((u64 *)(blk + 4), n * 3, kind & 0x7f);
+            hdr[0] = quad ? n * 2 : n * 3; hdr[2] = 0; hdr[3] = 0;
+            hdr[1] = !kind ? 0 : kind & 0x80 ? 2 : quad ? 4 : TX_IS_FIT(kind) ? 3 : 1;
+            if (kind) tex_tags((u64 *)(blk + 4), hdr[0], kind & 0x3f, quad);
             else gif_tag((u64 *)(blk + 4), n * 3);
             if (kind & 0x80) {   /* lote de skinning com reflexo: constante (0.5, -0.5, 0.5) do s,t */
                 float *c = blk + TEX_HQ * 4;
                 c[0] = 0.5f; c[1] = -0.5f; c[2] = 0.5f; c[3] = 0.0f;
             }
-            for (i = 0; i < n; i++) build_dst[m->order[m->bdata[b * 4 + 2] + i]] = blk + (hq + 12 * i) * 4;
+            /* os dois triangulos de um quadrilatero apontam para o mesmo lugar */
+            for (i = 0; i < n; i++) build_dst[build_ord[m->bdata[b * 4 + 2] + i]] = blk + (hq + (quad ? i / 2 * 16 : 12 * i)) * 4;
             packet2_utils_vu_add_unpack_data(m->chain, 0, blk, (u32)m->bdata[b * 4 + 1], 1);
             packet2_utils_vu_add_start_program(m->chain, 0);
             m->bdata[b * 4] = (int)((blk - m->data) / 4);
+            m->bdata[b * 4 + 2] = kind & 0x3f;
             blk += m->bdata[b * 4 + 1] * 4;
         }
     }
@@ -395,6 +440,39 @@ fail:
 
 int vu1_mesh_layout(void) { return build_tex && !build_buf ? mesh_layout(build_ntri) : 0; }
 
+static int same_vert(const float *a, const float *b)
+{
+    return a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[12] == b[12] && a[13] == b[13] &&
+           a[8] == b[8] && a[9] == b[9] && a[10] == b[10];
+}
+
+/* montagem com copia: triangulos seguidos com um lado igual viram um quadrilatero (os 4 vertices ficam no lugar do primeiro) */
+static void find_quads(int ntri)
+{
+#ifndef LDN_OLDVU
+    int t, i, j;
+    for (t = 0; t + 1 < ntri; t++) {
+        float *a = build_buf + t * 48, *b = a + 48, q[64];
+        if (!build_tex[t] || build_tex[t] != build_tex[t + 1] || (build_tex[t] & 0xc0) || TX_IS_FIT(build_tex[t])) continue;
+        for (i = 0; i < 3; i++) {
+            for (j = 0; j < 3; j++)
+                if (same_vert(a + i * 16, b + (j + 1) % 3 * 16) && same_vert(a + (i + 1) % 3 * 16, b + j * 16)) break;
+            if (j < 3) break;
+        }
+        if (i == 3) continue;
+        memcpy(q, a + (i + 1) % 3 * 16, 16 * sizeof(float));             /* a diagonal 0-2 e o lado comum */
+        memcpy(q + 16, a + (i + 2) % 3 * 16, 16 * sizeof(float));
+        memcpy(q + 32, a + i * 16, 16 * sizeof(float));
+        memcpy(q + 48, b + (j + 2) % 3 * 16, 16 * sizeof(float));
+        memcpy(a, q, sizeof(q));
+        build_tex[t] |= KIND_QUAD; build_tex[t + 1] |= KIND_QUAD;
+        t++;
+    }
+#else
+    (void)ntri;
+#endif
+}
+
 int vu1_mesh_end(void)
 {
     VuMesh *m;
@@ -402,31 +480,39 @@ int vu1_mesh_end(void)
     if (!build_tex) return -1;
     if (build_buf) {
         int ntri = build_n / 3;
+        find_quads(ntri);
         /* coordenadas de textura pequenas: o GS so enderecou ate ~16 mil texels (14.4 bits);
            u e v grandes (solo longe da origem) viram faixas esticadas no PS2 de verdade.
            A textura repete, entao cada triangulo e levado para perto de 0 */
 #ifndef LDN_OLDVU
         for (i = 0; i < ntri; i++) {
             float *v0 = build_buf + i * 48, mu, mv;
+            int nv = 3 + IS_QUAD(build_tex[i]);
             if (!build_tex[i] || (build_tex[i] & 0x80) || TX_IS_FIT(build_tex[i])) continue;   /* sem textura ou de skinning */
             mu = v0[12]; mv = v0[13];
-            for (k = 1; k < 3; k++) {
+            for (k = 1; k < nv; k++) {
                 if (v0[k * 16 + 12] < mu) mu = v0[k * 16 + 12];
                 if (v0[k * 16 + 13] < mv) mv = v0[k * 16 + 13];
             }
             mu = floorf(mu); mv = floorf(mv);
-            for (k = 0; k < 3; k++) { v0[k * 16 + 12] -= mu; v0[k * 16 + 13] -= mv; }
+            for (k = 0; k < nv; k++) { v0[k * 16 + 12] -= mu; v0[k * 16 + 13] -= mv; }
+            if (nv == 4) i++;
         }
 #endif
         if (!mesh_layout(ntri)) return -1;
-        for (i = 0; i < ntri; i++) memcpy(build_dst[i], build_buf + i * 48, 48 * sizeof(float));
+        for (i = 0; i < ntri; i++) {
+            if (IS_QUAD(build_tex[i])) {
+                for (k = 0; k < 4; k++) memcpy(build_dst[i] + strip4[k] * 16, build_buf + i * 48 + k * 16, 16 * sizeof(float));
+                i++;
+            } else memcpy(build_dst[i], build_buf + i * 48, 48 * sizeof(float));
+        }
     }
     if (build_slot < 0) { build_drop(); return -1; }
     slot = build_slot;
     m = &meshes[slot];
     /* esfera de cada lote: centro da caixa e o vertice mais longe dele */
     for (b = 0; b < m->nb; b++) {
-        int n = m->bdata[b * 4 + 3] * 3, q, j;
+        int n = ((const int *)(m->data + m->bdata[b * 4] * 4))[0], q, j;       /* vertices do lote */
         const float *v = m->data + (m->bdata[b * 4] + m->bdata[b * 4 + 1] - n * 4) * 4;
         float lo[3], hi[3], r2 = 0.0f, *sp = m->sph + b * 4;
         for (j = 0; j < 3; j++) lo[j] = hi[j] = v[j];
@@ -466,20 +552,33 @@ void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b)
 
 static float amb_tint[4];
 
-void vu1_mesh_light_clear(int mesh)
+/* luz fixa dos lampioes (4o float do 2o qword de cada vertice: 0 a 255; negativo = vidro de janela ou lampiao, que acende na
+   cor do vidro): escreve lamp * k na luz somada, no lugar do que houver la. k = 0 apaga tudo (e tira a das fogueiras) */
+void vu1_mesh_lamps(int mesh, float k)
 {
+    static const float cor[2][3] = { { 0.92f, 0.57f, 0.265f }, { 1.0f, 0.76f, 0.38f } };
     VuMesh *m;
     int b;
+    float ia = 1.0f - amb_tint[3];
     if (mesh < 0 || mesh >= nmeshes) return;
     m = &meshes[mesh];
     if (!m->data || !m->textured || !m->bdata) return;
     for (b = 0; b < m->nb; b++) {
         float *blk = m->data + m->bdata[b * 4] * 4, *v;
         const int *hdr = (const int *)blk;
-        int k;
-        if (hdr[1] != 1) continue;               /* so lotes com textura (o 2o qword dos outros e a normal) */
+        int i, c;
+        if (hdr[1] != 1 && hdr[1] != 4) continue;   /* so lotes de cenario (o 2o qword dos outros e a normal) */
         v = blk + TEX_HQ * 4;
-        for (k = 0; k < hdr[0]; k++, v += 16) v[4] = v[5] = v[6] = 0.0f;
+        for (i = 0; i < hdr[0]; i++, v += 16) {
+            float w = v[7] * k;
+            const float *f = cor[w < 0.0f];
+            if (w == 0.0f) { v[4] = v[5] = v[6] = 0.0f; continue; }
+            if (w < 0.0f) w = -w;
+            for (c = 0; c < 3; c++) {
+                float L = w * f[c], lim = 255.0f - (v[8 + c] * ia + amb_tint[c] * amb_tint[3]);
+                v[4 + c] = L < lim ? L : lim > 0.0f ? lim : 0.0f;
+            }
+        }
     }
 }
 
@@ -496,18 +595,21 @@ void vu1_mesh_light_add(int mesh, const float L[7])
         const int *hdr = (const int *)blk;
         const float *sp = m->sph + b * 4;
         float dx = sp[0] - L[0], dy = sp[1] - L[1], dz = sp[2] - L[2], rr = L[3] + sp[3];
-        int k, j, c;
-        if (hdr[1] != 1 || dx * dx + dy * dy + dz * dz > rr * rr) continue;
+        int k, j, c, nv;
+        if ((hdr[1] != 1 && hdr[1] != 4) || dx * dx + dy * dy + dz * dz > rr * rr) continue;
         v = blk + TEX_HQ * 4;
-        for (k = 0; k + 2 < hdr[0]; k += 3, v += 48) {
-            /* normal do triangulo (para fora: como o chao, que da +y) */
-            float ax = v[16] - v[0], ay = v[17] - v[1], az = v[18] - v[2];
-            float bx = v[32] - v[0], by = v[33] - v[1], bz = v[34] - v[2];
+        nv = hdr[1] == 4 ? 4 : 3;
+        for (k = 0; k + nv <= hdr[0]; k += nv, v += nv * 16) {
+            /* normal da face (para fora: como o chao, que da +y); num quadrilatero (guardado 1 0 2 3), pelas diagonais */
+            const float *a0 = nv == 4 ? v + 16 : v, *a1 = nv == 4 ? v + 32 : v + 16;
+            const float *b0 = v, *b1 = nv == 4 ? v + 48 : v + 32;
+            float ax = a1[0] - a0[0], ay = a1[1] - a0[1], az = a1[2] - a0[2];
+            float bx = b1[0] - b0[0], by = b1[1] - b0[1], bz = b1[2] - b0[2];
             float nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
             float nl = sqrtf(nx * nx + ny * ny + nz * nz);
             if (nl < 1e-8f) continue;
             nx /= nl; ny /= nl; nz /= nl;
-            for (j = 0; j < 3; j++) {
+            for (j = 0; j < nv; j++) {
                 float *q = v + j * 16;
                 float ex = L[0] - q[0], ey = L[1] - q[1], ez = L[2] - q[2];
                 float d = sqrtf(ex * ex + ey * ey + ez * ez), w, lam;
@@ -561,11 +663,13 @@ int vu1_mesh_batches(int mesh) { return mesh >= 0 && mesh < nmeshes ? meshes[mes
 
 const float *vu1_batch_sphere(int mesh, int b) { return meshes[mesh].sph + b * 4; }
 
-const int *vu1_batch_tris(int mesh, int b, int *count)
+const float *vu1_batch_verts(int mesh, int b, int *nverts, int *quad, int *tex)
 {
     const VuMesh *m = &meshes[mesh];
-    *count = m->bdata[b * 4 + 3];
-    return m->order + m->bdata[b * 4 + 2];
+    const float *blk = m->data + m->bdata[b * 4] * 4;
+    const int *hdr = (const int *)blk;
+    *nverts = hdr[0]; *quad = hdr[1] == 4; *tex = m->bdata[b * 4 + 2];
+    return blk + kind_head(*tex) * 4;
 }
 
 /* espaco no pacote do quadro para mais n qwords (com folga para o fim do quadro) */

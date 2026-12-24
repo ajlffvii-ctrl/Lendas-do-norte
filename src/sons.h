@@ -37,6 +37,10 @@ enum {
     SFX_LOBO_DOR,
     SFX_ZUMBI_GEME,
     SFX_ZUMBI_DOR,
+    SFX_TERRA,
+    SFX_PEDRA,
+    SFX_IMPACTO,
+    SFX_RUGIDO,
     SFX_COUNT
 };
 

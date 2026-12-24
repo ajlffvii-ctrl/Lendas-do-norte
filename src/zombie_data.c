@@ -5576,7 +5576,7 @@ static const short zombie_anim_attack2[7344] = {
     5433, 3142, 32161, 4783, 32549, -1657, -3389, -87, 1490, 32690, -1673, 260, 3466, 1508, 32548, 4538,
 };
 
-static const SkinClip zombie_clips[44] = {
+static const SkinClip zombie_clips[46] = {
     { 42, 15.162f, 1, zombie_anim_idle },
     { 60, 15.0f, 1, zombie_anim_walk },
     { 12, 15.19f, 1, zombie_anim_run },
@@ -5587,6 +5587,8 @@ static const SkinClip zombie_clips[44] = {
     { 12, 15.19f, 1, zombie_anim_run },
     { 42, 15.162f, 1, zombie_anim_idle },
     { 18, 14.167f, 0, zombie_anim_attack2 },
+    { 42, 15.162f, 1, zombie_anim_idle },
+    { 42, 15.162f, 1, zombie_anim_idle },
     { 42, 15.162f, 1, zombie_anim_idle },
     { 42, 15.162f, 1, zombie_anim_idle },
     { 42, 15.162f, 1, zombie_anim_idle },

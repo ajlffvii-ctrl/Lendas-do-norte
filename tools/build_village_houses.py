@@ -37,7 +37,7 @@ MAT = {
     "Beige": (TX["TX_KPLASTER"], (216, 200, 160)),
     "Wood": (TX["TX_KWOOD"], (150, 108, 72)),
     "Wood_Light": (TX["TX_KWOOD"], (190, 150, 104)),
-    "Wood_Side": (TX["TX_KWEAR"], (176, 140, 96)),
+    "Wood_Side": (TX["TX_KWOOD"], (176, 140, 96)),
     "Stone": (TX["TX_KROCK"], (128, 130, 138)),
     "Stone_Light": (TX["TX_KROCK"], (160, 166, 172)),
     "Stone_Dark": (TX["TX_MASONRY"], (104, 112, 124)),

@@ -18,6 +18,8 @@ int  vu1_mesh_begin(int max_verts);   /* montagem com copia: vertices e vu1_mesh
    vu1_mesh_layout (0 = nao coube) e entao os vertices, na mesma ordem, e vu1_mesh_end */
 int  vu1_mesh_begin2(int max_tris);
 void vu1_mesh_tri(int kind);
+void vu1_mesh_quad(int kind);         /* quadrilatero de cenario: 4 vertices em volta em vez de 6; kind = vu1_tex_static(tex), nao 0 */
+int  vu1_tex_static(int tex);
 int  vu1_mesh_layout(void);
 int  vu1_tex_metal(int tex);
 int  vu1_tex_fit(int tex);
@@ -31,6 +33,8 @@ void vu1_mesh_vertex_metal(float x, float y, float z, float w0, float nx, float 
 void vu1_mesh_vertex_skin_tex(float x, float y, float z, float w0, float nx, float ny, float nz, float amb,
                               float r, float g, float b, int bone0, int bone1, float u, float v, int tex);
 void vu1_mesh_vertex_tex(float x, float y, float z, float r, float g, float b, float u, float v, int tex);
+/* o mesmo com a luz fixa dos lampioes (0 a 255; negativo = vidro que acende) para vu1_mesh_lamps */
+void vu1_mesh_vertex_lamp(float x, float y, float z, float r, float g, float b, float u, float v, int tex, float lamp);
 int  vu1_mesh_end(void);
 int  vu1_mesh_count(void);            /* malhas montadas (medidor) */
 void vu1_mesh_free(int mesh);         /* libera a malha (a vaga e reaproveitada) */
@@ -41,9 +45,9 @@ extern int vu1_fail_count;            /* malhas que nao couberam na memoria (med
 /* troca a cor de um vertice ja gravado (aparencia do heroi) */
 void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b);
 /* luz das fogueiras nos vertices com textura de uma malha estatica (posicoes no mundo): soma uma luz pontual
-   (L = x, y, z, raio, r, g, b) com queda suave e meia-Lambert; clear zera. A VU soma isso depois da tinta da
-   noite; aqui a soma e limitada para a cor final nao passar de 255 */
-void vu1_mesh_light_clear(int mesh);
+   (L = x, y, z, raio, r, g, b) com queda suave e meia-Lambert. A VU soma isso depois da tinta da noite; aqui a soma e
+   limitada para a cor final nao passar de 255. vu1_mesh_lamps poe so a luz dos lampioes, com forca k (0 = nada) */
+void vu1_mesh_lamps(int mesh, float k);
 void vu1_mesh_light_add(int mesh, const float L[7]);
 void vu1_static_dirty(void);   /* a proxima malha estatica reenvia as constantes (tinta mudou) */
 /* reescreve posicao e normal (malha sem textura, ja no espaco do osso 0) */
@@ -54,7 +58,9 @@ int  vu1_frame_id(void);
 /* lotes de uma malha (para desenhar so os longe da camera pela VU1 e o resto pelo EE) */
 int  vu1_mesh_batches(int mesh);
 const float *vu1_batch_sphere(int mesh, int b);              /* x, y, z, raio (modelo) */
-const int *vu1_batch_tris(int mesh, int b, int *count);      /* triangulos originais */
+/* os vertices de um lote de cenario, para o EE desenhar o que encosta na camera: 16 floats cada (x y z 1, luz somada, -, cor,
+   -, u v, -, -), 3 por triangulo ou, com quad, 4 por quadrilatero na ordem 1 0 2 3 */
+const float *vu1_batch_verts(int mesh, int b, int *nverts, int *quad, int *tex);
 int  vu1_room(int qw);
 void vu1_draw_batch(int mesh, int b);             /* muda a cada vu1_frame_begin */
 

@@ -35,14 +35,14 @@ TEXTURES = [
     ("sand", 128, "mod", 1.3, 54),
     ("bark", 128, "mod", 1.0, 128),
     ("needles", 128, "proc", 1.0, 160),
-    ("wood", 128, "mod", 1.0, 64),
+    ("estrada", 128, "alpha", 1.0, 48),   # beira, sulcos e calcamento das estradas, com recorte
     ("plank", 128, "mod", 1.1, 64),
     ("shingle", 128, "mod", 1.0, 64),
     ("masonry", 128, "mod", 1.0, 72),
-    ("ruin", 128, "mod", 1.0, 64),
+    ("lapide", 128, "alpha", 1.0, 45),    # pedras com runas, lapides, grade de ferro (cemiterio)
     ("water", 128, "proc", 1.0, 23),
     ("kwood", 256, "col", 1.0, 170),
-    ("kwear", 128, "col", 1.0, 170),     # 128: sobra memoria de video para o reflexo do metal
+    ("nordico", 128, "alpha", 1.0, 80),   # taubilhas dos telhados e faixa entalhada, com recorte
     ("krock", 128, "col", 1.0, 45),
     ("kplaster", 128, "col", 1.0, 64),
     ("metal", 128, "proc", 1.0, 114),     # reflexo das armaduras e armas (matcap)
@@ -51,7 +51,7 @@ TEXTURES = [
     ("tuft", 64, "alpha", 1.0, 120),      # tufo de capim (chao perto da camera)
     ("flowers", 64, "alpha", 1.0, 120),   # capim com flores do campo
     ("bushleaf", 64, "alpha", 1.0, 100),  # folhas miudas dos arbustos, com frutinhas
-    ("ivy", 64, "alpha", 1.0, 110),       # hera que repete sem emenda (ruinas) e musgo
+    ("ivy", 64, "alpha", 1.0, 110),       # hera que repete sem emenda e musgo
     ("clouds", 128, "cloud", 1.0, 0),     # nuvens (indice = opacidade; paleta branca com alfa)
     ("treeimp", 128, "imp", 1.0, 0),      # arvores e arbusto de longe: a propria arvore vista de lado (4 quadros 64x64)
 ]
@@ -59,14 +59,11 @@ SEM_USO = {"plank", "shingle", "kplaster"}     # nada no jogo usa mais: a vaga f
 NMIP = 3     # niveis extras de mipmap (1/2, 1/4, 1/8)
 
 
+NEUTRO = {"lapide": (112, 128)}        # quadrado (de a ate b, nos dois eixos) que devolve a cor do vertice: pecas de cor chapada
+
+
 def source(name, n):
-    if name == "kwear":
-        im = np.asarray(Image.open(os.path.join(ASSETS, "kwood.png")).convert("RGB"), float)
-        lum = im @ np.array([0.3, 0.59, 0.11])
-        im = (im * 0.55 + lum[..., None] * 0.45) * np.array([0.92, 0.9, 0.86])   # madeira gasta: mais cinza
-        im = Image.fromarray(np.clip(im, 0, 255).astype(np.uint8))
-    else:
-        im = Image.open(os.path.join(ASSETS, name + ".png")).convert("RGB")
+    im = Image.open(os.path.join(ASSETS, name + ".png")).convert("RGB")
     return np.asarray(im.resize((n, n), Image.LANCZOS), float)
 
 
@@ -106,12 +103,17 @@ def alpha_tex(name, n, a=None):
     sc = min(128.0 / lum.mean(), 250.0 / np.percentile(rgb[op], 99.7))
     rgbs = np.clip(rgb * sc, 0, 255)
     pim = Image.fromarray(np.round(np.where(op[..., None], rgbs, rgbs[op].mean(0))).astype(np.uint8))
-    q = pim.quantize(255, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
-    pal = np.array(q.getpalette()[:765], np.uint32).reshape(-1, 3)
+    nc = 254 if name in NEUTRO else 255
+    q = pim.quantize(nc, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    pal = np.array(q.getpalette()[:nc * 3], np.uint32).reshape(-1, 3)
     pal = np.vstack([pal, np.zeros((256 - len(pal), 3), np.uint32)])
+    if name in NEUTRO:
+        pal[254] = 128
     pal[255] = np.round(rgbs[op].mean(0)).astype(np.uint32)   # cor do transparente = media (sem borda preta no filtro)
     idx = np.asarray(q, np.uint8).copy()
     idx[~op] = 255
+    if name in NEUTRO:
+        idx[slice(*NEUTRO[name]), slice(*NEUTRO[name])] = 254
     mipl = []
     cur, cal = rgbs * al[..., None], al
     for _ in range(NMIP):
@@ -123,6 +125,10 @@ def alpha_tex(name, n, a=None):
         im = Image.fromarray(np.round(np.clip(col, 0, 255)).astype(np.uint8))
         m = np.asarray(im.quantize(palette=q, dither=Image.Dither.NONE), np.uint8).copy()
         m[cal < 0.42] = 255          # um pouco mais generoso: a copa nao some de longe
+        if name in NEUTRO:
+            f = n // m.shape[0]
+            i = slice(NEUTRO[name][0] // f, NEUTRO[name][1] // f)
+            m[i, i] = 254
         mipl.append(m)
     alpha = np.full(256, 0x80, np.uint32); alpha[255] = 0
     return idx, pal, alpha, mipl, sc
@@ -141,7 +147,7 @@ def mips(rgb, qimg):
 
 # ---- arvores de longe (impostores): cada modelo desenhado de lado, com as texturas do jogo ----
 IMP_MODELS = ["oak1", "oak2", "oak3", "bush1"]   # quadros: (0,0) (1,0) (0,1) (1,1) do atlas 128x128
-IMP_TEX = {3: "rock", 6: "bark", 7: "needles", 8: "wood", 19: "leaves", 23: "bushleaf"}
+IMP_TEX = {3: "rock", 6: "bark", 7: "needles", 19: "leaves", 23: "bushleaf"}
 
 
 def tree_model(nm):
@@ -349,6 +355,8 @@ def main():
     carr(lines, "ti_fx", fidx)
     for lv, m in enumerate(fmips):
         carr(lines, "ti_fx_m%d" % (lv + 1), m)
+    lines.append("/* cor do vertice que devolve a cor propria da folha das estradas (world.c monta as estradas) */")
+    lines.append("const float tex_road_gain = %.3ff;" % gains["estrada"])
     lines.append("")
     lines.append("const TexImage tex_images[TX_COUNT] = {")
     lines.append("    { 0, 0, 0, 0, { 0, 0, 0 }, 0 },")
@@ -364,6 +372,8 @@ def main():
     lines.append("    { 0, 0, 0, 0, { 0, 0, 0 }, 0 },")
     lines.append("};")
     open(os.path.join(out, "tex_data.c"), "w").write("\n".join(lines) + "\n")
+    antes = json.load(open(os.path.join(ASSETS, "gain.json")))
+    gains.update({n: antes[n] for n in SEM_USO if n in antes})               # ainda citadas pelos materiais do kit
     json.dump(gains, open(os.path.join(ASSETS, "gain.json"), "w"), indent=1)
     p = os.environ.get("PREVIEW")
     if p:

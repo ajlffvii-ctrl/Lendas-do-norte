@@ -71,7 +71,9 @@ typedef enum { CLIP_IDLE, CLIP_WALK, CLIP_RUN, CLIP_ATTACK, CLIP_DEATH, CLIP_HIT
                CLIP_FOLD, CLIP_CARRY, CLIP_YES, CLIP_WATER,
                /* arco (tools/build_bow.py): mirando com a corda puxada; soltando a flecha */
                CLIP_BOW_AIM, CLIP_BOW_SHOT,
-               CLIP_BOW_LOAD } SkinClipId;   /* puxando a corda (depois segue em CLIP_BOW_AIM) */
+               CLIP_BOW_LOAD,   /* puxando a corda (depois segue em CLIP_BOW_AIM) */
+               /* mortos-vivos (tools/build_rise.py): saindo da terra; golpe pesado do chefe */
+               CLIP_RISE, CLIP_SLAM } SkinClipId;
 
 /* estado de animacao de uma instancia, com transicao suave entre clipes */
 typedef struct SkinAnim_ {

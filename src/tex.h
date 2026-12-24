@@ -4,14 +4,17 @@
 #define TEX_H
 
 enum {
-    TX_NONE, TX_GRASS, TX_DIRT, TX_ROCK, TX_SNOW, TX_SAND, TX_BARK, TX_NEEDLES, TX_WOOD,
-    TX_PLANK, TX_SHINGLE, TX_MASONRY, TX_RUIN, TX_WATER,
-    TX_KWOOD, TX_KWEAR, TX_KROCK, TX_KPLASTER,   /* texturas com cor propria (modelos do kit de Quaternius) */
+    TX_NONE, TX_GRASS, TX_DIRT, TX_ROCK, TX_SNOW, TX_SAND, TX_BARK, TX_NEEDLES,
+    TX_ESTRADA,  /* estradas: beira, sulcos e pedras do calcamento, com recorte (faixas em world.c, tools/make_textures.py) */
+    TX_PLANK, TX_SHINGLE, TX_MASONRY,
+    TX_LAPIDE,   /* cemiterio: runas, lapides, grade de ferro, com recorte; o canto cinza serve as pecas de cor chapada */
+    TX_WATER,
+    TX_KWOOD, TX_NORDICO, TX_KROCK, TX_KPLASTER,   /* cor propria: madeira do kit de Quaternius, taubilhas e entalhes, pedra */
     TX_METAL,    /* reflexo de metal (matcap): s,t pela normal na camera */
     TX_LEAVES, TX_PINEBR,   /* folhagem com recorte (alfa 0 = descarta no teste de alfa do GS) */
     TX_TUFT, TX_FLOWERS,    /* capim e flores do chao, com recorte */
     TX_BUSHLEAF,            /* folhas dos arbustos, com recorte */
-    TX_IVY,                 /* hera que repete (paredes das ruinas, musgo), com recorte */
+    TX_IVY,                 /* hera que repete (taverna, cemiterio), com recorte */
     TX_CLOUDS,              /* nuvens: indice = opacidade (desenhadas com mistura, logo depois do ceu) */
     TX_TREEIMP,             /* arvores e arbusto de longe vistos de lado (2x2 quadros), com recorte */
     TX_FX,       /* atlas de particulas 2x2 (fogo, fumaca, brilho, sangue), com alfa */
@@ -46,5 +49,6 @@ extern const TexImage tex_images[TX_COUNT];   /* w = 0: vaga sem uso (nao ocupa 
 /* impostores (TX_TREEIMP): por quadro, lado em metros e y da base do modelo; cor do vertice neutra */
 extern const float tex_imp_info[4][2];
 extern const int tex_imp_shade;
+extern const float tex_road_gain;
 
 #endif

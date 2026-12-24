@@ -4,10 +4,10 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 
 ## Conteúdo da demo
 
-- Mapa aberto de 1 x 1 km: vila de Pedrafria e mais três vilas, florestas densas (cerca de 10 mil árvores e 19 mil arbustos), lago, trilhas e as ruínas de Valdrun, cercado por uma cordilheira nevada
+- Mapa aberto de 1 x 1 km: vila de Pedrafria e mais três vilas, florestas densas (cerca de 10 mil árvores e 19 mil arbustos), lago, estradas de terra com sulcos de carroça e o cemitério de Valdrun, cercado por uma cordilheira nevada
 - Câmera em terceira pessoa, combate com espada, arco e flecha, bola de fogo com mira assistida, corrida, pulo e poções
 - Vida, magia e vigor, com subida de nível pela experiência
-- Lobos (com matilhas nas matas fechadas), ursos, bandidos com adagas e arcos, draugr (mais numerosos e perigosos à noite) e o chefe Senhor Draugr
+- Lobos (com matilhas nas matas fechadas), ursos, bandidos com adagas e arcos, mortos-vivos que saem da terra (mais numerosos e perigosos à noite) e o chefe Senhor Draugr
 - Missão completa com o NPC Bjorn, bússola com marcador de objetivo e inimigos, baú escondido
 - Criação de personagem: sexo, cabelo, cor do cabelo, tom de pele e barba
 - Roupas de tecido para o herói, os moradores e os bandidos: moldes costurados e simulados sobre o corpo, com textura própria
@@ -169,18 +169,36 @@ pálpebra de cima e, na piscada, trocam por cílios na emenda das pálpebras fec
 
 As animações ficam guardadas com 16 bits por número (rotação /32767, deslocamento /8192), metade da memória.
 
-**Casas, cerca e caixotes** usam o **Medieval Village MegaKit** de [Quaternius](https://quaternius.com)
-(CC0; cópia só com glTF em [J-Ponzo/gltf-medieval-village-megakit](https://github.com/J-Ponzo/gltf-medieval-village-megakit)).
-A casa nórdica é montada por `tools/build_props.py`: alicerce de pedra, paredes de tábuas verticais, vigas e
-cantoneiras de madeira escura, telhado com as peças de tábua do kit, porta com moldura, janelas acesas com
-venezianas, chaminé do kit e chifres cruzados na cumeeira (~1000 triângulos perto, ~90 longe):
-`python3 tools/build_props.py PASTA/glTF src`.
+**Casas e taverna** são construções próprias, modeladas por código em `tools/build_casas.py` (as malhas não vêm de pacotes;
+a madeira e a pedra usam as texturas do kit de Quaternius): casa de toras, casa de tábuas, casa de pedra e a taverna de dois pisos, com alicerce, degraus, portas entalhadas,
+janelas com venezianas, tábuas entalhadas nos oitões, cabeças de dragão ou de cavalo na cumeeira, chaminé, lenha
+empilhada e lampiões. O telhado é de **tabuinhas de madeira** em fileiras. A luz do dia e as sombras dos cantos são assadas na
+cor dos vértices. O poço, a banca, a forja, a mesa e os caixotes ainda usam peças do **Medieval Village MegaKit** de
+[Quaternius](https://quaternius.com) (CC0; cópia só com glTF em
+[J-Ponzo/gltf-medieval-village-megakit](https://github.com/J-Ponzo/gltf-medieval-village-megakit)).
+
+- Tudo sai de `python3 tools/build_props.py PASTA/glTF`, em duas versões: perto (1.600 a 2.600 triângulos nas casas, 4.500 na
+  taverna) e longe (150 a 370). `tools/cor_longe.py` desenha as duas por quatro lados e acerta a cor da versão de longe, para a troca não
+  aparecer. As faces que ninguém vê são jogadas fora.
+- As versões de perto só existem na memória quando o herói está chegando (`prop_stream` em `src/world.c`).
+- **Luz dos lampiões e das janelas**: cada vértice das casas e do chão guarda quanto recebe dos lampiões por perto; à noite essa
+  luz é somada em 16 passos, conforme escurece, e os vidros das janelas acendem.
+- **Quadriláteros na VU1**: paredes, tábuas e tabuinhas são quase todas de quatro lados. O microprograma ganhou um laço que
+  desenha cada uma como uma tira de 4 vértices (lote tipo 4 em `src/vu1_draw.vsm`, gerado por `tools/vu_gen.py` e conferido por
+  `tools/vu_check_quads.py`): 52 ciclos por triângulo em vez de 80 e um terço a menos de memória. Por isso as casas novas têm
+  muito mais detalhe e a vila continua com quase o mesmo tempo de desenho de antes.
+
+**Estradas** (`src/road.c`): o traçado são curvas suaves (Catmull-Rom) entre as vilas. O leito de terra batida, os dois sulcos de
+carroça e as beiras irregulares com cascalho são faixas recortadas nos próprios triângulos do terreno, com textura própria
+(`tex_estrada` em `tools/make_textures.py`), e vão na mesma malha da VU1 do pedaço de chão. O relevo é alisado debaixo da
+estrada. As praças das quatro vilas são calçadas com pedras em círculos, e as entradas têm lampiões e cercas.
 
 **Texturas**: fotos do [ambientCG](https://ambientcg.com) (CC0: grama Grass007, terra Ground015, rocha Rock026,
 neve Snow013, areia Ground025, casca Bark001/Bark002, tábuas Planks004/Planks023B), texturas do kit de
-Quaternius (madeira, pedra, tijolo, reboco) e duas procedurais (folhas e água). Os originais reduzidos ficam
+Quaternius (madeira, pedra, tijolo, reboco) e outras procedurais (folhas, água, tabuinhas e entalhes, estrada e calçamento,
+lápides e runas). Os originais reduzidos ficam
 em `assets/textures/`; `python3 tools/build_textures.py` gera `src/tex_data.c` em 8 bits com paleta
-(cabem 17 texturas em ~385 KB de VRAM).
+(24 texturas em 384 KB de VRAM, fora os mipmaps).
 
 Para refazer os dados: ajuste os caminhos no topo de `tools/human.py` e rode
 `python3 tools/build_humans.py src`, que regenera `src/skin_data.c`.
@@ -227,8 +245,8 @@ próprias, e **uma missão**:
   machado fica no chão da mata (brilha de leve); X pega, e Erik paga na volta.
 - **Ventoalto** (nordeste, vila de pastores): Leif pede para acabar com a matilha de 4 lobos que fez toca entre as pedras
   perto do pasto.
-- **Brumafunda** (sudoeste, vila da névoa): Yrsa, a curandeira, pede para destruir os 3 draugr que acordaram no túmulo
-  antigo (anel de pedras de pé com um altar).
+- **Brumafunda** (sudoeste, vila da névoa): Yrsa, a curandeira, pede para destruir os 3 mortos que acordaram no túmulo
+  antigo (seis covas em volta de uma pedra com runas); eles saem da terra quando o herói chega perto.
 
 Os inimigos das missões aparecem quando o morador pede ajuda e não renascem. A bússola marca as missões das vilas em
 **azul** (o lugar, o inimigo mais perto ou quem pediu, na hora de entregar), e a pausa tem a lista **Missões das vilas**.
@@ -287,15 +305,36 @@ dentro (de 85 m a 939 m).
     escudo segura de frente. Se o herói chegar a 4,5 m, guarda o arco nas costas e luta de adaga. Morto, deixa de 3 a
     6 flechas.
 - **Mais lobos nas matas fechadas**: 7 matilhas de 3 ou 4 lobos nas manchas de mata mais densa (longe das vilas,
-  tocas, acampamentos e ruínas). Mortos, voltam para a mata depois de 2,5 minutos, se o herói estiver longe.
+  tocas, acampamentos e do cemitério). Mortos, voltam para a mata depois de 2,5 minutos, se o herói estiver longe.
 - **Draugr à noite**: de noite todos os draugr (menos o chefe) batem até 50% mais forte, andam 35% mais rápido,
   veem o herói de mais longe e ficam com os olhos brilhando em azul. Além disso, até 6 draugr extras saem da terra a
-  22-36 m do herói (quase sempre na frente da câmera, com poeira e gemido; nunca dentro das vilas). Ao amanhecer os que
+  22-36 m do herói (quase sempre na frente da câmera; nunca dentro das vilas nem do cemitério, que tem os seus). Ao amanhecer os que
   sobraram queimam e voltam para a terra. Os draugr mortos também voltam mais depressa à noite.
 - Ursos, bandidos e as matilhas da mata voltam para casa depois de 2,5 minutos mortos, se o herói estiver longe.
 - **Níveis por região**: perto de Pedrafria (até 170 m) os inimigos são nível 1; no meio do mapa, nível 2; nos
   cantos, nível 3 (+40% de vida e +30% de dano por nível, e mais ouro e XP). A trava de mira mostra o nível.
 - Os números de cada tipo (vida, corrida, alcance, dano, recarga...) ficam numa tabela só em `game.c` (`kinds`).
+
+## Cemitério de Valdrun e o Senhor Draugr
+
+A nordeste de Pedrafria (pelo portão leste, seguindo a placa) fica o cemitério, no lugar das antigas ruínas: muro de pedra, portal
+de madeira com grade de ferro, lápides, cruzes, pedras com runas, árvores secas, velas acesas à noite, névoa rasteira e, no
+fundo, o túmulo do chefe. Tudo é modelado por código em `tools/build_cemiterio.py`.
+
+- **Os mortos saem das covas**: quando o herói chega perto, a terra se abre, aparece uma mão, depois a cabeça, e o morto se
+  arrasta para fora e fica de pé (2,3 s). São 8, até 3 ao mesmo tempo de dia e 4 à noite. Enquanto saem já podem ser atingidos,
+  mas não morrem. Alguns deixam uma poção.
+- **O chefe só acorda depois que todos os outros do cemitério caem**: a tampa de pedra do túmulo se arrasta, ele sobe da fossa e
+  salta para a frente do portal.
+- **Senhor Draugr**: 780 de vida (+10% por nível do herói; antes 160) e 45 de dano por golpe (+5% por nível; antes 18). A cada
+  três ataques ergue os braços e bate no chão, com 55% a mais de dano numa área de 3 m: dá para escapar correndo ou pulando. Se o
+  herói foge ou atira de longe, ele salta em cima. Só cambaleia três vezes, e com metade da vida se enfurece: olhos vermelhos,
+  mais rápido e mais forte. Deixa 150 de ouro e 3 poções, e o baú do amuleto fica ao lado do túmulo.
+- Quem foge (ou cai) deixa os que sobraram voltarem para a terra, e o chefe recupera a vida; os já derrotados continuam contando.
+  Depois de 4 minutos longe, as covas se enchem de novo (o chefe derrotado não volta).
+- As animações de sair da terra e do golpe pesado foram feitas para o jogo por `tools/build_rise.py` (poses com IK sobre o repouso
+  de cada modelo). As mesmas valem para os mortos da noite e os da missão de Yrsa.
+- Os inimigos agora contornam lápides, pedras e cercas em vez de ficar presos nelas.
 
 ## Arco e flecha
 
@@ -347,7 +386,8 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
   *20 Sword Sound Effects* e *10 Impact/Shield Blocks* (StarNinjas), golpes *37 hits/punches* (qubodup), voz do herói
   *Voice Clip Pack - Male Adventurer RPG* (wolfwoot) e da heroína *Female RPG Voice Starter Pack* (cicifyre),
   lobos *Dog Snarl Grunt Grumble* (qubodup) e *Wolf Monster Sound* (CaveboyTup), mortos-vivos *Zombie moans*
-  (Darsycho) e *Zombie Pain* (Vinrax).
+  (Darsycho) e *Zombie Pain* (Vinrax). A terra se abrindo, a tampa de pedra, o impacto no chão e o rugido do chefe foram feitos
+  por `tools/build_sounds.py` (os três primeiros por síntese, o rugido a partir do gemido CC0).
 - No PS2 o som usa o **audsrv** do PS2SDK (módulo embutido no ELF), tudo na linha principal do jogo: a cada
   quadro a música é misturada de um buffer de ~1 s por faixa e entregue ao audsrv só no espaço livre dele, e o disco é
   lido em segundo plano (`sceCdRead` sem esperar, 32 KB por vez), então o jogo nunca para esperando o disco.
@@ -358,6 +398,8 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
 
 - `src/render.c`: pipeline 3D no EE (transformação, recorte, luz, neblina)
 - `src/world.c`: terreno procedural, cenário e colisão
+- `src/road.c`: traçado das estradas
+- `src/prop_data.c`, `src/tree_data.c`, `src/tex_data.c`, `src/rise_data.c`: modelos, texturas e animações (gerados por `tools/`)
 - `src/game.c`: jogador, inimigos, missão, HUD e menus
 - `src/font.c`: fonte bitmap com acentos
 - `src/cloth.c`: tecido simulado (Verlet) para capas e para a aba de pano da armadura
@@ -369,7 +411,8 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
   `-DLDN_60FPS` para soltar). Toda espera pelo GS/VU1/DMA tem limite de 0,5 s: se o vídeo travar, o caminho
   gráfico é reiniciado (contado no HUD como `GS`) em vez de congelar o jogo; se ainda assim o jogo parar, um vigia
   mostra uma tela com a etapa, os registradores do DMA/VIF/GIF/GS e o PC do EE (endereços do `lendas.elf`)
-- `host/`: versão de teste para PC, que gera capturas de tela
+- `host/`: versão de teste para PC, que gera capturas de tela. `ROBO=1 SCRIPT=host/roteiro_missao.txt host/lendas_host` joga a
+  missão inteira sozinho (no fim deve mostrar `st=5 q=5 boss=1 amu=1`)
 
 ## Equipamentos
 
@@ -380,6 +423,5 @@ Na pausa, aperte **X** para abrir a tela de equipamentos. L1/R1 (ou o direcional
 - Cada arco tem **dano** e **puxada** (velocidade de puxar a corda); a tela mostra também as flechas.
 - Começa com roupas de viajante, espada de ferro, escudo de madeira e arco de caça. Os outros itens vêm das lojas, das recompensas de Bjorn (a armadura de couro com o capuz na primeira missão e a de aço na última, ou ouro se você já tiver comprado), dos baús e do Senhor Draugr.
 
-- **Ruínas com hera e musgo:** faixas de hera sobem pelos pilares e arcos (textura própria que repete sem emenda, recortada pelo teste de alfa) e há tapetes de musgo em cima das pedras; tudo vai junto na malha da VU1 de cada ruína.
 - **Reflexo no lago:** o céu e as nuvens (que andam com o vento) se refletem na água, mais forte quanto mais de lado se olha (efeito Fresnel) com um leve tremor de ondinhas. A camada é desenhada depois da VU1, testando a profundidade sem gravar.
 - **Boca que mexe ao falar:** moradores e o Bjorn têm mandíbula: o lábio de baixo, o queixo e a barba descem de verdade a cada sílaba (abertura variada, pausas entre palavras, movimento suave), mostrando o interior da boca com dentes e língua. A mandíbula reaproveita o osso da ponta do pé esquerdo (`ball_leaf_l`, que nas animações anda colado no `ball_l`); `tools/patch_jaw.py` aplica isso nos `skin_data*.c` já gerados, e `tools/patch_cabelo.py` levanta os cabelos que deixavam a pele aparecer em manchas. O Bjorn também pisca.
