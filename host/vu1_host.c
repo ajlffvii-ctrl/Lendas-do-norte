@@ -12,6 +12,11 @@ int vu1_active(void) { return vprof(); }
 void vu1_set_enabled(int on) { (void)on; }
 int vu1_enabled(void) { return 0; }
 int vu1_mesh_begin(int max_verts) { (void)max_verts; return vprof(); }
+int vu1_mesh_begin2(int max_tris) { (void)max_tris; return vprof(); }
+void vu1_mesh_tri(int kind) { (void)kind; }
+int vu1_mesh_layout(void) { return vprof(); }
+int vu1_tex_metal(int tex) { (void)tex; return 0; }
+int vu1_tex_fit(int tex) { (void)tex; return 0; }
 void vu1_mesh_vertex(float x, float y, float z, float w0, float nx, float ny, float nz, float amb,
                      float r, float g, float b, int bone0, int bone1)
 { (void)x; (void)y; (void)z; (void)w0; (void)nx; (void)ny; (void)nz; (void)amb; (void)r; (void)g; (void)b; (void)bone0; (void)bone1; vp_verts++; }

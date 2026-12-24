@@ -1,0 +1,519 @@
+#define _DEFAULT_SOURCE
+/* Plataforma de teste no PC: rasterizador por software + entradas por roteiro.
+   Gera capturas PPM dos quadros pedidos. Nao vai para o PS2. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <time.h>
+#include "/home/claude/lendas/src/platform.h"
+#include "/home/claude/lendas/src/tex.h"
+
+#define W 640
+#define H 448
+
+static unsigned char fb[H][W][3];
+static float zb[H][W];
+int host_frame;
+
+typedef struct { int frames; unsigned buttons; float lx, ly, rx, ry; int tp; } Step;
+extern void game_teleport(float x, float z, float yaw);
+static Step steps[20000];
+static int nsteps, cur_step, step_left;
+static int snaps[256], nsnaps;
+static const char *outdir = "out";
+static int total_frames;
+
+static unsigned parse_buttons(const char *s)
+{
+    unsigned b = 0;
+    if (strstr(s, "UP")) b |= BTN_UP;
+    if (strstr(s, "DOWN")) b |= BTN_DOWN;
+    if (strstr(s, "LEFT")) b |= BTN_LEFT;
+    if (strstr(s, "RIGHT")) b |= BTN_RIGHT;
+    if (strstr(s, "CROSS")) b |= BTN_CROSS;
+    if (strstr(s, "SQUARE")) b |= BTN_SQUARE;
+    if (strstr(s, "TRIANGLE")) b |= BTN_TRIANGLE;
+    if (strstr(s, "CIRCLE")) b |= BTN_CIRCLE;
+    if (strstr(s, "L1")) b |= BTN_L1;
+    if (strstr(s, "R1")) b |= BTN_R1;
+    if (strstr(s, "L2")) b |= BTN_L2;
+    if (strstr(s, "R2")) b |= BTN_R2;
+    if (strstr(s, "START")) b |= BTN_START;
+    if (strstr(s, "R3")) b |= BTN_R3;
+    if (strstr(s, "L3")) b |= BTN_L3;
+    if (strstr(s, "SELECT")) b |= BTN_SELECT;
+    return b;
+}
+
+int plat_init(void)
+{
+    const char *script = getenv("SCRIPT"), *snap = getenv("SNAP"), *o = getenv("OUT");
+    char line[256];
+    FILE *f;
+    if (o) outdir = o;
+    if (script && (f = fopen(script, "r"))) {
+        while (fgets(line, sizeof line, f) && nsteps < 20000) {
+            Step s;
+            char btn[128];
+            memset(&s, 0, sizeof s);
+            if (line[0] == '#' || line[0] == '\n') continue;
+            if (!strncmp(line, "@tp", 3)) {
+                s.tp = 1; s.frames = 1;
+                sscanf(line + 3, "%f %f %f", &s.lx, &s.ly, &s.rx);
+                steps[nsteps++] = s; total_frames += 1;
+                continue;
+            }
+            if (sscanf(line, "%d %127s %f %f %f %f", &s.frames, btn, &s.lx, &s.ly, &s.rx, &s.ry) >= 2) {
+                s.buttons = parse_buttons(btn);
+                steps[nsteps++] = s;
+                total_frames += s.frames;
+            }
+        }
+        fclose(f);
+    }
+    if (snap) {
+        char *dup = strdup(snap), *tok = strtok(dup, ",");
+        while (tok && nsnaps < 256) { snaps[nsnaps++] = atoi(tok); tok = strtok(NULL, ","); }
+        free(dup);
+    }
+    if (total_frames == 0) total_frames = 120;
+    step_left = nsteps ? steps[0].frames : 0;
+    return 1;
+}
+
+int plat_width(void) { return W; }
+int plat_height(void) { return H; }
+int plat_running(void) { return host_frame < total_frames; }
+float plat_dt(void) { return 1.0f / 60.0f; }
+float plat_work_ms(void) { return 0.0f; }
+float plat_wait_ms(void) { return 0.0f; }
+extern float sim_livre(void); float plat_free_mb(void) { return sim_livre(); }
+unsigned int plat_cycles(void) { return (unsigned int)(clock() * (294912000.0 / CLOCKS_PER_SEC)); }
+int h_plat_tex_regs(int tex, unsigned long long r[3]) { r[0] = r[1] = r[2] = 0; return tex > 0 && tex < TX_COUNT; }
+
+void plat_input(Input *in)
+{
+    memset(in, 0, sizeof *in);
+    while (cur_step < nsteps && step_left <= 0) {
+        cur_step++;
+        if (cur_step < nsteps) step_left = steps[cur_step].frames;
+    }
+    if (cur_step < nsteps) {
+        Step *s = &steps[cur_step];
+        if (s->tp) { game_teleport(s->lx, s->ly, s->rx); step_left--; return; }
+        in->buttons = s->buttons;
+        in->lx = s->lx; in->ly = s->ly; in->rx = s->rx; in->ry = s->ry;
+        step_left--;
+    }
+}
+
+void plat_begin(unsigned char r, unsigned char g, unsigned char b)
+{
+    int x, y;
+    for (y = 0; y < H; y++)
+        for (x = 0; x < W; x++) {
+            fb[y][x][0] = r; fb[y][x][1] = g; fb[y][x][2] = b;
+            zb[y][x] = 0.0f;
+        }
+}
+
+static float edge(float ax, float ay, float bx, float by, float px, float py)
+{
+    return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+}
+
+static int nodraw = -1;
+long host_tris;
+void plat_tri(const SV *a, const SV *b, const SV *c)
+{
+    if (nodraw < 0) nodraw = getenv("NODRAW") != 0;
+    host_tris++;
+    if (nodraw) return;
+    float area = edge(a->x, a->y, b->x, b->y, c->x, c->y);
+    int minx, maxx, miny, maxy, x, y;
+    if (area == 0.0f) return;
+    minx = (int)(a->x < b->x ? (a->x < c->x ? a->x : c->x) : (b->x < c->x ? b->x : c->x));
+    maxx = (int)(a->x > b->x ? (a->x > c->x ? a->x : c->x) : (b->x > c->x ? b->x : c->x)) + 1;
+    miny = (int)(a->y < b->y ? (a->y < c->y ? a->y : c->y) : (b->y < c->y ? b->y : c->y));
+    maxy = (int)(a->y > b->y ? (a->y > c->y ? a->y : c->y) : (b->y > c->y ? b->y : c->y)) + 1;
+    if (minx < 0) minx = 0;
+    if (miny < 0) miny = 0;
+    if (maxx > W) maxx = W;
+    if (maxy > H) maxy = H;
+    for (y = miny; y < maxy; y++)
+        for (x = minx; x < maxx; x++) {
+            float px = x + 0.5f, py = y + 0.5f;
+            float w0 = edge(b->x, b->y, c->x, c->y, px, py) / area;
+            float w1 = edge(c->x, c->y, a->x, a->y, px, py) / area;
+            float w2 = 1.0f - w0 - w1;
+            float q;
+            if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+            q = w0 * a->q + w1 * b->q + w2 * c->q;
+            if (q < zb[y][x]) continue;   /* teste GEQUAL como no GS */
+            zb[y][x] = q;
+            fb[y][x][0] = (unsigned char)(w0 * a->r + w1 * b->r + w2 * c->r);
+            fb[y][x][1] = (unsigned char)(w0 * a->g + w1 * b->g + w2 * c->g);
+            fb[y][x][2] = (unsigned char)(w0 * a->b + w1 * b->b + w2 * c->b);
+        }
+}
+
+void plat_rect(float fx, float fy, float w, float h, unsigned char r, unsigned char g, unsigned char b)
+{
+    int x0 = (int)(fx + 0.5f), y0 = (int)(fy + 0.5f), x1 = (int)(fx + w + 0.5f), y1 = (int)(fy + h + 0.5f), x, y;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > W) x1 = W;
+    if (y1 > H) y1 = H;
+    for (y = y0; y < y1; y++)
+        for (x = x0; x < x1; x++) {
+            fb[y][x][0] = r; fb[y][x][1] = g; fb[y][x][2] = b;
+            zb[y][x] = 1.0f;
+        }
+}
+
+/* particulas: guardadas e desenhadas no fim do quadro (como no PS2) */
+#define MAX_SPR 480
+typedef struct { float x, y, q, h; unsigned char cell, r, g, b, a, add; } Spr;
+static Spr spr[MAX_SPR];
+static int nspr;
+
+void plat_sprite(float sx, float sy, float q, float half, int cell,
+                 unsigned char r, unsigned char g, unsigned char b, unsigned char a, int additive)
+{
+    Spr *s;
+    if (nspr >= MAX_SPR || half < 0.4f || a == 0) return;
+    s = &spr[nspr++];
+    s->x = sx; s->y = sy; s->q = q; s->h = half > 400.0f ? 400.0f : half;
+    s->cell = (unsigned char)(cell & 3); s->r = r; s->g = g; s->b = b; s->a = a; s->add = (unsigned char)(additive != 0);
+}
+
+static int spr_cmp(const void *pa, const void *pb)
+{
+    const Spr *a = (const Spr *)pa, *b = (const Spr *)pb;
+    if (a->add != b->add) return a->add - b->add;
+    return a->q < b->q ? -1 : a->q > b->q ? 1 : 0;
+}
+
+static void fx_flush(void)
+{
+    const TexImage *t = &tex_images[TX_FX];
+    int i, x, y;
+    if (nodraw > 0) { nspr = 0; return; }
+    qsort(spr, (size_t)nspr, sizeof(Spr), spr_cmp);
+    for (i = 0; i < nspr; i++) {
+        const Spr *s = &spr[i];
+        int x0 = (int)(s->x - s->h), x1 = (int)(s->x + s->h) + 1, y0 = (int)(s->y - s->h), y1 = (int)(s->y + s->h) + 1;
+        float u0 = (float)((s->cell & 1) * 64 + 1), v0 = (float)((s->cell >> 1) * 64 + 1);
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 > W) x1 = W;
+        if (y1 > H) y1 = H;
+        for (y = y0; y < y1; y++)
+            for (x = x0; x < x1; x++) {
+                float fu = u0 + ((x + 0.5f) - (s->x - s->h)) / (2.0f * s->h) * 62.0f - 0.5f;
+                float fv = v0 + ((y + 0.5f) - (s->y - s->h)) / (2.0f * s->h) * 62.0f - 0.5f;
+                int xa = (int)floorf(fu), ya = (int)floorf(fv), k;
+                float ax = fu - xa, ay = fv - ya, ta, al;
+                if (s->q < zb[y][x]) continue;
+                if (xa < 0) xa = 0;
+                if (ya < 0) ya = 0;
+                if (xa > 126) xa = 126;
+                if (ya > 126) ya = 126;
+                {
+                    float a00 = (float)(t->pal[t->idx[ya * 128 + xa]] >> 24), a10 = (float)(t->pal[t->idx[ya * 128 + xa + 1]] >> 24);
+                    float a01 = (float)(t->pal[t->idx[(ya + 1) * 128 + xa]] >> 24), a11 = (float)(t->pal[t->idx[(ya + 1) * 128 + xa + 1]] >> 24);
+                    ta = (a00 + (a10 - a00) * ax) * (1 - ay) + (a01 + (a11 - a01) * ax) * ay;
+                }
+                al = ta * (float)s->a / (128.0f * 128.0f);
+                for (k = 0; k < 3; k++) {
+                    float c = (float)(k == 0 ? s->r : k == 1 ? s->g : s->b), d = (float)fb[y][x][k], o;
+                    o = s->add ? d + c * al : d + (c - d) * al;
+                    fb[y][x][k] = (unsigned char)(o > 255.0f ? 255.0f : o);
+                }
+            }
+    }
+    nspr = 0;
+}
+
+/* arvores de longe (impostores): como no PS2, com recorte, neblina e Z gravado */
+static unsigned char hfog[3];
+#define MAX_TSPR 800
+typedef struct { float sx, sy, hw, hh, q, f; int cell, shade, mip; } TSpr;
+static TSpr tspr[MAX_TSPR];
+static int ntspr;
+
+void plat_tree_sprite(float sx, float sy, float hw, float hh, float q, int cell, int shade, float fog, int mip)
+{
+    TSpr *t;
+    if (ntspr >= MAX_TSPR || hh < 0.5f || hw < 0.25f) return;
+    t = &tspr[ntspr++];
+    t->sx = sx; t->sy = sy; t->hw = hw; t->hh = hh; t->q = q; t->f = fog; t->cell = cell & 3; t->shade = shade; t->mip = mip;
+}
+
+static void tspr_flush(void)
+{
+    const TexImage *t = &tex_images[TX_TREEIMP];
+    int i, x, y, k;
+    if (nodraw > 0) { ntspr = 0; return; }
+    for (i = 0; i < ntspr; i++) {
+        const TSpr *s = &tspr[i];
+        int x0 = (int)(s->sx - s->hw), x1 = (int)(s->sx + s->hw) + 1, y0 = (int)(s->sy - s->hh), y1 = (int)(s->sy + s->hh) + 1;
+        float u0 = (float)((s->cell & 1) * 64 + 1), v0 = (float)((s->cell >> 1) * 64 + 1);
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 > W) x1 = W;
+        if (y1 > H) y1 = H;
+        for (y = y0; y < y1; y++)
+            for (x = x0; x < x1; x++) {
+                int tu = (int)(u0 + ((x + 0.5f) - (s->sx - s->hw)) / (2.0f * s->hw) * 62.0f);
+                int tv = (int)(v0 + ((y + 0.5f) - (s->sy - s->hh)) / (2.0f * s->hh) * 62.0f);
+                unsigned int c;
+                if (tu < 0 || tv < 0 || tu > 127 || tv > 127) continue;
+                c = t->pal[t->idx[tv * 128 + tu]];
+                if ((c >> 24) < 0x10) continue;            /* teste de alfa */
+                if (s->q < zb[y][x]) continue;
+                zb[y][x] = s->q;
+                for (k = 0; k < 3; k++) {
+                    float v = (float)((c >> (8 * k)) & 255) * (float)s->shade / 128.0f;
+                    v = v + ((float)hfog[k] - v) * s->f;
+                    fb[y][x][k] = (unsigned char)(v > 255.0f ? 255.0f : v < 0.0f ? 0.0f : v);
+                }
+            }
+    }
+    ntspr = 0;
+}
+
+void plat_end(void)
+{
+    int i;
+    tspr_flush();
+    fx_flush();
+    for (i = 0; i < nsnaps; i++)
+        if (snaps[i] == host_frame) {
+            char path[256];
+            FILE *f;
+            snprintf(path, sizeof path, "%s/frame_%05d.ppm", outdir, host_frame);
+            f = fopen(path, "wb");
+            if (f) {
+                fprintf(f, "P6\n%d %d\n255\n", W, H);
+                fwrite(fb, 1, sizeof fb, f);
+                fclose(f);
+            }
+        }
+    host_frame++;
+}
+
+/* ---------- texturas (igual ao GS: modula a cor do vertice e neblina por vertice) ---------- */
+static unsigned char hfog[3] = { 160, 170, 180 };   /* (declarada antes, para as arvores de longe) */
+
+int h_plat_tex_init(void) { return 1; }
+static const TexImage *tex_outfit, *tex_npc;
+static TexImage npc_lv[4];           /* niveis da roupa de morador (256, 128, 64, 32) */
+void h_plat_tex_set(int tex, const void *image) { if (tex == TX_OUTFIT) tex_outfit = (const TexImage *)image; }
+void h_plat_outfit_npc(const void *image, int far_)
+{
+    const TexImage *t = (const TexImage *)image;
+    int k;
+    (void)far_;
+    if (tex_npc == t) return;
+    tex_npc = t;
+    for (k = 0; k < 4; k++) {
+        npc_lv[k] = *t;
+        npc_lv[k].w = npc_lv[k].h = 256 >> k;
+        if (k) npc_lv[k].idx = t->mip[k - 1];
+    }
+}
+/* nivel do mipmap pela distancia, como o GS (LOD = log2(z) + log2(densidade / foco)), para as roupas de morador */
+static const TexImage *npc_level(int tex, float q)
+{
+    int k = (int)floorf(log2f(0.25f / (q > 1e-6f ? q : 1e-6f) * 150.0f / 457.0f / ((float)W / 640.0f)) + 0.5f);
+    if (k < (tex == TX_NPCFAR)) k = tex == TX_NPCFAR;
+    return &npc_lv[k > 3 ? 3 : k];
+}
+static const TexImage *tex_get(int tex) { return tex == TX_OUTFIT ? tex_outfit : tex == TX_NPC || tex == TX_NPCFAR ? &npc_lv[0] : &tex_images[tex]; }
+int h_plat_tex_ok(void) { return 1; }
+unsigned long long h_plat_tex0(int tex) { return (tex > 0 && tex < TX_COUNT && (tex != TX_OUTFIT || tex_outfit)) ? 1ull : 0ull; }
+int h_plat_tex_queue(int tex) { return h_plat_tex0(tex) != 0; }
+void plat_set_fog(unsigned char r, unsigned char g, unsigned char b) { hfog[0] = r; hfog[1] = g; hfog[2] = b; }
+
+static float tex_sample(const TexImage *t, float u, float v, float out[3])
+{
+    /* bilinear com repeticao, como o filtro do GS */
+    float fu = u * t->w - 0.5f, fv = v * t->h - 0.5f;
+    int x0 = (int)floorf(fu), y0 = (int)floorf(fv), k;
+    float ax = fu - x0, ay = fv - y0;
+    int xa = x0 & (t->w - 1), xb = (x0 + 1) & (t->w - 1), ya = y0 & (t->h - 1), yb = (y0 + 1) & (t->h - 1);
+    unsigned p00 = t->pal[t->idx[ya * t->w + xa]], p10 = t->pal[t->idx[ya * t->w + xb]];
+    unsigned p01 = t->pal[t->idx[yb * t->w + xa]], p11 = t->pal[t->idx[yb * t->w + xb]];
+    for (k = 0; k < 3; k++) {
+        float c00 = (float)((p00 >> (8 * k)) & 255), c10 = (float)((p10 >> (8 * k)) & 255);
+        float c01 = (float)((p01 >> (8 * k)) & 255), c11 = (float)((p11 >> (8 * k)) & 255);
+        out[k] = (c00 + (c10 - c00) * ax) + ((c01 + (c11 - c01) * ax) - (c00 + (c10 - c00) * ax)) * ay;
+    }
+    {   /* alfa filtrado (so as texturas de folhagem tem alfa diferente de 0x80) */
+        float a00 = (float)(p00 >> 24), a10 = (float)(p10 >> 24), a01 = (float)(p01 >> 24), a11 = (float)(p11 >> 24);
+        return (a00 + (a10 - a00) * ax) + ((a01 + (a11 - a01) * ax) - (a00 + (a10 - a00) * ax)) * ay;
+    }
+}
+
+void plat_tri_tex(const SV *a, const SV *b, const SV *c, int tex)
+{
+    const TexImage *t;
+    float area;
+    int minx, maxx, miny, maxy, x, y;
+    if (tex <= 0 || tex >= TX_COUNT) { plat_tri(a, b, c); return; }
+    if (nodraw < 0) nodraw = getenv("NODRAW") != 0;
+    host_tris++;
+    if (nodraw) return;
+    t = tex_get(tex);
+    if (tex == TX_NPC || tex == TX_NPCFAR) t = npc_level(tex, (a->q + b->q + c->q) / 3.0f);
+    if (!t || !t->w) { plat_tri(a, b, c); return; }
+    area = edge(a->x, a->y, b->x, b->y, c->x, c->y);
+    if (area == 0.0f) return;
+    minx = (int)fminf(a->x, fminf(b->x, c->x)); maxx = (int)fmaxf(a->x, fmaxf(b->x, c->x)) + 1;
+    miny = (int)fminf(a->y, fminf(b->y, c->y)); maxy = (int)fmaxf(a->y, fmaxf(b->y, c->y)) + 1;
+    if (minx < 0) minx = 0;
+    if (miny < 0) miny = 0;
+    if (maxx > W) maxx = W;
+    if (maxy > H) maxy = H;
+    for (y = miny; y < maxy; y++)
+        for (x = minx; x < maxx; x++) {
+            float px = x + 0.5f, py = y + 0.5f;
+            float w0 = edge(b->x, b->y, c->x, c->y, px, py) / area;
+            float w1 = edge(c->x, c->y, a->x, a->y, px, py) / area;
+            float w2 = 1.0f - w0 - w1;
+            float q, iq, u, v, f, tc[3], col[3];
+            int k;
+            if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+            q = w0 * a->q + w1 * b->q + w2 * c->q;
+            if (q < zb[y][x]) continue;
+            iq = 1.0f / (q > 1e-6f ? q : 1e-6f);
+            u = (w0 * a->u * a->q + w1 * b->u * b->q + w2 * c->u * c->q) * iq;
+            v = (w0 * a->v * a->q + w1 * b->v * b->q + w2 * c->v * c->q) * iq;
+            f = (w0 * a->f + w1 * b->f + w2 * c->f) / 255.0f;
+            if (tex_sample(t, u, v, tc) < 16.0f) continue;     /* teste de alfa do GS (recorte) */
+            zb[y][x] = q;
+            col[0] = (w0 * a->r + w1 * b->r + w2 * c->r) * tc[0] / 128.0f;
+            col[1] = (w0 * a->g + w1 * b->g + w2 * c->g) * tc[1] / 128.0f;
+            col[2] = (w0 * a->b + w1 * b->b + w2 * c->b) * tc[2] / 128.0f;
+            for (k = 0; k < 3; k++) {
+                float o = col[k] > 255.0f ? 255.0f : col[k];
+                o = o * f + hfog[k] * (1.0f - f);
+                fb[y][x][k] = (unsigned char)(o > 255.0f ? 255.0f : o);
+            }
+        }
+}
+
+float plat_queue_ms(void) { return 0.0f; }
+
+/* sombra: escurece o que ja esta desenhado (testa a profundidade, nao grava) */
+void plat_shadow_tri(const SV *a, const SV *b, const SV *c, unsigned char alpha)
+{
+    const TexImage *t = &tex_images[TX_FX];
+    float area;
+    int minx, maxx, miny, maxy, x, y;
+    if (nodraw < 0) nodraw = getenv("NODRAW") != 0;
+    if (nodraw) return;
+    area = edge(a->x, a->y, b->x, b->y, c->x, c->y);
+    if (area == 0.0f) return;
+    minx = (int)fminf(a->x, fminf(b->x, c->x)); maxx = (int)fmaxf(a->x, fmaxf(b->x, c->x)) + 1;
+    miny = (int)fminf(a->y, fminf(b->y, c->y)); maxy = (int)fmaxf(a->y, fmaxf(b->y, c->y)) + 1;
+    if (minx < 0) minx = 0;
+    if (miny < 0) miny = 0;
+    if (maxx > W) maxx = W;
+    if (maxy > H) maxy = H;
+    for (y = miny; y < maxy; y++)
+        for (x = minx; x < maxx; x++) {
+            float px = x + 0.5f, py = y + 0.5f, w0, w1, w2, q, iq, u, v, tc[3], al;
+            int k;
+            w0 = edge(b->x, b->y, c->x, c->y, px, py) / area;
+            w1 = edge(c->x, c->y, a->x, a->y, px, py) / area;
+            w2 = 1.0f - w0 - w1;
+            if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+            q = w0 * a->q + w1 * b->q + w2 * c->q;
+            if (q < zb[y][x]) continue;
+            iq = 1.0f / (q > 1e-6f ? q : 1e-6f);
+            u = (w0 * a->u * a->q + w1 * b->u * b->q + w2 * c->u * c->q) * iq;
+            v = (w0 * a->v * a->q + w1 * b->v * b->q + w2 * c->v * c->q) * iq;
+            if (u < 0.0f) u = 0.0f;
+            if (u > 0.999f) u = 0.999f;
+            if (v < 0.0f) v = 0.0f;
+            if (v > 0.999f) v = 0.999f;
+            al = tex_sample(t, u, v, tc) * (float)alpha / (128.0f * 128.0f);
+            for (k = 0; k < 3; k++) fb[y][x][k] = (unsigned char)((float)fb[y][x][k] * (1.0f - al));
+        }
+}
+
+/* nuvens: mistura com o fundo (opacidade = alfa da textura * r / 128) */
+void plat_tri_tex_blend(const SV *a, const SV *b, const SV *c, int tex)
+{
+    const TexImage *t;
+    float area;
+    int minx, maxx, miny, maxy, x, y;
+    if (tex < 0 || tex >= TX_COUNT) return;
+    if (nodraw < 0) nodraw = getenv("NODRAW") != 0;
+    if (nodraw) return;
+    t = tex ? &tex_images[tex] : 0;
+    area = edge(a->x, a->y, b->x, b->y, c->x, c->y);
+    if (area == 0.0f) return;
+    minx = (int)fminf(a->x, fminf(b->x, c->x)); maxx = (int)fmaxf(a->x, fmaxf(b->x, c->x)) + 1;
+    miny = (int)fminf(a->y, fminf(b->y, c->y)); maxy = (int)fmaxf(a->y, fmaxf(b->y, c->y)) + 1;
+    if (minx < 0) minx = 0;
+    if (miny < 0) miny = 0;
+    if (maxx > W) maxx = W;
+    if (maxy > H) maxy = H;
+    for (y = miny; y < maxy; y++)
+        for (x = minx; x < maxx; x++) {
+            float px = x + 0.5f, py = y + 0.5f, w0, w1, w2, q, iq, u, v, tc[3], al, cr, cg, cb2;
+            w0 = edge(b->x, b->y, c->x, c->y, px, py) / area;
+            w1 = edge(c->x, c->y, a->x, a->y, px, py) / area;
+            w2 = 1.0f - w0 - w1;
+            if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+            q = w0 * a->q + w1 * b->q + w2 * c->q;
+            if (q < zb[y][x]) continue;
+            iq = 1.0f / (q > 1e-6f ? q : 1e-6f);
+            u = (w0 * a->u * a->q + w1 * b->u * b->q + w2 * c->u * c->q) * iq;
+            v = (w0 * a->v * a->q + w1 * b->v * b->q + w2 * c->v * c->q) * iq;
+            al = (t ? tex_sample(t, u, v, tc) / 128.0f : 1.0f) * (w0 * a->r + w1 * b->r + w2 * c->r) / 128.0f;
+            if (al > 1.0f) al = 1.0f;
+            cr = (w0 * a->g + w1 * b->g + w2 * c->g); cg = cr;
+            cb2 = (w0 * a->b + w1 * b->b + w2 * c->b);
+            fb[y][x][0] = (unsigned char)(fb[y][x][0] * (1 - al) + cr * al);
+            fb[y][x][1] = (unsigned char)(fb[y][x][1] * (1 - al) + cg * al);
+            fb[y][x][2] = (unsigned char)(fb[y][x][2] * (1 - al) + cb2 * al);
+        }
+}
+
+/* no PC a ordem de desenho ja e a das chamadas (a "VU" desenha na hora) */
+void plat_refl_tri(const SV *a, const SV *b, const SV *c, int tex) { plat_tri_tex_blend(a, b, c, tex); }
+
+/* diagnostico de travamento (so no PS2) */
+volatile int plat_where;
+const char *volatile plat_where_game = "";
+void plat_watchdog_start(void) {}
+void plat_watchdog_hold(int on) { (void)on; }
+/* jogo salvo no PC: um arquivo (SAVEFILE escolhe qual) */
+static const char *save_path(void) { return getenv("SAVEFILE") ? getenv("SAVEFILE") : "lendas_save.bin"; }
+int plat_save_init(void) { return 1; }
+int plat_save_write(const void *data, int size)
+{
+    FILE *f = fopen(save_path(), "wb");
+    int n;
+    if (!f) return 0;
+    n = (int)fwrite(data, 1, (size_t)size, f);
+    fclose(f);
+    return n == size;
+}
+int plat_save_read(void *data, int size)
+{
+    FILE *f = fopen(save_path(), "rb");
+    int n;
+    if (!f) return 0;
+    n = (int)fread(data, 1, (size_t)size, f);
+    fclose(f);
+    return n;
+}
+const char *plat_save_error(void) { return "NENHUM JOGO SALVO"; }
+int plat_gpu_resets;
+void plat_gpu_reset(void) { plat_gpu_resets++; }

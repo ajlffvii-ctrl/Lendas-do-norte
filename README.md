@@ -104,7 +104,15 @@ Draugr** veste a armadura de aço escurecida, com faixa vermelha, cabelo e barba
 dados com `tools/patch_draugr.py`.
 
 **Memória**: a versão de perto (a pesada) das malhas de moradores, bandidos e mortos-vivos só existe a menos de 26 m do herói
-e é solta a 40 m; de longe fica só a leve (`skin_variant_stream` em `src/skin.c`).
+e é solta a 40 m; de longe fica só a leve (`skin_variant_stream` em `src/skin.c`). Toda malha da VU1 é guardada em blocos de
+até 32 KB ligados em corrente (`SEG_QW` em `src/vu1.c`) e montada em duas passadas, sem cópia intermediária: a roupa do herói
+tem ~1 MB e, com a memória picotada, às vezes não havia um pedaço livre desse tamanho; aí o EE desenhava o herói sozinho
+(26 ms) e o jogo caía para 20 FPS. Se mesmo assim faltar memória, a malha é tentada de novo a cada 128 quadros, e o chão de
+longe é o primeiro a ceder o lugar. O terreno que aparece na tela fica todo pronto para a VU1 (até 68 m; 30 m com a memória
+apertada), e só os lotes que encostam na câmera passam pelo EE, que recorta.
+
+**Medidor de desempenho**: `EE a/b P` diz quantas partes de personagem o EE está desenhando no lugar da VU1, e o `F` ao lado de
+`VU` conta as malhas que não couberam na memória. O normal é `F0`, `JOG` perto de 1 ms e `TER` de 2 a 4 ms.
 
 **Metal com reflexo**: lâminas, aros e rebites usam uma textura de reflexo (matcap) gerada por
 `tools/make_textures.py` (céu claro, horizonte, chão quente e brilhos). A VU1 tem um laço próprio para isso

@@ -25,12 +25,12 @@ extern u32 VU1Lendas_CodeEnd __attribute__((section(".vudata")));
 
 typedef struct {
     packet2_t *chain;      /* cadeia DMA estatica: unpack + mscal por lote, termina em RET */
-    float *data;           /* lotes: cabecalho + GIFtag + vertices */
+    float *data;           /* primeiro bloco dos lotes: cabecalho + GIFtag + vertices (ver mesh_layout) */
     int nverts;
     int textured;          /* tem lotes com textura (vertices reordenados por textura) */
     int nb;                /* lotes */
     float *sph;            /* por lote: centro (x, y, z) e raio, no espaco do modelo */
-    int *bdata;            /* por lote: inicio (qwords em data), qwords, 1o triangulo, triangulos */
+    int *bdata;            /* por lote: inicio (qwords contados de data), qwords, 1o triangulo, triangulos */
     int *order;            /* triangulo na ordem dos lotes -> triangulo original */
 } VuMesh;
 
@@ -39,9 +39,12 @@ static int nmeshes;
 static int ready, enabled;
 
 /* malha em construcao */
-static float *build_buf;
-static unsigned char *build_tex;
-static int build_n, build_max;
+static float *build_buf;           /* vertices na ordem em que chegam (so na montagem com copia) */
+static unsigned char *build_tex;   /* textura de cada triangulo */
+static float **build_dst;          /* lugar de cada triangulo na malha pronta */
+static int build_n, build_max;     /* vertices recebidos e maximo */
+static int build_ntri;             /* duas passadas: triangulos anunciados na primeira */
+static int build_slot = -1;
 
 /* quadro */
 static packet2_t *frame_pks[2], *frame_pk;
@@ -67,19 +70,27 @@ int vu1_mesh_count(void)
 }
 int vu1_fail_count;
 
-/* libera uma malha (equipamento que saiu); a vaga e reaproveitada. Espera a VU1 terminar o que estiver usando. */
-void vu1_mesh_free(int mesh)
+#define SEG_QW   2048      /* tamanho de um bloco de lotes (32 KB) */
+#define SEG_HEAD 4         /* floats no comeco do bloco: o elo para o seguinte */
+
+static void mesh_drop(VuMesh *m)
 {
-    VuMesh *m;
-    if (mesh < 0 || mesh >= nmeshes || !meshes[mesh].data) return;
-    vu1_frame_wait();
-    m = &meshes[mesh];
-    free(m->data); m->data = 0;
+    float *p = m->data ? m->data - SEG_HEAD : 0;
+    while (p) { float *nx = *(float **)p; free(p); p = nx; }
+    m->data = 0;
     if (m->chain) packet2_free(m->chain);
     m->chain = 0;
     free(m->sph); free(m->bdata); free(m->order);
     m->sph = 0; m->bdata = 0; m->order = 0;
     m->nb = 0; m->nverts = 0;
+}
+
+/* libera uma malha (equipamento que saiu); a vaga e reaproveitada. Espera a VU1 terminar o que estiver usando. */
+void vu1_mesh_free(int mesh)
+{
+    if (mesh < 0 || mesh >= nmeshes || !meshes[mesh].data) return;
+    vu1_frame_wait();
+    mesh_drop(&meshes[mesh]);
 }
 
 int vu1_init(void)
@@ -118,34 +129,71 @@ int vu1_init(void)
 
 /* ---------- malhas ---------- */
 
-int vu1_mesh_begin(int max_verts)
+/* Dois jeitos de montar:
+   - com copia (vu1_mesh_begin): os vertices chegam junto com a textura, ficam num buffer e vao para os lotes no fim. Chao,
+     casas, arvores;
+   - em duas passadas (vu1_mesh_begin2): primeiro so a textura de cada triangulo (vu1_mesh_tri), que ja diz quantos lotes sao e
+     onde cada um fica (vu1_mesh_layout); depois os vertices, escritos direto no lugar, sem buffer. Personagens. */
+
+static void build_drop(void)
 {
+    free(build_buf); free(build_tex); free(build_dst);
+    build_buf = 0; build_tex = 0; build_dst = 0;
+    build_slot = -1;
+}
+
+static int build_start(int max_verts, int copy)
+{
+    build_drop();
     build_max = max_verts;
     build_n = 0;
-    build_buf = (float *)malloc((size_t)max_verts * 16 * sizeof(float));
-    build_tex = (unsigned char *)malloc((size_t)max_verts);
-    if (!build_buf || !build_tex) {
-        free(build_buf); free(build_tex); build_buf = 0; build_tex = 0;
-        return 0;
-    }
+    build_ntri = 0;
+    if (copy) build_buf = (float *)malloc((size_t)max_verts * 16 * sizeof(float));
+    build_tex = (unsigned char *)malloc((size_t)max_verts / 3 + 1);
+    if ((copy && !build_buf) || !build_tex) { build_drop(); vu1_fail_count++; return 0; }
     return 1;
+}
+
+int vu1_mesh_begin(int max_verts) { return build_start(max_verts, 1); }
+int vu1_mesh_begin2(int max_tris) { return build_start(max_tris * 3, 0); }
+
+int vu1_tex_metal(int tex) { return plat_tex0(tex) ? 0x80 | tex : 0; }
+int vu1_tex_fit(int tex) { return TX_IS_FIT(tex) && plat_tex0(tex) ? tex : 0; }
+
+/* primeira passada: mais um triangulo, com a textura dada por vu1_tex_metal ou vu1_tex_fit (0 = sem) */
+void vu1_mesh_tri(int kind)
+{
+    if (build_tex && !build_buf && build_ntri * 3 < build_max) build_tex[build_ntri++] = (unsigned char)kind;
+}
+
+/* onde vai o proximo vertice */
+static float *build_next(void)
+{
+    if (build_buf) return build_n < build_max ? build_buf + build_n * 16 : 0;
+    if (build_dst && build_n < build_ntri * 3) return build_dst[build_n / 3] + (build_n % 3) * 16;
+    return 0;
+}
+
+static float *build_vertex(float x, float y, float z, float w0, float nx, float ny, float nz, float amb,
+                           float r, float g, float b, int bone0, int bone1, int kind)
+{
+    float *v = build_next();
+    int *iv = (int *)v;
+    if (!v) return 0;
+    v[0] = x; v[1] = y; v[2] = z; v[3] = w0;
+    v[4] = nx; v[5] = ny; v[6] = nz; v[7] = amb;
+    v[8] = r; v[9] = g; v[10] = b; v[11] = 128.0f;     /* alfa do GS (a VU converte junto) */
+    iv[12] = CONST_QW + 4 * bone0; iv[13] = CONST_QW + 4 * bone1; iv[14] = 0; iv[15] = 0;
+    if (build_buf && build_n % 3 == 0) build_tex[build_n / 3] = (unsigned char)kind;
+    build_n++;
+    return v;
 }
 
 void vu1_mesh_vertex(float x, float y, float z, float w0,
                      float nx, float ny, float nz, float amb,
                      float r, float g, float b, int bone0, int bone1)
 {
-    float *v;
-    int *iv;
-    if (!build_buf || build_n >= build_max) return;
-    v = build_buf + build_n * 16;
-    iv = (int *)v;
-    v[0] = x; v[1] = y; v[2] = z; v[3] = w0;
-    v[4] = nx; v[5] = ny; v[6] = nz; v[7] = amb;
-    v[8] = r; v[9] = g; v[10] = b; v[11] = 128.0f;     /* alfa do GS (a VU converte junto) */
-    iv[12] = CONST_QW + 4 * bone0; iv[13] = CONST_QW + 4 * bone1; iv[14] = 0; iv[15] = 0;
-    build_tex[build_n] = 0;
-    build_n++;
+    build_vertex(x, y, z, w0, nx, ny, nz, amb, r, g, b, bone0, bone1, 0);
 }
 
 /* vertice de skinning com reflexo (metal): igual ao comum, desenhado com a textura de reflexo tex */
@@ -153,8 +201,7 @@ void vu1_mesh_vertex_metal(float x, float y, float z, float w0,
                            float nx, float ny, float nz, float amb,
                            float r, float g, float b, int bone0, int bone1, int tex)
 {
-    vu1_mesh_vertex(x, y, z, w0, nx, ny, nz, amb, r, g, b, bone0, bone1);
-    if (build_buf && build_n > 0 && plat_tex0(tex)) build_tex[build_n - 1] = (unsigned char)(0x80 | tex);
+    build_vertex(x, y, z, w0, nx, ny, nz, amb, r, g, b, bone0, bone1, vu1_tex_metal(tex));
 }
 
 /* vertice de skinning com textura propria: 4o qword = (u, v, osso0, osso1); lote do tipo 3.
@@ -162,31 +209,25 @@ void vu1_mesh_vertex_metal(float x, float y, float z, float w0,
 void vu1_mesh_vertex_skin_tex(float x, float y, float z, float w0, float nx, float ny, float nz, float amb,
                               float r, float g, float b, int bone0, int bone1, float u, float v, int tex)
 {
-    float *d;
-    int *id;
-    if (!build_buf || build_n >= build_max) return;
-    vu1_mesh_vertex(x, y, z, w0, nx, ny, nz, amb, r, g, b, bone0, bone1);
-    if (!TX_IS_FIT(tex) || !plat_tex0(tex)) return;       /* sem a textura: fica no laco comum */
-    d = build_buf + (build_n - 1) * 16;
-    id = (int *)d;
+    int kind = vu1_tex_fit(tex);
+    float *d = build_vertex(x, y, z, w0, nx, ny, nz, amb, r, g, b, bone0, bone1, kind);
+    int *id = (int *)d;
+    if (!d || !kind) return;                              /* sem a textura: fica no laco comum */
     id[14] = id[12]; id[15] = id[13];
     d[12] = u; d[13] = v;
-    build_tex[build_n - 1] = (unsigned char)tex;
 }
 
 void vu1_mesh_vertex_tex(float x, float y, float z, float r, float g, float b, float u, float v, int tex)
 {
-    float *d;
-    if (!build_buf || build_n >= build_max) return;
-    vu1_mesh_vertex(x, y, z, 1.0f, 0, 0, 0, 1.0f, r, g, b, 0, 0);
-    d = build_buf + (build_n - 1) * 16;
-    build_tex[build_n - 1] = (unsigned char)(plat_tex0(tex) ? tex : 0);
+    int kind = plat_tex0(tex) ? tex : 0;
+    float *d = build_vertex(x, y, z, 1.0f, 0, 0, 0, 1.0f, r, g, b, 0, 0, kind);
+    if (!d) return;
     /* (u, v, 1): a VU faz (u, v, 1) * q = STQ; sem textura na VRAM o vertice fica no laco
        comum, que le os ossos daqui, entao so troca quando tiver textura */
 #ifdef LDN_OLDVU
     d[14] = u; d[15] = v;
 #else
-    if (build_tex[build_n - 1]) { d[12] = u; d[13] = v; d[14] = 1.0f; d[15] = 0.0f; }
+    if (kind) { d[12] = u; d[13] = v; d[14] = 1.0f; d[15] = 0.0f; }
 #endif
 }
 
@@ -226,129 +267,190 @@ static void tex_tags(u64 *t, int nloop, int tex)
 }
 #endif
 
-int vu1_mesh_end(void)
+/* qwords antes dos vertices num lote com esta textura */
+static int kind_head(int kind) { return !kind ? 2 : (kind & 0x80) ? TEX_HQ + 1 : TEX_HQ; }
+
+/* 3x o centro do triangulo t num eixo (montagem com copia) */
+#define TRI_C(t, ax) (build_buf[(t) * 48 + (ax)] + build_buf[(t) * 48 + 16 + (ax)] + build_buf[(t) * 48 + 32 + (ax)])
+
+/* poe juntos na lista os triangulos vizinhos no espaco, para cada lote (per triangulos) ser um pedaco compacto da malha: perto
+   da camera so os lotes que a cruzam passam pelo EE, e um lote com triangulos espalhados pela casa toda cruzava sempre.
+   Divide no eixo mais comprido, com um numero inteiro de lotes de cada lado */
+static void cluster(int *ord, int n, int per)
 {
+    while (n > per) {
+        float lo[3], hi[3];
+        int i, a, ax = 0, m = (n + per - 1) / per / 2 * per, l = 0, r = n - 1;
+        for (a = 0; a < 3; a++) {
+            lo[a] = hi[a] = TRI_C(ord[0], a);
+            for (i = 1; i < n; i++) {
+                float c = TRI_C(ord[i], a);
+                if (c < lo[a]) lo[a] = c;
+                if (c > hi[a]) hi[a] = c;
+            }
+            if (hi[a] - lo[a] > hi[ax] - lo[ax]) ax = a;
+        }
+        while (l < r) {                      /* separa os m menores nesse eixo (selecao rapida) */
+            float p = TRI_C(ord[(l + r) / 2], ax);
+            int x = l, y = r;
+            while (x <= y) {
+                while (TRI_C(ord[x], ax) < p) x++;
+                while (TRI_C(ord[y], ax) > p) y--;
+                if (x <= y) { int t = ord[x]; ord[x] = ord[y]; ord[y] = t; x++; y--; }
+            }
+            if (m - 1 <= y) r = y;
+            else if (m - 1 >= x) l = x;
+            else break;
+        }
+        cluster(ord, m, per);
+        ord += m;
+        n -= m;
+    }
+}
+
+/* agrupa os triangulos por textura (os sem textura na ordem em que vieram), divide cada grupo em lotes e reserva o lugar deles.
+   Os lotes ficam em blocos de ate SEG_QW qwords, e nao num pedaco so: a roupa do heroi passa de 1 MB e, depois de um tempo de
+   jogo, com a memoria livre toda picada, nao achava lugar inteiro (o EE desenhava o heroi sozinho e o jogo caia para 20 FPS).
+   bdata guarda o inicio de cada lote contado de data, o comeco do primeiro bloco, e a conta vale para qualquer bloco; o elo no
+   comeco de cada bloco leva ao seguinte. No fim build_dst diz onde vai cada triangulo */
+static int mesh_layout(int ntri)
+{
+    static int cnt[256], first[256];
     VuMesh *m;
-    int nb = 0, b, qw_total = 0, ntri, t, k, i, off, slot;
-    int *order;
-    if (!build_buf) return -1;
-    build_n -= build_n % 3;
+    float **link, *blk;
+    int t, i, b, e, k, nb = 0, slot;
     /* vaga de uma malha liberada, ou uma nova */
     for (slot = 0; slot < nmeshes && meshes[slot].data; slot++) {}
-    if (build_n == 0 || slot >= MAX_MESHES) {
-        free(build_buf); free(build_tex); build_buf = 0; build_tex = 0;
-        vu1_fail_count++;
-        return -1;
-    }
+    if (ntri <= 0 || slot >= MAX_MESHES) goto fail;
     m = &meshes[slot];
-    ntri = build_n / 3;
-    /* coordenadas de textura pequenas: o GS so enderecou ate ~16 mil texels (14.4 bits);
-       u e v grandes (solo longe da origem) viram faixas esticadas no PS2 de verdade.
-       A textura repete, entao cada triangulo e levado para perto de 0 */
-#ifndef LDN_OLDVU
-    for (i = 0; i < ntri; i++) {
-        float *v0 = build_buf + i * 48, mu, mv;
-        if (!build_tex[i * 3] || (build_tex[i * 3] & 0x80) || TX_IS_FIT(build_tex[i * 3])) continue;   /* sem textura ou de skinning */
-        mu = v0[12]; mv = v0[13];
-        for (k = 1; k < 3; k++) {
-            if (v0[k * 16 + 12] < mu) mu = v0[k * 16 + 12];
-            if (v0[k * 16 + 13] < mv) mv = v0[k * 16 + 13];
-        }
-        mu = floorf(mu); mv = floorf(mv);
-        for (k = 0; k < 3; k++) { v0[k * 16 + 12] -= mu; v0[k * 16 + 13] -= mv; }
+    memset(m, 0, sizeof(*m));
+    memset(cnt, 0, sizeof(cnt));
+    for (i = 0; i < ntri; i++) cnt[build_tex[i]]++;
+    for (t = k = 0; t < 256; t++) {
+        int per = (t ? BATCH_TEX : BATCH_VERTS) / 3;
+        first[t] = k; k += cnt[t];
+        nb += (cnt[t] + per - 1) / per;
+        if (t && cnt[t]) m->textured = 1;
     }
-#endif
-    /* triangulos agrupados por textura (estavel), cada grupo em lotes proprios */
-    order = (int *)malloc((size_t)ntri * sizeof(int));
-    if (!order) { free(build_buf); free(build_tex); build_buf = 0; build_tex = 0; vu1_fail_count++; return -1; }
-    k = 0;
-    m->textured = 0;
-    for (t = 0; t < 256; t++) {
-        int cnt = 0;
-        for (i = 0; i < ntri; i++)
-            if (build_tex[i * 3] == t) { order[k++] = i; cnt++; }
-        if (cnt) {
-            int per = t ? BATCH_TEX : BATCH_VERTS;
-            int nv = cnt * 3, nbg = (nv + per - 1) / per;
-            nb += nbg;
-            qw_total += nbg * (t ? (t & 0x80 ? TEX_HQ + 1 : TEX_HQ) : 2) + 4 * nv;
-            if (t) m->textured = 1;
-        }
-        if (k == ntri) break;
-    }
-    /* (sem copia ordenada: le direto de build_buf pela ordem; economiza 64 bytes por vertice no pico) */
-#define SV(v) (build_buf + order[(v) / 3] * 48 + ((v) % 3) * 16)
-    m->data = (float *)memalign(128, (size_t)qw_total * 16);
-    m->chain = packet2_create(nb * 2 + 4, P2_TYPE_NORMAL, P2_MODE_CHAIN, 1);
-    if (!m->data || !m->chain) {
-        free(m->data); m->data = 0;
-        if (m->chain) packet2_free(m->chain);
-        m->chain = 0;
-        free(order); free(build_buf); free(build_tex); build_buf = 0; build_tex = 0;
-        vu1_fail_count++;
-        return -1;
-    }
-    m->nverts = build_n;
-    m->nb = nb;
+    m->order = (int *)malloc((size_t)ntri * sizeof(int));
     m->sph = (float *)malloc((size_t)nb * 4 * sizeof(float));
     m->bdata = (int *)malloc((size_t)nb * 4 * sizeof(int));
-    off = 0;
-    b = 0;
-    i = 0;   /* vertice atual (na ordem agrupada) */
-    while (i < build_n) {
-        int tex = build_tex[order[i / 3] * 3];
-        int per = tex ? BATCH_TEX : BATCH_VERTS, cnt = 0, hq = tex ? (tex & 0x80 ? TEX_HQ + 1 : TEX_HQ) : 2;
-        float *blk = m->data + off * 4;
-        int *hdr = (int *)blk;
-        while (i + cnt < build_n && cnt < per && build_tex[order[(i + cnt) / 3] * 3] == tex) cnt += 3;
-        hdr[0] = cnt; hdr[1] = tex ? (tex & 0x80 ? 2 : TX_IS_FIT(tex) ? 3 : 1) : 0; hdr[2] = 0; hdr[3] = 0;
-        if (tex) tex_tags((u64 *)(blk + 4), cnt, tex & 0x7f);
-        else gif_tag((u64 *)(blk + 4), cnt);
-        if (tex & 0x80) {   /* lote de skinning com reflexo: constante (0.5, -0.5, 0.5) do s,t */
-            float *k = blk + TEX_HQ * 4;
-            k[0] = 0.5f; k[1] = -0.5f; k[2] = 0.5f; k[3] = 0.0f;
+    m->chain = packet2_create(nb * 2 + 4, P2_TYPE_NORMAL, P2_MODE_CHAIN, 1);
+    build_dst = (float **)malloc((size_t)ntri * sizeof(float *));
+    if (!m->order || !m->sph || !m->bdata || !m->chain || !build_dst) { mesh_drop(m); goto fail; }
+    for (i = 0; i < ntri; i++) m->order[first[build_tex[i]]++] = i;
+    if (build_buf)
+        for (t = 1; t < 256; t++) if (cnt[t] > BATCH_TEX / 3) cluster(m->order + first[t] - cnt[t], cnt[t], BATCH_TEX / 3);
+    for (t = b = k = 0; t < 256; t++) {
+        int per = (t ? BATCH_TEX : BATCH_VERTS) / 3, left = cnt[t];
+        for (; left > 0; left -= per, b++) {
+            int n = left < per ? left : per;
+            m->bdata[b * 4] = t;                 /* por enquanto a textura; vira o inicio do lote logo abaixo */
+            m->bdata[b * 4 + 1] = kind_head(t) + 12 * n;
+            m->bdata[b * 4 + 2] = k; m->bdata[b * 4 + 3] = n;
+            k += n;
         }
-        for (k = 0; k < cnt; k += 3) memcpy(blk + (hq + 4 * k) * 4, SV(i + k), 48 * sizeof(float));
-        packet2_utils_vu_add_unpack_data(m->chain, 0, blk, hq + 4 * cnt, 1);
-        packet2_utils_vu_add_start_program(m->chain, 0);
-        if (m->sph && m->bdata) {
-            /* esfera do lote: centro da caixa e o vertice mais longe dele */
-            float lo[3], hi[3], r2 = 0.0f, *sp = m->sph + b * 4;
-            int q, j;
-            for (j = 0; j < 3; j++) lo[j] = hi[j] = SV(i)[j];
-            for (q = 0; q < cnt; q++)
-                for (j = 0; j < 3; j++) {
-                    float x = SV(i + q)[j];
-                    if (x < lo[j]) lo[j] = x;
-                    if (x > hi[j]) hi[j] = x;
-                }
-            for (j = 0; j < 3; j++) sp[j] = (lo[j] + hi[j]) * 0.5f;
-            for (q = 0; q < cnt; q++) {
-                float dx = SV(i + q)[0] - sp[0], dy = SV(i + q)[1] - sp[1];
-                float dz = SV(i + q)[2] - sp[2], d2 = dx * dx + dy * dy + dz * dz;
-                if (d2 > r2) r2 = d2;
+    }
+    link = &m->data;
+    for (b = 0; b < nb;) {
+        int qw = 0;
+        for (e = b; e < nb && (e == b || qw + m->bdata[e * 4 + 1] <= SEG_QW); e++) qw += m->bdata[e * 4 + 1];
+        blk = (float *)memalign(64, (size_t)(qw * 4 + SEG_HEAD) * sizeof(float));
+        if (!blk) { mesh_drop(m); goto fail; }
+        *(float **)blk = 0;
+        if (link == &m->data) m->data = blk + SEG_HEAD; else *link = blk;
+        link = (float **)blk;
+        blk += SEG_HEAD;
+        for (; b < e; b++) {
+            int kind = m->bdata[b * 4], n = m->bdata[b * 4 + 3], hq = kind_head(kind);
+            int *hdr = (int *)blk;
+            hdr[0] = n * 3; hdr[1] = kind ? (kind & 0x80 ? 2 : TX_IS_FIT(kind) ? 3 : 1) : 0; hdr[2] = 0; hdr[3] = 0;
+            if (kind) tex_tags((u64 *)(blk + 4), n * 3, kind & 0x7f);
+            else gif_tag((u64 *)(blk + 4), n * 3);
+            if (kind & 0x80) {   /* lote de skinning com reflexo: constante (0.5, -0.5, 0.5) do s,t */
+                float *c = blk + TEX_HQ * 4;
+                c[0] = 0.5f; c[1] = -0.5f; c[2] = 0.5f; c[3] = 0.0f;
             }
-            sp[3] = sqrtf(r2);
-            m->bdata[b * 4] = off; m->bdata[b * 4 + 1] = hq + 4 * cnt;
-            m->bdata[b * 4 + 2] = i / 3; m->bdata[b * 4 + 3] = cnt / 3;
+            for (i = 0; i < n; i++) build_dst[m->order[m->bdata[b * 4 + 2] + i]] = blk + (hq + 12 * i) * 4;
+            packet2_utils_vu_add_unpack_data(m->chain, 0, blk, (u32)m->bdata[b * 4 + 1], 1);
+            packet2_utils_vu_add_start_program(m->chain, 0);
+            m->bdata[b * 4] = (int)((blk - m->data) / 4);
+            blk += m->bdata[b * 4 + 1] * 4;
         }
-        off += hq + 4 * cnt;
-        i += cnt;
-        b++;
     }
     packet2_chain_ret(m->chain, 0, 0);
     packet2_vif_nop(m->chain, 0);
     packet2_vif_nop(m->chain, 0);
     packet2_chain_close_tag(m->chain);
-#undef SV
-    m->order = order;      /* fica: o EE desenha lotes avulsos pela ordem original */
-    if (!m->sph || !m->bdata) m->nb = 0;
-    free(build_buf);
-    free(build_tex);
-    build_buf = 0;
-    build_tex = 0;
+    m->nb = nb;
+    m->nverts = ntri * 3;
     if (slot == nmeshes) nmeshes++;
+    build_slot = slot;
+    return 1;
+fail:
+    build_drop();
+    vu1_fail_count++;
+    return 0;
+}
+
+int vu1_mesh_layout(void) { return build_tex && !build_buf ? mesh_layout(build_ntri) : 0; }
+
+int vu1_mesh_end(void)
+{
+    VuMesh *m;
+    int b, i, k, slot;
+    if (!build_tex) return -1;
+    if (build_buf) {
+        int ntri = build_n / 3;
+        /* coordenadas de textura pequenas: o GS so enderecou ate ~16 mil texels (14.4 bits);
+           u e v grandes (solo longe da origem) viram faixas esticadas no PS2 de verdade.
+           A textura repete, entao cada triangulo e levado para perto de 0 */
+#ifndef LDN_OLDVU
+        for (i = 0; i < ntri; i++) {
+            float *v0 = build_buf + i * 48, mu, mv;
+            if (!build_tex[i] || (build_tex[i] & 0x80) || TX_IS_FIT(build_tex[i])) continue;   /* sem textura ou de skinning */
+            mu = v0[12]; mv = v0[13];
+            for (k = 1; k < 3; k++) {
+                if (v0[k * 16 + 12] < mu) mu = v0[k * 16 + 12];
+                if (v0[k * 16 + 13] < mv) mv = v0[k * 16 + 13];
+            }
+            mu = floorf(mu); mv = floorf(mv);
+            for (k = 0; k < 3; k++) { v0[k * 16 + 12] -= mu; v0[k * 16 + 13] -= mv; }
+        }
+#endif
+        if (!mesh_layout(ntri)) return -1;
+        for (i = 0; i < ntri; i++) memcpy(build_dst[i], build_buf + i * 48, 48 * sizeof(float));
+    }
+    if (build_slot < 0) { build_drop(); return -1; }
+    slot = build_slot;
+    m = &meshes[slot];
+    /* esfera de cada lote: centro da caixa e o vertice mais longe dele */
+    for (b = 0; b < m->nb; b++) {
+        int n = m->bdata[b * 4 + 3] * 3, q, j;
+        const float *v = m->data + (m->bdata[b * 4] + m->bdata[b * 4 + 1] - n * 4) * 4;
+        float lo[3], hi[3], r2 = 0.0f, *sp = m->sph + b * 4;
+        for (j = 0; j < 3; j++) lo[j] = hi[j] = v[j];
+        for (q = 0; q < n; q++)
+            for (j = 0; j < 3; j++) {
+                float x = v[q * 16 + j];
+                if (x < lo[j]) lo[j] = x;
+                if (x > hi[j]) hi[j] = x;
+            }
+        for (j = 0; j < 3; j++) sp[j] = (lo[j] + hi[j]) * 0.5f;
+        for (q = 0; q < n; q++) {
+            float dx = v[q * 16] - sp[0], dy = v[q * 16 + 1] - sp[1], dz = v[q * 16 + 2] - sp[2], d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 > r2) r2 = d2;
+        }
+        sp[3] = sqrtf(r2);
+    }
+    build_drop();
     return slot;
+}
+
+/* vertice de uma malha sem textura nenhuma (nela a ordem dos triangulos e a original) */
+static float *plain_vertex(const VuMesh *m, int vertex)
+{
+    return m->data + (m->bdata[vertex / BATCH_VERTS * 4] + 2 + vertex % BATCH_VERTS * 4) * 4;
 }
 
 void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b)
@@ -358,7 +460,7 @@ void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b)
     if (mesh < 0 || mesh >= nmeshes) return;
     m = &meshes[mesh];
     if (m->textured || vertex < 0 || vertex >= m->nverts) return;
-    v = m->data + ((vertex / BATCH_VERTS) * (2 + 4 * BATCH_VERTS) + 2 + (vertex % BATCH_VERTS) * 4) * 4;
+    v = plain_vertex(m, vertex);
     v[8] = r; v[9] = g; v[10] = b;
 }
 
@@ -432,7 +534,7 @@ void vu1_mesh_set_pos(int mesh, int vertex, float x, float y, float z, float nx,
     VuMesh *m = &meshes[mesh];
     float *v;
     if (vertex >= m->nverts) return;
-    v = m->data + ((vertex / BATCH_VERTS) * (2 + 4 * BATCH_VERTS) + 2 + (vertex % BATCH_VERTS) * 4) * 4;
+    v = plain_vertex(m, vertex);
     v[0] = x; v[1] = y; v[2] = z;
     v[4] = nx; v[5] = ny; v[6] = nz;
 }
@@ -442,15 +544,16 @@ void vu1_mesh_set_positions(int mesh, const unsigned short *idx, const unsigned 
                             const float (*p)[3], const float (*n)[3])
 {
     VuMesh *m = &meshes[mesh];
-    float *v = m->data + 2 * 4;
+    float *v = 0;
     int i, inb = 0;
     for (i = 0; i < m->nverts; i++) {
         const float *a = p[idx[i]], *b = n[idx[i]];
+        if (!inb) v = plain_vertex(m, i);                    /* comeca outro lote */
         v[0] = a[0]; v[1] = a[1]; v[2] = a[2];
         if (tri_flags[i / 3] & 4) { v[4] = 0; v[5] = 0; v[6] = 0; }
         else { v[4] = b[0]; v[5] = b[1]; v[6] = b[2]; }
         v += 16;
-        if (++inb == BATCH_VERTS) { inb = 0; v += 2 * 4; }   /* pula o cabecalho do proximo lote */
+        if (++inb == BATCH_VERTS) inb = 0;
     }
 }
 

@@ -45,6 +45,7 @@ void r_begin(const Camera *cam, Col sky_top, Col fog);
 Col  r_fog_color(void);
 V3   r_to_view(V3 p);
 int  r_sphere_visible(V3 c, float radius);
+int  r_view_sphere_visible(float x, float y, float z, float radius);   /* centro ja no espaco da camera */
 int  r_sprite(V3 p, float size, float *sx, float *sy, float *q, float *half, float *fog);
 /* noite (e entardecer): cores do mundo puxadas para tint na proporcao amt (0 = dia) */
 void r_set_night(Col tint, float amt);

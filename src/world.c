@@ -600,8 +600,11 @@ static int steep_uv(int x0, int z0, int t, float uv[3][2])
     return 1;
 }
 
-/* pedacos de terreno para a VU1 em streaming: so os perto da camera ficam
-   na memoria (mapa grande sem estourar a RAM); longe desenha pelo EE */
+/* pedacos de terreno para a VU1 em streaming (~27 KB cada): os que aparecem (a vista acaba em 50 m) ficam na memoria. Com ela
+   apertada so ficam os de perto, e os de longe vao pelo EE, que levava uns 7 ms por quadro com eles */
+#define CH_FAR_R   68.0f
+#define CH_NEAR_R  30.0f
+#define CH_KEEP    12.0f      /* folga para soltar (nao montar e soltar na divisa) */
 static int build_chunk(int i, int j)
 {
     int a, b, t;
@@ -1210,11 +1213,21 @@ void world_draw_terrain(void)
     static VV vv[CHUNK + 1][CHUNK + 1];
     static unsigned char ee_tri[CHUNK * CHUNK * 2];   /* triangulos do pedaco que vao pelo EE */
     float V[12];
-    int ci, cj, a, b, budget = 1, vset = 0, ee_all, ee_any = 0;
+    static int far_ok;
+    int ci, cj, a, b, vset = 0, ee_all, ee_any = 0, miss = 0, bi[2] = { -1, -1 }, bj[2] = { -1, -1 };
+    float bd[2] = { 1e9f, 1e9f }, ch_r;
     V3 cp0 = r_cam_pos();
     int nlights = r_light_count();
     float linv = 1.0f / (1.0f - (r_night_amount() < 0.9f ? r_night_amount() : 0.9f));   /* a luz passa pela tinta */
     static const V3 up_n = { 0.0f, 1.0f, 0.0f };
+    {   /* memoria apertada (ou uma malha que nao coube): o chao de longe e o primeiro a ceder o lugar */
+        static int fails, hold;
+        float mb = plat_free_mb();
+        if (vu1_fail_count != fails || (far_ok && mb < 1.8f)) { fails = vu1_fail_count; hold = 600; }
+        if (hold > 0) { hold--; far_ok = 0; }
+        else if (mb > 3.4f) far_ok = 1;              /* o chao de longe leva ate ~1,5 MB */
+        ch_r = far_ok ? CH_FAR_R : CH_NEAR_R;
+    }
     terrain_lights();
     { int cci = (int)(cp0.x / (CHUNK * W_CELL)), ccj = (int)(cp0.z / (CHUNK * W_CELL));
     {   /* salto (acordar na vila, carregar o jogo salvo): solta o terreno do lugar antigo, que a janela
@@ -1235,18 +1248,25 @@ void world_draw_terrain(void)
             V3 c = v3(((float)(ci * CHUNK) + CHUNK * 0.5f) * W_CELL, (mn + mx) * 0.5f,
                       ((float)(cj * CHUNK) + CHUNK * 0.5f) * W_CELL);
             float rad = 11.4f + (mx - mn) * 0.5f;
-            {   /* streaming: monta perto, libera longe */
+            {   /* streaming: solta os de longe; dos que faltam, os dois mais perto sao montados no fim do quadro */
                 float dc = dist2d(cp0.x, cp0.z, c.x, c.z);
-                if (dc < 30.0f && ch_vu[ci][cj] < 0 && budget > 0) { ch_vu[ci][cj] = build_chunk(ci, cj); budget--; }
-                else if (dc > 44.0f && ch_vu[ci][cj] >= 0) { vu1_mesh_free(ch_vu[ci][cj]); ch_vu[ci][cj] = -1; }
+                if (ch_vu[ci][cj] < 0) {
+                    if (dc < ch_r) {
+                        miss++;
+                        if (dc < bd[0]) { bd[1] = bd[0]; bi[1] = bi[0]; bj[1] = bj[0]; bd[0] = dc; bi[0] = ci; bj[0] = cj; }
+                        else if (dc < bd[1]) { bd[1] = dc; bi[1] = ci; bj[1] = cj; }
+                    }
+                } else if (dc > ch_r + CH_KEEP) { vu1_mesh_free(ch_vu[ci][cj]); ch_vu[ci][cj] = -1; }
             }
             if (!r_sphere_visible(c, rad)) continue;
 
             ee_all = 1;
             if (vu1_active() && ch_vu[ci][cj] >= 0) {
-                V3 cp = r_cam_pos();
                 int mesh = ch_vu[ci][cj], nb = vu1_mesh_batches(mesh);
-                if (dist2d(cp.x, cp.z, c.x, c.z) > 8.0f + (mx - mn) * 0.5f) {
+                /* distancia ate a beirada do pedaco (nao ate o centro): a VU1 larga o triangulo que passa por tras da camera, e
+                   perto da divisa sobrava um buraco no chao, no canto de baixo da tela */
+                float ex = fabsf(cp0.x - c.x) - 8.0f, ez = fabsf(cp0.z - c.z) - 8.0f;
+                if (ex > 6.0f || ez > 6.0f) {
                     vu1_draw_static(mesh);
                     if (wvu[ci][cj] >= 0) vu1_draw_static(wvu[ci][cj]);
                     continue;
@@ -1265,7 +1285,7 @@ void world_draw_terrain(void)
                         float vx = V[0] * sp[0] + V[1] * sp[1] + V[2] * sp[2] + V[3];
                         float vy = V[4] * sp[0] + V[5] * sp[1] + V[6] * sp[2] + V[7];
                         float vz = V[8] * sp[0] + V[9] * sp[1] + V[10] * sp[2] + V[11];
-                        if (vz + r < R_NEAR) continue;                              /* todo atras da camera */
+                        if (!r_view_sphere_visible(vx, vy, vz, r)) continue;        /* fora da tela */
                         if (vz - r > 1.2f && fabsf(vx) + r < 3.0f * (vz - r) && fabsf(vy) + r < 3.0f * (vz - r)) {
                             if (!begun) { vu1_begin_skinned((const float (*)[12])V, 1, 0.0f, 0, 0, 0, 0); begun = 1; }
                             vu1_draw_batch(mesh, bb);
@@ -1335,6 +1355,9 @@ void world_draw_terrain(void)
                         r_tri_view_tex(&q[3], &q[4], &q[5], TX_WATER);
                     }
         } }
+    /* um pedaco por quadro; dois depois de um salto (carregar o jogo, acordar na vila), quando faltam muitos */
+    if (vu1_ready())
+        for (a = 0; a < (miss > 12 ? 2 : 1); a++) if (bi[a] >= 0) ch_vu[bi[a]][bj[a]] = build_chunk(bi[a], bj[a]);
 }
 
 static void ruin_block(V3 base, float hx, float hz, float h, float yaw, Col c)
@@ -1625,7 +1648,7 @@ static void draw_model(int type, int model, float ox, float oy, float oz, float 
                 float vx = MV[0] * sp[0] + MV[1] * sp[1] + MV[2] * sp[2] + MV[3];
                 float vy = MV[4] * sp[0] + MV[5] * sp[1] + MV[6] * sp[2] + MV[7];
                 float vz = MV[8] * sp[0] + MV[9] * sp[1] + MV[10] * sp[2] + MV[11];
-                if (vz + r < R_NEAR) continue;                           /* atras da camera */
+                if (!r_view_sphere_visible(vx, vy, vz, r)) continue;     /* fora da tela: nem VU1 nem EE */
                 z0 = vz - r;
                 if (z0 > R_NEAR * 1.6f && fabsf(vx) + r < 3.6f * z0 && fabsf(vy) + r < 3.6f * z0) {
                     if (!begun) { vu1_begin_skinned((const float (*)[12])MV, 1, 0.0f, 0, 0, 0, 0); begun = 1; }

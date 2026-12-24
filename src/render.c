@@ -217,14 +217,20 @@ int r_billboard(V3 p, float half_w, float half_h, float *sx, float *sy, float *h
     return 1;
 }
 
+/* esfera ja no espaco da camera */
+int r_view_sphere_visible(float x, float y, float z, float radius)
+{
+    if (z + radius < R_NEAR) return 0;
+    if (z - radius > R_DRAW_FAR) return 0;
+    if (fabsf(x) - radius * 1.5f > z * tanx) return 0;
+    if (fabsf(y) - radius * 1.5f > z * tany) return 0;
+    return 1;
+}
+
 int r_sphere_visible(V3 c, float radius)
 {
     V3 v = r_to_view(c);
-    if (v.z + radius < R_NEAR) return 0;
-    if (v.z - radius > R_DRAW_FAR) return 0;
-    if (fabsf(v.x) - radius * 1.5f > v.z * tanx) return 0;
-    if (fabsf(v.y) - radius * 1.5f > v.z * tany) return 0;
-    return 1;
+    return r_view_sphere_visible(v.x, v.y, v.z, radius);
 }
 
 float r_fog_factor(float z) { return clampf((z - R_FOG_NEAR) / (R_FOG_FAR - R_FOG_NEAR), 0.0f, 1.0f); }

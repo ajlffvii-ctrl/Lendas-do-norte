@@ -511,10 +511,21 @@ static Col vert_color(const SkinMesh *s, int i, int v, const SkinLook *look)
     return col(clampf(c.r, 0, 255), clampf(c.g, 0, 255), clampf(c.b, 0, 255));
 }
 
+/* monta a malha da parte na VU1 em duas passadas (sem buffer do tamanho dela): a textura de cada triangulo, depois os vertices */
 static int build_vu_mesh(const SkinMesh *s, const SkinLook *look)
 {
-    int i, k;
-    if (!vu1_mesh_begin(s->ntris * 3)) return -1;
+    int i, k, tex_ok = s->uv && plat_tex0(fit_tex);
+    if (!vu1_mesh_begin2(s->ntris)) return -1;
+    for (i = 0; i < s->ntris; i++) {
+        int fl = s->flags[i], kind = 0;
+        if (s->uv && fit_tint(s, i, look).r < 0.0f) continue;
+        if ((fl & 64) && tex_ok) kind = vu1_tex_fit(fit_tex);
+#ifndef LDN_NOMETAL
+        else if (fl & 32) kind = vu1_tex_metal(TX_METAL);
+#endif
+        vu1_mesh_tri(kind);
+    }
+    if (!vu1_mesh_layout()) return -1;
     for (i = 0; i < s->ntris; i++) {
         int fl = s->flags[i];
         V3 fn = v3(0, 0, 0);
@@ -536,7 +547,7 @@ static int build_vu_mesh(const SkinMesh *s, const SkinLook *look)
             if (fl & 4) { n = v3(0, 0, 0); amb = 1.0f; }
             else if (!(fl & 1)) n = v3((float)s->nrm[v * 3] / 127.0f, (float)s->nrm[v * 3 + 1] / 127.0f,
                                        (float)s->nrm[v * 3 + 2] / 127.0f);
-            if ((fl & 64) && s->uv && plat_tex0(fit_tex)) {   /* roupa com textura propria */
+            if ((fl & 64) && tex_ok) {   /* roupa com textura propria */
                 vu1_mesh_vertex_skin_tex(p[0], p[1], p[2], (float)s->ww[v] / 255.0f, n.x, n.y, n.z, amb,
                                          ft.r, ft.g, ft.b, s->wb[v * 2], s->wb[v * 2 + 1],
                                          s->uv[v * 2] * (1.0f / 32768.0f), s->uv[v * 2 + 1] * (1.0f / 32768.0f), fit_tex);
@@ -606,13 +617,14 @@ static void update_anchored(const SkinMesh *s, int id, float nscale)
     vu1_mesh_set_positions(id, s->tris, s->flags, (const float (*)[3])dyn_p, (const float (*)[3])dyn_n);
 }
 
-/* malha da VU1 da parte; as marcadas como pendentes (-2) sao montadas no primeiro uso */
+/* malha da VU1 da parte; as marcadas como pendentes (-2) sao montadas no primeiro uso. Uma que nao coube tenta de novo de
+   tempos em tempos (~4 s): sem ela o EE desenha a parte sozinho, bem mais devagar */
 static int vu_need(const SkinMesh *s, const SkinLook *look)
 {
     int i;
     for (i = 0; i < nvumap; i++)
         if (vumap[i].s == s) {
-            if (vumap[i].vu == -2) vumap[i].vu = build_any(s, look);
+            if (vumap[i].vu == -2 || (vumap[i].vu == -1 && (vu1_frame_id() & 127) == 0)) vumap[i].vu = build_any(s, look);
             return vumap[i].vu;
         }
     return -1;
@@ -751,6 +763,7 @@ typedef struct {
     const void *fitt;            /* imagem dela */
     short vu[32][2];
     int built;                   /* bit 0: malhas de perto prontas; bit 1: as de longe */
+    int miss;                    /* faltou memoria para alguma: tenta de novo de tempos em tempos */
 } Variant;
 static Variant variants[MAX_VARIANTS];
 static int nvariants;
@@ -830,6 +843,21 @@ static int variant_shared(const Variant *v, int id)
 
 /* malhas da aparencia: want = 0 solta tudo, 1 so a versao de longe, 2 a de longe e a de perto. Monta um nivel por chamada
    (devolve 1 se montou agora) e solta o que passou do pedido */
+static int variant_build_part(Variant *v, int k, int l)
+{
+    int id;
+    if (!(v->parts & (1u << k)) || !vu1_ready()) return -1;
+    if (v->vu[k][1 - l] >= 0 && var_mesh(v, k, 1) == var_mesh(v, k, 0)) return v->vu[k][1 - l];   /* peca pequena: um nivel so */
+    id = variant_twin(v, k, l);
+    if (id < 0) {
+        fit_tex = l ? TX_NPCFAR : TX_NPC;
+        id = build_any(var_mesh(v, k, l), &v->look);
+        fit_tex = TX_OUTFIT;
+        if (id < 0) v->miss = 1;
+    }
+    return id;
+}
+
 int skin_variant_stream(int vi, int want)
 {
     Variant *v;
@@ -848,22 +876,15 @@ int skin_variant_stream(int vi, int want)
     }
     for (l = 1; l >= 0; l--) {
         if (!(need & (1 << l)) || (v->built & (1 << l))) continue;
-        for (k = 0; k < v->m->nparts && k < 32; k++) {
-            int id = -1;
-            if ((v->parts & (1u << k)) && vu1_ready()) {
-                if (v->vu[k][1 - l] >= 0 && var_mesh(v, k, 1) == var_mesh(v, k, 0)) id = v->vu[k][1 - l];   /* peca pequena: um nivel so */
-                else {
-                    id = variant_twin(v, k, l);
-                    if (id < 0) {
-                        fit_tex = l ? TX_NPCFAR : TX_NPC;
-                        id = build_any(var_mesh(v, k, l), &v->look);
-                        fit_tex = TX_OUTFIT;
-                    }
-                }
-            }
-            v->vu[k][l] = (short)id;
-        }
+        for (k = 0; k < v->m->nparts && k < 32; k++) v->vu[k][l] = (short)variant_build_part(v, k, l);
         v->built |= 1 << l;
+        return 1;
+    }
+    if (v->miss && v->built && (vu1_frame_id() + vi * 5) % 128 == 0) {
+        v->miss = 0;
+        for (l = 0; l < 2; l++)
+            for (k = 0; k < v->m->nparts && k < 32; k++)
+                if ((v->built & (1 << l)) && v->vu[k][l] < 0) v->vu[k][l] = (short)variant_build_part(v, k, l);
         return 1;
     }
     return 0;

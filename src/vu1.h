@@ -13,7 +13,14 @@ int  vu1_enabled(void);
 
 /* ---- construcao de malhas (na carga do jogo) ----
    cada vertice e um canto de triangulo (3 vertices por triangulo, em ordem) */
-int  vu1_mesh_begin(int max_verts);
+int  vu1_mesh_begin(int max_verts);   /* montagem com copia: vertices e vu1_mesh_end */
+/* montagem em duas passadas, sem copia: vu1_mesh_begin2, um vu1_mesh_tri por triangulo (0, vu1_tex_metal ou vu1_tex_fit),
+   vu1_mesh_layout (0 = nao coube) e entao os vertices, na mesma ordem, e vu1_mesh_end */
+int  vu1_mesh_begin2(int max_tris);
+void vu1_mesh_tri(int kind);
+int  vu1_mesh_layout(void);
+int  vu1_tex_metal(int tex);
+int  vu1_tex_fit(int tex);
 void vu1_mesh_vertex(float x, float y, float z, float w0,
                      float nx, float ny, float nz, float amb,
                      float r, float g, float b, int bone0, int bone1);
