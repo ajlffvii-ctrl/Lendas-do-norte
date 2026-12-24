@@ -665,14 +665,18 @@ static void villages_extra(void)
         float L = road_len(i - 1);
         /* saindo de Pedrafria e chegando na vila */
         beside(i - 1, 32.0f, 3.2f, &x, &z, &dx, &dz); yaw = atan2f(dx, dz);
-        add_sign(x, z, yaw, place_names[i], yaw + PI_F, "PEDRAFRIA");
+        if (i != 2) add_sign(x, z, yaw, place_names[i], yaw + PI_F, "PEDRAFRIA");       /* a de Ventoalto fica na forquilha */
         beside(i - 1, L - 28.0f, 3.2f, &x, &z, &dx, &dz); yaw = atan2f(dx, dz);
         add_sign(x, z, yaw, place_names[i], yaw + PI_F, "PEDRAFRIA");
         entrance(i - 1, 16.5f, 1.0f, 1);
         entrance(i - 1, L - 14.5f, -1.0f, 0);
     }
     /* o desvio do cemiterio */
-    beside(3, 5.0f, -2.9f, &x, &z, &dx, &dz); yaw = atan2f(dx, dz);
+    {   /* a placa fica na forquilha, onde as duas estradas ja se separaram */
+        float s = 5.0f, d, t;
+        do { beside(3, s, -2.9f, &x, &z, &dx, &dz); s += 0.5f; } while (s < 26.0f && road_coords(1, x, z, &d, &t) && fabsf(d) < 3.0f);
+        yaw = atan2f(dx, dz);
+    }
     { float ax, az, ex, ez; road_at(1, 40.0f, &ax, &az, &ex, &ez); add_sign(x, z, yaw, place_names[4], atan2f(ex, ez), place_names[2]); }
 }
 

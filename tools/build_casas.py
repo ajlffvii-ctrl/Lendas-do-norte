@@ -737,8 +737,12 @@ def bake(m, ground=0.0, rays=160, warm=True):
     q = Q
     # cor da luz: ceu levemente azulado na sombra, sol levemente quente
     L = amb[:, None] * V(0.97, 1.0, 1.05) + bounce[:, None] * V(1.05, 1.0, 0.85) + sun[:, None] * V(1.06, 1.0, 0.90)
-    c = C.reshape(-1, 3) * L * 1.12
     tx = np.repeat(T, 3)
+    # cantos no mesmo ponto, no mesmo plano e do mesmo material recebem a mesma luz: sem emenda no meio da parede
+    _, solda = np.unique(np.c_[np.round(P.reshape(-1, 3) * 100), np.round(FN * 40), tx].astype(np.int64), axis=0, return_inverse=True)
+    solda = solda.reshape(-1); ns = np.maximum(np.bincount(solda), 1)
+    L = np.stack([(np.bincount(solda, L[:, k]) / ns)[solda] for k in range(3)], 1)
+    c = C.reshape(-1, 3) * L * 1.12
     # tempo: barro e umidade no pe das paredes, manchas largas
     woodish = np.isin(tx, [TX["TX_KWOOD"], TX["TX_NORDICO"]])
     stoney = np.isin(tx, [TX["TX_MASONRY"], TX["TX_KROCK"], TX["TX_ROCK"]])
@@ -763,6 +767,7 @@ def bake(m, ground=0.0, rays=160, warm=True):
             fr = (tri < 0) | (tt > dd[i] - (0.22 if o0 is None else 0.05))
             face = np.einsum("ij,ij->i", FN[i], D[i]) > -0.05
             nl[i] += w[i] * fr * np.where(face, 1.0, 0.0)
+    nl = (np.bincount(solda, nl) / ns)[solda]
     m.nl = np.clip(nl, 0, 1).reshape(n, 3)
     if m.nl.max(initial=0) < 0.02:
         m.nl[:] = 0
@@ -1234,7 +1239,7 @@ def taverna(seed=41):
 
 
 def stone_wall(m, A, B, out, y0, y1, holes=(), tint=(1, 1, 1), mat="stone", uvs=0.55, seg=1.5, vseg=1.0):
-    """parede de pedra com aberturas"""
+    """parede de pedra com aberturas; todas as colunas usam as mesmas alturas (cantos coincidem: a luz nao muda de repente)"""
     A, B, o = V(A[0], 0, A[1]), V(B[0], 0, B[1]), V(out[0], 0, out[1])
     L = np.linalg.norm(B - A); d = (B - A) / L
     flip = np.cross(d, V(0, 1, 0)) @ o < 0
@@ -1251,6 +1256,8 @@ def stone_wall(m, A, B, out, y0, y1, holes=(), tint=(1, 1, 1), mat="stone", uvs=
                 y = h[3]
         if y < y1 - 0.01:
             segs.append((y, y1))
+        ys = sorted({y0, y1, *[y for h in holes for y in h[2:4] if y0 < y < y1]})
+        segs = [(u, v) for h0, h1 in segs for u, v in zip(ys[:-1], ys[1:]) if u > h0 - 0.021 and v < h1 + 0.021]
         for h0, h1 in segs:
             q = [A + d * a + V(0, h0, 0), A + d * b + V(0, h0, 0), A + d * b + V(0, h1, 0), A + d * a + V(0, h1, 0)]
             uv = [(a * uvs, -h0 * uvs), (b * uvs, -h0 * uvs), (b * uvs, -h1 * uvs), (a * uvs, -h1 * uvs)]
@@ -1330,7 +1337,7 @@ def casa_pedra(seed=61):
     wy, wh, ww = 1.74, 0.70, 0.62
     fh = [(HX - 0.66, HX + 0.66, 0.42, 2.46)] + [(HX + x - 0.42, HX + x + 0.42, wy - wh / 2 - 0.04, wy + wh / 2 + 0.06) for x in (-1.84, 1.84)]
     stone_wall(m, (-HX, HZ), (HX, HZ), (0, 1), -0.9, 0.05, ())
-    stone_wall(m, (-HX, HZ), (HX, HZ), (0, 1), 0.05, top, fh, seg=0.8, vseg=0.62)
+    stone_wall(m, (-HX, HZ), (HX, HZ), (0, 1), 0.05, top, fh, seg=0.42, vseg=0.62)
     stone_wall(m, (HX, -HZ), (-HX, -HZ), (0, -1), -0.9, top, [(HX - 0.42, HX + 0.42, wy - wh / 2 - 0.04, wy + wh / 2 + 0.06)], seg=2.0, vseg=1.3)
     for sx in (1, -1):
         A, B = ((HX, HZ), (HX, -HZ)) if sx > 0 else ((-HX, -HZ), (-HX, HZ))
