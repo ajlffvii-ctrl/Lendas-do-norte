@@ -20,6 +20,9 @@ void vu1_mesh_vertex(float x, float y, float z, float w0,
 /* vertice de geometria estatica com textura (ja iluminado; tex = TX_*) */
 void vu1_mesh_vertex_metal(float x, float y, float z, float w0, float nx, float ny, float nz, float amb,
                            float r, float g, float b, int bone0, int bone1, int tex);
+/* vertice de skinning com textura propria (roupas, TX_IS_FIT): luz e ossos como o comum, u,v do modelo */
+void vu1_mesh_vertex_skin_tex(float x, float y, float z, float w0, float nx, float ny, float nz, float amb,
+                              float r, float g, float b, int bone0, int bone1, float u, float v, int tex);
 void vu1_mesh_vertex_tex(float x, float y, float z, float r, float g, float b, float u, float v, int tex);
 int  vu1_mesh_end(void);
 int  vu1_mesh_count(void);            /* malhas montadas (medidor) */
@@ -60,6 +63,9 @@ void vu1_draw_static(int mesh);
 void vu1_begin_skinned(const float (*bone_view)[12], int nbones, float kd,
                        float tint_r, float tint_g, float tint_b, float tint_amt);
 void vu1_draw_skinned(int mesh);
+/* poe no pacote do quadro, neste ponto da ordem de desenho, um pacote GIF pronto (textura de roupa): a VU1 termina
+   o que ja recebeu, o GS recebe a imagem e so depois vem o proximo desenho. gs alinhado a 16 bytes; 0 = nao coube */
+int  vu1_stream(const void *gs_packet, int qw);
 void vu1_frame_kick(void);           /* envia tudo para a VU1 */
 void vu1_frame_wait(void);
 int  vu1_tri_count(void);

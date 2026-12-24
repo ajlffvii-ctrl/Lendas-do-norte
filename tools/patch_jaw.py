@@ -68,8 +68,8 @@ def main():
         ch = chars[key]
         ji = bh.jaw_info(ch)
         jb = ch.jidx[bh.JAW_BONE]
-        f = [g for g, t in text.items() if re.search(r"const SkinPart %s_parts\[" % cname, t)][0]
-        mm = re.search(r"const SkinPart %s_parts\[(\d+)\] = \{(.*?)\};" % cname, text[f], re.S)
+        f = [g for g, t in text.items() if re.search(r"(?:const )?SkinPart %s_parts\[" % cname, t)][0]
+        mm = re.search(r"(?:const )?SkinPart %s_parts\[(\d+)\] = \{(.*?)\};" % cname, text[f], re.S)
         parts = re.findall(r"\{ \{ &(\w+), &(\w+) \} \}", mm.group(2))
         nmod = 0
         ndrop = [0]

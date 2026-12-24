@@ -199,10 +199,15 @@ static void sync_gs_packet(u64 *pk)
         if (read_count() - t0 > HALF_SEC / 25) break;  /* 20 ms */
 }
 
+/* roupa dos moradores: o que a vaga da memoria de video vai ter neste ponto do quadro (ver plat_outfit_npc) */
+static const TexImage *npc_img;
+static int npc_near;                 /* com o nivel de 256x256 (senao, so de 128x128 para baixo) */
+
 void plat_gpu_reset(void)
 {
     static u64 pk[4] __attribute__((aligned(64)));
     plat_gpu_resets++;
+    npc_img = 0;                                       /* o envio de uma textura pode ter ficado pela metade */
     /* para os DMAs do VIF1 (cena da VU1) e do GIF (fila do EE) */
     R32(0x1000F590) = R32(0x1000F520) | 0x10000;       /* D_ENABLEW: suspende o DMAC */
     R32(0x10009000) &= ~0x100u;
@@ -452,7 +457,7 @@ static int ilog2(int v)
 }
 
 /* paginas de 8 KB de uma textura com mipmaps: nivel 0 (e o nivel 1 se tiver 128 ou mais de lado)
-   em paginas proprias; os niveis de 64, 32 e 16 e a paleta dividem uma pagina */
+   em paginas proprias; os niveis de 64, 32, 16 e 8 e a paleta dividem uma pagina */
 static int tex_pages(int w)
 {
     int p = w * w / 8192;
@@ -461,23 +466,110 @@ static int tex_pages(int w)
 }
 
 /* blocos (256 bytes) dentro da pagina compartilhada, pela tabela de blocos do PSMT8/PSMCT32 */
+#define PAL_BLOCK 24
 static int small_block(int w)
 {
-    return w == 64 ? 0 : w == 32 ? 16 : 20;
+    return w == 64 ? 0 : w == 32 ? 16 : w == 16 ? 20 : 21;
 }
 
 static int tex_ok;
 int plat_tex_ok(void) { return tex_ok; }
+
+/* ajuste do mipmap (campo K do TEX1): LOD = log2(z) + log2(texels por metro / distancia focal em pixels) */
+static u64 lod_k(float density, float extra)
+{
+    float lod = logf(density / 457.0f) / logf(2.0f) + extra;
+    int kk = (int)(lod * 16.0f + (lod < 0 ? -0.5f : 0.5f));
+    return (u64)(kk & 0xfff);
+}
+
+/* ---------- roupas ----------
+   Vaga do heroi (TX_OUTFIT): 256x256 em 8 bits, 8 paginas, trocada quando ele muda de roupa.
+   Vaga dos moradores (TX_NPC): 256x256 com mipmaps, 11 paginas, trocada durante o quadro. Cada roupa ja esta na memoria
+   como um pacote GIF pronto (TexImage.gs); vai pela VIF1 entre um desenho e outro, so quando a roupa muda.
+   A paleta do heroi aproveita os blocos livres da ultima pagina da vaga dos moradores */
+#define FIT_PAGES 19
+#define HERO_PAL_BLOCK 28
+static u32 fit_hero, fit_npc;             /* enderecos em bytes; 0 = nao coube (roupa so com cor por vertice) */
+static int npc_on;                        /* moradores com textura */
+
+static u32 fit_l1(void) { return fit_npc + 8 * 8192; }
+static u32 fit_shared(void) { return fit_npc + 10 * 8192; }
+
+void plat_tex_set(int tex, const void *image)
+{
+    static u32 clut[256] __attribute__((aligned(64)));
+    const TexImage *t = (const TexImage *)image;
+    int k;
+    if (tex != TX_OUTFIT || !fit_hero || !t || t->w != 256) return;
+    vu1_frame_wait();                     /* nada desenhando com a imagem antiga */
+    dma_wait();
+    for (k = 0; k < 256; k++) clut[(k & ~0x18) | ((k & 0x08) << 1) | ((k & 0x10) >> 1)] = t->pal[k];
+    FlushCache(0);
+    gsKit_texture_send((u32 *)t->idx, 256, 256, fit_hero, GS_PSM_T8, 4, GS_CLUT_TEXTURE);
+    gsKit_texture_send(clut, 16, 16, fit_shared() + HERO_PAL_BLOCK * 256, GS_PSM_CT32, 1, GS_CLUT_PALLETE);
+    cur_tex = -1;                         /* o proximo TEX0 recarrega a paleta */
+}
+
+/* tags antes de uma imagem do bloco: 4 registradores do envio e o GIFtag IMAGE (6 qwords no total). So a ultima tag do
+   bloco (TEXFLUSH) tem EOP, entao cada bloco e um pacote GIF inteiro */
+static void fit_tag(unsigned char *gs_, int qw, u32 addr, int tbw, int psm, int w, int h, int qwc)
+{
+    u64 *p = (u64 *)(gs_ + qw * 16);
+    *p++ = 4ull | (1ull << 60);                         /* NLOOP 4, PACKED, 1 registrador por volta: A+D */
+    *p++ = 0x0Eull;
+    *p++ = GS_SETREG_BITBLTBUF(0, 0, 0, addr / 256, tbw, psm);
+    *p++ = GS_BITBLTBUF;
+    *p++ = GS_SETREG_TRXPOS(0, 0, 0, 0, 0);
+    *p++ = GS_TRXPOS;
+    *p++ = GS_SETREG_TRXREG(w, h);
+    *p++ = GS_TRXREG;
+    *p++ = GS_SETREG_TRXDIR(0);                         /* da memoria para o GS */
+    *p++ = GS_TRXDIR;
+    *p++ = (u64)qwc | (2ull << 58);                     /* IMAGE: qwc qwords de pontos */
+    *p++ = 0;
+}
+
+static void fit_tags(unsigned char *g)
+{
+    u64 *p;
+    fit_tag(g, FIT_GS_L0, fit_npc, 4, GS_PSM_T8, 256, 256, 4096);
+    fit_tag(g, FIT_GS_L1, fit_l1(), 2, GS_PSM_T8, 128, 128, 1024);
+    fit_tag(g, FIT_GS_L2, fit_shared() + (u32)small_block(64) * 256, 2, GS_PSM_T8, 64, 64, 256);
+    fit_tag(g, FIT_GS_L3, fit_shared() + (u32)small_block(32) * 256, 2, GS_PSM_T8, 32, 32, 64);
+    fit_tag(g, FIT_GS_PAL, fit_shared() + PAL_BLOCK * 256, 1, GS_PSM_CT32, 16, 16, 64);
+    p = (u64 *)(g + FIT_GS_END * 16);
+    p[0] = 1ull | (1ull << 15) | (1ull << 60);          /* fim do pacote (EOP) */
+    p[1] = 0x0Eull;
+    p[2] = 0;
+    p[3] = GS_TEXFLUSH;
+}
+
+void plat_outfit_npc(const void *image, int far_)
+{
+    const TexImage *t = (const TexImage *)image;
+    int off = far_ ? FIT_GS_L1 : FIT_GS_L0;
+    if (!npc_on || !t || !t->gs || !vu1_active()) return;
+    if (npc_img == t && (npc_near || far_)) return;      /* ja esta na vaga */
+    if (!*(u64 *)t->gs) fit_tags(t->gs);                 /* primeira vez: escreve as tags */
+    if (vu1_stream(t->gs + off * 16, FIT_GS_QW - off)) { npc_img = t; npc_near = !far_; }
+}
+
+int plat_tex_queue(int tex) { return tex > 0 && tex < TX_NPC && tex0v[tex] != 0; }
 
 int plat_tex_init(void)
 {
     /* 8 bits por pixel (PSMT8) + paleta CT32 + 3 niveis de mipmap com a mesma paleta.
        O mipmap tira o chiado das texturas de longe e alivia o cache de textura do GS. */
     static u32 clut[256] __attribute__((aligned(64)));
-    u32 need = 0, base, page;
+    u32 need = 0, base, page, fits = FIT_PAGES * 8192, skew = (8192 - (gs->CurrentPointer & 8191)) & 8191;
     int i, k;
-    for (i = 1; i < TX_COUNT; i++) need += (u32)tex_pages(tex_images[i].w) * 8192;
-    base = gsKit_vram_alloc(gs, need + 8192, GSKIT_ALLOC_USERBUFFER);
+    for (i = 1; i < TX_COUNT; i++) if (tex_images[i].w) need += (u32)tex_pages(tex_images[i].w) * 8192;
+    base = gsKit_vram_alloc(gs, need + fits + skew, GSKIT_ALLOC_USERBUFFER);
+    if (base == GSKIT_ALLOC_ERROR) {      /* sem as vagas de roupa */
+        fits = 0;
+        base = gsKit_vram_alloc(gs, need + skew, GSKIT_ALLOC_USERBUFFER);
+    }
     for (i = 0; i < TX_COUNT; i++) tex0v[i] = tex1v[i] = mipv[i] = 0;
     if (base == GSKIT_ALLOC_ERROR) { tex_ok = 0; return 0; }      /* sem espaco: tudo sem textura */
     tex_ok = 1;
@@ -485,12 +577,12 @@ int plat_tex_init(void)
     for (i = 1; i < TX_COUNT; i++) {
         const TexImage *t = &tex_images[i];
         u32 a0 = page, shared, lv[4], vclut;
-        int w = t->w, tbw[4], lw, kk;
-        float lod;
-        page += (u32)(w * w);
+        int w = t->w, tbw[4], lw;
+        if (!w) continue;                 /* vaga sem uso */
         lv[0] = a0;
         tbw[0] = w / 64;
-        shared = page;
+        if (w == 64) shared = a0;         /* 64x64: o nivel 0 ocupa os blocos 0 a 15 da propria pagina compartilhada */
+        else { page += (u32)(w * w); shared = page; }
         if (w / 2 >= 128) { lv[1] = page; tbw[1] = (w / 2) / 64; page += (u32)((w / 2) * (w / 2)); shared = page; }
         page = shared + 8192;
         for (k = 1, lw = w / 2; k < 4; k++, lw /= 2) {
@@ -498,7 +590,7 @@ int plat_tex_init(void)
             lv[k] = shared + (u32)small_block(lw) * 256;
             tbw[k] = 2;     /* PSMT8 pede largura de buffer par */
         }
-        vclut = shared + 24 * 256;
+        vclut = shared + PAL_BLOCK * 256;
         /* CSM1: as entradas 8-15 e 16-23 de cada grupo de 32 trocam de lugar */
         for (k = 0; k < 256; k++) clut[(k & ~0x18) | ((k & 0x08) << 1) | ((k & 0x10) >> 1)] = t->pal[k];
         FlushCache(0);
@@ -514,16 +606,36 @@ int plat_tex_init(void)
                                   (i >= TX_LEAVES && i <= TX_TREEIMP) ? 1 : 0, 0,
                                   vclut / 256, GS_PSM_CT32, 0, 0, GS_CLUT_STOREMODE_LOAD);
         mipv[i] = GS_SETREG_MIPTBP1(lv[1] / 256, tbw[1], lv[2] / 256, tbw[2], lv[3] / 256, tbw[3]);
-        /* LOD = log2(z) + K, com K = log2(texels por metro / distancia focal em pixels);
-           +0,25 nivel no chao (visto de lado ele encolhe mais do que a distancia diz) */
-        lod = logf(t->density / 457.0f) / logf(2.0f) + (t->density < 60.0f ? 0.25f : 0.0f);
-        kk = (int)(lod * 16.0f + (lod < 0 ? -0.5f : 0.5f));
-        /* MXL=3, MMAG=bilinear, MMIN=bilinear no mipmap mais proximo */
+        /* +0,25 nivel no chao (visto de lado ele encolhe mais do que a distancia diz).
+           MXL=3, MMAG=bilinear, MMIN=bilinear no mipmap mais proximo */
 #if defined(LDN_NOMIP) || defined(LDN_OLDVU)
         tex1v[i] = GS_SETREG_TEX1(0, 0, 1, 1, 0, 0, 0);
-        (void)kk;
 #else
-        tex1v[i] = GS_SETREG_TEX1(0, 3, 1, 4, 0, 0, (u64)(kk & 0xfff));
+        tex1v[i] = GS_SETREG_TEX1(0, 3, 1, 4, 0, 0, lod_k(t->density, t->density < 60.0f ? 0.25f : 0.0f));
+#endif
+    }
+    if (fits) {
+        u32 sh;
+        fit_hero = page;
+        fit_npc = page + 8 * 8192;
+        sh = fit_shared();
+        tex0v[TX_OUTFIT] = GS_SETREG_TEX0(fit_hero / 256, 4, GS_PSM_T8, 8, 8, 0, 0,
+                                          (sh + HERO_PAL_BLOCK * 256) / 256, GS_PSM_CT32, 0, 0, GS_CLUT_STOREMODE_LOAD);
+        tex1v[TX_OUTFIT] = GS_SETREG_TEX1(1, 0, 1, 1, 0, 0, 0);     /* sempre perto da camera: sem mipmap */
+#ifndef LDN_NPCCOR
+        {
+        u32 l1 = fit_l1(), pal = sh + PAL_BLOCK * 256;
+        tex0v[TX_NPC] = GS_SETREG_TEX0(fit_npc / 256, 4, GS_PSM_T8, 8, 8, 0, 0,
+                                       pal / 256, GS_PSM_CT32, 0, 0, GS_CLUT_STOREMODE_LOAD);
+        tex1v[TX_NPC] = GS_SETREG_TEX1(0, 3, 1, 4, 0, 0, lod_k(150.0f, 0.0f));
+        mipv[TX_NPC] = GS_SETREG_MIPTBP1(l1 / 256, 2, sh / 256 + small_block(64), 2, sh / 256 + small_block(32), 2);
+        /* longe: o nivel de 128x128 passa a ser o nivel 0 */
+        tex0v[TX_NPCFAR] = GS_SETREG_TEX0(l1 / 256, 2, GS_PSM_T8, 7, 7, 0, 0,
+                                          pal / 256, GS_PSM_CT32, 0, 0, GS_CLUT_STOREMODE_LOAD);
+        tex1v[TX_NPCFAR] = GS_SETREG_TEX1(0, 2, 1, 4, 0, 0, lod_k(75.0f, 0.0f));
+        mipv[TX_NPCFAR] = GS_SETREG_MIPTBP1(sh / 256 + small_block(64), 2, sh / 256 + small_block(32), 2, sh / 256 + small_block(32), 2);
+        }
+        npc_on = 1;            /* (LDN_NPCCOR: versao de teste com moradores so de cor, sem trocar textura no meio do quadro) */
 #endif
     }
     return 1;

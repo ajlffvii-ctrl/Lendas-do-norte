@@ -2,13 +2,6 @@
    Library 2 (Quaternius, CC0). Nao editar a mao. */
 #include "skin.h"
 
-
-
-
-
-
-
-
 /* Chest_Open */
 
 /* Consume */
@@ -6213,8 +6206,6 @@ const short ual2_zscratch[13260] = {
     30352, 7, -12345, -927, -7, 32767, 0, 0, 12345, 3, 30352, -1172,
     30352, 7, -12345, -927, -7, 32767, 0, 0, 12345, 3, 30352, -1172
 };
-
-
 
 /* escudada composta da base da defesa */
 

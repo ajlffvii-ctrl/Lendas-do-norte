@@ -33,6 +33,13 @@ void plat_tri(const SV *a, const SV *b, const SV *c);
 void plat_tri_tex(const SV *a, const SV *b, const SV *c, int tex);
 /* envia as texturas (tex.h) para a memoria de video; 1 = ok */
 int  plat_tex_init(void);
+/* troca a imagem de uma vaga dinamica (so TX_OUTFIT, 256x256): espera o desenho em andamento acabar */
+void plat_tex_set(int tex, const void *image);   /* image = const TexImage * */
+/* roupa de morador: a imagem que os lotes TX_NPC (perto) ou TX_NPCFAR (longe) desenhados daqui em diante vao usar.
+   No PS2 ela vai para a memoria de video no meio do quadro, na ordem do desenho (nada se ja estiver la) */
+void plat_outfit_npc(const void *image, int far_);
+/* a textura serve para triangulos montados pelo EE? (as de morador so valem dentro do pacote da VU1) */
+int plat_tex_queue(int tex);
 /* registrador TEX0 da textura para os lotes da VU1 (0 = textura indisponivel) */
 unsigned long long plat_tex0(int tex);
 /* TEX0, TEX1 (mipmap) e MIPTBP1 da textura; 0 se ela nao estiver na VRAM */

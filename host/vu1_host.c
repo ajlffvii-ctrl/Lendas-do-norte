@@ -48,7 +48,11 @@ void vu1_draw_batch(int mesh, int b) { (void)mesh; (void)b; }
 void vu1_mesh_vertex_metal(float x, float y, float z, float w0, float nx, float ny, float nz, float amb,
                            float r, float g, float b, int bone0, int bone1, int tex)
 { (void)x; (void)y; (void)z; (void)w0; (void)nx; (void)ny; (void)nz; (void)amb; (void)r; (void)g; (void)b; (void)bone0; (void)bone1; (void)tex; }
+void vu1_mesh_vertex_skin_tex(float x, float y, float z, float w0, float nx, float ny, float nz, float amb,
+                              float r, float g, float b, int bone0, int bone1, float u, float v, int tex)
+{ (void)u; (void)v; (void)tex; vu1_mesh_vertex(x, y, z, w0, nx, ny, nz, amb, r, g, b, bone0, bone1); }
 int vu1_mesh_count(void) { return vp_n; }
+int vu1_stream(const void *gs_packet, int qw) { (void)gs_packet; (void)qw; return 1; }
 void vu1_mesh_free(int mesh) { (void)mesh; }
 int vu1_fail_count;
 int vu1_hang_count;

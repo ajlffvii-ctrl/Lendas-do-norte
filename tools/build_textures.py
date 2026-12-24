@@ -55,6 +55,7 @@ TEXTURES = [
     ("clouds", 128, "cloud", 1.0, 0),     # nuvens (indice = opacidade; paleta branca com alfa)
     ("treeimp", 128, "imp", 1.0, 0),      # arvores e arbusto de longe: a propria arvore vista de lado (4 quadros 64x64)
 ]
+SEM_USO = {"plank", "shingle", "kplaster"}     # nada no jogo usa mais: a vaga fica vazia e a memoria de video vai para a roupa do heroi
 NMIP = 3     # niveis extras de mipmap (1/2, 1/4, 1/8)
 
 
@@ -272,6 +273,8 @@ def main():
     gains, prev, total = {}, [], 0
     texrgb, imp_info = {}, None
     for name, n, mode, k, dens in TEXTURES:
+        if name in SEM_USO:
+            continue
         if mode == "imp":
             atl, imp_info = imp_atlas(texrgb)
             idx, pal, alpha, amips, s = alpha_tex(name, n, atl)
@@ -350,9 +353,15 @@ def main():
     lines.append("const TexImage tex_images[TX_COUNT] = {")
     lines.append("    { 0, 0, 0, 0, { 0, 0, 0 }, 0 },")
     for name, n, _, _, dens in TEXTURES:
+        if name in SEM_USO:
+            lines.append("    { 0, 0, 0, 0, { 0, 0, 0 }, 0 },   /* %s: sem uso no jogo */" % name)
+            continue
         lines.append("    { %d, %d, ti_%s, tp_%s, { ti_%s_m1, ti_%s_m2, ti_%s_m3 }, %.1ff }," %
                      (n, n, name, name, name, name, name, dens))
     lines.append("    { 128, 128, ti_fx, tp_fx, { ti_fx_m1, ti_fx_m2, ti_fx_m3 }, 0.0f },   /* particulas */")
+    lines.append("    { 0, 0, 0, 0, { 0, 0, 0 }, 0 },   /* roupa do heroi: trocada por plat_tex_set */")
+    lines.append("    { 0, 0, 0, 0, { 0, 0, 0 }, 0 },   /* roupa dos moradores: trocada por plat_outfit_npc */")
+    lines.append("    { 0, 0, 0, 0, { 0, 0, 0 }, 0 },")
     lines.append("};")
     open(os.path.join(out, "tex_data.c"), "w").write("\n".join(lines) + "\n")
     json.dump(gains, open(os.path.join(ASSETS, "gain.json"), "w"), indent=1)

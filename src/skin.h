@@ -12,7 +12,7 @@ typedef struct {
     const unsigned char *ww;     /* nverts peso do 1o osso (0..255) */
     const unsigned short *tris;  /* ntris*3 */
     const unsigned char *cols;   /* ntris*3 */
-    const unsigned char *flags;  /* ntris: 1 plano, 2 dois lados, 4 emissivo */
+    const unsigned char *flags;  /* ntris: 1 plano, 2 dois lados, 4 emissivo, 8 pele, 16 cabelo, 32 metal, 64 textura da roupa */
     const unsigned char *reg;    /* ntris: regiao de roupa 1..7 (0 = fixa) ou NULL */
     const unsigned char *mod;    /* ntris: sombreado da textura x100 para a regiao */
     /* roupa presa a pele (opcional): cada vertice = ate 3 "ancoras" (vertices do corpo) + afastamento */
@@ -24,6 +24,9 @@ typedef struct {
     const unsigned short *att;   /* nverts*3 indices de ancora */
     const unsigned char *attw;   /* nverts*2 pesos (o 3o = 255 - os dois) */
     const unsigned char *aoff;   /* nverts afastamento em 1/20 mm */
+    const unsigned char *vcol;   /* nverts*3 cor por vertice (opcional; se houver, cols pode ser NULL) */
+    const unsigned short *uv;    /* nverts*2 u,v / 32768 na textura da roupa (triangulos com flag 64). Nestas malhas reg
+                                    e a regiao que SkinLook.armor tinge (ver outfit.h) e mod nao existe */
 } SkinMesh;
 
 typedef struct {
@@ -45,6 +48,8 @@ typedef struct {
     const SkinAnchor *anchors;   /* ver SkinAnchorId */
     const unsigned char *lower;  /* nbones: 1 = osso das pernas (quadril, coxas, canelas, pes) */
     const float *jaw;            /* mandibula: eixo (x, y, z na pose de bind) e o osso dela; NULL = sem */
+    const float *joints;         /* 4 ossos de junta (cotovelos e joelhos), 6 numeros cada: osso, osso de cima, osso de baixo,
+                                    centro da dobra (x, y, z na pose de bind); NULL = sem. Giram metade da dobra */
 } SkinModel;
 
 typedef enum {
@@ -80,7 +85,8 @@ typedef struct SkinAnim_ {
 } SkinAnim;
 
 /* aparencia escolhida pelo jogador: tom de pele (multiplicador 0..1) e cor do cabelo */
-/* armor: 7 cores (botas, barra da calca, calca, cinto, tronco, manga, antebraco) ou NULL */
+/* armor: 7 cores (botas, barra da calca, calca, cinto, tronco, manga, antebraco) ou NULL. Nas roupas com textura
+   propria: 7 tintas por regiao (outfit.h), 128 = cor da textura, r < 0 = sem a peca */
 /* sem armadura (armor NULL): pele a mostra e roupa de baixo na cor under */
 typedef struct { Col skin; Col hair; const Col *armor; Col under; } SkinLook;
 
@@ -98,12 +104,14 @@ enum { HP_LASHES = 5, HP_ARM_IRON,   /* HP_LASHES: cilios do olho aberto (na pis
 
 /* contadores do quadro (medidor): partes desenhadas pelo EE, personagens inteiros pelo EE */
 void skin_vu_release(const SkinModel *m, unsigned keep);
+/* troca as malhas de uma parte (roupas que dividem a mesma parte); solta as da VU1 da malha antiga */
+void skin_set_part(const SkinModel *m, int part, const SkinMesh *l0, const SkinMesh *l1);
 void skin_stat_reset(void);
 int skin_stat_ee(void);
 int skin_stat_full(void);
 int skin_stat_part(void);    /* indice da ultima parte desenhada pelo EE */
 
-extern const SkinModel skin_hero_m, skin_hero_f, skin_elder, skin_draugr, skin_wolf, skin_bear;
+extern const SkinModel skin_hero_m, skin_hero_f, skin_draugr, skin_wolf, skin_bear;
 #define SKIN_ALL_PARTS 0xFFFFFFFFu
 
 void skin_init(SkinAnim *a, int clip);
@@ -125,6 +133,10 @@ void skin_vu_prepare(const SkinModel *m, const SkinLook *look);
 /* aparencia fixa de um morador (modelo + cores + partes), com malhas proprias na VU1; -1 se nao couber */
 void skin_vu_prepare_lazy(const SkinModel *m, const SkinLook *look);
 int  skin_variant(const SkinModel *m, const SkinLook *look, unsigned parts);
+/* roupa com textura propria desta aparencia: malhas de perto e de longe no lugar da parte part, e a imagem (TexImage).
+   A malha do modelo naquela parte nao muda (o heroi usa a mesma vaga) */
+void skin_variant_wear(int v, int part, const SkinMesh *near_, const SkinMesh *far_, const void *tex);
+const void *skin_variant_tex(int v);         /* para desenhar em sequencia quem usa a mesma textura */
 const SkinModel *skin_variant_model(int v);
 int  skin_variant_stream(int v, int want);   /* monta/solta as malhas da aparencia (perto/longe do jogador) */
 int  skin_variant_ready(int v);

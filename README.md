@@ -10,7 +10,8 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 - Lobos (com matilhas nas matas fechadas), ursos, bandidos com adagas e arcos, draugr (mais numerosos e perigosos à noite) e o chefe Senhor Draugr
 - Missão completa com o NPC Bjorn, bússola com marcador de objetivo e inimigos, baú escondido
 - Criação de personagem: sexo, cabelo, cor do cabelo, tom de pele e barba
-- Tecido simulado: a aba de pano da armadura de ferro balança e bate nas coxas (as capas estão desligadas por enquanto; `-DLDN_CAPES` liga de novo)
+- Roupas de tecido para o herói, os moradores e os bandidos: moldes costurados e simulados sobre o corpo, com textura própria
+  (as armaduras saíram do jogo por enquanto, até chegarem os modelos novos; as capas também estão desligadas, `-DLDN_CAPES` liga)
 - Câmera colada no ombro estilo Skyrim (L3 alterna) e trava de mira estilo Dark Souls, com barra de vida do chefe
 - Textos em português com acentos (fonte própria)
 
@@ -49,31 +50,41 @@ Com o PS2SDK e o gsKit instalados (ou a imagem Docker `ps2dev/ps2dev`): `make`
 ## Personagens
 
 Corpos humanos realistas do **Universal Base Characters** e animações da **Universal Animation Library**,
-ambos de [Quaternius](https://quaternius.com), licença CC0 (domínio público). Roupas, armaduras, espada,
-escudo, machado e manto são pintados/montados por código sobre o corpo. Os lobos e o cenário também são
-gerados por código.
+ambos de [Quaternius](https://quaternius.com), licença CC0 (domínio público). O cenário e a maça são gerados por código.
 
-As roupas dos moradores (camponês/camponesa em duas cores e patrulheiro) vêm do **Modular Character Outfits -
-Fantasy** de [Quaternius](https://quaternius.com/packs/modularcharacteroutfitsfantasy.html) (CC0), vestidas no
-mesmo esqueleto por `tools/outfits.py`. O aceno de cumprimento é montado por código em cima do `Idle_Loop` e a
-conversa usa o `Idle_Talking_Loop` da Universal Animation Library.
+**Roupas**: três conjuntos (camisa de caçador, camisa de linho e túnica de lã com gorro), cada um no corpo masculino e no
+feminino, feitos por `tools/build_clothes.py` como roupa de verdade:
 
-Equipamento do herói: as **roupas de viajante** são a roupa de camponês e a **armadura de couro** é a do
-patrulheiro (mesmo pacote de roupas). As **espadas** (ferro e aço longa), o **machado** e os **escudos** (madeira e
-ferro) vêm do **Fantasy Props MegaKit** de [Quaternius](https://quaternius.com/packs/fantasypropsmegakit.html)
-(CC0), com a cor tirada da textura do kit em cada triângulo. As **armaduras de ferro** (meia armadura: cota de malha,
-peitoral e placa das costas presas por correias, cinto com fivela redonda, ombreiras grandes com aro e rebites, escarcelas, aba de pano (tecido simulado no jogo),
-braceletes, luvas, joelheiras, grevas fechadas e botas de placa) e **de aço** (armadura de placas: peitoral com quina e friso dourado,
-barriga em lamelas em V, gola alta, fraldão, escarcelas, ombreiras de 4 lamelas com aba, cotoveleiras, manoplas,
-coxotes, joelheiras com abas, grevas e botas de placa) são
-modeladas por `tools/armor2.py` peça por peça: cada chapa é uma casca lisa feita de seções ao longo de um eixo
-(coluna, braço, perna, pé), com o raio tirado do próprio corpo e alisado (fica chapa, não copia músculo), friso
-enrolado nas bordas e peso preso a um osso (ou dividido nas articulações), então não amassa na animação. A maça
-continua feita por código. As botas de placa são moldadas no próprio pé (casca alisada sobre a pele). Com
-armadura de metal o corpo é desenhado sem os triângulos que ficam escondidos sob ela (testado com raios saindo
-da pele em cone), o que tira uns 1.200 triângulos da VU1 por herói.
+- moldes 2D (frente, costas, mangas, pernas) costurados em volta do corpo e **simulados** (`tools/simroupa.py`,
+  `tools/geolib.c`): o pano cai, embola em cima do cinto, franze no punho e na boca da bota;
+- cinto, fivela, bolsa, braçadeiras, gola, cordões e gorro montados por cima do pano simulado (`tools/pecas.py`); as **botas**
+  são do **Modular Character Outfits - Fantasy** de [Quaternius](https://quaternius.com/packs/modularcharacteroutfitsfantasy.html)
+  (CC0), repintadas;
+- textura de 256x256 por roupa (`tools/assar.py`, `tools/materiais.py`): trama do tecido, costuras, pespontos, couro gasto e a
+  sombra das dobras tirada da malha de alta resolução;
+- três malhas com a mesma tabela de vértices: herói (~3.900 triângulos), morador de perto (~2.200) e morador de longe
+  (~750, a partir de 7,5 m);
+- cotovelos e joelhos têm um osso de junta que gira metade da dobra (`pose_joints` em `src/skin.c`), para a manga folgada
+  não murchar quando o braço cruza.
 
-**Metal com reflexo**: armaduras, lâminas, aros e rebites usam uma textura de reflexo (matcap) gerada por
+Os moradores e os bandidos usam essas mesmas roupas com **tintas por parte** (camisa, calça, couro, botas, gorro): a cor
+multiplica a textura, então cada um tem a sua sem gastar mais memória. No PS2 o herói tem a textura dele fixa na memória de
+vídeo e os outros dividem uma vaga só, trocada no meio do quadro pelo VIF1 (cada textura já fica guardada como pacote pronto
+do GS; quem usa a mesma roupa é desenhado em seguida). As roupas de viajante do começo do jogo são a túnica de lã tingida de
+verde, sem gorro.
+
+O aceno de cumprimento é montado por código em cima do `Idle_Loop` e a conversa usa o `Idle_Talking_Loop` da Universal
+Animation Library.
+
+As **espadas** (ferro e aço longa), o **machado** e os **escudos** (madeira e ferro) vêm do **Fantasy Props MegaKit** de
+[Quaternius](https://quaternius.com/packs/fantasypropsmegakit.html) (CC0), com a cor tirada da textura do kit em cada
+triângulo.
+
+As **armaduras** (couro, ferro e aço) estão fora do jogo por enquanto: `tools/patch_roupas.py` tirou as malhas dos dados e
+os itens ficaram escondidos (`ITEM_OFF` em `src/game.c`), com os mesmos números para os jogos salvos. Quando houver modelos
+novos, eles entram pelo mesmo caminho das roupas. As antigas eram modeladas por `tools/armor2.py`, que continua aqui.
+
+**Metal com reflexo**: lâminas, aros e rebites usam uma textura de reflexo (matcap) gerada por
 `tools/make_textures.py` (céu claro, horizonte, chão quente e brilhos). A VU1 tem um laço próprio para isso
 (lote `y = 2` em `src/vu1_draw.vsm`): faz o skinning e a luz como o laço comum e tira s,t da normal já girada
 para a câmera, com a neblina feita pelo GS. O laço foi conferido no simulador da VU
@@ -161,14 +172,14 @@ Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
   depois guarda as armas e volta à ronda. As falas mudam com a missão e a cada conversa; o morador acena
   quando o jogador chega, vira para ele, conversa com gestos e a câmera faz o close no rosto.
 - **Lojas** (X para falar, depois CIMA/BAIXO e X para comprar, BOLA para sair):
-  - Armazém da Ingrid: poções de cura, magia e vigor.
-  - Ferraria do Ulf: espada longa de aço, machado, maça, escudo de ferro, armaduras de ferro e de aço.
+  - Armazém da Ingrid: poções de cura, magia e vigor, flechas e as roupas (camisa de linho, camisa de caçador e túnica de lã).
+  - Ferraria do Ulf: espada longa de aço, machado, maça, escudo de ferro e arco longo.
   - Taverna do Javali Dourado: hidromel (vigor), ensopado (vida) e quarto para descansar (tudo cheio).
 - Construções novas: taverna (casa comprida com duas chaminés, mesas e barris), ferraria com forja ao ar
   livre (lareira com brasas e fogo, coifa, bigorna e suporte de armas), banca do armazém com toldo e
   frascos, placas penduradas com o símbolo de cada loja e poço novo de pedra com água.
-- Os moradores usam a cabeça do herói com roupas inteiras do pacote de roupas e cabelos próprios; cada um tem
-  malhas prontas na VU1 (`skin_variant` em `src/skin.c`).
+- Os moradores usam a cabeça do herói, cabelos próprios e as roupas de tecido, cada um com as suas cores; as malhas ficam
+  prontas na VU1 (`skin_variant` em `src/skin.c`) e quem usa a mesma peça com a mesma cor divide a malha.
 - Lojas: a câmera recua com suavidade e deixa o vendedor à esquerda; a lista fica no canto inferior direito.
 - Forja com chamas, brasas e fumaça; chaminés soltando fumaça; faíscas na bigorna do Ulf, no escudo
   e nos golpes nos draugr; sangue nos lobos e no jogador; bola de fogo com rastro e explosão.
@@ -236,10 +247,10 @@ dentro (de 85 m a 939 m).
   pelagem marrom, desenhado 1,4x maior.
 - **Bandidos** (3 acampamentos com fogueira, caixotes e barril, a uns 45 m das estradas entre as vilas; 3 bandidos em
   cada): usam o corpo e as animações do herói, com três aparências. Gritam ao ver o herói, deixam ouro e às vezes uma
-  poção.
-  - **Duas adagas** (couro escuro) e **uma adaga** (a bandida de couro vermelho): mais rápidos para correr e golpear,
+  poção. Todos vestem **túnicas de lã com gorro** em cores escuras.
+  - **Duas adagas** (túnica marrom) e **uma adaga** (a bandida de túnica cor de ferrugem): mais rápidos para correr e golpear,
     com golpes mais fracos.
-  - **Arqueiro** (ferro enferrujado, aljava no quadril): vê o herói de mais longe (22 m), mantém distância (de 9 a
+  - **Arqueiro** (túnica verde escura, aljava no quadril): vê o herói de mais longe (22 m), mantém distância (de 9 a
     20 m, recuando de costas se o herói chega perto), para, puxa a corda e atira; a flecha erra mais de longe e o
     escudo segura de frente. Se o herói chegar a 4,5 m, guarda o arco nas costas e luta de adaga. Morto, deixa de 3 a
     6 flechas.
@@ -288,7 +299,9 @@ gerados por `tools/build_icon.py`). Na tela de título, se houver jogo salvo, **
 Ficam guardados: posição, vida/magia/vigor, nível, ouro, poções, aparência do herói, equipamentos, a missão de
 Bjorn, os baús abertos, as missões das vilas (os inimigos que faltavam voltam ao lugar), a hora do dia, o arco, as
 flechas e o modo (espada ou arco). O arquivo tem conferência (soma) e versão: um jogo salvo danificado é recusado com
-aviso. Um jogo salvo antes do arco (versão 1) continua abrindo e ganha o arco de caça com 20 flechas. Usa os módulos `MCMAN`/`MCSERV` da ROM
+aviso. Um jogo salvo antes do arco (versão 1) continua abrindo e ganha o arco de caça com 20 flechas; quem tinha
+armadura num jogo salvo recebe a roupa de defesa parecida (ferro: camisa de caçador; aço: túnica de lã), e a armadura continua
+guardada no arquivo. Usa os módulos `MCMAN`/`MCSERV` da ROM
 do console; no simulador de PC vira o arquivo `lendas_save.bin` (ou o de `SAVEFILE`).
 
 ## Som
@@ -319,6 +332,7 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
 - `src/cloth.c`: tecido simulado (Verlet) para capas e para a aba de pano da armadura
 - `src/skin.c`: animação por esqueleto (skinning) com transição suave entre animações
 - `src/skin_data.c`: modelos e animações convertidos (gerado)
+- `src/outfit_data.c`, `src/outfit_data_f.c`: roupas de tecido, malhas e texturas (gerado por `tools/build_clothes.py`)
 - `src/platform_ps2.c`: vídeo (gsKit) e controle (libpad). A tela troca a cada 2 vsyncs (30 FPS fixos; compile com
   `-DLDN_60FPS` para soltar). Toda espera pelo GS/VU1/DMA tem limite de 0,5 s: se o vídeo travar, o caminho
   gráfico é reiniciado (contado no HUD como `GS`) em vez de congelar o jogo; se ainda assim o jogo parar, um vigia
@@ -327,13 +341,13 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
 
 ## Equipamentos
 
-Na pausa, aperte **X** para abrir a tela de equipamentos. L1/R1 (ou o direcional para os lados) trocam a categoria (armaduras, armas, escudos e arcos), o direcional para cima e para baixo escolhe o item e **X** equipa ou tira. O analógico direito gira o personagem.
+Na pausa, aperte **X** para abrir a tela de equipamentos. L1/R1 (ou o direcional para os lados) trocam a categoria (roupas, armas, escudos e arcos), o direcional para cima e para baixo escolhe o item e **X** equipa ou tira. O analógico direito gira o personagem.
 
-- Armaduras e escudos somam **defesa**, que reduz o dano recebido.
+- Roupas e escudos somam **defesa**, que reduz o dano recebido: viajante 12, camisa de linho 16, camisa de caçador 22, túnica de lã 28.
 - Cada arma tem **dano** e **velocidade** próprios (o machado e a maça batem mais forte, mas são mais lentos).
 - Cada arco tem **dano** e **puxada** (velocidade de puxar a corda); a tela mostra também as flechas.
-- Começa com roupas de viajante, armadura de couro, espada de ferro, escudo de madeira e arco de caça. Os outros itens vêm das recompensas de Bjorn, dos baús e do Senhor Draugr.
+- Começa com roupas de viajante, espada de ferro, escudo de madeira e arco de caça. Os outros itens vêm das lojas, das recompensas de Bjorn (camisa de caçador e túnica de lã, ou ouro se você já tiver comprado), dos baús e do Senhor Draugr.
 
 - **Ruínas com hera e musgo:** faixas de hera sobem pelos pilares e arcos (textura própria que repete sem emenda, recortada pelo teste de alfa) e há tapetes de musgo em cima das pedras; tudo vai junto na malha da VU1 de cada ruína.
 - **Reflexo no lago:** o céu e as nuvens (que andam com o vento) se refletem na água, mais forte quanto mais de lado se olha (efeito Fresnel) com um leve tremor de ondinhas. A camada é desenhada depois da VU1, testando a profundidade sem gravar.
-- **Boca que mexe ao falar:** moradores e o Bjorn têm mandíbula: o lábio de baixo, o queixo e a barba descem de verdade a cada sílaba (abertura variada, pausas entre palavras, movimento suave), mostrando o interior da boca com dentes e língua. A mandíbula reaproveita o osso da ponta do pé esquerdo (`ball_leaf_l`, que nas animações anda colado no `ball_l`); `tools/patch_jaw.py` aplica isso nos `skin_data*.c` já gerados. O Bjorn também pisca.
+- **Boca que mexe ao falar:** moradores e o Bjorn têm mandíbula: o lábio de baixo, o queixo e a barba descem de verdade a cada sílaba (abertura variada, pausas entre palavras, movimento suave), mostrando o interior da boca com dentes e língua. A mandíbula reaproveita o osso da ponta do pé esquerdo (`ball_leaf_l`, que nas animações anda colado no `ball_l`); `tools/patch_jaw.py` aplica isso nos `skin_data*.c` já gerados, e `tools/patch_cabelo.py` levanta os cabelos que deixavam a pele aparecer em manchas. O Bjorn também pisca.

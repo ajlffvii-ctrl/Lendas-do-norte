@@ -1652,7 +1652,8 @@ def build_model(m, lib, out, preview):
     plist = ["{ { &%s_p%d_l0, &%s_p%d_l1 } }" % (cname, k, cname, k) for k in range(nh)]
     plist += ["{ { &%s_e%d_l0, &%s_e%d_l1 } }" % (cname, k, cname, k) if equip[k] in LOD_TAGS else
               "{ { &%s_e%d, &%s_e%d } }" % (cname, k, cname, k) for k in range(len(equip))]
-    out.append("static const SkinPart %s_parts[%d] = { %s };" % (cname, len(plist), ", ".join(plist)))
+    # herois: tabela gravavel (as roupas de tecido trocam a malha da parte HP_OF_P2 no jogo)
+    out.append("static %sSkinPart %s_parts[%d] = { %s };" % ("" if cname.startswith("hero_") else "const ", cname, len(plist), ", ".join(plist)))
 
     if preview:
         import extract

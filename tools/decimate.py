@@ -4,7 +4,7 @@ import heapq
 import numpy as np
 
 
-def decimate(pos, tris, cols, wb, ww, target, seam_w=4.0, bone_w=0.6, lock_border=False):
+def decimate(pos, tris, cols, wb, ww, target, seam_w=4.0, bone_w=0.6, lock_border=False, return_index=False):
     pos = np.asarray(pos, float)
     tris = [list(t) for t in tris]
     cols = np.asarray(cols, float)
@@ -143,4 +143,6 @@ def decimate(pos, tris, cols, wb, ww, target, seam_w=4.0, bone_w=0.6, lock_borde
     used = sorted({x for f in keep for x in tris[f]})
     remap = {o: i for i, o in enumerate(used)}
     nt = np.array([[remap[x] for x in tris[f]] for f in keep])
+    if return_index:
+        return pos[used], nt, cols[keep], wb[used], ww[used], np.array(used), np.array(keep)
     return pos[used], nt, cols[keep], wb[used], ww[used]

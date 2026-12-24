@@ -1217,6 +1217,18 @@ void world_draw_terrain(void)
     static const V3 up_n = { 0.0f, 1.0f, 0.0f };
     terrain_lights();
     { int cci = (int)(cp0.x / (CHUNK * W_CELL)), ccj = (int)(cp0.z / (CHUNK * W_CELL));
+    {   /* salto (acordar na vila, carregar o jogo salvo): solta o terreno do lugar antigo, que a janela
+           em volta da camera nao alcanca mais (antes ficava na memoria para sempre) */
+        static int pci = -99, pcj = -99;
+        if (cci - pci > 1 || pci - cci > 1 || ccj - pcj > 1 || pcj - ccj > 1)
+            for (ci = 0; ci < NCH; ci++)
+                for (cj = 0; cj < NCH; cj++)
+                    if (ch_vu[ci][cj] >= 0 && (ci < cci - 6 || ci > cci + 6 || cj < ccj - 6 || cj > ccj + 6)) {
+                        vu1_mesh_free(ch_vu[ci][cj]);
+                        ch_vu[ci][cj] = -1;
+                    }
+        pci = cci; pcj = ccj;
+    }
     for (ci = cci - 6 < 0 ? 0 : cci - 6; ci < NCH && ci <= cci + 6; ci++)
         for (cj = ccj - 6 < 0 ? 0 : ccj - 6; cj < NCH && cj <= ccj + 6; cj++) {
             float mn = ch_minh[ci][cj], mx = ch_maxh[ci][cj];

@@ -308,8 +308,33 @@ void plat_end(void)
 static unsigned char hfog[3] = { 160, 170, 180 };   /* (declarada antes, para as arvores de longe) */
 
 int plat_tex_init(void) { return 1; }
+static const TexImage *tex_outfit, *tex_npc;
+static TexImage npc_lv[4];           /* niveis da roupa de morador (256, 128, 64, 32) */
+void plat_tex_set(int tex, const void *image) { if (tex == TX_OUTFIT) tex_outfit = (const TexImage *)image; }
+void plat_outfit_npc(const void *image, int far_)
+{
+    const TexImage *t = (const TexImage *)image;
+    int k;
+    (void)far_;
+    if (tex_npc == t) return;
+    tex_npc = t;
+    for (k = 0; k < 4; k++) {
+        npc_lv[k] = *t;
+        npc_lv[k].w = npc_lv[k].h = 256 >> k;
+        if (k) npc_lv[k].idx = t->mip[k - 1];
+    }
+}
+/* nivel do mipmap pela distancia, como o GS (LOD = log2(z) + log2(densidade / foco)), para as roupas de morador */
+static const TexImage *npc_level(int tex, float q)
+{
+    int k = (int)floorf(log2f(0.25f / (q > 1e-6f ? q : 1e-6f) * 150.0f / 457.0f / ((float)W / 640.0f)) + 0.5f);
+    if (k < (tex == TX_NPCFAR)) k = tex == TX_NPCFAR;
+    return &npc_lv[k > 3 ? 3 : k];
+}
+static const TexImage *tex_get(int tex) { return tex == TX_OUTFIT ? tex_outfit : tex == TX_NPC || tex == TX_NPCFAR ? &npc_lv[0] : &tex_images[tex]; }
 int plat_tex_ok(void) { return 1; }
-unsigned long long plat_tex0(int tex) { return (tex > 0 && tex < TX_COUNT) ? 1ull : 0ull; }
+unsigned long long plat_tex0(int tex) { return (tex > 0 && tex < TX_COUNT && (tex != TX_OUTFIT || tex_outfit)) ? 1ull : 0ull; }
+int plat_tex_queue(int tex) { return plat_tex0(tex) != 0; }
 void plat_set_fog(unsigned char r, unsigned char g, unsigned char b) { hfog[0] = r; hfog[1] = g; hfog[2] = b; }
 
 static float tex_sample(const TexImage *t, float u, float v, float out[3])
@@ -341,7 +366,9 @@ void plat_tri_tex(const SV *a, const SV *b, const SV *c, int tex)
     if (nodraw < 0) nodraw = getenv("NODRAW") != 0;
     host_tris++;
     if (nodraw) return;
-    t = &tex_images[tex];
+    t = tex_get(tex);
+    if (tex == TX_NPC || tex == TX_NPCFAR) t = npc_level(tex, (a->q + b->q + c->q) / 3.0f);
+    if (!t || !t->w) { plat_tri(a, b, c); return; }
     area = edge(a->x, a->y, b->x, b->y, c->x, c->y);
     if (area == 0.0f) return;
     minx = (int)fminf(a->x, fminf(b->x, c->x)); maxx = (int)fmaxf(a->x, fmaxf(b->x, c->x)) + 1;

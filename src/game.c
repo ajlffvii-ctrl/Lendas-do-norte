@@ -11,6 +11,7 @@
 #include "font.h"
 #include "models.h"
 #include "skin.h"
+#include "outfit.h"
 #include "audio.h"
 #include "cloth.h"
 #include "vu1.h"
@@ -173,35 +174,40 @@ enum { EQ_ARMOR, EQ_CAPE, EQ_WEAPON, EQ_SHIELD, EQ_BOW, EQ_NCAT };
 #else
 #define CAPES 0
 #endif
-static const char *eq_cat_names[EQ_NCAT] = { "ARMADURAS", "CAPAS", "ARMAS", "ESCUDOS", "ARCOS" };
+static const char *eq_cat_names[EQ_NCAT] = { "ROUPAS", "CAPAS", "ARMAS", "ESCUDOS", "ARCOS" };
 
-/* paletas da roupa: botas, barra da calca, calca, cinto, tronco, manga, antebraco */
-static const Col pal_travel[7] = { {70, 50, 36}, {150, 130, 100}, {90, 80, 64}, {60, 42, 28}, {136, 112, 80}, {136, 112, 80}, {120, 98, 70} };
-static const Col pal_leather[7] = { {60, 42, 30}, {122, 92, 62}, {82, 62, 44}, {50, 34, 22}, {112, 76, 46}, {100, 70, 44}, {84, 58, 38} };
-static const Col pal_iron[7] = { {58, 40, 28}, {90, 70, 50}, {70, 58, 46}, {50, 36, 24}, {92, 66, 44}, {84, 60, 40}, {78, 56, 38} };   /* gibao de couro sob a malha */
-static const Col pal_steel[7] = { {40, 38, 40}, {60, 58, 62}, {52, 50, 54}, {44, 36, 30}, {58, 56, 60}, {64, 62, 66}, {64, 62, 66} };   /* gibao cinza-escuro sob as placas */
+/* tintas das roupas de tecido, por regiao (outfit.h): botas, gorro, calca, couro (cinto, bolsa, bracadeiras), camisa,
+   camisa de baixo, metal. Multiplicam a textura: 128 = cor dela; r = -1 tira a peca */
+#define TINT0 {128, 128, 128}
+static const Col pal_natural[7] = { TINT0, TINT0, TINT0, TINT0, TINT0, TINT0, TINT0 };
+static const Col pal_travel[7] = { {118, 114, 110}, {-1, 0, 0}, {84, 80, 82}, TINT0, {122, 146, 152}, {150, 148, 140}, TINT0 };   /* sem gorro */
 
 typedef struct {
     const char *name;
     int cat;
     int part;            /* parte do modelo do heroi (0 = nenhuma) */
-    const Col *pal;      /* armaduras: cores da roupa */
+    const Col *pal;      /* roupas: tintas por regiao */
     Col cape;            /* capas: cor do tecido */
     float dmg, speed;    /* armas */
-    int def;             /* armaduras, capas e escudos */
+    int def;             /* roupas, capas e escudos */
     const char *desc;
 } Item;
 
 enum { IT_TRAVEL, IT_LEATHER, IT_IRON, IT_STEEL,
        IT_CAPE_BROWN, IT_CAPE_RED, IT_CAPE_BLUE, IT_CAPE_FUR,
        IT_SWORD_IRON, IT_SWORD_STEEL, IT_AXE, IT_MACE,
-       IT_SHIELD_WOOD, IT_SHIELD_IRON, IT_BOW_HUNT, IT_BOW_LONG, N_ITEMS };
+       IT_SHIELD_WOOD, IT_SHIELD_IRON, IT_BOW_HUNT, IT_BOW_LONG,
+       IT_HUNTER, IT_LINEN, IT_WOOL, N_ITEMS };
+
+/* as armaduras (couro, ferro e aco) estao fora do jogo ate terem modelos novos: nao aparecem no inventario, nas lojas nem
+   nas recompensas. Os numeros delas ficam guardados para os jogos salvos (quem ja tinha continua dono) */
+#define ITEM_OFF(it) ((it) >= IT_LEATHER && (it) <= IT_STEEL)
 
 static const Item items[N_ITEMS] = {
-    { "ROUPAS DE VIAJANTE", EQ_ARMOR, HP_OF_P1, pal_travel, {0, 0, 0}, 0, 0, 4, "CAMISA DE LINHO, COLETE E BOTAS" },
-    { "ARMADURA DE COURO", EQ_ARMOR, HP_OF_R, pal_leather, {0, 0, 0}, 0, 0, 12, "COURO COM OMBREIRA E BRAÇADEIRAS" },
-    { "ARMADURA DE FERRO", EQ_ARMOR, HP_ARM_IRON, pal_iron, {0, 0, 0}, 0, 0, 22, "COTA DE MALHA, PEITORAL E OMBREIRAS" },
-    { "ARMADURA DE AÇO", EQ_ARMOR, HP_ARM_STEEL, pal_steel, {0, 0, 0}, 0, 0, 34, "PLACAS DE AÇO EM LAMELAS, FRISO DE OURO" },
+    { "ROUPAS DE VIAJANTE", EQ_ARMOR, HP_OF_P2, pal_travel, {0, 0, 0}, 0, 0, 12, "TÚNICA SIMPLES DE ESTRADA, CINTO E BOTAS" },
+    { "ARMADURA DE COURO", EQ_ARMOR, 0, 0, {0, 0, 0}, 0, 0, 12, "" },
+    { "ARMADURA DE FERRO", EQ_ARMOR, 0, 0, {0, 0, 0}, 0, 0, 22, "" },
+    { "ARMADURA DE AÇO", EQ_ARMOR, 0, 0, {0, 0, 0}, 0, 0, 34, "" },
     { "CAPA DE LÃ MARROM", EQ_CAPE, 0, 0, {128, 108, 82}, 0, 0, 1, "SIMPLES E QUENTE" },
     { "CAPA VERMELHA", EQ_CAPE, 0, 0, {136, 30, 28}, 0, 0, 2, "TOMADA DO SENHOR DRAUGR" },
     { "CAPA AZUL", EQ_CAPE, 0, 0, {42, 62, 124}, 0, 0, 2, "TINGIDA COM ANIL DO SUL" },
@@ -214,7 +220,12 @@ static const Item items[N_ITEMS] = {
     { "ESCUDO DE FERRO", EQ_SHIELD, HP_SHD_IRON, 0, {0, 0, 0}, 0, 0, 20, "COM O BRASÃO DE PEDRAFRIA" },
     { "ARCO DE CAÇA", EQ_BOW, 0, 0, {0, 0, 0}, 1.0f, 1.0f, 0, "TEIXO LEVE, PUXADA RÁPIDA" },
     { "ARCO LONGO", EQ_BOW, 0, 0, {0, 0, 0}, 1.45f, 0.8f, 0, "MAIS DANO E ALCANCE, PUXADA LENTA" },
+    { "CAMISA DE CAÇADOR", EQ_ARMOR, HP_OF_P2, pal_natural, {0, 0, 0}, 0, 0, 22, "LINHO VERDE, CINTO, BOLSA A TIRACOLO E BOTAS ALTAS" },
+    { "CAMISA DE LINHO", EQ_ARMOR, HP_OF_P2, pal_natural, {0, 0, 0}, 0, 0, 16, "LINHO CRU, BRAÇADEIRAS DE COURO E CINTO LONGO" },
+    { "TÚNICA DE LÃ", EQ_ARMOR, HP_OF_P2, pal_natural, {0, 0, 0}, 0, 0, 28, "LÃ GROSSA, GORRO, BOLSA NO CINTO E CALÇA REMENDADA" },
 };
+/* roupa (outfit.h) de cada item de vestir */
+static int item_outfit(int it) { return it >= IT_HUNTER && it <= IT_WOOL ? it - IT_HUNTER : OUTFIT_WOOL; }
 
 static unsigned char owned[N_ITEMS];
 static int equipped[EQ_NCAT];            /* item equipado em cada categoria, ou -1 */
@@ -260,7 +271,7 @@ static float weapon_speed(void) { return equipped[EQ_WEAPON] >= 0 ? items[equipp
 static void equip_item(int it)
 {
     const Item *t = &items[it];
-    if (t->cat == EQ_CAPE && !CAPES) return;
+    if ((t->cat == EQ_CAPE && !CAPES) || ITEM_OFF(it)) return;
     equipped[t->cat] = it;
     if (t->cat == EQ_ARMOR) flap_reset(&pl_flap);
     if (t->cat == EQ_CAPE) { pl_cloth.color = t->cape; cloth_reset(&pl_cloth); }
@@ -269,9 +280,19 @@ static void equip_item(int it)
 static void give_item(int it)
 {
     char buf[64];
-    if (owned[it] || (items[it].cat == EQ_CAPE && !CAPES)) return;
+    if (owned[it] || (items[it].cat == EQ_CAPE && !CAPES) || ITEM_OFF(it)) return;
     owned[it] = 1;
     sprintf(buf, "NOVO EQUIPAMENTO: %s", items[it].name);
+    msg_push(buf);
+}
+
+/* recompensa: o item, ou ouro se o jogador ja tiver comprado */
+static void reward_item(int it, int gold)
+{
+    char buf[64];
+    if (!owned[it]) { give_item(it); return; }
+    pl.gold += gold;
+    sprintf(buf, "+%d OURO (VOCÊ JÁ TEM %s)", gold, items[it].name);
     msg_push(buf);
 }
 
@@ -280,9 +301,9 @@ static void equip_defaults(void)
     int i;
     for (i = 0; i < N_ITEMS; i++) owned[i] = 0;
     for (i = 0; i < EQ_NCAT; i++) equipped[i] = -1;
-    owned[IT_TRAVEL] = owned[IT_LEATHER] = owned[IT_SWORD_IRON] = owned[IT_SHIELD_WOOD] = owned[IT_BOW_HUNT] = 1;
+    owned[IT_TRAVEL] = owned[IT_SWORD_IRON] = owned[IT_SHIELD_WOOD] = owned[IT_BOW_HUNT] = 1;
     owned[IT_CAPE_BROWN] = CAPES;
-    equip_item(IT_LEATHER);
+    equip_item(IT_TRAVEL);
     equip_item(IT_CAPE_BROWN);
     equip_item(IT_SWORD_IRON);
     equip_item(IT_SHIELD_WOOD);
@@ -290,7 +311,10 @@ static void equip_defaults(void)
 #ifdef HOST_BUILD
     if (getenv("ALLITEMS")) for (i = 0; i < N_ITEMS; i++) owned[i] = CAPES || items[i].cat != EQ_CAPE;   /* teste no simulador */
     if (getenv("HEROSEX")) hero_sex = atoi(getenv("HEROSEX"));
+    if (getenv("HEROHAIR")) hero_hair = atoi(getenv("HEROHAIR"));
+    if (getenv("HEROSKIN")) hero_skin = atoi(getenv("HEROSKIN"));
     if (getenv("HEROARMOR")) { equip_item(atoi(getenv("HEROARMOR"))); equipped[EQ_CAPE] = -1; }
+    if (getenv("HERONOGEAR")) equipped[EQ_WEAPON] = equipped[EQ_SHIELD] = equipped[EQ_BOW] = -1;   /* previa da roupa */
 #endif
 }
 
@@ -319,16 +343,12 @@ static unsigned hero_parts(void)
         } else if (c == EQ_SHIELD) m |= 1u << (shand ? p : HP_SHB_WOOD + (p - HP_SHD_WOOD));
         else m |= 1u << p;
     }
-    if (equipped[EQ_ARMOR] < 0) m |= 1u << HP_UNDER;      /* sem armadura: roupa de baixo */
-    else if (items[equipped[EQ_ARMOR]].part >= HP_OF_P1)
-        m = (m & ~1u) | (1u << HP_HEAD);                  /* roupa inteira do pacote de roupas: so a cabeca do corpo */
-    else if (items[equipped[EQ_ARMOR]].part == HP_ARM_IRON || items[equipped[EQ_ARMOR]].part == HP_ARM_STEEL)
-        m = (m & ~1u) | (1u << (items[equipped[EQ_ARMOR]].part == HP_ARM_IRON ? HP_BODY_IRON : HP_BODY_STEEL));
-    else m |= 1u << HP_COVER;                             /* com armadura: o corpo inteiro com a roupa */
+    if (equipped[EQ_ARMOR] < 0) m |= 1u << HP_UNDER;      /* sem roupa: roupa de baixo */
+    else m = (m & ~1u) | (1u << HP_HEAD);                 /* roupa inteira (ja com as maos): so a cabeca do corpo */
 #ifdef HOST_BUILD
     if (getenv("HIDEBODY")) m &= ~1u;
 #endif
-    if (hero_sex) m |= 1u << (1 + hero_hair);
+    if (hero_sex) m |= 1u << (1 + ((hero_hair == 1 && equipped[EQ_ARMOR] == IT_WOOL) ? 0 : hero_hair));   /* cabelo volumoso fica preso debaixo do gorro */
     else {
         if (hero_hair < 3) m |= 1u << (1 + hero_hair);
         if (hero_beard) m |= 1u << 4;
@@ -339,7 +359,7 @@ static unsigned hero_parts(void)
 /* armadura com aba de pano na frente (tecido simulado) */
 static int hero_flap(void)
 {
-    return equipped[EQ_ARMOR] >= 0 && items[equipped[EQ_ARMOR]].part == HP_ARM_IRON && state != ST_TITLE;
+    return 0;      /* so a armadura de ferro tinha (fora do jogo por enquanto) */
 }
 
 static SkinLook hero_look(void)
@@ -398,6 +418,7 @@ static const char *dlg_lines[6];
 static int dlg_n, dlg_i, dlg_after;
 static void villagers_init(void);
 static void villagers_stream(void);
+static void npc_init(void);
 static void bandits_init(void);
 
 #define START_X (VILLAGE_X)
@@ -662,7 +683,6 @@ void game_init(void)
         l0.under = col(196, 186, 162);
         skin_vu_prepare_lazy(&skin_hero_m, &l0);
         skin_vu_prepare_lazy(&skin_hero_f, &l0);
-        skin_vu_prepare(&skin_elder, 0);
         skin_vu_prepare(&skin_draugr, 0);
         skin_vu_prepare(&skin_wolf, 0);
         skin_vu_prepare(&skin_bear, 0);
@@ -681,6 +701,7 @@ void game_init(void)
     cloth_setup(&npc_cloth, 1.15f, 0.3f, 0, col(70, 84, 60));
     cloth_setup(&pl_cloth, 0.95f, 0.35f, 0, col(128, 108, 82));
     equip_defaults();
+    npc_init();
     villagers_init();
     bandits_init();
     { int k; for (k = 0; k < 16; k++) villagers_stream(); }   /* moradores perto do inicio ja prontos */
@@ -866,14 +887,14 @@ static void dialog_finished(void)
     case 3:
         pl.gold += 50; pl.potions += 2; pl.mpots += 1;
         msg_push("+50 OURO, +2 POÇÕES DE CURA, +1 DE MAGIA");
-        give_item(IT_IRON);
+        reward_item(IT_HUNTER, 100);
         quest = 3;
         notice_show("NOVA MISSÃO: O AMULETO DE VALDRUN");
         break;
     case 5:
         pl.gold += 150;
         msg_push("+150 OURO");
-        give_item(IT_STEEL);
+        reward_item(IT_WOOL, 150);
         give_item(IT_MACE);
         give_item(IT_CAPE_FUR);
         gain_xp(100);
@@ -989,6 +1010,12 @@ static void save_probe(void)
     save_exists = save_valid(&d, plat_save_read(&d, (int)sizeof(d)));
 }
 
+/* armadura de um jogo salvo antes: enquanto elas estao fora do jogo, vale a roupa de defesa parecida */
+static int armor_swap(int it)
+{
+    return it == IT_IRON ? IT_HUNTER : it == IT_STEEL ? IT_WOOL : ITEM_OFF(it) ? IT_TRAVEL : it;
+}
+
 static void reset_player(void);
 static int game_load(void)
 {
@@ -1009,11 +1036,13 @@ static int game_load(void)
         d.owned2[IT_BOW_HUNT - V1_ITEMS] = 1; d.bow_eq = IT_BOW_HUNT; d.bow_mode = 0; d.arrows = 20;
     }
     for (i = 0; i < N_ITEMS; i++) owned[i] = i < V1_ITEMS ? d.owned[i] : d.owned2[i - V1_ITEMS];
+    for (i = 0; i < N_ITEMS; i++) if (owned[i] && ITEM_OFF(i)) owned[armor_swap(i)] = 1;
     for (i = 0; i < EQ_NCAT; i++) {
         int it = i < V1_CATS ? d.equipped[i] : i == EQ_BOW ? d.bow_eq : -1;
         equipped[i] = -1;
-        if (it >= 0 && it < N_ITEMS && owned[it] && items[it].cat == i) equip_item(it);
+        if (it >= 0 && it < N_ITEMS && owned[it] && items[it].cat == i) equip_item(armor_swap(it));
     }
+    owned[IT_TRAVEL] = 1;
     pl.arrows = d.arrows; pl.bow_mode = d.bow_mode && equipped[EQ_BOW] >= 0;
     if (boss_dead)
         for (i = 0; i < n_en; i++) if (en[i].boss) { en[i].alive = 0; en[i].dead_t = 999.0f; }
@@ -1725,8 +1754,8 @@ static void update_enemies(float dt)
     {
         extern int host_frame;
         if (getenv("WOLFAT") && host_frame == atoi(getenv("WOLFAT"))) {
-            en[0].x = en[0].homex = 50.0f; en[0].z = en[0].homez = 60.0f;
-            en[1].x = en[1].homex = 53.0f; en[1].z = en[1].homez = 63.0f;
+            en[0].x = en[0].homex = guard_x + 5.0f; en[0].z = en[0].homez = guard_z + 3.0f;
+            en[1].x = en[1].homex = guard_x + 7.0f; en[1].z = en[1].homez = guard_z + 2.0f;
         }
         if (getenv("WOLFAT") && host_frame % 30 == 0 && host_frame > atoi(getenv("WOLFAT")))
             printf("WOLF f%d 0:%d hp%.0f (%.1f,%.1f) foe%d  1:%d hp%.0f  guard_on %d g(%.1f,%.1f)\n", host_frame,
@@ -2035,6 +2064,21 @@ static void update_projectiles(float dt)
     }
 }
 
+/* Bjorn, o anciao: corpo do heroi, cabelo e barba brancos (aparencia propria, como os moradores) */
+static int npc_var = -1;
+static const Col pal_bjorn[7];
+static void variant_wear(int var, int female, int fit);
+static void npc_init(void)
+{
+    SkinLook l;
+    l.skin = col(0.96f, 0.90f, 0.86f);
+    l.hair = hcol_vals[5];
+    l.armor = pal_bjorn;
+    l.under = col(196, 186, 162);
+    npc_var = skin_variant(&skin_hero_m, &l, (1u << HP_HEAD) | (1u << 1) | (1u << 4) | (1u << HP_LIDS) | (1u << HP_LASHES) | (1u << HP_MOUTH));
+    variant_wear(npc_var, 0, OUTFIT_LINEN);
+}
+
 static int near_npc(void) { return dist2d(pl.x, pl.z, npc_x, npc_z) < 2.8f; }
 
 static int near_chest(void)
@@ -2092,7 +2136,7 @@ typedef struct {
     Col skin;
     const Col *pal;
     unsigned extra;
-    int outfit;
+    int outfit;                  /* OUTFIT_* (outfit.h) */
     int nstops;
     Stop stops[MAX_STOPS];
     float x, z, yaw, wait_t, stuck_t, best_d, meet_t, busy_t;
@@ -2172,14 +2216,6 @@ static int npc_blinking(void)
     return fmodf(gtime + 1.1f, 3.9f) < 0.13f;
 }
 
-static int npc_talking(void)
-{
-#ifdef HOST_BUILD
-    if (getenv("MOUTH")) { npc_sa.jaw = (float)atof(getenv("MOUTH")); return 1; }
-#endif
-    return npc_sa.jaw > 0.03f;
-}
-
 /* fala de dialogo: o tempo de boca mexendo vem do tamanho do texto */
 static void talk_begin(const char *line)
 {
@@ -2193,11 +2229,30 @@ static void talk_begin(const char *line)
 static float vil_px(int i) { return vil[i].x; }
 static float vil_pz(int i) { return vil[i].z; }
 
-static const Col pal_ingrid[7] = { {60, 44, 32}, {150, 140, 120}, {52, 70, 120}, {96, 64, 30}, {64, 88, 142}, {64, 88, 142}, {206, 196, 176} };
-static const Col pal_helga[7] = { {56, 40, 28}, {170, 160, 140}, {112, 40, 34}, {60, 40, 26}, {184, 168, 134}, {150, 42, 36}, {184, 168, 134} };
-static const Col pal_ulf[7] = { {48, 34, 24}, {92, 72, 52}, {70, 58, 46}, {38, 26, 18}, {92, 64, 42}, {126, 104, 84}, {164, 132, 108} };
-static const Col pal_sven[7] = { {70, 50, 36}, {140, 124, 92}, {100, 90, 66}, {60, 42, 28}, {96, 120, 70}, {96, 120, 70}, {140, 120, 90} };
-static const Col pal_astrid[7] = { {60, 44, 32}, {176, 166, 146}, {120, 84, 120}, {74, 52, 30}, {150, 110, 150}, {150, 110, 150}, {206, 196, 176} };
+/* roupas dos moradores: as tres roupas de tecido, tingidas (botas, gorro, calca, couro, camisa, camisa de baixo, metal;
+   128 = cor da textura, -1 = sem a peca) */
+static const Col pal_bjorn[7] = { {104, 100, 98}, TINT0, {110, 118, 124}, {92, 88, 84}, {74, 36, 38}, TINT0, TINT0 };       /* vinho */
+static const Col pal_ulf[7] = { {92, 94, 98}, TINT0, {104, 118, 140}, {92, 98, 102}, {98, 92, 86}, TINT0, {118, 118, 118} };   /* fuligem */
+static const Col pal_ingrid[7] = { TINT0, TINT0, {150, 172, 186}, TINT0, {84, 108, 206}, TINT0, TINT0 };                     /* anil */
+static const Col pal_helga[7] = { TINT0, TINT0, TINT0, TINT0, {106, 88, 60}, TINT0, TINT0 };                                 /* ocre */
+static const Col pal_sven[7] = { TINT0, {96, 92, 84}, TINT0, TINT0, {142, 158, 170}, TINT0, TINT0 };                         /* la crua */
+static const Col pal_astrid[7] = { TINT0, {-1, 0, 0}, {96, 98, 112}, TINT0, {106, 86, 138}, {150, 150, 160}, TINT0 };        /* ameixa */
+static const Col pal_torvald[7] = { {104, 104, 108}, TINT0, {96, 116, 144}, {96, 96, 104}, {94, 108, 184}, TINT0, TINT0 };   /* azul-aco */
+static const Col pal_erik[7] = { TINT0, TINT0, TINT0, TINT0, {162, 94, 82}, TINT0, TINT0 };                                  /* ferrugem */
+static const Col pal_leif[7] = { TINT0, {72, 92, 76}, {112, 112, 112}, TINT0, {172, 190, 196}, TINT0, TINT0 };               /* creme */
+static const Col pal_sigrid[7] = { TINT0, TINT0, TINT0, TINT0, {58, 78, 112}, TINT0, TINT0 };                                /* pastel (azul) */
+static const Col pal_ragnar[7] = { {96, 96, 100}, {62, 66, 78}, {90, 94, 104}, {100, 100, 104}, {74, 84, 104}, {100, 104, 112}, TINT0 };   /* carvao */
+static const Col pal_yrsa[7] = { TINT0, TINT0, {118, 124, 122}, TINT0, {78, 95, 77}, TINT0, TINT0 };                         /* salvia */
+
+/* veste a aparencia com uma roupa de tecido (malhas leves: perto e longe) */
+static void variant_wear(int var, int female, int fit)
+{
+    const OutfitDef *o = &outfit_def[female ? 1 : 0][fit];
+#ifdef HOST_BUILD
+    if (getenv("NPCMALHA")) { int n = atoi(getenv("NPCMALHA")); skin_variant_wear(var, HP_OF_P2, &o->mesh[n], &o->mesh[n], o->tex); return; }   /* comparar niveis */
+#endif
+    skin_variant_wear(var, HP_OF_P2, &o->mesh[1], &o->mesh[2], o->tex);
+}
 
 static Stop mk_stop(V3 p, float wait, int clip, float face)
 {
@@ -2227,7 +2282,7 @@ static void villagers_init(void)
     /* Ulf, o ferreiro: martela na bigorna, cuida da forja e arruma as armas */
     v = add_vil("ULF", "FERREIRO", 0, SHOP_SMITH);
     v->hair = 3; v->hcol = 3; v->beard = 1; v->skin = skin_vals[1]; v->pal = pal_ulf;
-    v->outfit = HP_OF_P1;
+    v->outfit = OUTFIT_LINEN;
     v->stops[0] = mk_stop(world_house_point(1, 6.8f, 2.15f), 9.0f, CLIP_FOLD, ys + PI_F);
     v->stops[1] = mk_stop(world_house_point(1, 5.3f, 2.05f), 4.0f, CLIP_RIDLE, ys + PI_F);
     v->stops[2] = mk_stop(world_house_point(1, 3.7f, 2.05f), 3.5f, CLIP_RIDLE, ys + PI_F);
@@ -2236,7 +2291,7 @@ static void villagers_init(void)
 
     /* Ingrid, a comerciante: atras da banca, confere as caixas e passa em casa */
     v = add_vil("INGRID", "ARMAZÉM", 1, SHOP_STORE);
-    v->hair = 1; v->hcol = 1; v->pal = pal_ingrid; v->outfit = HP_OF_P1;
+    v->hair = 1; v->hcol = 1; v->pal = pal_ingrid; v->outfit = OUTFIT_HUNTER;
     v->stops[0] = mk_stop(world_house_point(2, 1.9f, 3.6f), 10.0f, CLIP_FOLD, yh);
     v->stops[1] = mk_stop(world_house_point(2, -0.6f, 3.6f), 3.5f, CLIP_RIDLE, yh + 2.2f);
     v->stops[2] = mk_stop(world_house_point(2, 1.9f, 3.6f), 8.0f, CLIP_FOLD, yh);
@@ -2244,7 +2299,7 @@ static void villagers_init(void)
 
     /* Helga, a taverneira: porta, mesas e barris */
     v = add_vil("HELGA", "TAVERNA", 1, SHOP_TAVERN);
-    v->hair = 3; v->hcol = 2; v->skin = skin_vals[1]; v->pal = pal_helga; v->outfit = HP_OF_P1;
+    v->hair = 3; v->hcol = 2; v->skin = skin_vals[1]; v->pal = pal_helga; v->outfit = OUTFIT_LINEN;
     v->stops[0] = mk_stop(wp(TAVERN_X, TAVERN_Z - 4.2f), 7.0f, CLIP_RIDLE, PI_F);
     v->stops[1] = mk_stop(wp(TAVERN_X - 3.4f, TAVERN_Z - 4.0f), 0.0f, CLIP_RIDLE, FACE_KEEP);
     v->stops[2] = mk_stop(wp(TAVERN_X - 5.2f, TAVERN_Z - 5.6f), 4.0f, CLIP_TALK, PI_F * 0.5f);
@@ -2256,7 +2311,7 @@ static void villagers_init(void)
 
     /* Sven, o pastor: cerca, conversa com Astrid no poco, caixotes */
     v = add_vil("SVEN", "PASTOR", 0, SHOP_NONE);
-    v->hair = 1; v->hcol = 0; v->beard = 1; v->pal = pal_sven; v->outfit = HP_OF_P1;
+    v->hair = 1; v->hcol = 0; v->beard = 1; v->pal = pal_sven; v->outfit = OUTFIT_WOOL;
     v->stops[0] = mk_stop(wp(VILLAGE_X - 10.8f, VILLAGE_Z + 2.0f), 6.0f, CLIP_FOLD, -PI_F * 0.5f);
     v->stops[1] = mk_stop(wp(VILLAGE_X - 6.0f, VILLAGE_Z - 1.6f), 0.0f, CLIP_RIDLE, FACE_KEEP);
     v->stops[2] = mk_stop(wp(VILLAGE_X + 1.9f, VILLAGE_Z - 3.4f), 8.0f, CLIP_TALK, -PI_F * 0.5f);
@@ -2267,7 +2322,7 @@ static void villagers_init(void)
 
     /* Astrid: vai a banca da Ingrid, conversa com Sven e volta para casa */
     v = add_vil("ASTRID", "MORADORA", 1, SHOP_NONE);
-    v->hair = 0; v->hcol = 5; v->skin = skin_vals[0]; v->pal = pal_astrid; v->outfit = HP_OF_R;
+    v->hair = 0; v->hcol = 5; v->skin = skin_vals[0]; v->pal = pal_astrid; v->outfit = OUTFIT_WOOL;
     v->stops[0] = mk_stop(world_house_point(3, 0.0f, 3.2f), 5.0f, CLIP_FOLD, y3);
     v->stops[1] = mk_stop(wp(VILLAGE_X + 0.5f, VILLAGE_Z - 3.4f), 8.0f, CLIP_TALK, PI_F * 0.5f);
     v->stops[1].meet = 3;
@@ -2275,11 +2330,11 @@ static void villagers_init(void)
     v->stops[3] = mk_stop(wp(VILLAGE_X + 4.0f, VILLAGE_Z + 3.4f), 0.0f, CLIP_RIDLE, FACE_KEEP);
     v->nstops = 4;
 
-    /* Torvald, o guarda: ronda a vila de armadura, espada na bainha e escudo nas costas */
+    /* Torvald, o guarda: ronda a vila com a espada na bainha e o escudo nas costas */
     v = add_vil("TORVALD", "GUARDA", 0, SHOP_NONE);
-    v->hair = 2; v->hcol = 1; v->beard = 1; v->pal = pal_iron;
+    v->hair = 2; v->hcol = 1; v->beard = 1; v->pal = pal_torvald;
     v->extra = (1u << HP_SHE_IRON) | (1u << HP_SCAB_IRON) | (1u << HP_SHB_WOOD);
-    v->outfit = HP_OF_R;
+    v->outfit = OUTFIT_HUNTER;
     v->guard = 1;
     v->stops[0] = mk_stop(wp(VILLAGE_X, VILLAGE_Z - 13.5f), 5.0f, CLIP_FOLD, PI_F);
     v->stops[1] = mk_stop(wp(VILLAGE_X + 12.5f, VILLAGE_Z - 9.0f), 0.0f, CLIP_RIDLE, FACE_KEEP);
@@ -2295,28 +2350,28 @@ static void villagers_init(void)
             float st[3][4];      /* x, z (em relacao ao centro), espera (s), animacao (0 parado, 1 bracos cruzados, 2 conversa) */
             float look[3][2];    /* para onde olha ao chegar (em relacao ao centro) */
         } nv[6] = {
-            { "ERIK", "LENHADOR", 1, 0, 1, 0, 1, 1, HP_OF_P1,
+            { "ERIK", "LENHADOR", 1, 0, 1, 0, 1, 1, OUTFIT_HUNTER,
               { { -2.0f, 3.6f, 8.0f, 1 }, { 1.8f, 4.6f, 6.0f, 0 }, { -3.6f, -1.2f, 0.0f, 0 } },
               { { -3.0f, 2.0f }, { 3.0f, 3.0f }, { 0, 0 } } },
-            { "FREYA", "CAÇADORA", 1, 1, 0, 2, 0, 0, HP_OF_R,
+            { "FREYA", "CAÇADORA", 1, 1, 0, 2, 0, 0, OUTFIT_HUNTER,
               { { 2.6f, -2.4f, 7.0f, 1 }, { -1.8f, -2.8f, 5.0f, 2 }, { 3.6f, 1.0f, 0.0f, 0 } },
               { { 4.0f, -2.0f }, { 0, 0 }, { 0, 0 } } },
-            { "LEIF", "PASTOR", 2, 0, 0, 1, 1, 0, HP_OF_P1,
+            { "LEIF", "PASTOR", 2, 0, 0, 1, 1, 0, OUTFIT_WOOL,
               { { 3.4f, 0.8f, 7.0f, 1 }, { -2.4f, 3.0f, 5.0f, 0 }, { -3.2f, -2.6f, 0.0f, 0 } },
               { { 6.0f, 0.8f }, { 3.0f, 3.0f }, { 0, 0 } } },
-            { "SIGRID", "TECELÃ", 2, 1, 1, 4, 0, 1, HP_OF_P1,
+            { "SIGRID", "TECELÃ", 2, 1, 1, 4, 0, 1, OUTFIT_LINEN,
               { { -2.2f, -3.0f, 8.0f, 2 }, { 1.8f, 4.4f, 6.0f, 0 }, { 3.2f, -3.4f, 0.0f, 0 } },
               { { 0, 0 }, { 3.0f, 3.0f }, { 0, 0 } } },
-            { "RAGNAR", "COVEIRO", 3, 0, 3, 4, 1, 2, HP_OF_R,
+            { "RAGNAR", "COVEIRO", 3, 0, 3, 4, 1, 2, OUTFIT_WOOL,
               { { -3.0f, -2.4f, 6.0f, 1 }, { 2.2f, -3.2f, 0.0f, 0 }, { 1.6f, 4.6f, 7.0f, 0 } },
               { { -6.0f, -4.0f }, { 0, 0 }, { 3.0f, 3.0f } } },
-            { "YRSA", "CURANDEIRA", 3, 1, 3, 3, 0, 3, HP_OF_P1,
+            { "YRSA", "CURANDEIRA", 3, 1, 3, 3, 0, 3, OUTFIT_LINEN,
               { { -1.6f, 3.4f, 8.0f, 0 }, { 3.6f, 0.6f, 5.0f, 1 }, { -3.4f, 0.2f, 0.0f, 0 } },
               { { 0, 0 }, { 4.0f, -2.0f }, { 0, 0 } } },
         };
         static const Col *pals[6];
         int k;
-        pals[0] = pal_ulf; pals[1] = pal_astrid; pals[2] = pal_sven; pals[3] = pal_ingrid; pals[4] = pal_ulf; pals[5] = pal_helga;
+        pals[0] = pal_erik; pals[1] = pal_natural; pals[2] = pal_leif; pals[3] = pal_sigrid; pals[4] = pal_ragnar; pals[5] = pal_yrsa;
         for (i = 0; i < 6; i++) {
             float vx, vz;
             world_place_pos(nv[i].vila, &vx, &vz);
@@ -2337,7 +2392,7 @@ static void villagers_init(void)
 
     for (i = 0; i < n_vil; i++) {
         SkinLook l;
-        unsigned parts = (1u << HP_HEAD) | (1u << vil[i].outfit) | vil[i].extra;
+        unsigned parts = (1u << HP_HEAD) | vil[i].extra;
         v = &vil[i];
         l.skin = v->skin;
         l.hair = hcol_vals[v->hcol];
@@ -2350,11 +2405,13 @@ static void villagers_init(void)
         }
         parts |= (1u << HP_LIDS) | (1u << HP_LASHES) | (1u << HP_MOUTH);   /* palpebras e cilios: trocam na piscada */
         v->variant = skin_variant(v->female ? &skin_hero_f : &skin_hero_m, &l, parts);
+        variant_wear(v->variant, v->female, v->outfit);
         v->blink_t = 1.0f + (float)i * 0.73f;
         if (v->guard) {
             /* espada na mao e escudo no braco (luta) */
             unsigned ap = (parts & ~((1u << HP_SHE_IRON) | (1u << HP_SHB_WOOD))) | (1u << HP_WPN_IRON) | (1u << HP_SHD_WOOD);
             v->variant_armed = skin_variant(&skin_hero_m, &l, ap);
+            variant_wear(v->variant_armed, 0, v->outfit);
         }
         v->target = -1;
         v->x = v->stops[0].x; v->z = v->stops[0].z;
@@ -2467,25 +2524,25 @@ static void vil_greet(Villager *v)
     skin_play(&v->sa, CLIP_GREET, 1, 1.0f);
 }
 
-/* bandidos: tres aparencias (duas adagas e couro escuro; arqueiro de ferro enferrujado; adaga e couro, mulher).
+/* bandidos: tunicas de la, tres aparencias (duas adagas; arqueiro; mulher com uma adaga).
    As adagas e o arco sao desenhados a parte (presos aos ossos das maos) */
 static int bandit_var[3] = { -1, -1, -1 };
-static const Col pal_bandit_a[7] = { {34, 26, 20}, {60, 46, 34}, {52, 44, 36}, {30, 22, 16}, {70, 52, 36}, {58, 44, 32}, {40, 30, 22} };
-static const Col pal_bandit_b[7] = { {38, 30, 24}, {84, 66, 50}, {64, 58, 52}, {44, 30, 20}, {120, 96, 74}, {110, 86, 64}, {96, 80, 64} };
-static const Col pal_bandit_c[7] = { {30, 24, 20}, {70, 30, 28}, {58, 26, 24}, {30, 22, 16}, {84, 38, 32}, {70, 32, 28}, {44, 30, 22} };
+static const Col pal_bandit_a[7] = { {92, 88, 86}, {54, 53, 54}, {84, 83, 84}, {84, 82, 84}, {80, 77, 76}, {92, 88, 84}, {112, 112, 112} };     /* pardo escuro */
+static const Col pal_bandit_b[7] = { {96, 96, 92}, {84, 92, 84}, {94, 98, 92}, {92, 90, 88}, {94, 118, 116}, {104, 104, 98}, {112, 112, 112} };   /* oliva */
+static const Col pal_bandit_c[7] = { {88, 84, 84}, {68, 52, 50}, {74, 75, 80}, {84, 80, 80}, {112, 76, 72}, {104, 96, 92}, {112, 112, 112} };     /* ferrugem escura */
 static void bandits_init(void)
 {
     SkinLook l;
     l.under = col(150, 136, 110);
     l.skin = skin_vals[1]; l.hair = hcol_vals[3]; l.armor = pal_bandit_a;
-    bandit_var[0] = skin_variant(&skin_hero_m, &l, (1u << HP_HEAD) | (1u << HP_OF_R) |
-                                 (1u << 3) | (1u << 4) | (1u << HP_LASHES));
+    bandit_var[0] = skin_variant(&skin_hero_m, &l, (1u << HP_HEAD) | (1u << 3) | (1u << 4) | (1u << HP_LASHES));
+    variant_wear(bandit_var[0], 0, OUTFIT_WOOL);
     l.skin = skin_vals[0]; l.hair = hcol_vals[2]; l.armor = pal_bandit_b;
-    bandit_var[1] = skin_variant(&skin_hero_m, &l, 1u | (1u << HP_COVER) | (1u << HP_ARM_IRON) |
-                                 (1u << 1) | (1u << 4) | (1u << HP_LASHES));
+    bandit_var[1] = skin_variant(&skin_hero_m, &l, (1u << HP_HEAD) | (1u << 1) | (1u << 4) | (1u << HP_LASHES));
+    variant_wear(bandit_var[1], 0, OUTFIT_WOOL);
     l.skin = skin_vals[2]; l.hair = hcol_vals[3]; l.armor = pal_bandit_c;
-    bandit_var[2] = skin_variant(&skin_hero_f, &l, (1u << HP_HEAD) | (1u << HP_OF_R) |
-                                 (1u << 2) | (1u << HP_LASHES));
+    bandit_var[2] = skin_variant(&skin_hero_f, &l, (1u << HP_HEAD) | (1u << 1) | (1u << HP_LASHES));
+    variant_wear(bandit_var[2], 1, OUTFIT_WOOL);
 }
 
 /* aparencias dos bandidos: montadas com um deles perto, soltas com todos longe */
@@ -2510,6 +2567,9 @@ static int bandits_stream(int can_build)
 static void villagers_stream(void)
 {
     int i, built = bandits_stream(1);
+    float nd = dist2d(pl.x, pl.z, npc_x, npc_z);
+    if (nd < 64.0f) { if (!built) built |= skin_variant_stream(npc_var, 1); }
+    else if (nd > 85.0f) skin_variant_stream(npc_var, 0);
     for (i = 0; i < n_vil; i++) {
         Villager *v = &vil[i];
         float d = dist2d(pl.x, pl.z, v->x, v->z);
@@ -2665,26 +2725,43 @@ static void draw_shadows(void)
         if (en[i].alive) draw_shadow(en[i].x, en[i].z, en[i].boss && en[i].type == EN_WOLF ? 1.15f : kinds[en[i].type].shadow, 100);
 }
 
+/* um morador (i = -1: Bjorn) */
+static void draw_villager(int i)
+{
+    Villager *v = i >= 0 ? &vil[i] : 0;
+    const SkinAnim *sa = v ? &v->sa : &npc_sa;
+    float x = v ? v->x : npc_x, z = v ? v->z : npc_z;
+    V3 o = v3(x, world_height(x, z), z);
+    int var = !v ? npc_var : v->armed && skin_variant_ready(v->variant_armed) ? v->variant_armed : v->variant, lit;
+    int blink = v ? v->blink_t < 0.0f : npc_blinking(), talk = sa->jaw > 0.03f;
+#ifdef HOST_BUILD
+    blink |= getenv("BLINK") != 0;
+    if (getenv("MOUTH")) { ((SkinAnim *)sa)->jaw = (float)atof(getenv("MOUTH")); talk = 1; }
+#endif
+    lit = r_firelight_begin(v3(o.x, o.y + 1.0f, o.z), 0.5f);
+    skin_draw_variant_hide(var, sa, o, v ? v->yaw : npc_yaw, 1.0f,
+                           (blink ? 1u << HP_LASHES : 1u << HP_LIDS) | (talk ? 0u : 1u << HP_MOUTH));
+    if (!v && CAPES) cloth_draw(&npc_cloth, col(0, 0, 0), 0.0f);
+    if (lit) r_firelight_end();
+}
+
+/* Bjorn e os moradores a vista, em grupos pela textura da roupa (cada uma vai uma vez so por quadro para a memoria de
+   video); dentro do grupo, quem esta perto primeiro (a imagem grande tambem serve para quem esta longe) */
 static void draw_villagers(void)
 {
-    int i;
-    for (i = 0; i < n_vil; i++) {
-        const Villager *v = &vil[i];
-        V3 o = v3(v->x, world_height(v->x, v->z), v->z);
-        if (!skin_variant_ready(v->variant) || dist2d(pl.x, pl.z, v->x, v->z) > 60.0f) continue;
+    struct { int i; const void *tex; float d; } ls[MAX_VIL + 1], t;
+    int i, k, n = 0;
+    for (i = -1; i < n_vil; i++) {
+        float x = i < 0 ? npc_x : vil[i].x, z = i < 0 ? npc_z : vil[i].z;
+        int var = i < 0 ? npc_var : vil[i].variant;
+        V3 o = v3(x, world_height(x, z), z);
+        if (!skin_variant_ready(var) || dist2d(pl.x, pl.z, x, z) > 60.0f) continue;
         if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), 1.2f)) continue;
-        int blink = v->blink_t < 0.0f, talk = v->sa.jaw > 0.03f;
-#ifdef HOST_BUILD
-        blink |= getenv("BLINK") != 0;
-        if (getenv("MOUTH")) { ((Villager *)v)->sa.jaw = (float)atof(getenv("MOUTH")); talk = 1; }
-#endif
-        {
-            int lit = r_firelight_begin(v3(o.x, o.y + 1.0f, o.z), 0.5f);
-            skin_draw_variant_hide(v->armed && skin_variant_ready(v->variant_armed) ? v->variant_armed : v->variant, &v->sa, o, v->yaw, 1.0f,
-                                   (blink ? 1u << HP_LASHES : 1u << HP_LIDS) | (talk ? 0u : 1u << HP_MOUTH));
-            if (lit) r_firelight_end();
-        }
+        t.i = i; t.tex = skin_variant_tex(var); t.d = r_view_dist(o);
+        for (k = n++; k > 0 && (ls[k - 1].tex > t.tex || (ls[k - 1].tex == t.tex && ls[k - 1].d > t.d)); k--) ls[k] = ls[k - 1];
+        ls[k] = t;
     }
+    for (k = 0; k < n; k++) draw_villager(ls[k].i);
 }
 
 /* morador mais perto para conversar (Bjorn tem prioridade) */
@@ -2708,6 +2785,9 @@ static const Ware wares_store[] = {
     { "POÇÃO DE MAGIA", 30, W_MPOT, 0, "RESTAURA 50 DE MAGIA (DIRECIONAL BAIXO)" },
     { "POÇÃO DE VIGOR", 20, W_SPOT, 0, "RESTAURA 80 DE VIGOR (DIRECIONAL ESQUERDA)" },
     { "FEIXE DE 10 FLECHAS", 15, W_ARROWS, 10, "PONTAS DE FERRO E PENAS DE GANSO" },
+    { "CAMISA DE LINHO", 70, W_ITEM, IT_LINEN, "LINHO CRU E BRAÇADEIRAS DE COURO. DEFESA +16" },
+    { "CAMISA DE CAÇADOR", 150, W_ITEM, IT_HUNTER, "LINHO VERDE, BOLSA A TIRACOLO E BOTAS ALTAS. DEFESA +22" },
+    { "TÚNICA DE LÃ", 260, W_ITEM, IT_WOOL, "LÃ GROSSA, GORRO E CALÇA REMENDADA. DEFESA +28" },
 #if CAPES
     { "CAPA AZUL", 90, W_ITEM, IT_CAPE_BLUE, "TINGIDA COM ANIL DO SUL. DEFESA +2" },
 #endif
@@ -2718,8 +2798,6 @@ static const Ware wares_smith[] = {
     { "MAÇA DE FERRO", 160, W_ITEM, IT_MACE, "PESADA E LENTA. DANO x1,6" },
     { "ESCUDO DE FERRO", 140, W_ITEM, IT_SHIELD_IRON, "COM O BRASÃO DE PEDRAFRIA. DEFESA +20" },
     { "ARCO LONGO", 150, W_ITEM, IT_BOW_LONG, "TEIXO DO NORTE. DANO x1,45, PUXADA MAIS LENTA" },
-    { "ARMADURA DE FERRO", 190, W_ITEM, IT_IRON, "COTA DE MALHA, PEITORAL E OMBREIRAS. DEFESA +22" },
-    { "ARMADURA DE AÇO", 420, W_ITEM, IT_STEEL, "PLACAS DE AÇO EM LAMELAS. DEFESA +34" },
 };
 static const Ware wares_tavern[] = {
     { "CANECA DE HIDROMEL", 6, W_MEAD, 0, "DOCE E FORTE. VIGOR CHEIO" },
@@ -2949,7 +3027,7 @@ static void talk_villager(int i)
     case 1:   /* Ingrid */
         dlg_lines[0] = k % 2 ? "Uma poção na hora certa salva vidas.\nLeve algumas antes de sair da vila."
                              : (CAPES ? "Bem-vindo ao armazém de Pedrafria!\nPoções, capas e o que mais precisar."
-                                      : "Bem-vindo ao armazém de Pedrafria!\nPoções e o que mais precisar.");
+                                      : "Bem-vindo ao armazém de Pedrafria!\nPoções, roupas e o que mais precisar.");
         dlg_n = 1;
         break;
     case 2:   /* Helga */
@@ -2995,7 +3073,7 @@ static void update_cloth(float dt)
     }
     if (!CAPES) return;
     if (dist2d(pl.x, pl.z, npc_x, npc_z) < 40.0f || state == ST_TITLE) {
-        skin_anchors(&skin_elder, &npc_sa, v3(npc_x, world_height(npc_x, npc_z), npc_z), npc_yaw, 1.0f, anc);
+        skin_anchors(&skin_hero_m, &npc_sa, v3(npc_x, world_height(npc_x, npc_z), npc_z), npc_yaw, 1.0f, anc);
         cloth_update(&npc_cloth, anc, npc_yaw, 1.0f, dt, gtime + 3.0f);
     } else cloth_reset(&npc_cloth);
     for (i = 0; i < n_en; i++) {
@@ -3073,7 +3151,7 @@ static void animate(float dt)
         if (npc_greet_t > 0.0f) npc_greet_t -= dt;
         else skin_play(&npc_sa, state == ST_DIALOG && dlg_who < 0 ? CLIP_CHAT : CLIP_FOLD, 0, 1.0f);
     }
-    skin_update(&npc_sa, &skin_elder, dt);
+    skin_update(&npc_sa, &skin_hero_m, dt);
     mouth_step(&npc_talk_t, &npc_mouth_t, &npc_mouth_tg, &npc_sa.jaw, 0, dt);
 
     for (i = 0; i < n_en; i++) {
@@ -3168,7 +3246,7 @@ static float eq_saved_yaw;
 static int eq_list(int cat, int *out)
 {
     int i, n = 0;
-    for (i = 0; i < N_ITEMS; i++) if (owned[i] && items[i].cat == cat) out[n++] = i;
+    for (i = 0; i < N_ITEMS; i++) if (owned[i] && items[i].cat == cat && !ITEM_OFF(i)) out[n++] = i;
     return n;
 }
 
@@ -3233,7 +3311,7 @@ void game_update(const Input *in, float dt)
     shop_blend = clampf(shop_blend + (state == ST_SHOP ? dt : -dt) / 0.9f, 0.0f, 1.0f);
     if (dlg_blend > 0.0f) {
         /* ponto entre os olhos do NPC, suavizado para acompanhar a cabeca sem tremer */
-        const SkinModel *sm = dlg_who >= 0 ? vil_model(&vil[dlg_who]) : &skin_elder;
+        const SkinModel *sm = dlg_who >= 0 ? vil_model(&vil[dlg_who]) : &skin_hero_m;
         const SkinAnim *sa = dlg_who >= 0 ? &vil[dlg_who].sa : &npc_sa;
         float sx = dlg_who >= 0 ? vil[dlg_who].x : npc_x, sz = dlg_who >= 0 ? vil[dlg_who].z : npc_z;
         float syaw = dlg_who >= 0 ? vil[dlg_who].yaw : npc_yaw;
@@ -3280,7 +3358,8 @@ void game_update(const Input *in, float dt)
         audio_music(m);
     }
 
-    for (i = 0; i < MAX_MSG; i++) if (msg_t[i] > 0.0f) msg_t[i] -= dt;
+    if (state != ST_END)   /* a tela de fim cobre os avisos: eles esperam o jogador voltar */
+        for (i = 0; i < MAX_MSG; i++) if (msg_t[i] > 0.0f) msg_t[i] -= dt;
     if (notice_t > 0.0f) notice_t -= dt;
     villagers_stream();
 
@@ -3577,11 +3656,30 @@ static void draw_hero_gear(void)
     else draw_bow_back(m, &pl_sa, o, pl.yaw, hl);
 }
 
+/* roupas de tecido (tools/build_clothes.py): todas dividem a parte HP_OF_P2; aqui a malha certa entra nela */
+static void hero_outfit_sync(void)
+{
+    static int cur = -1, cur_tex = -1;
+    int k, s;
+    if (equipped[EQ_ARMOR] < 0) return;
+    k = item_outfit(equipped[EQ_ARMOR]);
+    if (k != cur) {      /* a roupa de viajante e a tunica de la usam a mesma malha, com tintas diferentes */
+        cur = k;
+        for (s = 0; s < 2; s++)
+            skin_set_part(s ? &skin_hero_f : &skin_hero_m, HP_OF_P2, outfit_def[s][k].mesh, outfit_def[s][k].mesh);
+    }
+    if (hero_sex * OUTFIT_COUNT + k != cur_tex) {      /* a textura da roupa vai para a memoria de video na troca */
+        cur_tex = hero_sex * OUTFIT_COUNT + k;
+        plat_tex_set(TX_OUTFIT, outfit_def[hero_sex ? 1 : 0][k].tex);
+    }
+}
+
 static void draw_player(void)
 {
     V3 o = v3(pl.x, pl.y, pl.z);
     SkinLook look;
     int lit;
+    hero_outfit_sync();
     hero_vu_trim();
     look = hero_look();
     lit = r_firelight_begin(v3(o.x, o.y + 1.0f, o.z), 0.5f);       /* perto do fogo: luz quente */
@@ -3597,20 +3695,6 @@ static void draw_player(void)
         sprite_at(h, 0.55f, FX_GLOW, col(255, 140, 50), 80, 1);
         sprite_at(h, 0.24f, FX_GLOW, col(255, 235, 170), 128, 1);
         if (fxr() < 0.6f) fx_flame(v3(h.x, h.y - 0.05f, h.z), 0.35f);
-    }
-}
-
-static void draw_npc(void)
-{
-    V3 o = v3(npc_x, world_height(npc_x, npc_z), npc_z);
-    if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), 1.5f)) return;
-    /* Bjorn: partes 3 cilios, 4 palpebras, 5 boca (pisca e mexe a boca quando fala) */
-    {
-        int lit = r_firelight_begin(v3(o.x, o.y + 1.0f, o.z), 0.5f);
-        skin_draw(&skin_elder, &npc_sa, o, npc_yaw, 1.0f, col(0, 0, 0), 0.0f,
-                  ~((npc_blinking() ? 1u << 3 : 1u << 4) | (npc_talking() ? 0u : 1u << 5)), 0);
-        if (CAPES) cloth_draw(&npc_cloth, col(0, 0, 0), 0.0f);
-        if (lit) r_firelight_end();
     }
 }
 
@@ -3867,7 +3951,7 @@ static void draw_equip(void)
 {
     float W = (float)plat_width(), H = (float)plat_height();
     int list[N_ITEMS], n, i, c;
-    float x = 24, y = 100, tx;
+    float x = 24, y = 100, tx, rh;
     char buf[80];
     font_draw_centered(W * 0.5f, 14, 3, "EQUIPAMENTOS", 245, 214, 120, 1);
     /* abas */
@@ -3881,18 +3965,19 @@ static void draw_equip(void)
         tx += w + 6;
     }
     n = eq_list(eq_cat, list);
-    panel(x, y - 8, 380, 34 + 30 * (n > 0 ? n : 1), 22, 20, 18);
+    rh = n > 6 ? 20.0f : n > 5 ? 24.0f : 30.0f;      /* lista comprida: linhas mais juntas, para caber na tela */
+    panel(x, y - 8, 380, (int)(34 + rh * (float)(n > 0 ? n : 1)), 22, 20, 18);
     if (!n) font_draw(x + 14, y + 4, 2, "NADA AINDA", 150, 146, 138);
+    if (n) plat_rect(x + 6, y + 4 + (float)eq_row * rh + (rh < 25.0f ? 3 : -6), 368, rh < 25.0f ? rh : 28, 58, 48, 30);   /* antes dos nomes */
     for (i = 0; i < n; i++) {
         const Item *t = &items[list[i]];
         int sel = i == eq_row, on = equipped[eq_cat] == list[i];
-        float ry = y + 4 + (float)i * 30;
-        if (sel) plat_rect(x + 6, ry - 6, 368, 28, 58, 48, 30);
-        if (on) plat_rect(x + 12, ry + 2, 8, 8, 120, 210, 110);
+        float ry = y + 4 + (float)i * rh;
+        if (on) plat_rect(x + 12, ry + (rh < 25.0f ? 9 : 2), 8, 8, 120, 210, 110);
         font_draw(x + 28, ry, 2, t->name, sel ? 250 : 210, sel ? 214 : 204, sel ? 120 : 194);
     }
     /* detalhes do item escolhido */
-    y = y + 40 + 30 * (float)(n > 0 ? n : 1);
+    y = y + 40 + rh * (float)(n > 0 ? n : 1);
     if (n) {
         const Item *t = &items[list[eq_row]];
         panel(x, y, 380, 82, 22, 20, 18);
@@ -4317,6 +4402,27 @@ void game_render(void)
             sscanf(cs, "%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4]);
             cam.pos = v3(v[0], v[1], v[2]); cam.yaw = v[3]; cam.pitch = v[4];
         }
+        if (getenv("VILPOS")) {    /* mostra onde estao os moradores no quadro pedido */
+            static int nq;
+            int k;
+            if (++nq == atoi(getenv("VILPOS")))
+                for (k = 0; k < n_vil; k++) printf("%s %.2f %.2f giro %.2f\n", vil[k].name, vil[k].x, vil[k].z, vil[k].yaw);
+        }
+        cs = getenv("CAMVIL");     /* i,distancia,altura,giro,inclinacao: de frente para o morador i (-1 = Bjorn, -2 = heroi, 100 + k = bandido k) */
+        if (cs) {
+            float v[5] = { 0, 2.6f, 1.1f, 0.0f, 0.05f }, x = npc_x, y, z = npc_z, a = npc_yaw;
+            int w, k;
+            sscanf(cs, "%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4]);
+            w = (int)v[0];
+            if (w >= 0 && w < n_vil) { x = vil[w].x; z = vil[w].z; a = vil[w].yaw; }
+            if (w == -2) { x = pl.x; z = pl.z; a = pl.yaw; }
+            y = world_height(x, z);
+            if (w >= 100)
+                for (k = 0, w -= 100; k < n_en; k++)
+                    if (en[k].type == EN_BANDIT && w-- == 0) { x = en[k].x; y = en[k].y; z = en[k].z; a = en[k].yaw; break; }
+            cam.pos = v3(x + sinf(a + v[3]) * v[1], y + v[2], z + cosf(a + v[3]) * v[1]);
+            cam.yaw = a + v[3] + PI_F; cam.pitch = v[4];
+        }
     }
 #endif
     PROF_MARK(6);                       /* logica (game_update ate aqui) */
@@ -4363,7 +4469,6 @@ void game_render(void)
     plat_where_game = "DESENHO DOS MORADORES";
     if (state != ST_CREATE && state != ST_EQUIP) draw_villagers();
     PROF_MARK(8);                       /* moradores */
-    if (state != ST_CREATE && state != ST_EQUIP) draw_npc();
     plat_where_game = "DESENHO DOS INIMIGOS";
     if (state != ST_CREATE && state != ST_EQUIP) { draw_enemies(); draw_arrows(); }
     PROF_MARK(9);                       /* NPC e inimigos */

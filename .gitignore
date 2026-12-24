@@ -7,3 +7,5 @@ host/out/
 lendas_save.bin
 src/audsrv_irx.c
 tools/__pycache__/
+host/gmon.out
+tools/geolib.so

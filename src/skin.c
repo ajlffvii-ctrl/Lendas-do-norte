@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include "render.h"
 #include "vu1.h"
+#include "platform.h"
 #include <string.h>
 
 #define MAX_BONES 72
@@ -141,6 +142,46 @@ static void apply_legs(const SkinModel *m, const SkinAnim *a)
     }
 }
 
+static void mat_quat(const float *M, float q[4])
+{
+    float t = M[0] + M[5] + M[10], s;
+    if (t > 0.0f) {
+        s = sqrtf(t + 1.0f) * 2.0f;
+        q[0] = 0.25f * s; q[1] = (M[9] - M[6]) / s; q[2] = (M[2] - M[8]) / s; q[3] = (M[4] - M[1]) / s;
+    } else if (M[0] > M[5] && M[0] > M[10]) {
+        s = sqrtf(1.0f + M[0] - M[5] - M[10] + 1e-6f) * 2.0f;
+        q[0] = (M[9] - M[6]) / s; q[1] = 0.25f * s; q[2] = (M[1] + M[4]) / s; q[3] = (M[2] + M[8]) / s;
+    } else if (M[5] > M[10]) {
+        s = sqrtf(1.0f + M[5] - M[0] - M[10] + 1e-6f) * 2.0f;
+        q[0] = (M[2] - M[8]) / s; q[1] = (M[1] + M[4]) / s; q[2] = 0.25f * s; q[3] = (M[6] + M[9]) / s;
+    } else {
+        s = sqrtf(1.0f + M[10] - M[0] - M[5] + 1e-6f) * 2.0f;
+        q[0] = (M[4] - M[1]) / s; q[1] = (M[2] + M[8]) / s; q[2] = (M[6] + M[9]) / s; q[3] = 0.25f * s;
+    }
+}
+
+/* ossos de junta: metade do giro entre os dois ossos da dobra, presos no centro dela. O pano do cotovelo e do joelho
+   segue estes ossos e nao murcha quando o braco cruza */
+static void pose_joints(const SkinModel *m)
+{
+    int k, i;
+    for (k = 0; k < 4; k++) {
+        const float *j = m->joints + k * 6, *A = bm[(int)j[1]], *B = bm[(int)j[2]];
+        float *M = bm[(int)j[0]], a[4], b[4], w, x, y, z, l;
+        mat_quat(A, a);
+        mat_quat(B, b);
+        l = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0.0f ? -1.0f : 1.0f;
+        w = a[0] + b[0] * l; x = a[1] + b[1] * l; y = a[2] + b[2] * l; z = a[3] + b[3] * l;
+        l = 1.0f / sqrtf(w * w + x * x + y * y + z * z + 1e-9f);
+        w *= l; x *= l; y *= l; z *= l;
+        M[0] = 1.0f - 2.0f * (y * y + z * z); M[1] = 2.0f * (x * y - w * z); M[2] = 2.0f * (x * z + w * y);
+        M[4] = 2.0f * (x * y + w * z); M[5] = 1.0f - 2.0f * (x * x + z * z); M[6] = 2.0f * (y * z - w * x);
+        M[8] = 2.0f * (x * z - w * y); M[9] = 2.0f * (y * z + w * x); M[10] = 1.0f - 2.0f * (x * x + y * y);
+        for (i = 0; i < 12; i += 4)
+            M[i + 3] = (A[i] - M[i]) * j[3] + (A[i + 1] - M[i + 1]) * j[4] + (A[i + 2] - M[i + 2]) * j[5] + A[i + 3];
+    }
+}
+
 static int legs_on(const SkinModel *m, const SkinAnim *a)
 {
     return a->legs && a->legs_w > 0.001f && m->lower;
@@ -171,6 +212,7 @@ static void pose(const SkinModel *m, const SkinAnim *a)
         sample(m, a->clip, a->t, a->blend);
     } else sample(m, a->clip, a->t, 1.0f);
     if (lg) apply_legs(m, a);
+    if (m->joints) pose_joints(m);
     sl->m = m; sl->a = a; sl->clip = a->clip; sl->prev = a->prev; sl->t = a->t;
     sl->prev_t = a->prev_t; sl->blend = a->blend; sl->stamp = pose_clock;
     sl->legs = lg ? L : 0;
@@ -206,10 +248,10 @@ static void mul34(float *o, const float *A, const float *B)
 /* cor do triangulo com a aparencia do jogador: cabelo, pele e roupa da armadura */
 static Col mesh_color(const SkinMesh *s, int i, const SkinLook *look)
 {
-    Col c = col(s->cols[i * 3], s->cols[i * 3 + 1], s->cols[i * 3 + 2]);
+    Col c = s->cols ? col(s->cols[i * 3], s->cols[i * 3 + 1], s->cols[i * 3 + 2]) : col(150, 150, 150);
     int fl = s->flags[i];
     if (!look) return c;
-    if (s->reg && s->reg[i]) {
+    if (s->reg && s->mod && s->reg[i]) {
         int rg = s->reg[i];
         float m = (float)s->mod[i] * 0.01f;
         Col a;
@@ -224,6 +266,36 @@ static Col mesh_color(const SkinMesh *s, int i, const SkinLook *look)
     if (fl & 16) c = col(look->hair.r * c.r * (1.0f / 150.0f), look->hair.g * c.g * (1.0f / 150.0f),
                          look->hair.b * c.b * (1.0f / 150.0f));
     else if (fl & 8) c = col(c.r * look->skin.r, c.g * look->skin.g, c.b * look->skin.b);
+    return c;
+}
+
+/* roupas com textura propria: tinta da regiao do triangulo (128 = sem mudar; r < 0 = a peca nao aparece) */
+static Col fit_tint(const SkinMesh *s, int i, const SkinLook *look)
+{
+    int rg = s->reg ? s->reg[i] : 0;
+    if (!rg || !look || !look->armor) return col(128.0f, 128.0f, 128.0f);
+    return look->armor[rg - 1];
+}
+
+/* textura das malhas de roupa que estao sendo montadas ou desenhadas: TX_OUTFIT (heroi), TX_NPC ou TX_NPCFAR */
+static int fit_tex = TX_OUTFIT;
+
+/* cor de um canto do triangulo i (vertice v): por vertice (roupas com a sombra ja pintada) ou a do triangulo */
+static Col corner_color(const SkinMesh *s, int i, int v, const SkinLook *look)
+{
+    Col c;
+    int fl;
+    if (!s->vcol) return mesh_color(s, i, look);
+    c = col(s->vcol[v * 3], s->vcol[v * 3 + 1], s->vcol[v * 3 + 2]);
+    if (!look) return c;
+    fl = s->flags[i];
+    if (fl & 16) c = col(look->hair.r * c.r * (1.0f / 150.0f), look->hair.g * c.g * (1.0f / 150.0f),
+                         look->hair.b * c.b * (1.0f / 150.0f));
+    else if (fl & 8) c = col(c.r * look->skin.r, c.g * look->skin.g, c.b * look->skin.b);
+    else if (s->uv) {
+        Col t = fit_tint(s, i, look);
+        c = col(c.r * t.r * (1.0f / 128.0f), c.g * t.g * (1.0f / 128.0f), c.b * t.b * (1.0f / 128.0f));
+    }
     return c;
 }
 
@@ -334,7 +406,7 @@ static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, cons
         int fl = s->flags[i];
         VV a0, a1, a2;
         float k0, k1, k2, f;
-        Col c;
+        Col c, c1, c2;
         if (vview[i0].oc & vview[i1].oc & vview[i2].oc) continue;
         a0 = vview[i0]; a1 = vview[i1]; a2 = vview[i2];
         {
@@ -360,8 +432,26 @@ static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, cons
                 k0 = vlight[i0]; k1 = vlight[i1]; k2 = vlight[i2];
             }
         }
-        c = mesh_color(s, i, look);
+        if (s->uv && fit_tint(s, i, look).r < 0.0f) continue;      /* peca que esta aparencia nao usa */
+        if ((fl & 64) && s->uv && plat_tex_queue(fit_tex)) {
+            /* tecido e couro com textura propria: a luz (e a tinta) modulam a textura, como na VU1 */
+            const unsigned short *t0 = s->uv + i0 * 2, *t1 = s->uv + i1 * 2, *t2 = s->uv + i2 * 2;
+            Col t = fit_tint(s, i, look);
+            Col q0 = col(t.r * k0, t.g * k0, t.b * k0), q1 = col(t.r * k1, t.g * k1, t.b * k1), q2 = col(t.r * k2, t.g * k2, t.b * k2);
+            if (amt > 0.0f) { q0 = colmix(q0, tint, amt); q1 = colmix(q1, tint, amt); q2 = colmix(q2, tint, amt); }
+            a0.r = q0.r; a0.g = q0.g; a0.b = q0.b; a0.u = t0[0] * (1.0f / 32768.0f); a0.v = t0[1] * (1.0f / 32768.0f);
+            a1.r = q1.r; a1.g = q1.g; a1.b = q1.b; a1.u = t1[0] * (1.0f / 32768.0f); a1.v = t1[1] * (1.0f / 32768.0f);
+            a2.r = q2.r; a2.g = q2.g; a2.b = q2.b; a2.u = t2[0] * (1.0f / 32768.0f); a2.v = t2[1] * (1.0f / 32768.0f);
+            r_tri_view_tex(&a0, &a1, &a2, fit_tex);
+            continue;
+        }
+        c = corner_color(s, i, i0, look);
         if (amt > 0.0f) c = colmix(c, tint, amt);
+        if (s->vcol) {
+            c1 = corner_color(s, i, i1, look);
+            c2 = corner_color(s, i, i2, look);
+            if (amt > 0.0f) { c1 = colmix(c1, tint, amt); c2 = colmix(c2, tint, amt); }
+        } else c1 = c2 = c;
 #ifdef LDN_NOMETAL
         if (0) {
 #else
@@ -374,17 +464,17 @@ static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, cons
                 ny1 = ny2 = ny0 = (ny0 + ny1 + ny2) * (1.0f / 3.0f);
             }
             a0.r = c.r * k0; a0.g = c.g * k0; a0.b = c.b * k0; a0.u = 0.5f + 0.5f * nx0; a0.v = 0.5f - 0.5f * ny0;
-            a1.r = c.r * k1; a1.g = c.g * k1; a1.b = c.b * k1; a1.u = 0.5f + 0.5f * nx1; a1.v = 0.5f - 0.5f * ny1;
-            a2.r = c.r * k2; a2.g = c.g * k2; a2.b = c.b * k2; a2.u = 0.5f + 0.5f * nx2; a2.v = 0.5f - 0.5f * ny2;
+            a1.r = c1.r * k1; a1.g = c1.g * k1; a1.b = c1.b * k1; a1.u = 0.5f + 0.5f * nx1; a1.v = 0.5f - 0.5f * ny1;
+            a2.r = c2.r * k2; a2.g = c2.g * k2; a2.b = c2.b * k2; a2.u = 0.5f + 0.5f * nx2; a2.v = 0.5f - 0.5f * ny2;
             r_tri_view_tex(&a0, &a1, &a2, TX_METAL);
             continue;
         }
         f = vfog[i0];
         a0.r = c.r * k0 + (fog.r - c.r * k0) * f; a0.g = c.g * k0 + (fog.g - c.g * k0) * f; a0.b = c.b * k0 + (fog.b - c.b * k0) * f;
         f = vfog[i1];
-        a1.r = c.r * k1 + (fog.r - c.r * k1) * f; a1.g = c.g * k1 + (fog.g - c.g * k1) * f; a1.b = c.b * k1 + (fog.b - c.b * k1) * f;
+        a1.r = c1.r * k1 + (fog.r - c1.r * k1) * f; a1.g = c1.g * k1 + (fog.g - c1.g * k1) * f; a1.b = c1.b * k1 + (fog.b - c1.b * k1) * f;
         f = vfog[i2];
-        a2.r = c.r * k2 + (fog.r - c.r * k2) * f; a2.g = c.g * k2 + (fog.g - c.g * k2) * f; a2.b = c.b * k2 + (fog.b - c.b * k2) * f;
+        a2.r = c2.r * k2 + (fog.r - c2.r * k2) * f; a2.g = c2.g * k2 + (fog.g - c2.g * k2) * f; a2.b = c2.b * k2 + (fog.b - c2.b * k2) * f;
         r_tri_view(&a0, &a1, &a2);
     }
 }
@@ -415,6 +505,12 @@ static Col tri_color(const SkinMesh *s, int i, const SkinLook *look)
     return col(clampf(c.r, 0, 255), clampf(c.g, 0, 255), clampf(c.b, 0, 255));
 }
 
+static Col vert_color(const SkinMesh *s, int i, int v, const SkinLook *look)
+{
+    Col c = corner_color(s, i, v, look);
+    return col(clampf(c.r, 0, 255), clampf(c.g, 0, 255), clampf(c.b, 0, 255));
+}
+
 static int build_vu_mesh(const SkinMesh *s, const SkinLook *look)
 {
     int i, k;
@@ -422,7 +518,8 @@ static int build_vu_mesh(const SkinMesh *s, const SkinLook *look)
     for (i = 0; i < s->ntris; i++) {
         int fl = s->flags[i];
         V3 fn = v3(0, 0, 0);
-        Col c = tri_color(s, i, look);
+        Col ft = s->uv ? fit_tint(s, i, look) : col(128.0f, 128.0f, 128.0f), c = s->uv ? ft : tri_color(s, i, look);      /* com u,v a cor e por vertice */
+        if (s->uv && ft.r < 0.0f) continue;      /* peca que esta aparencia nao usa */
         if (fl & 1) {
             const float *p0 = s->pos + s->tris[i * 3] * 3, *p1 = s->pos + s->tris[i * 3 + 1] * 3;
             const float *p2 = s->pos + s->tris[i * 3 + 2] * 3;
@@ -434,10 +531,17 @@ static int build_vu_mesh(const SkinMesh *s, const SkinLook *look)
             const float *p = s->pos + v * 3;
             V3 n = fn;
             float amb = 0.55f;
+            if (s->vcol) c = vert_color(s, i, v, look);
             if ((fl & 32) && !(fl & 4)) amb = 0.8f;   /* metal: o reflexo ja da o volume; sem breu nas costas */
             if (fl & 4) { n = v3(0, 0, 0); amb = 1.0f; }
             else if (!(fl & 1)) n = v3((float)s->nrm[v * 3] / 127.0f, (float)s->nrm[v * 3 + 1] / 127.0f,
                                        (float)s->nrm[v * 3 + 2] / 127.0f);
+            if ((fl & 64) && s->uv && plat_tex0(fit_tex)) {   /* roupa com textura propria */
+                vu1_mesh_vertex_skin_tex(p[0], p[1], p[2], (float)s->ww[v] / 255.0f, n.x, n.y, n.z, amb,
+                                         ft.r, ft.g, ft.b, s->wb[v * 2], s->wb[v * 2 + 1],
+                                         s->uv[v * 2] * (1.0f / 32768.0f), s->uv[v * 2 + 1] * (1.0f / 32768.0f), fit_tex);
+                continue;
+            }
 #ifdef LDN_NOMETAL
             if (0)
 #else
@@ -571,6 +675,33 @@ void skin_vu_release(const SkinModel *m, unsigned keep)
         }
 }
 
+void skin_set_part(const SkinModel *m, int part, const SkinMesh *l0, const SkinMesh *l1)
+{
+    SkinPart *pt = (SkinPart *)&m->parts[part];   /* as tabelas de partes dos herois nao sao const */
+    const SkinMesh *nw[2];
+    int l, i;
+    nw[0] = l0; nw[1] = l1;
+    for (l = 0; l < 2; l++) {
+        const SkinMesh *old = pt->lod[l];
+        if (old == nw[l]) continue;
+        pt->lod[l] = nw[l];
+        if (l == 1 && nw[1] == nw[0]) continue;
+        if (vu_of(nw[l]) != -1) continue;             /* a nova ja esta registrada */
+        for (i = 0; i < nvumap; i++)
+            if (vumap[i].s == old) {
+                if (vumap[i].vu >= 0) vu1_mesh_free(vumap[i].vu);
+                vumap[i].s = nw[l];
+                vumap[i].vu = -2;
+                break;
+            }
+        if (i == nvumap && nvumap < 192) {
+            vumap[nvumap].s = nw[l];
+            vumap[nvumap].vu = -2;
+            nvumap++;
+        }
+    }
+}
+
 static void vu_recolor(const SkinModel *m, const SkinLook *look)
 {
     int k, l, i, slot;
@@ -582,11 +713,26 @@ static void vu_recolor(const SkinModel *m, const SkinLook *look)
             const SkinMesh *s = m->parts[k].lod[l];
             int vu = vu_of(s);
             if (vu < 0) continue;
+            if (s->uv) {      /* lotes de textura e de cor misturados: remonta (so quando muda o tom de pele) */
+                if (l == 1 && s == m->parts[k].lod[0]) continue;
+                vu1_mesh_free(vu);
+                for (i = 0; i < nvumap; i++) if (vumap[i].s == s) vumap[i].vu = build_any(s, look);
+                continue;
+            }
             for (i = 0; i < s->ntris; i++) {
-                Col c = tri_color(s, i, look);
-                vu1_mesh_set_color(vu, i * 3, c.r, c.g, c.b);
-                vu1_mesh_set_color(vu, i * 3 + 1, c.r, c.g, c.b);
-                vu1_mesh_set_color(vu, i * 3 + 2, c.r, c.g, c.b);
+                if (s->vcol) {
+                    int kk;
+                    if (!(s->flags[i] & (8 | 16))) continue;     /* cor pintada: nao depende da aparencia */
+                    for (kk = 0; kk < 3; kk++) {
+                        Col c = vert_color(s, i, s->tris[i * 3 + kk], look);
+                        vu1_mesh_set_color(vu, i * 3 + kk, c.r, c.g, c.b);
+                    }
+                } else {
+                    Col c = tri_color(s, i, look);
+                    vu1_mesh_set_color(vu, i * 3, c.r, c.g, c.b);
+                    vu1_mesh_set_color(vu, i * 3 + 1, c.r, c.g, c.b);
+                    vu1_mesh_set_color(vu, i * 3 + 2, c.r, c.g, c.b);
+                }
             }
         }
 }
@@ -600,11 +746,16 @@ typedef struct {
     SkinLook look;
     Col pal[7];
     unsigned parts;
+    int fit;                     /* parte com malhas proprias (roupa com textura), -1 = nenhuma */
+    const SkinMesh *fitm[2];     /* perto, longe */
+    const void *fitt;            /* imagem dela */
     short vu[32][2];
     int built;
 } Variant;
 static Variant variants[MAX_VARIANTS];
 static int nvariants;
+
+static const SkinMesh *var_mesh(const Variant *v, int k, int l) { return k == v->fit ? v->fitm[l] : v->m->parts[k].lod[l]; }
 
 int skin_variant(const SkinModel *m, const SkinLook *look, unsigned parts)
 {
@@ -617,9 +768,64 @@ int skin_variant(const SkinModel *m, const SkinLook *look, unsigned parts)
     if (look->armor) { memcpy(v->pal, look->armor, sizeof(v->pal)); v->look.armor = v->pal; }
     v->parts = parts;
     v->built = 0;
+    v->fit = -1;
     for (k = 0; k < 32; k++) v->vu[k][0] = v->vu[k][1] = -1;
     (void)l;
     return nvariants++;
+}
+
+void skin_variant_wear(int vi, int part, const SkinMesh *near_, const SkinMesh *far_, const void *tex)
+{
+    Variant *v;
+    if (vi < 0 || vi >= nvariants) return;
+    v = &variants[vi];
+    v->fit = part; v->fitm[0] = near_; v->fitm[1] = far_; v->fitt = tex;
+    v->parts |= 1u << part;
+}
+
+const void *skin_variant_tex(int vi) { return vi >= 0 && vi < nvariants && variants[vi].fit >= 0 ? variants[vi].fitt : 0; }
+
+/* o que da aparencia muda as cores desta malha: 1 pele, 2 cabelo, 4 roupa (armor e under) */
+static int mesh_uses(const SkinMesh *s)
+{
+    int i, u = 0;
+    if (s->reg) u |= s->uv ? 4 : 7;
+    for (i = 0; i < s->ntris; i++) {
+        if (s->flags[i] & 16) u |= 2;
+        else if (s->flags[i] & 8) u |= 1;
+    }
+    return u;
+}
+
+/* malha igual ja montada por outra aparencia (mesma malha e mesmas cores que contam nela): boca e cilios de todos,
+   cabeca de quem tem o mesmo tom de pele, o guarda com a espada na mao ou na bainha... fica uma vez so na memoria */
+static int variant_twin(const Variant *v, int k, int l)
+{
+    const SkinMesh *s = var_mesh(v, k, l);
+    int i, u = -1;
+    for (i = 0; i < nvariants; i++) {
+        const Variant *o = &variants[i];
+        if (o == v || !o->built || o->vu[k][l] < 0 || var_mesh(o, k, l) != s) continue;
+        if (u < 0) u = mesh_uses(s);
+        if ((u & 1) && memcmp(&o->look.skin, &v->look.skin, sizeof(Col))) continue;
+        if ((u & 2) && memcmp(&o->look.hair, &v->look.hair, sizeof(Col))) continue;
+        if ((u & 4) && (!o->look.armor != !v->look.armor || (v->look.armor && memcmp(o->pal, v->pal, sizeof(v->pal))) ||
+                        memcmp(&o->look.under, &v->look.under, sizeof(Col)))) continue;
+        return o->vu[k][l];
+    }
+    return -1;
+}
+
+/* alguma outra aparencia montada ainda usa a malha id? */
+static int variant_shared(const Variant *v, int id)
+{
+    int i, k;
+    for (i = 0; i < nvariants; i++) {
+        const Variant *o = &variants[i];
+        if (o == v || !o->built) continue;
+        for (k = 0; k < 32; k++) if (o->vu[k][0] == id || o->vu[k][1] == id) return 1;
+    }
+    return 0;
 }
 
 /* monta (want = 1) ou solta (want = 0) as malhas da aparencia; devolve 1 se montou agora */
@@ -631,17 +837,31 @@ int skin_variant_stream(int vi, int want)
     v = &variants[vi];
     if (want && !v->built) {
         for (k = 0; k < v->m->nparts && k < 32; k++)
-            for (l = 0; l < 2; l++)
-                v->vu[k][l] = (short)((v->parts & (1u << k)) && vu1_ready() ? build_any(v->m->parts[k].lod[l], &v->look) : -1);
+            for (l = 0; l < 2; l++) {
+                int id = -1;
+                if ((v->parts & (1u << k)) && vu1_ready()) {
+                    if (l == 1 && var_mesh(v, k, 1) == var_mesh(v, k, 0)) id = v->vu[k][0];   /* peca pequena: um nivel so */
+                    else {
+                        id = variant_twin(v, k, l);
+                        if (id < 0) {
+                            fit_tex = l ? TX_NPCFAR : TX_NPC;
+                            id = build_any(var_mesh(v, k, l), &v->look);
+                            fit_tex = TX_OUTFIT;
+                        }
+                    }
+                }
+                v->vu[k][l] = (short)id;
+            }
         v->built = 1;
         return 1;
     }
     if (!want && v->built) {
-        for (k = 0; k < 32; k++)
-            for (l = 0; l < 2; l++) {
-                if (v->vu[k][l] >= 0) vu1_mesh_free(v->vu[k][l]);
-                v->vu[k][l] = -1;
-            }
+        for (k = 0; k < 32; k++) {
+            int a = v->vu[k][0], b = v->vu[k][1];
+            if (a >= 0 && !variant_shared(v, a)) vu1_mesh_free(a);
+            if (b >= 0 && b != a && !variant_shared(v, b)) vu1_mesh_free(b);
+            v->vu[k][0] = v->vu[k][1] = -1;
+        }
         v->built = 0;
     }
     return 0;
@@ -680,7 +900,9 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
 {
     float cy = cosf(yaw), sy = sinf(yaw), V[12], W[12], C[12];
     int lod = r_view_dist(pos) > LOD_FAR * scale ? 1 : 0, k, b;
+#define PART(k) (var ? var_mesh(var, k, lod) : m->parts[k].lod[lod])
     if (m->nbones > MAX_BONES) return;
+    fit_tex = !var ? TX_OUTFIT : lod ? TX_NPCFAR : TX_NPC;
     pose(m, a);
     if (m->jaw) apply_jaw(m, a->jaw);
     /* camera * (posicao, giro, escala) * osso */
@@ -695,8 +917,9 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
     if (vu1_active() && r_view_dist(pos) > 0.5f * scale) {
         static const float ident[1][12] = { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 } };
         int id[32], fid = vu1_frame_id(), nvu = 0, ndyn = 0;
+        if (look && !var) vu_recolor(m, look);
         for (k = 0; k < m->nparts && k < 32; k++) {
-            const SkinMesh *s = m->parts[k].lod[lod];
+            const SkinMesh *s = PART(k);
             id[k] = -1;
             if (!(parts & (1u << k))) continue;
             id[k] = var ? var->vu[k][lod] : vu_need(s, look);
@@ -705,16 +928,16 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
                 else ndyn++;
             } else if (id[k] >= 0) nvu++;
         }
-        if (look && !var && (nvu || ndyn)) vu_recolor(m, look);
         if (nvu) {
+            if (var && var->fit >= 0 && id[var->fit] >= 0) plat_outfit_npc(var->fitt, lod);
             vu1_begin_skinned((const float (*)[12])bv, m->nbones, 0.62f / scale, tint.r, tint.g, tint.b, amt);
             for (k = 0; k < m->nparts && k < 32; k++)
-                if (id[k] >= 0 && !m->parts[k].lod[lod]->nanc) vu1_draw_skinned(id[k]);
+                if (id[k] >= 0 && !PART(k)->nanc) vu1_draw_skinned(id[k]);
         }
         if (ndyn) {
             vu1_begin_skinned(ident, 1, 0.62f, tint.r, tint.g, tint.b, amt);
             for (k = 0; k < m->nparts && k < 32; k++) {
-                const SkinMesh *s = m->parts[k].lod[lod];
+                const SkinMesh *s = PART(k);
                 if (id[k] < 0 || !s->nanc) continue;
                 update_anchored(s, id[k], scale);
                 dyn_frame[id[k]] = fid;
@@ -725,14 +948,20 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
             if ((parts & (1u << k)) && (k >= 32 || id[k] < 0)) {
                 st_ee++;
                 st_part = k;
-                draw_mesh(m->parts[k].lod[lod], scale, tint, amt, look);
+                draw_mesh(PART(k), scale, tint, amt, look);
             }
+        fit_tex = TX_OUTFIT;
         return;
     }
     st_full++;
+#ifdef HOST_BUILD
+    if (var && var->fit >= 0) plat_outfit_npc(var->fitt, lod);      /* no PC tudo passa por aqui */
+#endif
     for (k = 0; k < m->nparts; k++)
         if (parts & (1u << k))
-            draw_mesh(m->parts[k].lod[lod], scale, tint, amt, look);
+            draw_mesh(PART(k), scale, tint, amt, look);
+    fit_tex = TX_OUTFIT;
+#undef PART
 }
 
 void skin_draw(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale,

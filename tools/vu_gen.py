@@ -390,10 +390,12 @@ def skin_loop():
     return ops
 
 
-def skin_tex_loop():
-    """skinning + luz como o laco comum, mas com textura de reflexo (matcap): s,t vem da normal ja
-    girada para a camera; a neblina e do GS (F no XYZF2), a cor do vertice fica sem neblina.
-    VF29 = (0.5, -0.5, 0.5, -) vem do cabecalho do lote."""
+def skin_tex_loop(uv=False):
+    """skinning + luz como o laco comum, mas com textura; a neblina e do GS (F no XYZF2), a cor do vertice
+    fica sem neblina.
+    uv=False: reflexo (matcap): s,t vem da normal ja girada para a camera; VF29 = (0.5, -0.5, 0.5, -) vem do
+              cabecalho do lote.
+    uv=True:  textura propria (roupas): s,t gravados no vertice, 4o qword = (u, v, osso0, osso1)."""
     ops = []
     regs = [("VF10", "VF11", "VF12", "VF13", "VF18", "VI07", "VI08"),
             ("VF19", "VF20", "VF21", "VF22", "VF23", "VI10", "VI11"),
@@ -404,8 +406,8 @@ def skin_tex_loop():
         L("lq          %s,%d(VI04)" % (P, 4 * i))
         L("lq          %s,%d(VI04)" % (N, 4 * i + 1))
         L("lq          %s,%d(VI04)" % (C, 4 * i + 2))
-        L("ilw.x       %s,%d(VI04)" % (B0, 4 * i + 3))
-        L("ilw.y       %s,%d(VI04)" % (B1, 4 * i + 3))
+        L("ilw.%s       %s,%d(VI04)" % ("z" if uv else "x", B0, 4 * i + 3))
+        L("ilw.%s       %s,%d(VI04)" % ("w" if uv else "y", B1, 4 * i + 3))
         for k in range(4):
             L("lq          VF%d,%d(%s)" % (14 + k, k, B0))
         U("mulax         ACC,VF14,%sx" % P)
@@ -424,9 +426,11 @@ def skin_tex_loop():
         U("sub.xyz       %s,%s,%s" % (P, V0, V1))
         U("mulw.xyz      %s,%s,%sw" % (P, P, P))
         U("add.xyz       %s,%s,%s" % (V0, V1, P))
-        # reflexo: s = 0.5 + 0.5 nx, t = 0.5 - 0.5 ny, q = 1 (antes da luz mexer na normal)
-        U("mul.xy        %s,%s,VF29" % (P, N))
-        U("addz.xy       %s,%s,VF29z" % (P, P))
+        if uv:      # u, v do vertice, q = 1
+            L("lq.xy       %s,%d(VI04)" % (P, 4 * i + 3))
+        else:       # reflexo: s = 0.5 + 0.5 nx, t = 0.5 - 0.5 ny, q = 1 (antes da luz mexer na normal)
+            U("mul.xy        %s,%s,VF29" % (P, N))
+            U("addz.xy       %s,%s,VF29z" % (P, P))
         U("addw.z        %s,VF00,VF00w" % P)
         # luz: k = ambiente + kd * max(0, dot(normal, luz))
         U("mul.xyz       %s,%s,VF01" % (N, N))
@@ -473,7 +477,7 @@ def skin_tex_loop():
     L("iaddiu      VI04,VI04,12")
     L("iaddiu      VI05,VI05,9")
     L("isubiu      VI03,VI03,3")
-    L("ibne        VI03,VI00,skinTexLoop")
+    L("ibne        VI03,VI00,%s" % ("skinUvLoop" if uv else "skinTexLoop"))
     return ops
 
 
@@ -504,6 +508,8 @@ HEADER = """; Lendas do Norte - microprograma da VU1 (gerado por tools/vu_gen.py
 ;     saida por vertice: ST (s t q) + RGBAQ + XYZF2 (neblina feita pelo GS: F = 255 sem neblina)
 ;   lote de skinning com reflexo (cabecalho y = 2): +1..+5 como o de textura, +6 (0.5, -0.5, 0.5, -),
 ;     +7 vertices como os de skinning (4 qwords); saida como a do lote com textura
+;   lote de skinning com textura propria (cabecalho y = 3): +1..+5 como o de textura, +6 vertices
+;     (x y z peso0) (nx ny nz ambiente) (r g b 128) (u v osso0 osso1); saida como a do lote com textura
 
         .vu
         .align 4
@@ -528,8 +534,9 @@ PROLOGUE = [
 ]
 
 TEXSETUP = [
-    ("NOP", "iaddiu      VI09,VI00,2"), ("NOP", "NOP"), ("NOP", "NOP"), ("NOP", "NOP"),
+    ("NOP", "iaddiu      VI09,VI00,2"), ("NOP", "iaddiu      VI10,VI00,3"), ("NOP", "NOP"), ("NOP", "NOP"),
     ("NOP", "ibeq        VI11,VI09,skinTexSetup"), ("NOP", "NOP"),
+    ("NOP", "ibeq        VI11,VI10,skinUvSetup"), ("NOP", "NOP"),
     ("NOP", "lq          VF10,1(VI02)"), ("NOP", "lq          VF26,2(VI02)"),
     ("NOP", "lq          VF27,3(VI02)"), ("NOP", "lq          VF28,4(VI02)"),
     ("NOP", "lq          VF29,5(VI02)"), ("NOP", "iaddiu      VI04,VI02,6"),
@@ -549,6 +556,20 @@ SKINTEXSETUP = [
     ("NOP", "lq          VF27,3(VI02)"), ("NOP", "lq          VF28,4(VI02)"),
     ("NOP", "lq          VF30,5(VI02)"), ("NOP", "lq          VF29,6(VI02)"),
     ("NOP", "iaddiu      VI04,VI02,7"),
+    ("NOP", "iadd        VI10,VI03,VI03"), ("NOP", "iadd        VI10,VI10,VI10"),
+    ("NOP", "iadd        VI05,VI04,VI10"), ("NOP", "iaddiu      VI06,VI05,0"),
+    ("NOP", "sq          VF10,0(VI05)"), ("NOP", "sq          VF26,1(VI05)"),
+    ("NOP", "sq          VF27,2(VI05)"), ("NOP", "sq          VF28,3(VI05)"),
+    ("NOP", "sq          VF30,4(VI05)"), ("NOP", "iaddiu      VI05,VI05,5"),
+    ("NOP", "iaddiu      VI13,VI00,0x7fff"), ("NOP", "iaddiu      VI14,VI13,1"),
+    ("NOP", "NOP"), ("NOP", "NOP"), ("NOP", "NOP"),
+]
+
+SKINUVSETUP = [
+    ("NOP", "lq          VF10,1(VI02)"), ("NOP", "lq          VF26,2(VI02)"),
+    ("NOP", "lq          VF27,3(VI02)"), ("NOP", "lq          VF28,4(VI02)"),
+    ("NOP", "lq          VF30,5(VI02)"),
+    ("NOP", "iaddiu      VI04,VI02,6"),
     ("NOP", "iadd        VI10,VI03,VI03"), ("NOP", "iadd        VI10,VI10,VI10"),
     ("NOP", "iadd        VI05,VI04,VI10"), ("NOP", "iaddiu      VI06,VI05,0"),
     ("NOP", "sq          VF10,0(VI05)"), ("NOP", "sq          VF26,1(VI05)"),
@@ -592,12 +613,24 @@ def main():
     text.append("skinTexLoop:")
     text += emit(st, rows_st)
     text += lines(TAIL)
+    su = skin_tex_loop(uv=True)
+    rows_su, _ = schedule(su)
+    text.append("")
+    text.append("; ---------- lote de skinning com textura propria (roupas) ----------")
+    text.append("skinUvSetup:")
+    text += lines(SKINUVSETUP)
+    text.append("skinUvLoop:")
+    text += emit(su, rows_su)
+    text += lines(TAIL)
     text.append("        .align 4")
     text.append("VU1Lendas_CodeEnd:")
     open(out, "w").write("\n".join(text) + "\n")
     print("skinning: %d ciclos por triangulo (%d instrucoes de cima, %d de baixo)" %
           (len(rows_s) + 1, sum(1 for o in sk if o.pipe == "U"), sum(1 for o in sk if o.pipe == "L")))
     print("reflexo:  %d ciclos por triangulo" % (len(rows_st) + 1))
+    print("roupa:    %d ciclos por triangulo" % (len(rows_su) + 1))
+    n = sum(1 for ln in text if ln.startswith("         ") and not ln.strip().startswith((".", ";")))
+    print("programa: %d de 2048 instrucoes" % n)
     print("textura:  %d ciclos por triangulo (%d de cima, %d de baixo)" %
           (len(rows_t) + 1, sum(1 for o in tx if o.pipe == "U"), sum(1 for o in tx if o.pipe == "L")))
 

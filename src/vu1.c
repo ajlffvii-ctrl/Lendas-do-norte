@@ -9,6 +9,7 @@
 #include <packet2_utils.h>
 #include "vu1.h"
 #include "platform.h"
+#include "tex.h"
 
 extern u32 VU1Lendas_CodeStart __attribute__((section(".vudata")));
 extern u32 VU1Lendas_CodeEnd __attribute__((section(".vudata")));
@@ -96,7 +97,7 @@ int vu1_init(void)
     dma_channel_wait(DMA_CHANNEL_VIF1, 0);
     packet2_free(p);
 
-    p = packet2_create(1, P2_TYPE_NORMAL, P2_MODE_CHAIN, 1);
+    p = packet2_create(4, P2_TYPE_NORMAL, P2_MODE_CHAIN, 1);      /* sao 2 qwords; com 1 (como no exemplo do SDK) passava do bloco */
     packet2_utils_vu_add_double_buffer(p, VU_BUF_BASE, VU_BUF_SIZE);
     packet2_utils_vu_add_end_tag(p);
     dma_channel_send_packet2(p, DMA_CHANNEL_VIF1, 1);
@@ -154,6 +155,23 @@ void vu1_mesh_vertex_metal(float x, float y, float z, float w0,
 {
     vu1_mesh_vertex(x, y, z, w0, nx, ny, nz, amb, r, g, b, bone0, bone1);
     if (build_buf && build_n > 0 && plat_tex0(tex)) build_tex[build_n - 1] = (unsigned char)(0x80 | tex);
+}
+
+/* vertice de skinning com textura propria: 4o qword = (u, v, osso0, osso1); lote do tipo 3.
+   So as vagas de roupa (TX_IS_FIT) usam este laco */
+void vu1_mesh_vertex_skin_tex(float x, float y, float z, float w0, float nx, float ny, float nz, float amb,
+                              float r, float g, float b, int bone0, int bone1, float u, float v, int tex)
+{
+    float *d;
+    int *id;
+    if (!build_buf || build_n >= build_max) return;
+    vu1_mesh_vertex(x, y, z, w0, nx, ny, nz, amb, r, g, b, bone0, bone1);
+    if (!TX_IS_FIT(tex) || !plat_tex0(tex)) return;       /* sem a textura: fica no laco comum */
+    d = build_buf + (build_n - 1) * 16;
+    id = (int *)d;
+    id[14] = id[12]; id[15] = id[13];
+    d[12] = u; d[13] = v;
+    build_tex[build_n - 1] = (unsigned char)tex;
 }
 
 void vu1_mesh_vertex_tex(float x, float y, float z, float r, float g, float b, float u, float v, int tex)
@@ -230,7 +248,7 @@ int vu1_mesh_end(void)
 #ifndef LDN_OLDVU
     for (i = 0; i < ntri; i++) {
         float *v0 = build_buf + i * 48, mu, mv;
-        if (!build_tex[i * 3] || (build_tex[i * 3] & 0x80)) continue;   /* sem textura ou de skinning (sem u, v) */
+        if (!build_tex[i * 3] || (build_tex[i * 3] & 0x80) || TX_IS_FIT(build_tex[i * 3])) continue;   /* sem textura ou de skinning */
         mu = v0[12]; mv = v0[13];
         for (k = 1; k < 3; k++) {
             if (v0[k * 16 + 12] < mu) mu = v0[k * 16 + 12];
@@ -283,7 +301,7 @@ int vu1_mesh_end(void)
         float *blk = m->data + off * 4;
         int *hdr = (int *)blk;
         while (i + cnt < build_n && cnt < per && build_tex[order[(i + cnt) / 3] * 3] == tex) cnt += 3;
-        hdr[0] = cnt; hdr[1] = tex ? (tex & 0x80 ? 2 : 1) : 0; hdr[2] = 0; hdr[3] = 0;
+        hdr[0] = cnt; hdr[1] = tex ? (tex & 0x80 ? 2 : TX_IS_FIT(tex) ? 3 : 1) : 0; hdr[2] = 0; hdr[3] = 0;
         if (tex) tex_tags((u64 *)(blk + 4), cnt, tex & 0x7f);
         else gif_tag((u64 *)(blk + 4), cnt);
         if (tex & 0x80) {   /* lote de skinning com reflexo: constante (0.5, -0.5, 0.5) do s,t */
@@ -610,6 +628,18 @@ void vu1_draw_skinned(int mesh)
 {
     if (!ready || !skin_ok || mesh < 0 || mesh >= nmeshes) return;
     call_mesh(mesh);
+}
+
+int vu1_stream(const void *gs_packet, int qw)
+{
+    if (!ready || !vu1_room(4) || qw <= 0 || qw > 0xffff) return 0;
+    /* um tag REF so: os dois codigos VIF vao no proprio tag (FLUSH espera a VU1 e o PATH1 acabarem; DIRECT manda os
+       qw seguintes ao GS pelo PATH2) e os dados saem direto de onde estao */
+    packet2_chain_ref(frame_pk, gs_packet, (u32)qw, 0, 0, 0);
+    packet2_vif_flush(frame_pk, 0);
+    packet2_vif_open_direct(frame_pk, 0);
+    packet2_vif_close_direct_manual(frame_pk, (u32)qw);
+    return 1;
 }
 
 void vu1_frame_kick(void)
