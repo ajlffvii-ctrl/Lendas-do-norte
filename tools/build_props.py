@@ -503,7 +503,8 @@ def stall(kit, near=True):
         mat = "red" if i % 2 == 0 else "cream"
         a, b, c, d = (x0, 2.0, 0.85), (x1, 2.0, 0.85), (x1, 2.42, -0.7), (x0, 2.42, -0.7)
         m.quad(a, b, c, d, (0, 0), (1, 0), (1, 1), (0, 1), mat)
-        m.quad(b, a, d, c, (0, 0), (1, 0), (1, 1), (0, 1), mat, 0.6)
+        b2, a2, d2, c2 = [(q[0], q[1] - 0.03, q[2]) for q in (b, a, d, c)]      # o avesso um pouco abaixo: na mesma altura as duas faces brigavam no Z
+        m.quad(b2, a2, d2, c2, (0, 0), (1, 0), (1, 1), (0, 1), mat, 0.6)
         m.quad((x0, 1.82, 0.86), (x1, 1.82, 0.86), (x1, 2.0, 0.86), (x0, 2.0, 0.86), (0, 0), (1, 0), (1, 1), (0, 1), mat)
     if near:
         cols = ["red", "blue", "green", "red", "blue", "gold", "green"]
