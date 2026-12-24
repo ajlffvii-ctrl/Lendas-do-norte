@@ -740,7 +740,7 @@ static void vu_recolor(const SkinModel *m, const SkinLook *look)
 /* aparencias fixas (moradores): malhas proprias na VU1, cada uma ja com suas cores.
    As malhas so existem perto do jogador (skin_variant_stream): cada vila monta as dos seus moradores
    quando ele chega e solta quando ele vai embora, entao cabem moradores em todas as vilas */
-#define MAX_VARIANTS 20
+#define MAX_VARIANTS 26
 typedef struct {
     const SkinModel *m;
     SkinLook look;
@@ -750,7 +750,7 @@ typedef struct {
     const SkinMesh *fitm[2];     /* perto, longe */
     const void *fitt;            /* imagem dela */
     short vu[32][2];
-    int built;
+    int built;                   /* bit 0: malhas de perto prontas; bit 1: as de longe */
 } Variant;
 static Variant variants[MAX_VARIANTS];
 static int nvariants;
@@ -828,46 +828,50 @@ static int variant_shared(const Variant *v, int id)
     return 0;
 }
 
-/* monta (want = 1) ou solta (want = 0) as malhas da aparencia; devolve 1 se montou agora */
+/* malhas da aparencia: want = 0 solta tudo, 1 so a versao de longe, 2 a de longe e a de perto. Monta um nivel por chamada
+   (devolve 1 se montou agora) e solta o que passou do pedido */
 int skin_variant_stream(int vi, int want)
 {
     Variant *v;
-    int k, l;
+    int k, l, need = want >= 2 ? 3 : want ? 2 : 0;        /* bit 0: perto; bit 1: longe */
     if (vi < 0 || vi >= nvariants) return 0;
     v = &variants[vi];
-    if (want && !v->built) {
-        for (k = 0; k < v->m->nparts && k < 32; k++)
-            for (l = 0; l < 2; l++) {
-                int id = -1;
-                if ((v->parts & (1u << k)) && vu1_ready()) {
-                    if (l == 1 && var_mesh(v, k, 1) == var_mesh(v, k, 0)) id = v->vu[k][0];   /* peca pequena: um nivel so */
-                    else {
-                        id = variant_twin(v, k, l);
-                        if (id < 0) {
-                            fit_tex = l ? TX_NPCFAR : TX_NPC;
-                            id = build_any(var_mesh(v, k, l), &v->look);
-                            fit_tex = TX_OUTFIT;
-                        }
+    for (l = 0; l < 2; l++) {
+        if (!(v->built & ~need & (1 << l))) continue;
+        for (k = 0; k < 32; k++) {
+            int id = v->vu[k][l];
+            v->vu[k][l] = -1;
+            /* peca de um nivel so fica enquanto o outro nivel existir; a que outra aparencia usa tambem */
+            if (id >= 0 && id != v->vu[k][1 - l] && !variant_shared(v, id)) vu1_mesh_free(id);
+        }
+        v->built &= ~(1 << l);
+    }
+    for (l = 1; l >= 0; l--) {
+        if (!(need & (1 << l)) || (v->built & (1 << l))) continue;
+        for (k = 0; k < v->m->nparts && k < 32; k++) {
+            int id = -1;
+            if ((v->parts & (1u << k)) && vu1_ready()) {
+                if (v->vu[k][1 - l] >= 0 && var_mesh(v, k, 1) == var_mesh(v, k, 0)) id = v->vu[k][1 - l];   /* peca pequena: um nivel so */
+                else {
+                    id = variant_twin(v, k, l);
+                    if (id < 0) {
+                        fit_tex = l ? TX_NPCFAR : TX_NPC;
+                        id = build_any(var_mesh(v, k, l), &v->look);
+                        fit_tex = TX_OUTFIT;
                     }
                 }
-                v->vu[k][l] = (short)id;
             }
-        v->built = 1;
-        return 1;
-    }
-    if (!want && v->built) {
-        for (k = 0; k < 32; k++) {
-            int a = v->vu[k][0], b = v->vu[k][1];
-            if (a >= 0 && !variant_shared(v, a)) vu1_mesh_free(a);
-            if (b >= 0 && b != a && !variant_shared(v, b)) vu1_mesh_free(b);
-            v->vu[k][0] = v->vu[k][1] = -1;
+            v->vu[k][l] = (short)id;
         }
-        v->built = 0;
+        v->built |= 1 << l;
+        return 1;
     }
     return 0;
 }
 
-int skin_variant_ready(int vi) { return vi >= 0 && vi < nvariants && variants[vi].built; }
+int skin_variant_ready(int vi) { return vi >= 0 && vi < nvariants && variants[vi].built != 0; }
+/* 0 nada montado, 1 so longe, 2 perto e longe */
+int skin_variant_level(int vi) { return !skin_variant_ready(vi) ? 0 : (variants[vi].built & 1) ? 2 : 1; }
 
 const SkinModel *skin_variant_model(int v) { return variants[v].m; }
 static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale,
@@ -900,6 +904,7 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
 {
     float cy = cosf(yaw), sy = sinf(yaw), V[12], W[12], C[12];
     int lod = r_view_dist(pos) > LOD_FAR * scale ? 1 : 0, k, b;
+    if (var && !(var->built & (1 << lod)) && var->built) lod = !lod;     /* a de perto ainda nao foi montada: usa a de longe */
 #define PART(k) (var ? var_mesh(var, k, lod) : m->parts[k].lod[lod])
     if (m->nbones > MAX_BONES) return;
     fit_tex = !var ? TX_OUTFIT : lod ? TX_NPCFAR : TX_NPC;

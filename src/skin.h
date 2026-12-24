@@ -138,7 +138,8 @@ int  skin_variant(const SkinModel *m, const SkinLook *look, unsigned parts);
 void skin_variant_wear(int v, int part, const SkinMesh *near_, const SkinMesh *far_, const void *tex);
 const void *skin_variant_tex(int v);         /* para desenhar em sequencia quem usa a mesma textura */
 const SkinModel *skin_variant_model(int v);
-int  skin_variant_stream(int v, int want);   /* monta/solta as malhas da aparencia (perto/longe do jogador) */
+int  skin_variant_stream(int v, int want);   /* malhas da aparencia: 0 solta, 1 so a de longe, 2 perto e longe (uma por chamada) */
+int  skin_variant_level(int v);              /* o que esta montado: 0, 1 ou 2 */
 int  skin_variant_ready(int v);
 void skin_draw_variant(int v, const SkinAnim *a, V3 pos, float yaw, float scale);
 /* como skin_draw_variant, sem as partes em hide (ex.: palpebras fora da piscada) */

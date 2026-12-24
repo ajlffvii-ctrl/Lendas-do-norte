@@ -285,6 +285,138 @@ def shirt_piece(r):
     return pc
 
 
+def corpo_radial(P, T, y0, y1, zc=-0.02, dy=0.02, n=72, it=2):
+    """contorno do tronco (convexo em cada altura) em volta do eixo (0, zc): devolve f(y, azimute) -> raio. 0 = frente"""
+    ys = np.arange(y0, y1 + dy * 0.5, dy)
+    az = np.linspace(-np.pi, np.pi, n, endpoint=False)
+    u, v = np.array([0, 0, 1.0]), np.array([1.0, 0, 0])
+    tab = []
+    for y in ys:
+        c = np.array([0, y, zc])
+        q = section(P, T, c, np.array([0, 1.0, 0]), 0.40)
+        _, r = hull_profile(q, c, u, v, n)
+        tab.append(r)
+    tab = np.array(tab)
+    for _ in range(it):                             # suaviza na altura e em volta
+        t2 = tab.copy(); t2[1:-1] = 0.25 * tab[:-2] + 0.5 * tab[1:-1] + 0.25 * tab[2:]
+        tab = 0.25 * np.roll(t2, 1, 1) + 0.5 * t2 + 0.25 * np.roll(t2, -1, 1)
+    def f(y, a):
+        i = np.clip((np.asarray(y, float) - y0) / dy, 0, len(ys) - 1.001); i0 = i.astype(int); fi = i - i0
+        j = (np.asarray(a, float) + np.pi) / (2 * np.pi) * n; j0 = np.floor(j).astype(int); fj = j - j0
+        g = lambda ii, jj: tab[ii, jj % n]
+        return (g(i0, j0) * (1 - fj) + g(i0, j0 + 1) * fj) * (1 - fi) + (g(i0 + 1, j0) * (1 - fj) + g(i0 + 1, j0 + 1) * fj) * fi
+    return f
+
+
+def recolhe(B, bN, pc, sp, folga=(0.016, 0.022), k=(0.26, 0.50), rel=0.80, frente=None):
+    """a sobra de pano atras (que pendia reta das escapulas ate o cinto e virava corcunda quando o tronco se inclina)
+    recolhe para junto do corpo. folga: distancia que fica como esta (costas, lados); k: quanto sobra do que passa dela;
+    rel: quanto as dobras finas guardam do relevo. frente: (folga, k) para a frente, ou None = nao mexe"""
+    zc = -0.02
+    y0, y1 = sp["y_belt"] - 0.03, sp["ya"] + 0.06
+    f = corpo_radial(bN, B.torso, y0, y1, zc)
+    nc = len(B.wP)
+    corpo = geo.BVH(bN[:nc], B.wT)
+    P = pc.P
+    tq = np.zeros(len(P), bool); tq[pc.T[pc.isl < 2]] = True
+    mg = np.zeros(len(P), bool); mg[pc.T[pc.isl >= 2]] = True
+    az = np.arctan2(P[:, 0], P[:, 2] - zc); r = np.hypot(P[:, 0], P[:, 2] - zc)
+    d = r - f(P[:, 1], az)
+    a = np.abs(az)
+    # costas 1, lados 1 com outra medida, frente 0
+    t = sst(1.35, 2.25, a)                          # 77 -> 129 graus
+    fo = folga[1] * (1 - t) + folga[0] * t; kk = k[1] * (1 - t) + k[0] * t
+    forca = sst(0.85, 1.45, a)
+    if frente is not None:
+        q = 1 - forca
+        fo = fo * (1 - q) + frente[0] * q; kk = kk * (1 - q) + frente[1] * q; forca = np.ones(len(P))
+    import assar
+    n = len(P)
+    dl = assar.smooth_v(np.where(tq & ~mg, np.clip(d, -0.01, 0.16), np.clip(d, -0.01, 0.05)), pc.T, 24, n)
+    g = np.where(dl > fo, fo + (dl - fo) * kk, dl)
+    novo = g + (d - dl) * rel
+    env = forca * sst(sp["y_belt"] - 0.025, sp["y_belt"] + 0.012, P[:, 1]) * sst(sp["ya"] + 0.055, sp["ya"] - 0.045, P[:, 1])
+    dd = np.where(tq, np.minimum(novo - d, 0.0), 0.0) * env
+    dd = np.where(mg, 0.0, dd)
+    # some aos poucos perto da cava, para a manga nao ganhar degrau
+    e = gm.edges(pc.T)
+    w = np.where(mg, 0.0, 1.0)
+    for _ in range(7):
+        m = w.copy(); np.minimum.at(m, e[:, 0], w[e[:, 1]] + 1 / 7.0); np.minimum.at(m, e[:, 1], w[e[:, 0]] + 1 / 7.0); w = np.minimum(w, m)
+        w = np.where(mg, 0.0, w)
+    # nunca chega mais perto do corpo (ombro e braco incluidos) do que a folga
+    db, _, _ = corpo.signed(P, 0.30)
+    lim = np.maximum(db - np.minimum(fo, 0.012), 0.0)
+    dd = np.maximum(dd * w, -lim)
+    for _ in range(3):
+        dd = np.maximum(assar.smooth_v(dd, pc.T, 4, n), -lim) * (w > 0)
+    s = np.maximum(r + dd, 0.02) / np.maximum(r, 1e-6)
+    pc.P = np.c_[P[:, 0] * s, P[:, 1], zc + (P[:, 2] - zc) * s]
+    pc.N = geo.vnormals(pc.P, pc.T)
+    return pc
+
+
+def desdobra_punho(B, bN, pc, sp, ilha, R, comp=0.105, lim=0.12, it=12, volta=8):
+    """o pano que embola na boca da manga nao passa mais por cima de si mesmo (o avesso aparecia logo acima do punho)"""
+    import assar
+    nc = len(B.wP)
+    corpo = geo.BVH(bN[:nc], B.wT)
+    n = len(pc.P)
+    mu = np.zeros(n); mu[pc.T.ravel()] = np.abs(pc.mu[pc.A.ravel(), 0])
+    m = np.zeros(n, bool); m[pc.T[pc.isl == ilha]] = True
+    reg = m & (mu > sp["xe"] - comp)
+    T = pc.T[pc.isl == ilha]
+    ed = np.sort(np.vstack([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1)
+    u, c = np.unique(ed, axis=0, return_counts=True)
+    preso = np.zeros(n, bool); preso[np.unique(u[c == 1])] = True
+    e = gm.edges(pc.T)
+    for _ in range(it):
+        N = geo.vnormals(pc.P, pc.T)
+        tri, bc, d = corpo.closest(pc.P)
+        o = pc.P - corpo.point(tri, bc)
+        o = nrmz(o) * np.sign((o * corpo.fn[tri]).sum(1))[:, None]
+        # avesso para fora, ou pano que volta para tras ao longo do braco
+        ruim = reg & ((N * o).sum(1) < lim)
+        if ruim.sum() < 3:
+            break
+        w = ruim.astype(float)
+        for _ in range(5):
+            q = w.copy(); np.maximum.at(q, e[:, 0], w[e[:, 1]]); np.maximum.at(q, e[:, 1], w[e[:, 0]]); w = q
+        w = assar.smooth_v(w, pc.T, 4, n) * reg * ~preso
+        for _ in range(volta):
+            pc.P = pc.P + (assar.smooth_v(pc.P, pc.T, 1, n) - pc.P) * w[:, None]
+    pc.N = geo.vnormals(pc.P, pc.T)
+    return pc
+
+
+def desdobra(B, bN, pc, sp, lim=0.10, it=9, volta=10):
+    """alisa as dobras que passam por cima de si mesmas em volta da axila: quando o braco mexe, a malha reduzida mostrava o
+    avesso delas (furos pretos)"""
+    import assar
+    nc = len(B.wP)
+    corpo = geo.BVH(bN[:nc], B.wT)
+    n = len(pc.P)
+    mu = np.zeros((n, 2)); mu[pc.T.ravel()] = pc.mu[pc.A.ravel()]
+    reg = (pc.P[:, 1] > sp["y_belt"] + 0.055) & (np.abs(mu[:, 0]) > sp["W"] * 0.45) & (np.abs(mu[:, 0]) < sp["W"] + 0.09)
+    e = gm.edges(pc.T)
+    for _ in range(it):
+        N = geo.vnormals(pc.P, pc.T)
+        tri, bc, d = corpo.closest(pc.P)
+        o = pc.P - corpo.point(tri, bc)
+        o = nrmz(o) * np.sign((o * corpo.fn[tri]).sum(1))[:, None]
+        ruim = reg & ((N * o).sum(1) < lim)
+        if ruim.sum() < 3:
+            break
+        w = ruim.astype(float)
+        for _ in range(4):
+            m = w.copy(); np.maximum.at(m, e[:, 0], w[e[:, 1]]); np.maximum.at(m, e[:, 1], w[e[:, 0]]); w = m
+        w = assar.smooth_v(w, pc.T, 4, n) * reg
+        for _ in range(volta):
+            pc.P = pc.P + (assar.smooth_v(pc.P, pc.T, 1, n) - pc.P) * 2 * 0.5 * w[:, None]
+    pc.N = geo.vnormals(pc.P, pc.T)
+    return pc
+
+
 # ---------------------------------------------------------------- calca
 
 def pants_piece(r, mirror=True):

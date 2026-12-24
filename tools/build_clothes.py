@@ -18,6 +18,7 @@ import tempfile
 
 import numpy as np
 
+import armaduras as ar
 import assar
 import build_bow as bb
 import garment as gm
@@ -29,8 +30,8 @@ from pecas import Piece, Ring, Surf, band, buckle_piece, grid, nrmz, sst
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.environ.get("CLOTH_CACHE", os.path.join(tempfile.gettempdir(), "lendas_roupas"))      # simulacoes prontas
-OUTFITS = ("hunter", "linen", "wool")
-BOOTS = dict(hunter="alta", linen="baixa", wool="mole")
+OUTFITS = ("hunter", "linen", "wool", "couro", "malha", "aco")
+BOOTS = dict(hunter="alta", linen="baixa", wool="mole", couro="alta", malha="mole", aco="alta", zumbi="nenhuma")
 
 CFG = {
     "hunter": dict(punho_rolo=((0.027, 0.0175), (0.024, 0.0150)), shirt=(92, 90, 63), fabric="linen", pants=(72, 51, 40), pants_kind="twill", boot=(92, 69, 51), belt=(98, 66, 45),
@@ -42,6 +43,17 @@ CFG = {
     "wool": dict(shirt=(114, 90, 69), fabric="wool", pants=(122, 105, 83), pants_kind="patched", boot=(88, 65, 47), belt=(84, 57, 41),
                  metal=(168, 138, 92), poeira=0.8, rugas=True,
                  boot_tone=dict(cano=1.0, pe=0.95, canhao=0.9, presilha=0.72, sola=0.42)),
+    "couro": dict(punho_rolo=((0.017, 0.0105), (0.015, 0.0092)), shirt=(142, 125, 100), fabric="linen", pants=(62, 49, 42), pants_kind="twill", boot=(84, 57, 42), belt=(60, 37, 27),
+                  metal=(204, 160, 88), vista=0.022, ilhoses=3, ponto=0.80, cinto_pad=0.0135, recolhe=dict(folga=(0.010, 0.012), k=(0.15, 0.25), frente=(0.010, 0.25)),
+                  boot_tone=dict(cano=1.0, pe=0.88, canhao=0.72, presilha=0.58, sola=0.38)),
+    "malha": dict(shirt=(112, 92, 68), fabric="linen", weave=1.2, pants=(66, 55, 46), pants_kind="twill", boot=(92, 64, 45), belt=(98, 63, 41), cano=(74, 52, 37),
+                  metal=(196, 154, 84), vista=0.018, ilhoses=0, cinto_pad=0.0045, calca_ate=1.02, recolhe=dict(folga=(0.012, 0.016), k=(0.20, 0.40), frente=(0.012, 0.35)),
+                  boot_tone=dict(cano=1.0, pe=0.95, canhao=0.9, presilha=0.72, sola=0.42)),
+    "aco": dict(shirt=(150, 126, 88), fabric="linen", weave=1.3, pants=(60, 51, 44), pants_kind="twill", boot=(86, 57, 38), belt=(94, 60, 38),
+                metal=(196, 156, 88), vista=0.018, ilhoses=0, cinto_pad=0.0125, calca_ate=1.02, recolhe=dict(folga=(0.011, 0.014), k=(0.18, 0.35), frente=(0.011, 0.30)),
+                boot_tone=dict(cano=1.0, pe=0.88, canhao=0.80, presilha=0.60, sola=0.38)),
+    "zumbi": dict(punho_rolo=((0.022, 0.0125), (0.022, 0.0125)), shirt=(134, 115, 89), fabric="linen", weave=1.3, pants=(66, 52, 41), pants_kind="twill", boot=(60, 47, 37), belt=(50, 35, 27),
+                  metal=(134, 118, 88), vista=0.020, ilhoses=0, recolhe=dict(folga=(0.012, 0.016), k=(0.20, 0.40)), pants_wear=0.8, por_dentro=True, calca_ate=1.2),
 }
 
 
@@ -61,13 +73,14 @@ def simulate(B, key, name, verbose=True):
     import hashlib
     import inspect
     code = BOOTS[name] + open(sr.__file__).read() + open(gm.__file__).read() + open(os.path.join(HERE, "geolib.c")).read()
+    M = ar if name in ar.NOMES else sr
     for what in ("pants", "shirt"):
-        sp = sr.specs(key, name) if what == "shirt" else sr.pants_specs(key, name)
+        sp = M.specs(key, name) if what == "shirt" else M.pants_specs(key, name)
         tag = repr(sorted(sp.items(), key=str)) + key + what + hashlib.md5(code.encode()).hexdigest()
         if what == "shirt":
-            tag += repr(sorted(sr.pants_specs(key, name).items(), key=str))
+            tag += repr(sorted(M.pants_specs(key, name).items(), key=str))
         h = hashlib.md5(tag.encode()).hexdigest()[:12]
-        fn = os.path.join(CACHE, "%s_%s_%s_%s.pkl" % (key, name, what, h))
+        fn = os.path.join(CACHE, "%s_%s_%s_%s.pkl" % (key, ar.CALCA_DE.get(name, name) if what == "pants" else name, what, h))
         if os.path.exists(fn):
             out[what] = pickle.load(open(fn, "rb"))
             continue
@@ -76,7 +89,7 @@ def simulate(B, key, name, verbose=True):
             pc = out["pants"]["cl"]
             r = sr.build_shirt(B, clip_mats(key, sr.RIDLE, 0), sp, (pp.merge_seams(pc.x, pc.S), pc.T), lg)
         else:
-            bt = pp.boots_piece(B, key, BOOTS[name])
+            bt = None if BOOTS[name] == "nenhuma" else pp.boots_piece(B, key, BOOTS[name])
             r = sr.build_pants(B, sp, None if bt is None else (bt.P, bt.T), lg)
         r["cl"].names = [(a, b, None) for a, b, c in r["cl"].names]
         pickle.dump(r, open(fn, "wb"))
@@ -232,6 +245,35 @@ def strap_path(surf, top, hf, hb, n=40, off=0.0035):
     return np.stack([np.interp(s, k, p[:, q]) for q in range(3)], -1), nrmz(np.stack([np.interp(s, k, N[:, q]) for q in range(3)], -1))
 
 
+def prende_no_cinto(pc, Rb, hb, sp, h=0.007):
+    """a beirada do corte (o pano debaixo do cinto saiu) fica toda na mesma altura, por dentro do cinto: na malha reduzida
+    ela virava uma serra de triangulos que deixava o forro aparecer por cima do couro"""
+    e = np.sort(np.vstack([pc.T[:, [0, 1]], pc.T[:, [1, 2]], pc.T[:, [2, 0]]]), axis=1)
+    u, c = np.unique(e, axis=0, return_counts=True)
+    q = np.unique(u[c == 1])
+    mu = np.zeros((len(pc.P), 2)); mu[pc.T.ravel()] = pc.mu[pc.A.ravel()]
+    ym = sp["y_belt"] - sp["blouse"]
+    q = q[(np.abs(mu[q, 0]) < sp["W"] + 0.02) & (np.abs(mu[q, 1] - ym) < hb * 0.5 + 0.004)]
+    a, r, t = Rb.coords(pc.P[q])
+    alvo = np.where(mu[q, 1] > ym, hb * 0.5 - h, -hb * 0.5 + h)
+    pc.P[q] = Rb.point(alvo, np.minimum(r, Rb.rad(t) + 0.0015), t)
+    pc.N = geo.vnormals(pc.P, pc.T)
+    pc.presos = q
+
+
+def prende_no_punho(pc, R, ilha, sp, hw):
+    """a ponta cortada da manga fica toda por dentro do rolo do punho: na malha reduzida sobrava uma fresta escura acima dele"""
+    T = pc.T[pc.isl == ilha]
+    e = np.sort(np.vstack([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1)
+    u, c = np.unique(e, axis=0, return_counts=True)
+    q = np.unique(u[c == 1])
+    mu = np.zeros(len(pc.P)); mu[pc.T.ravel()] = np.abs(pc.mu[pc.A.ravel(), 0])
+    q = q[mu[q] > sp["xe"] - sp["cuff_h"] * 0.5 - 0.010]
+    a, r, t = R.coords(pc.P[q])
+    pc.P[q] = R.point(np.full(len(q), hw * 0.25), R.rad(t) + 0.0012, t)
+    pc.N = geo.vnormals(pc.P, pc.T)
+
+
 def extra_calca(name):
     if name == "linen":
         return mt.ilhoses_calca()
@@ -242,7 +284,7 @@ def extra_calca(name):
     return None
 
 
-def assemble(B, key, name, verbose=True, src=None):
+def assemble(B, key, name, verbose=True, src=None, capuz=False):
     src = src or os.path.join(HERE, "..", "src")
     cfg = dict(CFG[name])
     BOOTS_ATUAL[0] = BOOTS[name]
@@ -254,6 +296,9 @@ def assemble(B, key, name, verbose=True, src=None):
     ps = []
     mats = {}
     camisa = pp.shirt_piece(sh)
+    pp.recolhe(B, bN, camisa, sp, **cfg.get("recolhe", {}))
+    pp.desdobra(B, bN, camisa, sp)
+    inteira = ar.clona(camisa, "inteira", "") if name in ar.NOMES or capuz else None
     Rb = sh["rings"][0][0]
     hb = sp["belt_h"]
     # o pano escondido debaixo do cinto e dentro do punho sai: nada atravessa a fivela nem sobra no pulso
@@ -280,19 +325,24 @@ def assemble(B, key, name, verbose=True, src=None):
     camisa.P = np.where(fora[:, None] > 0, Rb.point(a + (alvo - a) * fora, r, t), camisa.P)
     camisa.N = geo.vnormals(camisa.P, camisa.T)
     camisa = pp.cut_piece(camisa, esconde)
+    prende_no_cinto(camisa, Rb, hb, sp)
     if sp.get("cuff_t") and cfg.get("punho_rolo"):
         hw, alto = cfg["punho_rolo"][0 if key == "m" else 1]
         for i, k_ in ((1, 2), (2, 3)):
             q_ = np.unique(camisa.T[camisa.isl == k_])
             pp.press_ring(camisa, q_, sh["rings"][i][0], hw, alto)
+            prende_no_punho(camisa, sh["rings"][i][0], k_, sp, hw)
+            pp.desdobra_punho(B, bN, camisa, sp, k_, sh["rings"][i][0])
     camisa.target = 1080
     G = B.globals(sh["Ln"])
     camisa.W = shirt_weights(B, bN, camisa, sp, G)
     ps.append(camisa); mats["camisa"] = mt.shirt_mat(cfg)
-    botas = pp.boots_piece(B, key, BOOTS[name])
+    botas = pp.boots_piece(B, key, "alta" if BOOTS[name] == "nenhuma" else BOOTS[name])
     botas.target = 520
+    botas.flags |= 2                                           # joelho muito dobrado: aparece o couro de dentro, e nao um buraco
     botas.dens = {nm: (0.30 if nm.startswith("sola") else 0.45 if nm in ("canhao_",) else 0.72 if nm == "cano" else 0.80 if nm in ("pe", "canhao") else 0.40) for nm in botas.islands}
-    ps.append(botas); mats["botas"] = mt.boots_mat(cfg)
+    if BOOTS[name] != "nenhuma":
+        ps.append(botas); mats["botas"] = mt.boots_mat(cfg)
     calca = pp.pants_piece(pt, mirror=name != "wool")
     calca.mirror = name != "wool"
     calca.target = 430
@@ -301,7 +351,7 @@ def assemble(B, key, name, verbose=True, src=None):
     ct = camisa.T[camisa.isl < 2]
     hem = camisa.P[np.unique(ct), 1].min()
     cy = calca.P[calca.T][:, :, 1].mean(1)
-    k = cy < hem + 0.055
+    k = cy < cfg.get("calca_ate", hem + 0.055)        # (barra com fenda: a calca vai ate o cinto)
     if pt["sp"].get("boca"):                         # a ponta franzida desce para dentro do cano (fecha a fresta)
         v = np.zeros(len(calca.P)); v[calca.T.ravel()] = calca.mu[calca.A.ravel(), 1] - pt["sp"]["yb"]
         q = sst(0.018, 0.0, v)
@@ -318,7 +368,7 @@ def assemble(B, key, name, verbose=True, src=None):
     m = np.nonzero(calca.P[:, 1] > hem - 0.045)[0]
     folga = 0.004 + 0.011 * sst(hem - 0.045, hem + 0.005, calca.P[m, 1])      # some por baixo da barra com folga
     Nc = nrmz(assar.smooth_v(geo.vnormals(calca.P, calca.T), calca.T, 6, len(calca.P)))
-    for _ in range(3):
+    for _ in range(0 if cfg.get("por_dentro") else 3):         # (camisa por dentro da calca: nada a esconder)
         d, tri, bcc = bc_.signed(calca.P[m], 0.06)
         s_ = np.zeros(len(calca.P))
         lado = (bc_.fn[tri] * Nc[m]).sum(1) > 0.3                 # so o pano da mesma face (nao o do outro lado)
@@ -336,10 +386,12 @@ def assemble(B, key, name, verbose=True, src=None):
     tb = np.linspace(-np.pi, np.pi, 73)[:-1]
     rm = np.array([r[near][np.abs((t[near] - x + np.pi) % (2 * np.pi) - np.pi) < 0.12].max() for x in tb])
     rm = pp.smooth_loop(np.maximum(np.minimum(rm, Rb.rad(tb) + 0.004), Rb.rad(tb))[:, None], 4)[:, 0]
+    rm = rm + cfg.get("cinto_pad", 0.0)
     rb = lambda x: np.interp(x, tb, rm, period=2 * np.pi) + 0.0005
     cinto = band("cinto", Rb, rb, -hb / 2, hb / 2, 0.005, 24, "cinto", dens=1.10, fundo=0.016)
     cinto.a0, cinto.a1 = -hb / 2, hb / 2
-    cw = lambda P: near_w(P, camisa.P[tron], camisa.W[tron], 6)
+    cP, cWt = camisa.P[tron].copy(), camisa.W[tron].copy()
+    cw = lambda P: near_w(P, cP, cWt, 6)
     cinto.W = cw(cinto.P)
     ps.append(cinto); mats["cinto"] = mt.belt_mat(cfg)
     # forro escuro por tras do cinto: fecha as frestas entre as pregas
@@ -361,10 +413,28 @@ def assemble(B, key, name, verbose=True, src=None):
     surf = Surf([(camisa.P, camisa.T[camisa.isl < 2]), (calca.P, calca.T)])
     ctx = dict(B=B, key=key, name=name, cfg=cfg, sim=sim, sp=sp, bN=bN, S=S, ps=ps, mats=mats, camisa=camisa, calca=calca, botas=botas,
                cinto=cinto, Rb=Rb, rb=rb, ring_at=ring_at, surf=surf, cw=cw, hem=hem, src=src, tron=tron)
-    globals()["add_" + name](ctx)
-    for q in pp.skin_pieces(B, key, S, sh, src, arm_t={"hunter": 0.76, "linen": 0.80, "wool": 0.78}[name]):
+    if name in ar.NOMES or capuz:
+        BW = body_weights(B); tb_ = B.vcls == 0
+        su = np.vstack([camisa.P[tron], calca.P]); sw = np.vstack([camisa.W[tron], calca.W])
+        ctx.update(bc=sys.modules[__name__], inteira=inteira, corpo=ar.Corpo(B, bN), juntas=juntas(B, sh["Ln"]),
+                   wtronco=lambda P: near_w(P, bN[tb_], BW[tb_], 10), wsaia=lambda P: near_w(P, su, sw, 8))
+    if name in ar.NOMES:
+        getattr(ar, "add_" + name)(ctx)
+    else:
+        globals()["add_" + name](ctx)
+    if capuz:
+        for q in ps:                                           # saem quando o heroi poe o capuz (regiao FIT_CAP)
+            q.sem_capuz = q.name == "gorro" or (name == "hunter" and q.name in ("gola", "cordao"))
+        ar.add_capuz(ctx)
+    for q in pp.skin_pieces(B, key, S, sh, src, arm_t={"hunter": 0.76, "linen": 0.80, "wool": 0.78, "couro": 0.80, "malha": 0.78, "aco": 0.80, "zumbi": 0.80}[name]):
+        if name == "zumbi":                                    # as maos ja vieram com textura; o peito entra com ela
+            if q.name == "maos":
+                continue
+            ar.peito_zumbi(ctx, q)
         if q.name == "pescoco":
             q.target = 150
+        if q.name in ctx:                                      # luvas
+            ctx[q.name](q)
         ps.append(q)
     return ps, mats, cfg, sim
 
@@ -494,50 +564,54 @@ def juntas(B, Ln):
     return lambda n: G[B.idx[n]][:3, 3]
 
 
-def add_linen(c):
+def gola_punhos(c, cor=(74, 48, 36), sub=None, seed=4, laco=(0.04, 0.28, 0.52, 0.76, 0.98)):
+    """camisa de linho: gola padre, cordao cruzado na fenda e o rolinho da manga arregacada"""
     B, sp, cfg, ps, mats, cw = c["B"], c["sp"], c["cfg"], c["ps"], c["mats"], c["cw"]
-    sh, bN, key, camisa = c["sim"]["shirt"], c["bN"], c["key"], c["camisa"]
-    m = key == "m"
-    # gola padre + cordao
+    sh, camisa = c["sim"]["shirt"], c["camisa"]
+    m = c["key"] == "m"
     g = pp.band_collar(sh, H=0.030 if m else 0.026)
     g.target = 130; g.W = cw(g.P); ps.append(g); mats["gola"] = mt.collar_mat(dict(cfg, gola_faixa=True))
-    lc = pp.laces(sh, (0.04, 0.28, 0.52, 0.76, 0.98), sp["slitw"], 0.0105, sp["slit"], sp["nf"], (74, 48, 36), hang=(0.060, 0.052))
-    pcs = [pp.tube("p", pp.drop_path(c["surf"], q[1], 0.004), 0.0021, (74, 48, 36)) if isinstance(q, tuple) else q for q in lc]
+    lc = pp.laces(sh, laco, sp["slitw"], 0.0105, sp["slit"], sp["nf"], cor, hang=(0.060, 0.052))
+    pcs = [pp.tube("p", pp.drop_path(c["surf"], q[1], 0.004), 0.0021, cor) if isinstance(q, tuple) else q for q in lc]
     k = pp.join("cordao", pcs); k.W = cw(k.P); ps.append(k)
-    # manga arregacada: rolinho no antebraco
     mats["punho"] = mt.cuff_mat(cfg)
-    ps_punho = {}
+    c["ps_punho"] = {}
     for i, sg in ((1, 1), (2, -1)):
         R = sh["rings"][i][0]
-        p = ps_punho[sg] = pp.roll_cuff("punho_" + "lr"[i - 1], R, seed=i + 4, bulge=0.0105 if m else 0.0092, w=0.017 if m else 0.015)
+        p = c["ps_punho"][sg] = pp.roll_cuff("punho_" + "lr"[i - 1], R, seed=i + seed, bulge=0.0105 if m else 0.0092, w=0.017 if m else 0.015)
         q = np.unique(camisa.T[camisa.isl == (2 if sg > 0 else 3)])
         p.W = near_w(p.P, camisa.P[q], camisa.W[q], 6)
         ps.append(p)
-    # bracadeiras com tres tiras
+
+
+def bracadeiras(c, cor=(66, 49, 41), cor_tira=(56, 39, 32), tt=(0.525, 0.685, 0.845), mat=None, cor_fiv=(132, 120, 102), pad=0.0060, larg=0.0085, fiv=(0.021, 0.024), t0=0.43, t1=0.945):
+    """bracadeiras de couro com tiras e fivelas"""
+    B, sp, cfg, ps, mats = c["B"], c["sp"], c["cfg"], c["ps"], c["mats"]
+    sh, bN, camisa, ps_punho = c["sim"]["shirt"], c["bN"], c["camisa"], c.get("ps_punho")
     J = juntas(B, sh["Ln"])
-    mats["bracadeira"] = mt.bracer_mat((66, 49, 41), cfg); mats["tirinha"] = mt.belt_mat(dict(cfg, belt=(56, 39, 32), belt_stitch=0.0))
+    mats["bracadeira"] = mat or mt.bracer_mat(cor, cfg); mats["tirinha"] = mt.belt_mat(dict(cfg, belt=cor_tira, belt_stitch=0.0))
     BW = body_weights(B)
+    out = []
     for sd, sg in (("l", 1), ("r", -1)):
         e, w = J("lowerarm_" + sd), J("hand_" + sd)
         ax = w - e; L = np.linalg.norm(ax); ax = ax / L
-        br = pp.bracer("bracadeira_" + sd, bN, B.arm[sg], e, ax, L, 0.43, 0.945, pad=0.0060, n=14, rows=4)
+        br = pp.bracer("bracadeira_" + sd, bN, B.arm[sg], e, ax, L, t0, t1, pad=pad, n=14, rows=4)
         C, r, ts, ang, u, v, _ = br.fr
         fd = np.array([sg * 0.55, 0.15, 0.82])
         af = np.arctan2(fd @ v, fd @ u)                    # lado das fivelas: para a frente e para fora
         br.sf = np.interp((af + np.pi) % (2 * np.pi), np.r_[ang + np.pi, 2 * np.pi], br.per_s)
         br.gap = 0.016
-        tt = (0.525, 0.685, 0.845)
-        br.vs = [(t - 0.43) * L for t in tt]
+        br.vs = [(t - t0) * L for t in tt]
         sel = np.nonzero((B.vcls >= 1) & (np.sign(B.wP[:, 0]) == sg))[0]
         w_ = lambda P: near_w(P, bN[sel], BW[sel], 8)
         br.W = w_(br.P)
         br.dens = 0.90
-        ps.append(br)
+        ps.append(br); out.append(br)
         q_ = np.unique(camisa.T[camisa.isl == (2 if sg > 0 else 3)])
-        for q_ in (q_, None):
+        for q_ in ((q_, None) if ps_punho else (q_,)):
             X = camisa.P[q_] if q_ is not None else ps_punho[sg].P
             tt_ = ((X - e) @ ax) / L
-            lim = 0.43 + 0.012 / L
+            lim = t0 + 0.012 / L
             ov = np.maximum(tt_ - lim, 0)
             X = X - ax * (ov * L * 0.92)[:, None]
             if q_ is not None:
@@ -545,7 +619,7 @@ def add_linen(c):
             else:
                 ps_punho[sg].P = X
         for q, t in enumerate(tt):
-            hh = 0.0085
+            hh = larg
             n = 14
             aa = np.arange(n) / n * 2 * np.pi - np.pi
             rows = []
@@ -561,8 +635,16 @@ def add_linen(c):
             s_.W = w_(s_.P); ps.append(s_)
             o, rd = br.at(t, af, 0.0036)
             o, rd = o[0], rd[0]
-            f = pp.buckle_low("fiv_%s%d" % (sd, q), o, np.cross(ax, rd), ax, rd, 0.021, 0.024, 0.0045, 0.0036, (132, 120, 102))
+            f = pp.buckle_low("fiv_%s%d" % (sd, q), o, np.cross(ax, rd), ax, rd, fiv[0], fiv[1], 0.0045, 0.0036, cor_fiv)
             f.W = w_(f.P); ps.append(f)
+    return out
+
+
+def add_linen(c):
+    B, sp, cfg, ps, mats, cw = c["B"], c["sp"], c["cfg"], c["ps"], c["mats"], c["cw"]
+    m = c["key"] == "m"
+    gola_punhos(c)
+    bracadeiras(c)
     # cinto: fivela de argola e a ponta comprida caindo na frente
     pb = 0.06
     o, d, t = c["ring_at"](pb, 0.0, 0.0056)
@@ -654,36 +736,64 @@ BOOTS_ATUAL = ["alta"]
 NPC_ALVO = dict(camisa=(560, 220), botas=(280, 176), calca=(240, 126), cinto=(84, 24), ponta=(14, 0), punho=(52, 14), bolsa=(56, 18), aba=(36, 12),
                 fecho=(10, 0), alca=(70, 24), gola=(104, 20), golinha=(80, 16), forro=(40, 0), cordao=(52, 0), maos=(260, 76), pescoco=(92, 24),
                 fivela=(22, 0), fivelinha=(16, 0), bracadeira=(112, 20), tirinha=(28, 0), fiv=(12, 0), rabicho=(44, 14), borda=(52, 0), gorro=(210, 64))
+NPC_ALVO_DE = {
+    "malha": dict(camisa=(540, 200), manga=(200, 70), gorjal=(96, 24), ombro=(130, 44), bracadeira=(200, 36), tirinha=(56, 0), fiv=(24, 0), rebites=(40, 0)),
+    "aco": dict(camisa=(380, 130), cota=(400, 150), gorjal=(100, 20), vivo=(36, 0), faixa=(110, 34), domo=(180, 64), lame=(76, 24), bracadeira=(160, 30), chapa=(110, 32),
+                luva=(100, 28), rebites=(100, 0)),
+    "zumbi": dict(camisa=(440, 150), calca=(250, 100), cinto=(60, 16), barra=(72, 24), fivela=(20, 0), ponta=(0, 0), passador=(24, 0), suspensorio=(72, 20), gola=(84, 16),
+                  punho=(96, 24), cruz=(32, 10), cabeca=(430, 110), olho=(8, 4), boca=(4, 0), cabelo=(150, 50), mechas=(80, 0), maos=(300, 80), pes=(170, 48), pescoco=(50, 12)),
+}
 # regioes para tingir (SkinMesh.reg): 1 botas, 2 gorro, 3 calca, 4 couro (cinto, bolsa, bracadeiras), 5 camisa, 6 camisa de baixo e cordao, 7 metal
 REGIAO = dict(botas=1, borda=1, gorro=2, calca=3, cinto=4, ponta=4, rabicho=4, alca=4, bolsa=4, aba=4, fecho=4, bracadeira=4, tirinha=4,
-              camisa=5, punho=5, gola=5, forro=5, golinha=6, cordao=6, fivela=7, fivelinha=7, fiv=7, maos=0, pescoco=0)
+              camisa=5, punho=5, gola=5, forro=5, golinha=6, cordao=6, fivela=7, fivelinha=7, fiv=7, maos=0, pescoco=0,
+              # armaduras: 2 faixa da cintura, 4 couro, 5 pano ou cota, 6 manga de baixo, 7 metal
+              manga=6, gorjal=4, ombro=4, rebites=7, cota=7, vivo=7, faixa=2, domo=7, lame=7, chapa=7, luva=4,
+              peitoral=4, placa=4, correia=4, cinturao=4, tiras=4, abas=4, tasset=4,
+              capuz=0, forro_capuz=0, manto=0, tira_c=0, fivela_c=0)
+# mortos-vivos: 1 pele, 2 cabelo, 3 calca, 4 couro, 5 camisa, 6 cruz, 7 metal
+REGIAO_DE = {"hunter": dict(gola=2, cordao=2),  # a gola virada e o cordao saem debaixo do capuz (tinta igual a da camisa: game.c)
+             "zumbi": dict(cabeca=1, maos=1, pes=1, pescoco=1, boca=0, olho=0, cabelo=2, mechas=2, barra=3, passador=3, suspensorio=4, cruz=6),
+             "aco": dict(maos=4)}
 
 
 def familia(nm):
     """punho_l -> punho, tirinha_r2 -> tirinha, bordal -> borda"""
+    if nm in REGIAO:
+        return nm
     f = nm.split("_")[0]
     return "borda" if f.startswith("borda") else f
 
 
-def npc_lods(ps):
+def niveis(key, name):
+    """malhas que a roupa tem: 0 heroi, 1 morador perto, 2 morador longe"""
+    if name == "zumbi":
+        return (1, 2)
+    return (0,) if name == "couro" or (key == "f" and name in ("malha", "aco")) else (0, 1, 2)
+
+
+def npc_lods(ps, nv=(0, 1, 2), name=""):
+    """pc.lods[nivel] = (T, A) ou None"""
+    alvos = dict(NPC_ALVO, **NPC_ALVO_DE.get(name, {}))
     for pc in ps:
         T, A, N, al = pc.lod
-        pc.lods = [(T, A)]
+        pc.lods = [(T, A) if 0 in nv else None, None, None]
+        if getattr(pc, "capuz", False) or 1 not in nv:
+            continue
         W = pc.W[:, np.nonzero(pc.W.max(0) > 0.02)[0]]
         g = pc.isl[al] if getattr(pc, "isl", None) is not None else None
-        for alvo in NPC_ALVO[familia(pc.name)]:
+        for l, alvo in zip((1, 2), alvos[familia(pc.name)]):
             if alvo == 0:
-                pc.lods.append((T[:0], A[:0])); continue
+                pc.lods[l] = (T[:0], A[:0]); continue
             if alvo < len(T):
                 T, A, k = geo.decimate(pc.P, T, A, alvo, grp=g, bone=W, bone_w=0.4, seam_w=6.0)
                 if g is not None:
                     g = g[k]
-            pc.lods.append((T, A))
+            pc.lods[l] = (T, A)
 
 
-def bake(ps, mats, B, body, verbose=True):
+def bake(ps, mats, B, body, verbose=True, nv=(0, 1, 2), name=""):
     P_ = {pc.name: pc for pc in ps}
-    cobre = [q for q in ps if q.name in ("cinto", "alca", "gola", "bolsa", "punho_l", "punho_r", "bolsinha")]
+    cobre = [q for q in ps if q.name in ("cinto", "alca", "gola", "bolsa", "punho_l", "punho_r", "bolsinha") or getattr(q, "cobre", False)]
     if cobre:
         pp.hide_under(P_["camisa"], cobre, 0.0055)
     if BOOTS_ATUAL[0] == "baixa":
@@ -695,7 +805,9 @@ def bake(ps, mats, B, body, verbose=True):
     bvh = assar.prepare(ps, body, B.torso[ym > P_["pescoco"].P[:, 1].min() + 0.04])
     for pc in ps:
         if pc.uv is not None and pc.name in ("camisa", "calca", "botas"):
-            pp.cull_hidden(pc, [q for q in ps if q is not pc])
+            pp.cull_hidden(pc, [q for q in ps if q is not pc and not getattr(q, "capuz", False)])
+        if getattr(pc, "solta", False):
+            ar.separa_ilhas(pc)
     lows = {}
     for pc in ps:
         T, A, N, al = assar.reduce_piece(pc, pc.target)
@@ -712,7 +824,7 @@ def bake(ps, mats, B, body, verbose=True):
         pc = P_[nm]
         for _ in range(2):
             pp.hide_under(pc, list(leves.values()), gap, reach=0.035, it=0)
-    npc_lods(ps)
+    npc_lods(ps, (0,) if nv == 1 else nv, name)
     at = assar.Atlas(ps, verbose=verbose)
     img, cov = assar.paint(ps, at, lows, bvh, mats)
     if verbose:
@@ -788,24 +900,29 @@ def pesos_juntas(W):
     return W
 
 
-def game_arrays(ps, img, S):
-    """junta as pecas numa malha so (vertices unicos), de volta a pose de bind. Os tres niveis (heroi, morador perto,
-    morador longe) usam os mesmos vertices"""
+def game_arrays(ps, img, S, name=""):
+    """junta as pecas numa malha so (vertices unicos), de volta a pose de bind. Os niveis (heroi, morador perto, morador longe)
+    usam os mesmos vertices; o capuz fica no fim, para o heroi poder usar a roupa sem ele"""
+    reg = dict(REGIAO, **REGIAO_DE.get(name, {}))
     PV, NV, BV, WV, UV, CV, QN, QT = [], [], [], [], [], [], [], []
     TT = [[], [], []]; FF = [[], [], []]; RR = [[], [], []]
-    off = 0
+    off = nv0 = nt0 = 0
     blur = np.clip(np.stack([assar.cv2.GaussianBlur(np.asarray(img, np.float32)[..., k], (0, 0), 1.2) for k in range(3)], -1), 0, 255)
     err = 0.0
-    for pc in sorted(ps, key=lambda q: (q.uv is None, q.flags & 32)):
+    tem = lambda q: getattr(q, "capuz", False)
+    for pc in sorted(ps, key=lambda q: (tem(q), q.uv is None, q.flags & 32)):
         N = pc.lod[2]
         tex = pc.uv is not None
         par = lambda T, A: np.c_[T.ravel(), A.ravel() if tex else np.zeros(T.size, int)]
-        ks = [par(T, A) for T, A in pc.lods]
+        ls = [l for l in range(3) if pc.lods[l] is not None]
+        ks = [par(*pc.lods[l]) for l in ls]
+        if sum(len(k) for k in ks) == 0:
+            continue
         u, inv = np.unique(np.vstack(ks), axis=0, return_inverse=True)
         inv = inv.ravel()
         p, a = u[:, 0], u[:, 1]
         # (no jogo o osso da ponta do pe esquerdo virou a mandibula: so o pescoco usa)
-        o, w0 = top2(pc.W if pc.name == "pescoco" else pesos_juntas(pc.W))
+        o, w0 = top2(pc.W if pc.name == "pescoco" and name != "zumbi" else pesos_juntas(pc.W))
         o, w0 = o[p], w0[p]
         w = (w0 / 255.0)[:, None, None]
         M = S[o[:, 0]] * w + S[o[:, 1]] * (1 - w)
@@ -822,15 +939,18 @@ def game_arrays(ps, img, S):
         PV.append(Pb); NV.append(Nb); BV.append(o); WV.append(w0); UV.append(uv); CV.append(c)
         fl = (pc.flags & ~2) | (64 if tex else 0) | (2 if (pc.flags & 2 or pc.name in ("camisa", "calca")) else 0)
         i = 0
-        for l, k in enumerate(ks):
+        for l, k in zip(ls, ks):
             t = inv[i:i + len(k)].reshape(-1, 3); i += len(k)
             TT[l].append(t + off)
-            FF[l].append(np.full(len(t), fl)); RR[l].append(np.full(len(t), REGIAO[familia(pc.name)]))
+            FF[l].append(np.full(len(t), fl)); RR[l].append(np.full(len(t), reg[familia(pc.name)]))
         off += len(p)
+        if not tem(pc):
+            nv0 = off; nt0 = sum(len(t) for t in TT[0])
         QN.append(pc.name); QT.append([len(k) // 3 for k in ks])
     game_arrays.pecas = (QN, QT)
+    junta = lambda q: np.concatenate(q) if q else np.zeros(0, int)
     return dict(pos=np.vstack(PV), nrm=np.vstack(NV), b=np.vstack(BV), w=np.concatenate(WV), uv=np.vstack(UV), col=np.vstack(CV),
-                tri=[np.vstack(t) for t in TT], flg=[np.concatenate(f) for f in FF], reg=[np.concatenate(r) for r in RR]), err
+                tri=[np.vstack(t) if t else np.zeros((0, 3), int) for t in TT], flg=[junta(f) for f in FF], reg=[junta(r) for r in RR], nv0=nv0, nt0=nt0), err
 
 
 # bloco pronto para o GS (envio pela VIF1 no meio do quadro): 6 qwords de tags e registradores antes de cada imagem.
@@ -849,56 +969,70 @@ def bloco_gs(idx, pal, img):
 
 
 def write_c(out, res):
-    """outfit_data.c (homem e a tabela) e outfit_data_f.c (mulher)"""
+    """outfit_data.c (homem e a tabela), outfit_data_f.c (mulher) e outfit_data_z.c (mortos-vivos)"""
     cab = ["/* GERADO por tools/build_clothes.py. Nao editar a mao.",
-           "   Roupas de tecido: pano simulado em cima do corpo, textura de 256x256 pintada a partir da simulacao.",
-           "   Malhas: heroi, morador perto e morador longe (mesmos vertices, listas de triangulos diferentes).",
+           "   Roupas de tecido, armaduras e mortos-vivos: pano simulado em cima do corpo, textura de 256x256 pintada a partir da simulacao.",
+           "   Malhas: heroi, morador perto, morador longe e heroi de capuz (mesmos vertices, listas de triangulos diferentes).",
            "   Botas: Modular Character Outfits - Fantasy, de Quaternius (CC0), repintadas. */", '#include "outfit.h"', ""]
-    tab = []
-    for key, arq in (("m", "outfit_data.c"), ("f", "outfit_data_f.c")):
-        ln = list(cab)
-        row = []
-        for nm in OUTFITS:
-            g, gs, pal = res[key, nm]
-            n = "of_%s_%s" % (key, nm)
-            nv = len(g["pos"])
-            st = lambda x: "static " + x
-            ln.append(st(carr(n + "_pos", "float", g["pos"], 12, "%.5ff")))
-            for f, ty, a in (("nrm", "signed char", np.clip(np.round(g["nrm"] * 127), -127, 127)), ("wb", "unsigned char", g["b"]), ("ww", "unsigned char", g["w"]),
-                             ("vcol", "unsigned char", np.clip(np.round(g["col"]), 0, 255)),
-                             ("uv", "unsigned short", np.clip(np.round(g["uv"] * 32768), 0, 32768))):
-                ln.append(st(carr(n + "_" + f, ty, a.astype(int))))
-            for l in range(3):
+    st = lambda x: "static " + x
+
+    def malha(ln, key, nm):
+        g, gs, pal, idx = res[key, nm]
+        n = "of_%s_%s" % (key, nm)
+        nv = len(g["pos"])
+        ln.append(st(carr(n + "_pos", "float", g["pos"], 12, "%.5ff")))
+        for f, ty, a in (("nrm", "signed char", np.clip(np.round(g["nrm"] * 127), -127, 127)), ("wb", "unsigned char", g["b"]), ("ww", "unsigned char", g["w"]),
+                         ("vcol", "unsigned char", np.clip(np.round(g["col"]), 0, 255)),
+                         ("uv", "unsigned short", np.clip(np.round(g["uv"] * 32768), 0, 32768))):
+            ln.append(st(carr(n + "_" + f, ty, a.astype(int))))
+        for l in range(3):
+            if len(g["tri"][l]):
                 ln.append(st(carr("%s_tri%d" % (n, l), "unsigned short", g["tri"][l].astype(int))))
                 ln.append(st(carr("%s_flg%d" % (n, l), "unsigned char", g["flg"][l].astype(int), 48)))
                 ln.append(st(carr("%s_reg%d" % (n, l), "unsigned char", g["reg"][l].astype(int), 48)))
-            ln.append("const SkinMesh %s[3] = {" % n)
-            for l in range(3):
-                ln.append("    { %d, %d, %s_pos, %s_nrm, %s_wb, %s_ww, %s_tri%d, 0, %s_flg%d, %s_reg%d, 0, 0, 0, 0, 0, 0, 0, 0, 0, %s_vcol, %s_uv }," %
-                          (nv, len(g["tri"][l]), n, n, n, n, n, l, n, l, n, l, n, n))
-            ln.append("};")
+        ln.append("const SkinMesh %s[4] = {" % n)
+        for l, nv_, nt_ in ((0, g["nv0"], g["nt0"]), (1, nv, len(g["tri"][1])), (2, nv, len(g["tri"][2])), (0, nv, len(g["tri"][0]))):
+            if nt_ == 0:
+                ln.append("    { 0 },"); continue
+            ln.append("    { %d, %d, %s_pos, %s_nrm, %s_wb, %s_ww, %s_tri%d, 0, %s_flg%d, %s_reg%d, 0, 0, 0, 0, 0, 0, 0, 0, 0, %s_vcol, %s_uv }," %
+                      (nv_, nt_, n, n, n, n, n, l, n, l, n, l, n, n))
+        ln.append("};")
+        v = pal.astype(int)
+        v = v[:, 0] | (v[:, 1] << 8) | (v[:, 2] << 16) | (0x80 << 24)
+        ln.append(st(carr(n + "_pal", "unsigned int", v, 8, "0x%08x")))
+        if gs is not None:
             ln.append(carr(n + "_gs", "unsigned char", gs, 64).replace("const unsigned", "static unsigned", 1).replace("] = {", "] __attribute__((aligned(64))) = {", 1))
-            v = pal.astype(int)
-            v = v[:, 0] | (v[:, 1] << 8) | (v[:, 2] << 16) | (0x80 << 24)
-            ln.append(st(carr(n + "_pal", "unsigned int", v, 8, "0x%08x")))
             o1 = CAB + 65536 + CAB; o2 = o1 + 16384 + CAB; o3 = o2 + 4096 + CAB
             ln.append("const TexImage %s_tex = { 256, 256, %s_gs + %d, %s_pal, { %s_gs + %d, %s_gs + %d, %s_gs + %d }, 141.0f, %s_gs };" % (n, n, CAB, n, n, o1, n, o2, n, o3, n))
-            ln.append("")
+        else:                                          # so o heroi veste: a imagem basta
+            ln.append(carr(n + "_img", "unsigned char", idx, 64).replace("const unsigned", "static const unsigned", 1).replace("] = {", "] __attribute__((aligned(64))) = {", 1))
+            ln.append("const TexImage %s_tex = { 256, 256, %s_img, %s_pal, { 0, 0, 0 }, 141.0f, 0 };" % (n, n, n))
+        ln.append("")
+        return n
+
+    tab = []
+    fim = {}
+    for key in "mf":
+        ln = list(cab)
+        row = []
+        for nm in OUTFITS:
+            n = malha(ln, key, nm)
             row.append("{ %s, &%s_tex }" % (n, n))
-        tab.append("    { " + ", ".join(row) + " }")
+        tab.append("    { " + ",\n      ".join(row) + " }")
         ln.append("/* juntas (cotovelos e joelhos): osso, osso de cima, osso de baixo, centro da dobra na pose de ligacao */")
         ln.append(carr("outfit_joints_" + key, "float", res[key, OUTFITS[0]][0]["juntas"], 6, "%.5ff"))
         ln.append("")
-        if key == "f":
-            fem = ln
-        else:
-            mas = ln
-    mas.append("".join("extern const SkinMesh of_f_%s[3];\nextern const TexImage of_f_%s_tex;\n" % (n, n) for n in OUTFITS))
-    mas.append("const OutfitDef outfit_def[2][OUTFIT_COUNT] = {   /* [homem, mulher][cacador, linho, la] */")
+        fim[key] = ln
+    mas = fim["m"]
+    mas.append("".join("extern const SkinMesh of_f_%s[4];\nextern const TexImage of_f_%s_tex;\n" % (n, n) for n in OUTFITS))
+    mas.append("const OutfitDef outfit_def[2][OUTFIT_COUNT] = {   /* [homem, mulher][cacador, linho, la, couro, malha, aco] */")
     mas.append(",\n".join(tab))
     mas.append("};")
-    open(os.path.join(out, "outfit_data.c"), "w").write("\n".join(mas) + "\n")
-    open(os.path.join(out, "outfit_data_f.c"), "w").write("\n".join(fem) + "\n")
+    z = list(cab)
+    n = malha(z, "m", "zumbi")
+    z.append("const OutfitDef outfit_zombie = { %s, &%s_tex };" % (n, n))
+    for ln, arq in ((mas, "outfit_data.c"), (fim["f"], "outfit_data_f.c"), (z, "outfit_data_z.c")):
+        open(os.path.join(out, arq), "w").write("\n".join(ln) + "\n")
 
 
 NOMES = []
@@ -908,20 +1042,21 @@ def build_one(job):
     key, nm = job
     B = gm.Posed(key)
     NOMES[:] = list(B.sk.names)
-    ps, mats, cfg, sim = assemble(B, key, nm, verbose=False)
-    at, img, cov = bake(ps, mats, B, sim["shirt"]["body0"][:len(B.wP)], verbose=False)
+    nv = niveis(key, nm)
+    ps, mats, cfg, sim = assemble(B, key, nm, verbose=False, capuz=0 in nv)
+    at, img, cov = bake(ps, mats, B, sim["shirt"]["body0"][:len(B.wP)], verbose=False, nv=nv, name=nm)
     idx, pal = assar.palette(np.clip(img, 0, 255), cov)
     qimg = pal[idx]
-    g, err = game_arrays(ps, qimg, com_juntas(B.skin(sim["shirt"]["Ln"]), B.sk))
+    g, err = game_arrays(ps, qimg, com_juntas(B.skin(sim["shirt"]["Ln"]), B.sk), nm)
     g["juntas"] = np.array([[B.sk.idx[j], B.sk.idx[a], B.sk.idx[b], *B.sk.J[B.sk.idx[b]]] for j, a, b in JUNTAS], float)
     if os.environ.get("CLOTH_DEBUG"):
         pickle.dump((g, game_arrays.pecas, idx, pal), open(os.path.join(CACHE, "jogo_%s_%s.pkl" % (key, nm)), "wb"))
-    gs = bloco_gs(idx.astype(np.uint8), pal, qimg)
+    gs = bloco_gs(idx.astype(np.uint8), pal, qimg) if 1 in nv else None
     nt = [len(t) for t in g["tri"]]
-    by = len(g["pos"]) * (12 + 3 + 2 + 1 + 3 + 4) + sum(nt) * 8 + len(gs) + 1024
-    print("%s %-7s %4d vertices  triangulos: heroi %4d, morador perto %4d, longe %3d  %3.0f texels/m  %3.0f KB  (volta ao bind: erro %.2g mm)" %
-          (key, nm, len(g["pos"]), nt[0], nt[1], nt[2], at.D, by / 1024.0, err * 1000), flush=True)
-    return job, (g, gs, pal)
+    by = len(g["pos"]) * (12 + 3 + 2 + 1 + 3 + 4) + sum(nt) * 8 + (len(gs) if gs is not None else 65536) + 1024
+    print("%s %-7s %4d vertices  triangulos: heroi %4d (+%d do capuz), morador perto %4d, longe %3d  %3.0f texels/m  %3.0f KB  (volta ao bind: erro %.2g mm)" %
+          (key, nm, len(g["pos"]), g["nt0"], nt[0] - g["nt0"], nt[1], nt[2], at.D, by / 1024.0, err * 1000), flush=True)
+    return job, (g, gs, pal, idx)
 
 
 def main():
@@ -929,7 +1064,7 @@ def main():
     a = [x for x in sys.argv[1:] if not x.startswith("--")]
     out = a[0] if a else os.path.join(HERE, "..", "src")
     geo.L                                              # compila a biblioteca antes de dividir
-    jobs = [(k, n) for k in "mf" for n in OUTFITS]
+    jobs = [(k, n) for k in "mf" for n in OUTFITS] + [("m", "zumbi")]
     with Pool(2) as p:
         res = dict(p.imap(build_one, jobs))
     write_c(out, res)

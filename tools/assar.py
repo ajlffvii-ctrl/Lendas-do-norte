@@ -80,17 +80,32 @@ def pack(rects, W, H):
 
 
 class Atlas:
+    def _giro(self, pc, k, u):
+        """giro que deixa a ilha no menor retangulo"""
+        (_, _), (_, _), g = cv2.minAreaRect(u.astype(np.float32))
+        g = np.radians(-g)
+        R = np.array([[np.cos(g), -np.sin(g)], [np.sin(g), np.cos(g)]])
+        area = lambda q: np.prod(q.max(0) - q.min(0))
+        if area(u @ R.T) > 0.93 * area(u):
+            R = np.eye(2)
+        self.giros[id(pc), k] = R
+        return R
+
     def __init__(self, pieces, size=SIZE, verbose=True):
         self.size = size
+        self.giros = {}
         self.items = []                              # (peca, ilha, uv min, uv max, densidade)
         for pc in pieces:
             if pc.uv is None:
                 continue
-            for k, nm in enumerate(pc.islands):
-                t = pc.A[pc.isl == k]
+            isl, nomes = getattr(pc, "atl", None) or (pc.isl, pc.islands)
+            for k, nm in enumerate(nomes):
+                t = pc.A[isl == k]
                 if len(t) == 0:
                     continue
                 u = pc.uv[np.unique(t)]
+                if getattr(pc, "gira", False):
+                    u = u @ self._giro(pc, k, u).T
                 d = pc.dens.get(nm, 1.0) if isinstance(pc.dens, dict) else pc.dens
                 self.items.append((pc, k, u.min(0), u.max(0), d))
         lo, hi = 40.0, 900.0
@@ -111,8 +126,11 @@ class Atlas:
             if pc.uv is not None:
                 pc.auv = np.zeros((len(pc.uv), 2))
         for (pc, k, a, b, d), (w, h), (x, y, rot) in zip(self.items, self.rects, self.pos):
-            ids = np.unique(pc.A[pc.isl == k])
-            q = (pc.uv[ids] - a) * self.D * d
+            ids = np.unique(pc.A[(getattr(pc, "atl", None) or (pc.isl, 0))[0] == k])
+            q = pc.uv[ids]
+            if getattr(pc, "gira", False):
+                q = q @ self.giros[id(pc), k].T
+            q = (q - a) * self.D * d
             hh = (b[1] - a[1]) * self.D * d
             q = np.c_[q[:, 0], hh - q[:, 1]]          # v para cima no molde = para cima na textura
             if rot:
@@ -213,13 +231,30 @@ def smooth_v(a, T, it, n):
 
 def prepare(pieces, body, bodyT, rays=128, maxd=0.22):
     """oclusao e curvatura de cada peca (malha de alta), com todas as pecas e o corpo na cena"""
-    Ps, Ts, off = [body], [bodyT], len(body)
-    for pc in pieces:
-        Ps.append(pc.P); Ts.append(pc.T + off); off += len(pc.P)
-    b = geo.BVH(np.vstack(Ps), np.vstack(Ts))
+    todas = pieces
+    pieces = [pc for pc in todas if not getattr(pc, "capuz", False)]
+    if len(pieces) < len(todas):                     # o capuz sai e volta: nao escurece o que fica embaixo dele
+        extra = [pc for pc in todas if getattr(pc, "capuz", False)]
+        prepare_([pc for pc in todas if not getattr(pc, "sem_capuz", False)], extra, body, bodyT, rays, maxd)
+    return prepare_(pieces, pieces, body, bodyT, rays, maxd)
+
+
+DE_UM_LADO = {"alca", "bolsa", "aba", "fecho", "fivelinha", "fivela", "ponta", "rabicho"}
+
+
+def prepare_(cena, pieces, body, bodyT, rays, maxd):
+    def arvore(cena):
+        Ps, Ts, off = [body], [bodyT], len(body)
+        for pc in cena:
+            Ps.append(pc.P); Ts.append(pc.T + off); off += len(pc.P)
+        return geo.BVH(np.vstack(Ps), np.vstack(Ts))
+    b = arvore(cena)
+    # peca espelhada (os dois lados usam a mesma textura): a sombra do que so existe de um lado apareceria no outro
+    par = [pc for pc in cena if pc.name not in DE_UM_LADO]
+    b2 = arvore(par) if len(par) < len(cena) and any(getattr(pc, "mirror", False) for pc in pieces) else b
     for pc in pieces:
         n = len(pc.P)
-        a, s = b.ao(pc.P + pc.N * 0.001, pc.N, rays=rays, maxd=maxd, bias=0.0025)
+        a, s = (b2 if getattr(pc, "mirror", False) else b).ao(pc.P + pc.N * 0.001, pc.N, rays=rays, maxd=maxd, bias=0.0025)
         pc.ao, pc.sky = a.astype(float), s.astype(float)
         # curvatura: quanto a normal abre (>0 crista, <0 vinco), na escala de ~1 cm
         e = np.vstack([pc.T[:, [0, 1]], pc.T[:, [1, 2]], pc.T[:, [2, 0]]])
@@ -234,6 +269,9 @@ def prepare(pieces, body, bodyT, rays=128, maxd=0.22):
 
 
 def reduce_piece(pc, target, smoothN=3, bone_w=0.4, seam_w=10.0, wgt=None):
+    if getattr(pc, "baixa", None) is not None:              # grade: a malha do jogo ja veio escolhida (linhas e colunas)
+        T, A = pc.baixa
+        return T, A, pc.N, np.zeros(len(T), int)
     if target is None or target >= len(pc.T):
         return pc.T, pc.A, pc.N, np.arange(len(pc.T))
     W = pc.W

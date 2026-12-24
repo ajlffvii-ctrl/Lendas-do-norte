@@ -5,18 +5,25 @@
 #include "skin.h"
 #include "tex.h"
 
-enum { OUTFIT_HUNTER, OUTFIT_LINEN, OUTFIT_WOOL, OUTFIT_COUNT };
+enum { OUTFIT_HUNTER, OUTFIT_LINEN, OUTFIT_WOOL, OUTFIT_LEATHER, OUTFIT_MAIL, OUTFIT_STEEL, OUTFIT_COUNT };
+
+/* malhas de cada roupa: os mesmos vertices, listas de triangulos diferentes. ntris = 0: esta roupa nao tem o nivel
+   (a de couro so o heroi veste; as armaduras de mulher tambem) */
+enum { FITM_HERO, FITM_NEAR, FITM_FAR, FITM_HOOD };      /* heroi, morador perto, morador longe, heroi de capuz */
 
 typedef struct {
-    const SkinMesh *mesh;    /* [0] heroi, [1] morador perto, [2] morador longe: mesmos vertices, menos triangulos */
+    const SkinMesh *mesh;    /* [FITM_*] */
     const TexImage *tex;     /* 256x256: vaga TX_OUTFIT (heroi) ou TX_NPC / TX_NPCFAR (moradores) */
 } OutfitDef;
 
 extern const OutfitDef outfit_def[2][OUTFIT_COUNT];    /* [0 homem, 1 mulher][roupa] */
+extern const OutfitDef outfit_zombie;                  /* morto-vivo inteiro: pele, cabelo e roupa (so perto e longe) */
 extern const float outfit_joints_m[24], outfit_joints_f[24];    /* SkinModel.joints dos herois */
 
 /* regioes das malhas (SkinMesh.reg): SkinLook.armor[regiao - 1] multiplica a cor (128 = sem mudar);
    r negativo tira a peca (ex.: tunica sem gorro) */
 enum { FIT_BOOTS = 1, FIT_CAP, FIT_PANTS, FIT_LEATHER, FIT_SHIRT, FIT_UNDER, FIT_METAL };
+/* nas armaduras: FIT_CAP = faixa da cintura, FIT_SHIRT = cota ou gibao, FIT_METAL = cota de aneis e chapas.
+   nos mortos-vivos: FIT_BOOTS = pele, FIT_CAP = cabelo, FIT_UNDER = cruz */
 
 #endif
