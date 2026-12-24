@@ -3709,20 +3709,7 @@ static void draw_effects(void)
 {
     int i;
     float nk = night_k();
-    {
-        /* brilho quente em volta das fogueiras (tremendo); a noite a luz cresce e ilumina em volta */
-        V3 fp[8];
-        float fs[8];
-        int n = world_fires(pl.x, pl.z, 55.0f, fp, fs, 8);
-        for (i = 0; i < n; i++) {
-            float s = fs[i] >= 0.99f ? 1.0f : 0.55f, fl = 0.85f + 0.15f * sinf(gtime * 11.0f + (float)i) * sinf(gtime * 7.3f);
-            /* so um brilho pequeno e suave em volta da chama: a luz em volta vem das luzes de verdade (fire_lights) */
-            sprite_at(v3(fp[i].x, fp[i].y + 0.35f * s, fp[i].z), 1.6f * s * fl, FX_GLOW, col(255, 120, 40), 46, 1);
-            if (nk > 0.05f)
-                sprite_at(v3(fp[i].x, fp[i].y + 0.55f * s, fp[i].z), (2.0f + 0.2f * fl) * s, FX_GLOW, col(255, 140, 60),
-                          (int)(nk * 22.0f * fl), 1);
-        }
-    }
+    /* (sem disco de brilho em volta das fogueiras: a luz em volta vem das luzes de verdade, fire_lights) */
     if (nk > 0.08f) {   /* estrelas: pontos fixos no ceu (atras de tudo) */
         static float sd[160][3];
         static int ready;

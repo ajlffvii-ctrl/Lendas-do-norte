@@ -210,8 +210,8 @@ chama (raio de 7 m; 10 m nas fogueiras grandes). O chão em volta recebe a luz p
 virada para ele (meia-Lambert com a normal de cada triângulo): na VU1 a luz fica no 2º qword dos vértices com textura
 (que não era usado) e o microprograma a soma depois da tinta da noite, para ela não ser apagada; o EE limita a soma
 para a cor não passar de 255. Personagens (herói, moradores, inimigos), casas, a forja, caixas e árvores perto do
-fogo recebem uma luz só, no meio deles: menos "noite" e um tom laranja. O brilho em volta da chama ficou pequeno e
-suave (antes era um disco grande e chapado). A pausa mostra a hora (ex.: `HORA 19:30 ENTARDECER`)
+fogo recebem uma luz só, no meio deles: menos "noite" e um tom laranja. Não há mais disco de brilho em volta da
+chama: só a chama, as faíscas, a fumaça e a luz que ela joga em volta. A pausa mostra a hora (ex.: `HORA 19:30 ENTARDECER`)
 e o jogo salvo guarda a hora.
 
 ## Fim do mapa: cordilheira nevada
