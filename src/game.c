@@ -2585,7 +2585,7 @@ static int dead_var[4] = { -1, -1, -1, -1 };
 static SkinModel skin_boss;
 static const Col pal_dead_a[7] = { TINT0, TINT0, TINT0, TINT0, TINT0, TINT0, TINT0 };
 static const Col pal_dead_b[7] = { {108, 118, 112}, {176, 172, 168}, {106, 114, 128}, {112, 112, 112}, {104, 116, 130}, TINT0, TINT0 };      /* cinza */
-static const Col pal_dead_c[7] = { {138, 134, 128}, {150, 112, 84}, {150, 132, 108}, {124, 116, 108}, {138, 106, 80}, TINT0, TINT0 };        /* barro */
+static const Col pal_dead_c[7] = { {134, 130, 124}, {138, 114, 94}, {134, 124, 110}, {124, 116, 108}, {112, 100, 88}, TINT0, TINT0 };        /* barro */
 static const Col pal_boss[7] = { {82, 78, 78}, {236, 41, 24}, {74, 72, 74}, {76, 68, 64}, {70, 62, 58}, TINT0, {100, 88, 76} };
 static void deads_init(void)
 {
