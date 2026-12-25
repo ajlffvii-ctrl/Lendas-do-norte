@@ -40,9 +40,8 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 
 1. Crie um repositório no GitHub e envie todos estes arquivos, incluindo a pasta `.github`.
 2. O GitHub Actions compila sozinho a cada envio. Para rodar manualmente, use **Actions → Compilar para PS2 → Run workflow**.
-3. Ao terminar, baixe o artefato **LendasDoNorte-PS2**. Ele contém:
-   - `lendas.elf`: abre pelo uLaunchELF ou OPL, ou direto no emulador
-   - `LendasDoNorte.iso`: abre no PCSX2, AetherSX2 ou NetherSX2
+3. Ao terminar, baixe o artefato **LendasDoNorte-PS2**. O zip tem só a `LendasDoNorte.iso`, que abre no PS2 pelo OPL e nos
+   emuladores PCSX2, AetherSX2 e NetherSX2. As versões de teste só saem quando marcadas em **Run workflow**, num zip separado.
 
 ## Compilar localmente
 

@@ -3,6 +3,11 @@ name: Compilar para PS2
 on:
   push:
   workflow_dispatch:
+    inputs:
+      testes:
+        description: "Gerar também as versões de teste (VU1 desligada, sem som, moradores sem textura)"
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -14,7 +19,9 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      - name: Compilar o ELF e as ISOs (normal + versoes de teste)
+      - name: Compilar o jogo e montar a ISO
+        env:
+          TESTES: ${{ inputs.testes }}
         run: |
           # som: musicas em PCM cru (22050 Hz, 16 bits, estereo) para o streaming e o pacote de efeitos
           mkdir -p som
@@ -36,19 +43,27 @@ jobs:
             make VARIANT_FLAGS="$2" VSM="$3"
             iso "testes/Teste_$1.iso"
           }
-          mkdir -p testes
-          variant F_vu_desligada "-DLDN_VUOFF" src/vu1_draw.vsm
-          variant G_sem_som "-DLDN_NOSOM" src/vu1_draw.vsm
-          variant H_moradores_sem_textura "-DLDN_NPCCOR" src/vu1_draw.vsm
-          make clean >/dev/null
           make
           mips64r5900el-ps2-elf-size lendas.elf || true
           iso LendasDoNorte.iso
+          # versoes de teste: so quando marcadas em Run workflow
+          if [ "$TESTES" = "true" ]; then
+            mkdir -p testes
+            variant F_vu_desligada "-DLDN_VUOFF" src/vu1_draw.vsm
+            variant G_sem_som "-DLDN_NOSOM" src/vu1_draw.vsm
+            variant H_moradores_sem_textura "-DLDN_NPCCOR" src/vu1_draw.vsm
+          fi
 
+      # o zip do jogo leva so a ISO, para o download ficar pequeno
       - uses: actions/upload-artifact@v4
         with:
           name: LendasDoNorte-PS2
-          path: |
-            lendas.elf
-            LendasDoNorte.iso
-            testes/*.iso
+          path: LendasDoNorte.iso
+          compression-level: 9
+          if-no-files-found: error
+
+      - if: ${{ inputs.testes }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: LendasDoNorte-testes
+          path: testes/*.iso
