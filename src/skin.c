@@ -34,6 +34,7 @@ void skin_init(SkinAnim *a, int clip)
     a->t = a->prev_t = 0.0f;
     a->blend = 1.0f;
     a->speed = 1.0f;
+    a->fade = 7.0f;
     a->legs = 0;
     a->legs_w = 0.0f;
 }
@@ -47,10 +48,17 @@ void skin_play(SkinAnim *a, int clip, int restart, float speed)
     a->clip = clip;
     a->t = 0.0f;
     a->blend = 0.0f;
+    a->fade = 7.0f;
+}
+
+void skin_fade(SkinAnim *a, float secs)
+{
+    if (a->blend < 1.0f) a->fade = secs > 0.01f ? 1.0f / secs : 100.0f;
 }
 
 static float clip_len(const SkinClip *c)
 {
+    if (c->ms) return (float)c->ms[c->nframes] * 0.001f;
     return c->loop ? (float)c->nframes / c->fps : (float)(c->nframes - 1) / c->fps;
 }
 
@@ -75,10 +83,19 @@ void skin_update(SkinAnim *a, const SkinModel *m, float dt)
     if (c->loop) { if (len > 1e-4f && a->t >= len) a->t = fmodf(a->t, len); }
     else if (a->t > len) a->t = len;
     if (a->blend < 1.0f) {
-        a->blend += dt * 7.0f;
+        /* o clipe que sai continua andando enquanto some: o corpo nao congela no meio da troca */
+        const SkinClip *p = &m->clips[a->prev];
+        float pl = clip_len(p);
+        a->prev_t += dt * a->speed;
+        if (!(a->prev_t == a->prev_t)) a->prev_t = 0.0f;
+        if (p->loop) { if (pl > 1e-4f && a->prev_t >= pl) a->prev_t = fmodf(a->prev_t, pl); }
+        else if (a->prev_t > pl) a->prev_t = pl;
+        a->blend += dt * (a->fade > 0.0f ? a->fade : 7.0f);
         if (a->blend > 1.0f) a->blend = 1.0f;
     }
 }
+
+float skin_len(const SkinModel *m, int clip) { return clip_len(&m->clips[clip]); }
 
 int skin_finished(const SkinAnim *a, const SkinModel *m)
 {
@@ -87,59 +104,278 @@ int skin_finished(const SkinAnim *a, const SkinModel *m)
 }
 
 
-/* amostra o clipe no tempo t e mistura em bm com peso w (w=1 substitui) */
+/* ossos do corpo guardados nos clipes de gente (o pai de cada um vem antes). O 0 (raiz) nunca sai do lugar; as pontas dos pes
+   (59 e 64) seguem 58 e 63 */
+static const unsigned char skin_core[SKIN_CORE] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 31, 32, 33, 34, 55, 56, 57, 58, 60, 61, 62, 63 };
+static const signed char core_up[SKIN_CORE] = { -1, 0, 1, 2, 3, 4, 3, 6, 7, 8, 3, 10, 11, 12, 0, 14, 15, 16, 0, 18, 19, 20 };
+#define CORE_LEGS 14             /* do 14 em diante: pernas (e o 0, o quadril) */
+/* dedos: osso e pai (na mesma lista; -1 = a propria mao). Os 15 primeiros na mao esquerda, os outros na direita */
+static const unsigned char skin_fing[SKIN_FING] = { 11, 12, 13, 15, 16, 17, 19, 20, 21, 23, 24, 25, 27, 28, 29,
+                                                    35, 36, 37, 39, 40, 41, 43, 44, 45, 47, 48, 49, 51, 52, 53 };
+#define QR (1.0f / 32767.0f)
+#define QT (1.0f / 8192.0f)
+
+static void lerp_mat(const short *A, const short *B, float k, float *o)
+{
+    int i;
+    for (i = 0; i < 12; i += 4) {
+        float a0 = (float)A[i], a1 = (float)A[i + 1], a2 = (float)A[i + 2], a3 = (float)A[i + 3];
+        o[i] = (a0 + ((float)B[i] - a0) * k) * QR;
+        o[i + 1] = (a1 + ((float)B[i + 1] - a1) * k) * QR;
+        o[i + 2] = (a2 + ((float)B[i + 2] - a2) * k) * QR;
+        o[i + 3] = (a3 + ((float)B[i + 3] - a3) * k) * QT;
+    }
+}
+
+/* quadros vizinhos do instante t: f0, f1 e o quanto ja passou de f0 */
+static float frame_at(const SkinClip *c, float t, int *f0, int *f1)
+{
+    int n = c->nframes, a, b;
+    float k;
+    if (c->ms) {
+        float f = t * 1000.0f;
+        if (!(f > 0.0f)) f = 0.0f;
+        a = 0; b = n;                                    /* ms[a] <= f < ms[b] */
+        while (b - a > 1) { int h = (a + b) >> 1; if ((float)c->ms[h] <= f) a = h; else b = h; }
+        k = c->ms[a + 1] > c->ms[a] ? (f - (float)c->ms[a]) / (float)(c->ms[a + 1] - c->ms[a]) : 0.0f;
+    } else {
+        float f = t * c->fps;
+        a = (int)f;
+        if (a < 0) a = 0;
+        if (a >= n) a = n - 1;
+        k = f - (float)a;
+    }
+    *f0 = a;
+    *f1 = a + 1 < n ? a + 1 : c->loop ? 0 : n - 1;
+    return k < 0.0f ? 0.0f : k > 1.0f ? 1.0f : k;
+}
+
+/* mistura b em a (quaternios sem normalizar) */
+static void quat_mix(float *a, const float *b, float w)
+{
+    float u = 1.0f - w;
+    if (a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0.0f) w = -w;
+    a[0] = a[0] * u + b[0] * w; a[1] = a[1] * u + b[1] * w; a[2] = a[2] * u + b[2] * w; a[3] = a[3] * u + b[3] * w;
+}
+
+/* quaternio (qualquer tamanho) -> giro 3x3 nas colunas 0..2 de uma 3x4 */
+static void quat_mat(const float *q, float *M)
+{
+    float w = q[0], x = q[1], y = q[2], z = q[3], s = 2.0f / (w * w + x * x + y * y + z * z + 1e-12f);
+    float xs = x * s, ys = y * s, zs = z * s, wx = w * xs, wy = w * ys, wz = w * zs;
+    float xx = x * xs, xy = x * ys, xz = x * zs, yy = y * ys, yz = y * zs, zz = z * zs;
+    M[0] = 1.0f - (yy + zz); M[1] = xy - wz; M[2] = xz + wy;
+    M[4] = xy + wz; M[5] = 1.0f - (xx + zz); M[6] = yz - wx;
+    M[8] = xz - wy; M[9] = yz + wx; M[10] = 1.0f - (xx + yy);
+}
+
+typedef struct { float q[SKIN_CORE][4], p[3]; } QPose;
+
+/* corpo do clipe no instante t: giros e posicao do quadril */
+static void qsample(const SkinModel *m, const SkinClip *c, float t, QPose *o)
+{
+    int f0, f1, b;
+    float k = frame_at(c, t, &f0, &f1), u = 1.0f - k;
+    const short *A = c->quat + f0 * SKIN_QF, *B = c->quat + f1 * SKIN_QF;
+    for (b = 0; b < SKIN_CORE; b++, A += 4, B += 4) {
+        float a0 = (float)A[0], a1 = (float)A[1], a2 = (float)A[2], a3 = (float)A[3];
+        float b0 = (float)B[0], b1 = (float)B[1], b2 = (float)B[2], b3 = (float)B[3];
+        float w = a0 * b0 + a1 * b1 + a2 * b2 + a3 * b3 < 0.0f ? -k : k, *q = o->q[b];
+        q[0] = (a0 * u + b0 * w) * QR; q[1] = (a1 * u + b1 * w) * QR;
+        q[2] = (a2 * u + b2 * w) * QR; q[3] = (a3 * u + b3 * w) * QR;
+    }
+    for (b = 0; b < 3; b++) o->p[b] = ((float)A[b] * u + (float)B[b] * k) * QT;
+    if (!c->own && m->leg) {
+        o->p[0] *= m->leg[0]; o->p[2] *= m->leg[0];
+        o->p[1] = m->leg[1] + (o->p[1] - m->leg[2]) * m->leg[0];
+    }
+}
+
+/* mistura dois giros ja somados: iguala o tamanho antes (os da amostra vem quase com tamanho 1) */
+static void qpose_mix(QPose *a, const QPose *b, float w)
+{
+    int i;
+    for (i = 0; i < SKIN_CORE; i++) quat_mix(a->q[i], b->q[i], w);
+    for (i = 0; i < 3; i++) a->p[i] += (b->p[i] - a->p[i]) * w;
+}
+
+/* giro e posicao de um osso, preso no pai */
+static void qbone(const SkinModel *m, const QPose *Q, int c, float (*o)[12])
+{
+    int b = skin_core[c], r;
+    const float *J = m->jpos + b * 3;
+    float *M = o[b], P[3];
+    quat_mat(Q->q[c], M);
+    if (c == 0) { P[0] = Q->p[0]; P[1] = Q->p[1]; P[2] = Q->p[2]; }
+    else {
+        const float *U = o[skin_core[core_up[c]]];       /* o pai ja esta pronto: a articulacao vai com ele */
+        for (r = 0; r < 3; r++) P[r] = U[r * 4] * J[0] + U[r * 4 + 1] * J[1] + U[r * 4 + 2] * J[2] + U[r * 4 + 3];
+    }
+    for (r = 0; r < 3; r++) M[r * 4 + 3] = P[r] - (M[r * 4] * J[0] + M[r * 4 + 1] * J[1] + M[r * 4 + 2] * J[2]);
+}
+
+/* poses de mao ja transformadas em matrizes (dedo em relacao a mao): poucas, usadas o tempo todo */
+#define HAND_CACHE 10
+typedef struct { const float *jp; const short *h; unsigned stamp; float m[SKIN_FING][12]; } HandSlot;
+static HandSlot hand_cache[HAND_CACHE];
+static unsigned hand_clock;
+static const float (*hand_pose(const SkinModel *m, const short *h))[12]
+{
+    int i, b, r, best = 0;
+    HandSlot *s;
+    hand_clock++;
+    for (i = 0; i < HAND_CACHE; i++) {
+        s = &hand_cache[i];
+        if (s->h == h && s->jp == m->jpos) { s->stamp = hand_clock; return (const float (*)[12])s->m; }
+        if (s->stamp < hand_cache[best].stamp) best = i;
+    }
+    s = &hand_cache[best];
+    s->h = h; s->jp = m->jpos; s->stamp = hand_clock;
+    for (b = 0; b < SKIN_FING; b++) {
+        float q[4], *M = s->m[b], P[3];
+        const float *J = m->jpos + skin_fing[b] * 3;
+        for (i = 0; i < 4; i++) q[i] = (float)h[b * 4 + i] * QR;
+        quat_mat(q, M);
+        if (b % 3 == 0) { P[0] = J[0]; P[1] = J[1]; P[2] = J[2]; }       /* base do dedo: presa a mao */
+        else {
+            const float *U = s->m[b - 1];
+            for (r = 0; r < 3; r++) P[r] = U[r * 4] * J[0] + U[r * 4 + 1] * J[1] + U[r * 4 + 2] * J[2] + U[r * 4 + 3];
+        }
+        for (r = 0; r < 3; r++) M[r * 4 + 3] = P[r] - (M[r * 4] * J[0] + M[r * 4 + 1] * J[1] + M[r * 4 + 2] * J[2]);
+    }
+    return (const float (*)[12])s->m;
+}
+
+/* dedos do clipe no instante t: direto da lista (parados) ou misturando duas poses em tmp */
+static const float (*fingers_at(const SkinModel *m, const SkinClip *c, float t, float (*tmp)[12]))[12]
+{
+    const float (*A)[12], (*B)[12];
+    int h = 0, b, i;
+    float f = t * 1000.0f, k;
+    if (c->nhands < 2) return hand_pose(m, c->hands);
+    while (h + 2 < c->nhands && (float)c->hms[h + 1] <= f) h++;
+    k = (f - (float)c->hms[h]) / (float)(c->hms[h + 1] - c->hms[h]);
+    A = hand_pose(m, c->hands + h * SKIN_FING * 4);
+    if (k <= 0.0f) return A;
+    B = hand_pose(m, c->hands + (h + 1) * SKIN_FING * 4);
+    if (k >= 1.0f || B == A) return B;
+    for (b = 0; b < SKIN_FING; b++)
+        for (i = 0; i < 12; i++) tmp[b][i] = A[b][i] + (B[b][i] - A[b][i]) * k;
+    return (const float (*)[12])tmp;
+}
+
+static void hand_mul(float *o, const float *H, const float *R)
+{
+    int r;
+    for (r = 0; r < 12; r += 4) {
+        float h0 = H[r], h1 = H[r + 1], h2 = H[r + 2];
+        o[r] = h0 * R[0] + h1 * R[4] + h2 * R[8];
+        o[r + 1] = h0 * R[1] + h1 * R[5] + h2 * R[9];
+        o[r + 2] = h0 * R[2] + h1 * R[6] + h2 * R[10];
+        o[r + 3] = h0 * R[3] + h1 * R[7] + h2 * R[11] + H[r + 3];
+    }
+}
+
+static float ease01(float w) { return w * w * (3.0f - 2.0f * w); }
+
+/* corpo e dedos de uma instancia (com a troca de clipes e a camada das pernas) -> matrizes de pele */
+static void qpose(const SkinModel *m, const SkinAnim *a, float (*o)[12], int lg)
+{
+    static const float ident[12] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
+    static QPose Q, T;
+    static float ft[3][SKIN_FING][12];
+    const SkinClip *c = &m->clips[a->clip], *p = &m->clips[a->prev];
+    const float (*F)[12];
+    float w = a->blend < 1.0f ? ease01(a->blend) : 1.0f;
+    int b, i;
+    F = fingers_at(m, c, a->t, ft[0]);
+    if (w < 1.0f) {
+        const float (*G)[12] = fingers_at(m, p, a->prev_t, ft[1]);
+        qsample(m, p, a->prev_t, &Q);
+        qsample(m, c, a->t, &T);
+        qpose_mix(&Q, &T, w);
+        if (G != F) {
+            for (b = 0; b < SKIN_FING; b++)
+                for (i = 0; i < 12; i++) ft[2][b][i] = G[b][i] + (F[b][i] - G[b][i]) * w;
+            F = (const float (*)[12])ft[2];
+        }
+    } else qsample(m, c, a->t, &Q);
+    if (lg) {                    /* pernas de outro clipe: o quadril e tudo abaixo dele; o tronco vai junto, sem mudar o giro */
+        static QPose L, L2;
+        const SkinAnim *l = a->legs;
+        float lw = a->legs_w;
+        if (l->blend < 1.0f) {
+            qsample(m, &m->clips[l->prev], l->prev_t, &L);
+            qsample(m, &m->clips[l->clip], l->t, &L2);
+            qpose_mix(&L, &L2, ease01(l->blend));
+        } else qsample(m, &m->clips[l->clip], l->t, &L);
+        quat_mix(Q.q[0], L.q[0], lw);
+        for (b = CORE_LEGS; b < SKIN_CORE; b++) quat_mix(Q.q[b], L.q[b], lw);
+        for (i = 0; i < 3; i++) Q.p[i] += (L.p[i] - Q.p[i]) * lw;
+    }
+    for (b = 0; b < SKIN_CORE; b++) qbone(m, &Q, b, o);
+    for (b = 0; b < SKIN_FING; b++) hand_mul(o[skin_fing[b]], o[b < 15 ? 10 : 34], F[b]);
+    memcpy(o[0], ident, sizeof ident);
+    memcpy(o[59], o[58], sizeof ident);
+    memcpy(o[64], o[63], sizeof ident);
+    /* pontas dos dedos: as malhas nao usam (quatro delas viram ossos de junta em pose_joints) */
+    for (b = 14; b <= 30; b += 4) memcpy(o[b], o[10], sizeof ident);
+    for (b = 38; b <= 54; b += 4) memcpy(o[b], o[34], sizeof ident);
+}
+
+/* bichos: o clipe no instante t, misturado em bm com peso w (w = 1 substitui) */
 static void sample(const SkinModel *m, int clip, float t, float w)
 {
     const SkinClip *c = &m->clips[clip];
-    float f = t * c->fps, k;
-    int f0 = (int)f, f1, b, i;
-    const short *A, *B;
-    static const float qs[12] = { 1 / 32767.0f, 1 / 32767.0f, 1 / 32767.0f, 1 / 8192.0f,
-                                  1 / 32767.0f, 1 / 32767.0f, 1 / 32767.0f, 1 / 8192.0f,
-                                  1 / 32767.0f, 1 / 32767.0f, 1 / 32767.0f, 1 / 8192.0f };
-    if (f0 < 0) f0 = 0;
-    if (f0 >= c->nframes) f0 = c->nframes - 1;
-    f1 = f0 + 1;
-    if (f1 >= c->nframes) f1 = c->loop ? 0 : c->nframes - 1;
-    k = f - (float)f0;
-    if (k < 0) k = 0;
-    if (k > 1) k = 1;
-    A = c->mats + f0 * m->nbones * 12;
-    B = c->mats + f1 * m->nbones * 12;
-    for (b = 0; b < m->nbones; b++)
-        for (i = 0; i < 12; i++) {
-            float a = (float)A[b * 12 + i], v = (a + ((float)B[b * 12 + i] - a) * k) * qs[i];
-            bm[b][i] = w >= 1.0f ? v : bm[b][i] + (v - bm[b][i]) * w;
-        }
+    int f0, f1, b, i;
+    float k = frame_at(c, t, &f0, &f1), M[12];
+    const short *A = c->mats + f0 * m->nbones * 12, *B = c->mats + f1 * m->nbones * 12;
+    for (b = 0; b < m->nbones; b++, A += 12, B += 12) {
+        if (w >= 1.0f) { lerp_mat(A, B, k, bm[b]); continue; }
+        lerp_mat(A, B, k, M);
+        for (i = 0; i < 12; i++) bm[b][i] += (M[i] - bm[b][i]) * w;
+    }
 }
 
-static float legs_m[MAX_BONES][12];
-
-/* poe as pernas do clipe 'legs' sob o tronco ja amostrado em bm */
-static void apply_legs(const SkinModel *m, const SkinAnim *a)
+void skin_root(const SkinModel *m, int clip, float t0, float t1, float *dx, float *dz)
 {
-    const SkinAnim *L = a->legs;
-    float (*keep)[12] = bm, w = a->legs_w, d[3];
-    const float *pp = m->anchors[ANC_PELVIS].p;
-    int pb = m->anchors[ANC_PELVIS].bone, b, i;
-    bm = legs_m;
-    if (L->blend < 1.0f) {
-        sample(m, L->prev, L->prev_t, 1.0f);
-        sample(m, L->clip, L->t, L->blend);
-    } else sample(m, L->clip, L->t, 1.0f);
-    bm = keep;
-    /* quanto o quadril das pernas esta deslocado do quadril do tronco */
-    for (i = 0; i < 3; i++) {
-        const float *A = bm[pb] + i * 4, *B = legs_m[pb] + i * 4;
-        d[i] = (B[0] - A[0]) * pp[0] + (B[1] - A[1]) * pp[1] + (B[2] - A[2]) * pp[2] + (B[3] - A[3]);
+    const SkinClip *c = &m->clips[clip];
+    float p[2][2], s = !c->own && m->leg ? m->leg[0] : 1.0f;
+    int i, f0, f1;
+    *dx = *dz = 0.0f;
+    if (!c->root) return;
+    for (i = 0; i < 2; i++) {
+        float t = i ? t1 : t0, k = frame_at(c, t, &f0, &f1);
+        const short *A = c->root + f0 * 2, *B = A + 2;   /* no fim vale o ultimo par */
+        p[i][0] = ((float)A[0] + (float)(B[0] - A[0]) * k) * (s / 4096.0f);
+        p[i][1] = ((float)A[1] + (float)(B[1] - A[1]) * k) * (s / 4096.0f);
     }
-    for (b = 0; b < m->nbones; b++) {
-        if (m->lower[b]) {
-            for (i = 0; i < 12; i++) bm[b][i] += (legs_m[b][i] - bm[b][i]) * w;
-        } else {
-            bm[b][3] += d[0] * w; bm[b][7] += d[1] * w; bm[b][11] += d[2] * w;
-        }
+    *dx = p[1][0] - p[0][0];
+    *dz = p[1][1] - p[0][1];
+}
+
+void skin_clip_bone(const SkinModel *m, int clip, float t, int bone, float out[12])
+{
+    static QPose Q;
+    static float tmp[MAX_BONES][12];
+    const SkinClip *k = &m->clips[clip];
+    int path[SKIN_CORE], n = 0, c, f0, f1, b;
+    float u = frame_at(k, t, &f0, &f1);
+    const short *A = k->quat + f0 * SKIN_QF, *B = k->quat + f1 * SKIN_QF;
+    for (c = 0; c < SKIN_CORE - 1 && skin_core[c] != bone; c++) ;
+    for (; c >= 0; c = core_up[c]) path[n++] = c;       /* so os ossos do caminho ate o quadril */
+    for (b = 0; b < 3; b++) Q.p[b] = ((float)A[SKIN_CORE * 4 + b] * (1.0f - u) + (float)B[SKIN_CORE * 4 + b] * u) * QT;
+    if (!k->own && m->leg) {
+        Q.p[0] *= m->leg[0]; Q.p[2] *= m->leg[0];
+        Q.p[1] = m->leg[1] + (Q.p[1] - m->leg[2]) * m->leg[0];
     }
+    while (n--) {
+        const short *a = A + path[n] * 4, *d = B + path[n] * 4;
+        float w = (float)a[0] * (float)d[0] + (float)a[1] * (float)d[1] + (float)a[2] * (float)d[2] + (float)a[3] * (float)d[3] < 0.0f ? -u : u;
+        for (b = 0; b < 4; b++) Q.q[path[n]][b] = ((float)a[b] * (1.0f - u) + (float)d[b] * w) * QR;
+        qbone(m, &Q, path[n], tmp);
+    }
+    memcpy(out, tmp[bone], 12 * sizeof(float));
 }
 
 static void mat_quat(const float *M, float q[4])
@@ -184,7 +420,7 @@ static void pose_joints(const SkinModel *m)
 
 static int legs_on(const SkinModel *m, const SkinAnim *a)
 {
-    return a->legs && a->legs_w > 0.001f && m->lower;
+    return a->legs && a->legs_w > 0.001f && m->jpos;
 }
 
 static void pose(const SkinModel *m, const SkinAnim *a)
@@ -207,11 +443,11 @@ static void pose(const SkinModel *m, const SkinAnim *a)
     }
     sl = &pose_cache[best];
     bm = sl->mats;
-    if (a->blend < 1.0f) {
+    if (m->jpos) qpose(m, a, bm, lg);
+    else if (a->blend < 1.0f) {
         sample(m, a->prev, a->prev_t, 1.0f);
-        sample(m, a->clip, a->t, a->blend);
+        sample(m, a->clip, a->t, ease01(a->blend));
     } else sample(m, a->clip, a->t, 1.0f);
-    if (lg) apply_legs(m, a);
     if (m->joints) pose_joints(m);
     sl->m = m; sl->a = a; sl->clip = a->clip; sl->prev = a->prev; sl->t = a->t;
     sl->prev_t = a->prev_t; sl->blend = a->blend; sl->stamp = pose_clock;

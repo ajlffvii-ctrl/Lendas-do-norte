@@ -5,7 +5,8 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 ## Conteúdo da demo
 
 - Mapa aberto de 1 x 1 km: vila de Pedrafria e mais três vilas, florestas densas (cerca de 10 mil árvores e 19 mil arbustos), lago, estradas de terra com sulcos de carroça e o cemitério de Valdrun, cercado por uma cordilheira nevada
-- Câmera em terceira pessoa, combate com espada, arco e flecha, bola de fogo com mira assistida, corrida, pulo e poções
+- Câmera em terceira pessoa e combate com golpes próprios para espada, machado, maça e punhos, arco e flecha, defesa, aparar, empurrão,
+  esquiva e bola de fogo, além de corrida, pulo e poções
 - Vida, magia e vigor, com subida de nível pela experiência
 - Lobos (com matilhas nas matas fechadas), ursos, bandidos com adagas e arcos, mortos-vivos que saem da terra (mais numerosos e perigosos à noite) e o chefe Senhor Draugr
 - Missão completa com o NPC Bjorn, bússola com marcador de objetivo e inimigos, baú escondido
@@ -23,13 +24,15 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 | Analógico esquerdo | Andar |
 | Analógico direito | Câmera |
 | Quadrado | Sacar / guardar a arma (o herói começa com a espada na bainha e o escudo nas costas; com a arma guardada anda e corre normalmente). R1 ou L1 com a arma guardada também sacam |
-| R1 | Espada: toque para golpes leves em sequência (não gastam vigor); segure para o golpe forte (gasta vigor). Dá para golpear andando. Com o arco: segure para puxar a corda e solte para atirar |
+| R1 | Toque: golpes leves em sequência de três (não gastam vigor). Segure: golpe forte da arma (25 de vigor). Correndo: ataque com salto (14 de vigor). Logo depois de uma esquiva ou de aparar: estocada. Com o arco: segure para puxar a corda e solte para atirar |
 | Direcional direita | Troca entre espada e arco (Quadrado no modo arco volta para a espada) |
-| L1 | Defender com o escudo (se houver escudo equipado): segura golpes de frente gastando vigor; sem vigor, a defesa cede |
+| L1 (segurar) | Defender de frente, gastando vigor: com o escudo, com a arma atravessada (deixa passar um pouco) ou com os braços. Sem vigor, a defesa cede |
+| L1 (na hora da pancada) | Aparar: a arma do inimigo volta e ele fica de guarda aberta, levando 60% a mais de dano |
+| L1 + R1 | Empurrar com o escudo, ou com um chute se não houver escudo (12 de vigor): desequilibra o inimigo |
 | L2 | Bola de fogo (20 de magia) |
 | R2 (segurar) | Correr |
 | Direcional | Poções: cima = cura (+50 vida), baixo = magia (+50 magia), esquerda = vigor (+80 vigor); direita = espada/arco |
-| X | Falar com NPCs / abrir baús / continuar diálogo |
+| X | Esquivar (18 de vigor): rola na direção do analógico; com alvo travado, salta para os lados ou para trás; parado, salta para trás. Perto de alguém ou de um baú, fora de luta: falar, abrir, continuar o diálogo |
 | Triângulo | Pular |
 | Bola | Inventário (equipamentos) |
 | L3 | Câmera colada no ombro / afastada |
@@ -173,7 +176,11 @@ modelo (pupila, íris clara no meio e escura na borda, anel do limbo, branco com
 brilho de luz), e todos piscam: as pálpebras são calotas no tom de pele, uma parte própria; os cílios ficam na borda da
 pálpebra de cima e, na piscada, trocam por cílios na emenda das pálpebras fechadas, virados para baixo, desenhada só durante a piscada (0,13 s a cada 2,5 a 6 s).
 
-As animações ficam guardadas com 16 bits por número (rotação /32767, deslocamento /8192), metade da memória.
+As animações de gente ficam em `src/clip_data.c` (gerado por `tools/build_combat.py`): só o giro de 22 ossos em quatérnios de 16
+bits e a posição do quadril, com um quadro onde faz falta (juntos nos golpes rápidos, longe nas pausas; o erro fica abaixo de uns
+poucos milímetros). As posições saem da cadeia de ossos na hora, então o mesmo golpe serve para homem, mulher, bandidos e
+mortos-vivos, e os dedos vêm de umas poucas poses de mão. Todas as animações, já com as de combate, ocupam 481 KB; antes, sem elas,
+eram 2,6 MB.
 
 **Casas e taverna** são construções próprias, modeladas por código em `tools/build_casas.py` (as malhas não vêm de pacotes;
 a madeira e a pedra usam as texturas do kit de Quaternius): casa de toras, casa de tábuas, casa de pedra e a taverna de dois pisos, com alicerce, degraus, portas entalhadas,
@@ -209,8 +216,11 @@ lápides e runas). Os originais reduzidos ficam
 em `assets/textures/`; `python3 tools/build_textures.py` gera `src/tex_data.c` em 8 bits com paleta
 (24 texturas em 384 KB de VRAM, fora os mipmaps).
 
-Para refazer os dados: ajuste os caminhos no topo de `tools/human.py` e rode
-`python3 tools/build_humans.py src`, que regenera `src/skin_data.c`.
+Para refazer os modelos: ajuste os caminhos no topo de `tools/human.py` e rode
+`python3 tools/build_humans.py src`, que regenera `src/skin_data*.c`. Para refazer as animações: `python3 tools/build_combat.py`
+(só precisa do que está no repositório). Os clipes que vieram antes do combate novo (andar, correr, conversar, arco, sair da
+terra...) ficam em `tools/clips_src.npz`, extraídos do que `build_humans.py`, `build_ual2.py`, `build_bow.py` e `build_rise.py`
+geraram.
 
 Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
 
@@ -298,6 +308,40 @@ dentro (de 85 m a 939 m).
   horizonte: perto tem a cor exata da neblina (casa com o terreno), longe fica azulado com o topo claro, e de
   qualquer ponto do mapa dá para ver a serra em volta. São no máximo 512 triângulos, e só os que ficam na frente da câmera são desenhados.
 
+## Combate
+
+Cada arma tem a própria sequência de três golpes e um golpe forte, com passos, giro do quadril e do tronco, volta do golpe e recuperação:
+
+- **Espadas**: corte na diagonal, revés subindo e corte por cima da cabeça. Forte: arma o corpo atrás e varre a frente inteira.
+- **Machado**: mais lento, a lâmina vem atrás e morde. Forte: salta e racha, derrubando quem estiver embaixo.
+- **Maça**: arcos largos, com o peso puxando o corpo. Forte: um moinho ao lado do corpo e uma pancada no chão.
+- **Punhos**: jab, direto e gancho. Forte: gancho de baixo com o corpo inteiro.
+- **Todas**: ataque correndo, estocada depois da esquiva e empurrão com o escudo ou com o pé.
+
+Como funciona (`src/game.c`, com os tempos em `src/combat_data.h`):
+
+- O golpe leve começa na hora em que R1 é apertado. Segurando, o corpo espera armado e vira golpe forte. Outro toque no meio emenda na hora certa.
+- O corpo vira para o alvo enquanto arma o golpe, e o passo cresce ou encolhe para a arma chegar nele. Com o analógico para o lado ou para
+  trás dá para golpear andando.
+- Cada inimigo é atingido quando a lâmina passa por ele, uma vez por golpe. Na pancada, a arma prende por um instante (0,05 a 0,1 s), e a
+  lâmina deixa um rastro leve no ar.
+- **Equilíbrio**: pancadas leves interrompem quem ainda está armando o golpe; muitas seguidas, golpes fortes e empurrões fazem cambalear;
+  os golpes fortes do machado e da maça derrubam. Depois de três sustos seguidos o inimigo aguenta e responde.
+- **Aparar**: L1 apertado até 0,24 s antes da pancada (e solto um pouco antes, para não valer apertar sem parar).
+- **Esquiva**: o corpo passa pelos golpes durante o salto ou o rolamento. Na hora exata é **perfeita**: o tempo desacelera, o vigor volta um pouco
+  e o próximo golpe sai 50% mais forte. Ela corta o começo e a volta dos golpes, nunca o meio.
+- **Inimigos**: bandidos têm guarda de adagas, corte, corte duplo e bote, rodeiam o herói e saltam para trás; os mortos-vivos batem com a garra
+  direita, emendam a esquerda ou descem os dois braços; lobos dão o bote e se afastam em curva. Só dois batem ao mesmo tempo, e um
+  brilho curto na mão avisa quando o golpe vai sair. O golpe pesado do Senhor Draugr derruba o herói.
+- Em luta a câmera do ombro recua para o corpo inteiro aparecer, e nos avanços ela alcança o herói um instante depois. Se um inimigo de pé
+  fica entre ela e o herói, ela sobe e olha por cima dele; quando o herói é derrubado, ela recua e desce para mostrar o corpo no chão.
+
+As animações foram feitas para o jogo por `tools/build_combat.py`: `tools/rig.py` é o boneco (quadril, tronco, pés plantados no chão, mãos por
+IK, direção da lâmina e do escudo), `tools/golpe.py` transforma as poses em movimento (o quadril puxa o tronco, que puxa a mão, que puxa a lâmina;
+os passos; o fio alinhado com o corte) e `tools/clipc.py` compacta. O rolamento e a queda vêm da **Universal Animation Library** 1 e 2 de
+[Quaternius](https://quaternius.com) (CC0), com o rolamento mais baixo e rápido que o original. As armas foram viradas na mão por
+`tools/turn_weapons.py`, para o fio ficar na direção dos nós dos dedos, como se segura uma espada de verdade.
+
 ## Inimigos novos e níveis por região
 
 - **Ursos** (8, cada um numa toca na mata fechada, longe das vilas): grandes, lentos para virar e de golpe pesado.
@@ -336,7 +380,7 @@ fundo, o túmulo do chefe. Tudo é modelado por código em `tools/build_cemiteri
 - **O chefe só acorda depois que todos os outros do cemitério caem**: a tampa de pedra do túmulo se arrasta, ele sobe da fossa e
   salta para a frente do portal.
 - **Senhor Draugr**: 780 de vida (+10% por nível do herói; antes 160) e 45 de dano por golpe (+5% por nível; antes 18). A cada
-  três ataques ergue os braços e bate no chão, com 55% a mais de dano numa área de 3 m: dá para escapar correndo ou pulando. Se o
+  três ataques ergue os braços e bate no chão, com 55% a mais de dano numa área de 3 m: dá para escapar rolando, correndo ou pulando, e quem é atingido cai no chão. Se o
   herói foge ou atira de longe, ele salta em cima. Só cambaleia três vezes, e com metade da vida se enfurece: olhos vermelhos,
   mais rápido e mais forte. Deixa 150 de ouro e 3 poções, e o baú do amuleto fica ao lado do túmulo.
 - Quem foge (ou cai) deixa os que sobraram voltarem para a terra, e o chefe recupera a vida; os já derrotados continuam contando.
@@ -363,7 +407,7 @@ O herói começa com o **arco de caça** e 20 flechas (aljava no quadril direito
   do Ulf, 150 de ouro) tem mais dano (x1,45) e flecha mais rápida, mas puxa mais devagar.
 - A animação do arco foi feita para o jogo, sem material de terceiros (o pacote de arqueiro de Kevin Iglesias, que
   não é CC0, serviu só de referência visual para as fases do movimento). `tools/build_bow.py` cria três clipes sobre o
-  repouso de cada modelo, direto nas matrizes de pele: **puxar** (0,8 s: ergue o arco e encaixa a flecha junto dele,
+  repouso de cada modelo, direto nas matrizes de pele: **puxar** (0,8 s: a mão busca a flecha na aljava, ergue o arco e encaixa a flecha junto dele,
   depois puxa a corda até o canto da boca enquanto o tronco termina de virar de lado), **mirar** (segura respirando)
   e **soltar** (0,8 s: a mão da corda escapa para trás, o braço do arco cede um pouco e o arco abaixa). O quadril gira
   com os pés plantados, a coluna gira o resto e a cabeça volta para o alvo; cada braço vai por IK de dois ossos
@@ -408,12 +452,13 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
 - `src/render.c`: pipeline 3D no EE (transformação, recorte, luz, neblina)
 - `src/world.c`: terreno procedural, cenário e colisão
 - `src/road.c`: traçado das estradas
-- `src/prop_data.c`, `src/tree_data.c`, `src/tex_data.c`, `src/rise_data.c`: modelos, texturas e animações (gerados por `tools/`)
+- `src/prop_data.c`, `src/tree_data.c`, `src/tex_data.c`: modelos e texturas (gerados por `tools/`)
+- `src/clip_data.c`, `src/combat_data.h`: animações e tempos dos golpes (gerados por `tools/build_combat.py`)
 - `src/game.c`: jogador, inimigos, missão, HUD e menus
 - `src/font.c`: fonte bitmap com acentos
 - `src/cloth.c`: tecido simulado (Verlet) para capas e para a aba de pano da armadura
 - `src/skin.c`: animação por esqueleto (skinning) com transição suave entre animações
-- `src/skin_data.c`: modelos e animações convertidos (gerado)
+- `src/skin_data*.c`: modelos convertidos (gerados)
 - `src/outfit_data.c`, `src/outfit_data_f.c`, `src/outfit_data_z.c`: roupas, armaduras, capuz e mortos-vivos, malhas e
   texturas (gerado por `tools/build_clothes.py`)
 - `src/platform_ps2.c`: vídeo (gsKit) e controle (libpad). A tela troca a cada 2 vsyncs (30 FPS fixos; compile com

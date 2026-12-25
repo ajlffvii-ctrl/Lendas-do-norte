@@ -29,11 +29,26 @@ typedef struct {
                                     e a regiao que SkinLook.armor tinge (ver outfit.h) e mod nao existe */
 } SkinMesh;
 
+/* Clipe de animacao. Dois formatos:
+   de gente (quat, em src/clip_data.c, feito por tools/build_combat.py): so os giros dos 22 ossos do corpo (skin_core em skin.c) e a
+   posicao do quadril; o resto sai da cadeia de ossos do modelo. Um quadro em cada instante de ms (juntos nos golpes rapidos, longe
+   nas pausas). Os 30 ossos dos dedos vem presos a mao, de umas poucas poses de mao;
+   de bicho (mats): um quadro a cada 1/fps, com a matriz inteira de todos os ossos */
+#define SKIN_CORE 22
+#define SKIN_FING 30
+#define SKIN_QF (SKIN_CORE * 4 + 3)
 typedef struct {
     int nframes;
     float fps;
     int loop;
     const short *mats;           /* nframes*nbones*12 (3x4 por linha); rotacao /32767, deslocamento /8192 */
+    const short *quat;           /* nframes*SKIN_QF: quaternios (w, x, y, z / 32767) e a posicao do quadril (/8192 m) */
+    const unsigned short *ms;    /* nframes+1: instante de cada quadro (ms); o ultimo e a duracao */
+    const short *root;           /* (nframes+1)*2: quanto o corpo ja andou (x, z em 1/4096 m); 0 = fica no lugar */
+    const short *hands;          /* nhands*SKIN_FING*4: giro de cada dedo em relacao a mao */
+    const unsigned short *hms;   /* nhands: instante de cada pose de mao (0 quando ha uma so) */
+    int nhands;
+    int own;                     /* 1 = feito para este corpo; 0 = feito no corpo do homem (a mulher ajusta a altura do quadril) */
 } SkinClip;
 
 typedef struct { int bone; float p[3]; } SkinAnchor;
@@ -50,6 +65,8 @@ typedef struct {
     const float *jaw;            /* mandibula: eixo (x, y, z na pose de bind) e o osso dela; NULL = sem */
     const float *joints;         /* 4 ossos de junta (cotovelos e joelhos), 6 numeros cada: osso, osso de cima, osso de baixo,
                                     centro da dobra (x, y, z na pose de bind); NULL = sem. Giram metade da dobra */
+    const float *jpos;           /* nbones*3: articulacoes na pose de bind (modelos com clipes de quaternios) */
+    const float *leg;            /* pernas em relacao as do homem: proporcao, tornozelo deste corpo, tornozelo do homem; NULL = homem */
 } SkinModel;
 
 typedef enum {
@@ -73,12 +90,24 @@ typedef enum { CLIP_IDLE, CLIP_WALK, CLIP_RUN, CLIP_ATTACK, CLIP_DEATH, CLIP_HIT
                CLIP_BOW_AIM, CLIP_BOW_SHOT,
                CLIP_BOW_LOAD,   /* puxando a corda (depois segue em CLIP_BOW_AIM) */
                /* mortos-vivos (tools/build_rise.py): saindo da terra; golpe pesado do chefe */
-               CLIP_RISE, CLIP_SLAM } SkinClipId;
+               CLIP_RISE, CLIP_SLAM,
+               /* combate (tools/build_combat.py). Espada: ATTACK, ATTACK2, ATTACK3 e POWER acima; correndo e a estocada depois da esquiva */
+               CLIP_SWDASH, CLIP_SWTHRUST, CLIP_AX1, CLIP_AX2, CLIP_AX3, CLIP_AXPOWER, CLIP_MC1, CLIP_MC2, CLIP_MC3, CLIP_MCPOWER,
+               CLIP_KICK, CLIP_SHBASH,
+               /* defesa: pancada no escudo, aparar; arma atravessada (sem escudo) e antebracos (sem arma) */
+               CLIP_BLOCK_HIT, CLIP_PARRY, CLIP_WGUARD, CLIP_WGUARD_HIT, CLIP_WPARRY, CLIP_FGUARD, CLIP_FGUARD_HIT,
+               CLIP_ROLL, CLIP_HOP_L, CLIP_HOP_R, CLIP_HOP_B,
+               /* levando golpes (HIT = vindo da esquerda) */
+               CLIP_HIT_R, CLIP_STAGGER, CLIP_PARRIED, CLIP_DOWN,
+               /* bandidos com adagas */
+               CLIP_DG_IDLE, CLIP_DG1, CLIP_DG2, CLIP_DG3,
+               CLIP_COUNT } SkinClipId;
 
 /* estado de animacao de uma instancia, com transicao suave entre clipes */
 typedef struct SkinAnim_ {
     int clip, prev;
     float t, prev_t, blend, speed;
+    float fade;                  /* mistura por segundo: 7 = 0,14 s (skin_fade muda) */
     /* camada das pernas (opcional): quadril e pernas vem de 'legs' com peso legs_w;
        o tronco continua neste clipe, levado junto com o quadril (atacar andando, andar de lado) */
     const struct SkinAnim_ *legs;
@@ -120,6 +149,12 @@ void skin_init(SkinAnim *a, int clip);
 /* troca de clipe (restart = recomeca mesmo se ja for o atual) */
 void skin_play(SkinAnim *a, int clip, int restart, float speed);
 void skin_play_sync(SkinAnim *a, const SkinModel *m, int clip, float speed);
+void skin_fade(SkinAnim *a, float secs);     /* duracao da mistura da troca que acabou de ser feita */
+float skin_len(const SkinModel *m, int clip);                    /* duracao do clipe em segundos */
+/* quanto o corpo anda entre dois instantes do clipe (x para a esquerda dele, z para a frente) */
+void skin_root(const SkinModel *m, int clip, float t0, float t1, float *dx, float *dz);
+/* um osso no instante t de um clipe, sem mistura (rastro da lamina): 3x4 no espaco do personagem */
+void skin_clip_bone(const SkinModel *m, int clip, float t, int bone, float out[12]);
 void skin_update(SkinAnim *a, const SkinModel *m, float dt);
 int  skin_finished(const SkinAnim *a, const SkinModel *m);
 

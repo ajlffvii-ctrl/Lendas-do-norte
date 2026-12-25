@@ -29,6 +29,10 @@ import os
 import re
 import sys
 
+if __name__ == "__main__" and os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "clip_data.c")):
+    # formato antigo (matrizes): o jogo hoje usa src/clip_data.c; este script fica como registro de onde os clipes sairam
+    sys.exit("As animacoes agora saem de tools/build_combat.py (dados em tools/clips_src.npz).")
+
 import numpy as np
 
 import gltf

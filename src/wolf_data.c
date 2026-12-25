@@ -4551,7 +4551,7 @@ static const short wolf_anim_idle_hitreact_left[5520] = {
     0, 0, 32767, 0, 32767, 0, 0, 0, 0, 32767, 0, 0, 0, 0, 32767, 0,
 };
 
-const SkinClip wolf_clips[46] = {
+const SkinClip wolf_clips[CLIP_COUNT] = {
     { 50, 15.0f, 1, wolf_anim_idle },
     { 16, 15.36f, 1, wolf_anim_walk },
     { 8, 14.769f, 1, wolf_anim_gallop },
@@ -4597,7 +4597,8 @@ const SkinClip wolf_clips[46] = {
     { 50, 15.0f, 1, wolf_anim_idle },
     { 50, 15.0f, 1, wolf_anim_idle },
     { 50, 15.0f, 1, wolf_anim_idle },
-    { 50, 15.0f, 1, wolf_anim_idle }
+    { 50, 15.0f, 1, wolf_anim_idle },
+    [46 ... CLIP_COUNT - 1] = { 50, 15.0f, 1, wolf_anim_idle }       /* golpes de gente: os bichos nao usam */
 };
 
 const SkinAnchor wolf_anchors[17] = { { 7, { -0.099728f, 0.84665f, 0.77899f } }, { 7, { 0.075521f, 0.85601f, 0.78875f } }, { 41, { 0.12414f, 0.02722f, 0.44383f } }, { 45, { -0.12414f, 0.02722f, 0.44383f } }, { 7, { -0.005535f, 0.962f, 0.76422f } }, { 16, { 0.084763f, 0.54549f, 0.35924f } }, { 19, { -0.084763f, 0.54549f, 0.35924f } }, { 2, { 0.0f, 0.70265f, 0.099526f } }, { 0, { 0.0f, 0.7469f, -0.24299f } }, { 24, { 0.12794f, 0.50091f, -0.13714f } }, { 28, { -0.12794f, 0.50091f, -0.13715f } }, { 25, { 0.13228f, 0.30983f, -0.47354f } }, { 29, { -0.13228f, 0.30983f, -0.47354f } }, { 3, { 0.0f, 0.68929f, 0.3214f } }, { 3, { 0.0f, 0.68929f, 0.3214f } }, { 18, { 0.1268f, 0.42236f, 0.31219f } }, { 21, { -0.1268f, 0.42236f, 0.31219f } } };
