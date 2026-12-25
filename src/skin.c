@@ -939,8 +939,9 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
     mul34(C, V, W);
     for (b = 0; b < m->nbones; b++) mul34(bv[b], C, bm[b]);
 
-    /* VU1: longe o bastante da camera; cada parte sem malha pronta vai pelo EE */
-    if (vu1_active() && r_view_dist(pos) > 0.5f * scale) {
+    /* VU1, mesmo colado na camera: ela larga sozinha as faces que passam por tras dela (recortar o corpo inteiro no EE levava 6 ms
+       quando um morador parava ao lado da camera). Cada parte sem malha pronta vai pelo EE */
+    if (vu1_active()) {
         static const float ident[1][12] = { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 } };
         int id[32], fid = vu1_frame_id(), nvu = 0, ndyn = 0;
         if (look && !var) vu_recolor(m, look);

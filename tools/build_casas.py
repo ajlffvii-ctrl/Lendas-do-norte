@@ -452,18 +452,23 @@ def shingles(m, prof, x0, x1, side, tint=(1, 1, 1), space=0.34, h=0.45, seg=1.5,
 
 
 def soffit(m, prof, x0, x1, side, tint, nu=4, nv=2, drop=0.05, sag=0.0, back=False):
-    """forro visto por baixo do beiral"""
+    """forro visto por baixo do beiral, com a mesma barriga das taubilhas. back: face escura por cima dele (a VU1 nao esconde as
+    faces de tras, entao ela tem de ficar entre o forro e as taubilhas: por baixo, taparia o forro)"""
+    xm, xh = (x0 + x1) / 2, (x1 - x0) / 2
+    dy = lambda x: -sag * (1 - ((x - xm) / xh) ** 2)
     for j in range(nv):
         a, b = V(prof(j / nv)), V(prof((j + 1) / nv))
-        q = [V(x1, a[1] - drop, a[0] * side), V(x0, a[1] - drop, a[0] * side), V(x0, b[1] - drop, b[0] * side), V(x1, b[1] - drop, b[0] * side)]
-        la = np.linalg.norm(b - a)
-        uv = [(x1 * WU, 0.004), (x0 * WU, 0.004), (x0 * WU, 0.3), (x1 * WU, 0.3)]
-        if side < 0:
-            q = [q[1], q[0], q[3], q[2]]; uv = [uv[1], uv[0], uv[3], uv[2]]
-        m.quad(*q, *uv, "wood", tint, nu=nu, cast=False)
-        if back:
-            q = [p - V(0, 0.035, 0) for p in (q[1], q[0], q[3], q[2])]
-            m.quad(*q, uv[1], uv[0], uv[3], uv[2], "wood", V(0.34, 0.33, 0.34), nu=1, cast=False)
+        for e in range(nu):
+            xa, xb = x0 + (x1 - x0) * e / nu, x0 + (x1 - x0) * (e + 1) / nu
+            q = [V(xb, a[1] - drop + dy(xb), a[0] * side), V(xa, a[1] - drop + dy(xa), a[0] * side),
+                 V(xa, b[1] - drop + dy(xa), b[0] * side), V(xb, b[1] - drop + dy(xb), b[0] * side)]
+            uv = [(xb * WU, 0.004), (xa * WU, 0.004), (xa * WU, 0.3), (xb * WU, 0.3)]
+            if side < 0:
+                q = [q[1], q[0], q[3], q[2]]; uv = [uv[1], uv[0], uv[3], uv[2]]
+            m.quad(*q, *uv, "wood", tint, cast=False)
+            if back:
+                q = [p + V(0, 0.018, 0) for p in (q[1], q[0], q[3], q[2])]
+                m.quad(*q, uv[1], uv[0], uv[3], uv[2], "wood", V(0.34, 0.33, 0.34), cast=False)
 
 
 VIDRO = V(34, 42, 50)                     # vidro apagado

@@ -66,6 +66,7 @@ int   world_collide(float *x, float *z, float r);
 V3    world_house_point(int n, float lx, float lz);
 /* objeto que estorva a camera: 1 = redondo (raio), 2 = retangular (ver world_cam_wall); altura acima de w_objs[i].y */
 int   world_cam_block(int i, float *r, float *top);
+float world_cam_lamps(int i, V3 p, V3 dir, float dist);
 float world_cam_wall(int i, float x, float z, float dx, float dz);
 float world_house_yaw(int n);
 void  world_draw_terrain(void);

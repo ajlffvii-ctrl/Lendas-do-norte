@@ -36,7 +36,7 @@ static int flipped_early;
 static unsigned int read_count(void);
 static void queue_exec(void);
 static void dma_wait(void);
-static void flip_screen(void);
+static void flip_screen(unsigned int done);
 
 /* ---- vigia de travamento ---- */
 volatile int plat_where;
@@ -141,10 +141,19 @@ void plat_watchdog_start(void)
 static float queue_ms, queue_acc;
 float plat_queue_ms(void) { return queue_ms; }
 
+/* fila dos desenhos do EE. Em serie ela vai ao GS a cada 1200 desenhos (ate 250 KB), entao 384 KB por lado bastam: o gsKit separa
+   1 MB por lado e mais 256 KB para uma fila permanente que nao usamos, e esses 1,5 MB faltavam para o chao de longe caber na VU1 */
+#if defined(LDN_SERIAL) || defined(LDN_SINGLEBUF)
+#define QUEUE_KB 384
+#else
+#define QUEUE_KB 1024
+#endif
+
 static void count_prim(void)
 {
 #if defined(LDN_SERIAL) || defined(LDN_SINGLEBUF)
-    if (++prims >= 1200) {
+    GSQUEUE *q = gs->CurQueue;
+    if (++prims >= 1200 || (u32)q->pool_cur + 98304 >= (u32)q->pool_max[q->dbuf]) {
         unsigned int t0 = read_count();
         int w = plat_where;
         plat_where = 11;
@@ -161,7 +170,7 @@ static void count_prim(void)
     if ((u32)q->pool_cur + 262144 >= (u32)q->pool_max[q->dbuf]) {
         if (!flipped_early) {
             vu1_frame_wait();
-            flip_screen();
+            flip_screen(vs_count - 1);
             flipped_early = 1;
         }
         queue_exec();
@@ -245,6 +254,16 @@ static void queue_exec(void)
     gsKit_queue_exec(gs);
 }
 
+#if defined(LDN_SERIAL) || defined(LDN_SINGLEBUF)
+/* espera o GS desenhar tudo o que ja recebeu: a ultima fila termina com um FINISH */
+static void queue_wait(void)
+{
+    unsigned int t0 = read_count();
+    while (!(GS_CSR_REG & 2) || !dma_idle())
+        if (read_count() - t0 > HALF_SEC) { plat_gpu_reset(); break; }
+}
+#endif
+
 /* fecha um pacote A+D: se escrevemos menos do que o GIFtag diz, completa com NOP (0x7F);
    um registrador a menos fazia o GS ler lixo como registrador (podia travar o GS) */
 static void ad_close(u64 *p0, u64 *p, int nq)
@@ -254,7 +273,10 @@ static void ad_close(u64 *p0, u64 *p, int nq)
 }
 
 /* troca a tela travada em 30 quadros por segundo: a cada 2 vsyncs (se o quadro atrasar, no
-   proximo vsync, como antes). Assim o FPS nao fica pulando entre 30 e 60 */
+   proximo vsync, como antes). Assim o FPS nao fica pulando entre 30 e 60.
+   done: contagem de vsyncs quando o desenho terminou. A troca espera um vsync que comece DEPOIS disso: se ele comecou com o
+   desenho pela metade e a tela trocava logo em seguida, o emulador mostrava por um instante o quadro sem o heroi, que e o ultimo
+   a ser desenhado (piscava quando o quadro passava um pouco do tempo) */
 #ifdef LDN_60FPS
 #define FRAME_VS 1
 #else
@@ -262,7 +284,7 @@ static void ad_close(u64 *p0, u64 *p, int nq)
 #endif
 static unsigned int flip_vs, flip_n = FRAME_VS;
 
-static void flip_screen(void)
+static void flip_screen(unsigned int done)
 {
     if (!vs_ok || gs->FirstFrame) {
         gsKit_sync_flip(gs);
@@ -272,7 +294,7 @@ static void flip_screen(void)
         for (;;) {
             v = vs_count; tv = vs_time;
             /* dentro do apagamento vertical (1 ms) de um vsync que ja e o alvo */
-            if ((int)(v - target) >= 0 && read_count() - tv < 294912u) break;
+            if ((int)(v - target) >= 0 && (int)(v - done) > 0 && read_count() - tv < 294912u) break;
             if (read_count() - t0 > HALF_SEC / 5) break;     /* 100 ms: seguranca */
         }
         flip_n = v - flip_vs;
@@ -332,7 +354,7 @@ int plat_init(void)
     while (!SifIopSync()) {}
     SifInitRpc(0);
 
-    gs = gsKit_init_global();
+    gs = gsKit_init_global_custom(QUEUE_KB * 1024, 8 * 1024);
     gs->PSM = GS_PSM_CT24;
     gs->PSMZ = GS_PSMZ_24;
     gs->ZBuffering = GS_SETTING_ON;
@@ -1060,20 +1082,20 @@ void plat_end(void)
     vu1_frame_kick();
     plat_where = 8;
     vu1_frame_wait();
+    plat_where = 9;
+    /* reflexos, sombras, arvores de longe e particulas por cima da cena (a VU1 ja desenhou). Mesmo sem nenhum deles vai uma fila
+       curta: o FINISH dela diz que o GS acabou o quadro inteiro, e so entao ele pode aparecer */
+    rfl_flush();
+    shd_flush();
+    tspr_flush();
+    fx_flush();
+    fx_end();
+    queue_exec();
+    queue_wait();
     now = read_count();
     wait_ms = wait_ms * 0.9f + 0.1f * ((float)(now - t0) / 294912.0f);
-    plat_where = 9;
-    if (nspr || nshd || nrfl || ntspr) {
-        /* reflexos, sombras, arvores de longe e particulas por cima da cena (a VU1 ja desenhou) */
-        rfl_flush();
-        shd_flush();
-        tspr_flush();
-        fx_flush();
-        fx_end();
-        queue_exec();
-    }
     plat_where = 10;
-    flip_screen();
+    flip_screen(vs_count);
     wd_frames++;
 #else
 
@@ -1087,7 +1109,7 @@ void plat_end(void)
         vu1_frame_wait();
         now = read_count();
         wait_ms = wait_ms * 0.9f + 0.1f * ((float)(now - t0) / 294912.0f);
-        flip_screen();
+        flip_screen(now - t0 > 29491u ? vs_count : vs_count - 1);      /* se nao esperou, ja estava pronto antes */
     }
     flipped_early = 0;
     if (nspr || nshd || nrfl || ntspr) { rfl_flush(); shd_flush(); tspr_flush(); fx_flush(); fx_end(); }

@@ -107,11 +107,18 @@ e é solta a 40 m; de longe fica só a leve (`skin_variant_stream` em `src/skin.
 até 32 KB ligados em corrente (`SEG_QW` em `src/vu1.c`) e montada em duas passadas, sem cópia intermediária: a roupa do herói
 tem ~1 MB e, com a memória picotada, às vezes não havia um pedaço livre desse tamanho; aí o EE desenhava o herói sozinho
 (26 ms) e o jogo caía para 20 FPS. Se mesmo assim faltar memória, a malha é tentada de novo a cada 128 quadros, e o chão de
-longe é o primeiro a ceder o lugar. O terreno que aparece na tela fica todo pronto para a VU1 (até 68 m; 30 m com a memória
-apertada), e só os lotes que encostam na câmera passam pelo EE, que recorta.
+longe é o primeiro a ceder o lugar. O terreno que aparece na tela fica todo pronto para a VU1 (até 68 m; com a memória
+apertada esse raio encolhe aos poucos, até 30 m), e só os lotes que encostam na câmera passam pelo EE, que recorta. As filas
+de desenho do gsKit têm 384 KB cada: o padrão dele (1 MB, e mais uma fila que o jogo não usa) tirava 1,5 MB, e aí o chão de
+longe não cabia, era redesenhado pelo EE em todo quadro (13 a 34 ms) e o jogo caía para 20 FPS. Os pedaços pesados do chão
+(praças e bifurcação) são montados em dois quadros, para nenhum passar do tempo.
+
+**Quadro inteiro**: a tela só troca depois que a VU1 terminou e o GS avisou (FINISH) que desenhou tudo, e no vsync seguinte
+(`flip_screen` e `queue_wait` em `src/platform_ps2.c`). Antes, quando um quadro passava um pouco do tempo, ela trocava com o
+desenho pela metade e o herói, os moradores e o capim, que são os últimos, piscavam.
 
 **Medidor de desempenho**: `EE a/b P` diz quantas partes de personagem o EE está desenhando no lugar da VU1, e o `F` ao lado de
-`VU` conta as malhas que não couberam na memória. O normal é `F0`, `JOG` perto de 1 ms e `TER` de 2 a 4 ms.
+`VU` conta as malhas que não couberam na memória. O normal é `F0`, `JOG` perto de 1 ms e `TER` de 2 a 7 ms.
 
 **Metal com reflexo**: lâminas, aros e rebites usam uma textura de reflexo (matcap) gerada por
 `tools/make_textures.py` (céu claro, horizonte, chão quente e brilhos). A VU1 tem um laço próprio para isso

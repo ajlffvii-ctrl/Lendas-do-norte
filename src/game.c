@@ -3118,7 +3118,9 @@ static void villagers_update(float dt)
     }
 }
 
-/* sombra macia no chao, uma grade 2 x 2 que segue o terreno (desenhada depois da cena, escurecendo) */
+/* sombra macia no chao, uma grade 2 x 2 que segue o terreno (desenhada depois da cena, escurecendo). Fica por cima das estradas e do
+   calcamento das pracas (5,2 cm acima do terreno): mais baixa, sumia ali */
+#define SHADOW_LIFT 0.064f
 static void draw_shadow(float x, float z, float rad, int alpha)
 {
     alpha = (int)((float)alpha * (1.0f - 0.7f * night_k()));
@@ -3131,7 +3133,7 @@ static void draw_shadow(float x, float z, float rad, int alpha)
     for (i = 0; i <= N; i++)
         for (j = 0; j <= N; j++) {
             float dx = ((float)i / N - 0.5f) * 2.0f * rad, dz = ((float)j / N - 0.5f) * 2.0f * rad;
-            V3 p = r_to_view(v3(x + dx, world_height(x + dx, z + dz) + 0.05f, z + dz));
+            V3 p = r_to_view(v3(x + dx, world_height(x + dx, z + dz) + SHADOW_LIFT, z + dz));
             g[i][j].x = p.x; g[i][j].y = p.y; g[i][j].z = p.z;
             g[i][j].r = g[i][j].g = g[i][j].b = 0;
             g[i][j].u = 0.5f * ((float)i / N);                /* celula do disco no atlas (canto de baixo, esquerda) */
@@ -3181,6 +3183,13 @@ static void draw_villager(int i)
     if (lit) r_firelight_end();
 }
 
+/* a camera entrou no corpo de alguem que passou por ela? Ele some enquanto isso, em vez de tapar a tela por dentro */
+static int cam_in_body(V3 o, float s)
+{
+    V3 c = r_cam_pos();
+    return dist2d(c.x, c.z, o.x, o.z) < 0.45f * s && c.y > o.y - 0.2f && c.y < o.y + 2.0f * s;
+}
+
 /* Bjorn e os moradores a vista, em grupos pela textura da roupa (cada uma vai uma vez so por quadro para a memoria de
    video); dentro do grupo, quem esta perto primeiro (a imagem grande tambem serve para quem esta longe) */
 static void draw_villagers(void)
@@ -3192,7 +3201,7 @@ static void draw_villagers(void)
         int var = i < 0 ? npc_var : vil[i].variant;
         V3 o = v3(x, world_height(x, z), z);
         if (!skin_variant_ready(var) || dist2d(pl.x, pl.z, x, z) > 60.0f) continue;
-        if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), 1.2f)) continue;
+        if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), 1.2f) || cam_in_body(o, 1.0f)) continue;
         t.i = i; t.tex = skin_variant_tex(var); t.d = r_view_dist(o);
         for (k = n++; k > 0 && (ls[k - 1].tex > t.tex || (ls[k - 1].tex == t.tex && ls[k - 1].d > t.d)); k--) ls[k] = ls[k - 1];
         ls[k] = t;
@@ -4160,7 +4169,7 @@ static void draw_enemy(int i)
         if (e->dead_t > 2.0f) o.y -= (e->dead_t - 2.0f) * 0.8f;
     }
     if (dist2d(pl.x, pl.z, e->x, e->z) > 70.0f) return;
-    if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), e->boss ? 2.2f : e->type == EN_BEAR ? 2.2f : 1.5f)) return;
+    if (!r_sphere_visible(v3(o.x, o.y + 1.0f, o.z), e->boss ? 2.2f : e->type == EN_BEAR ? 2.2f : 1.5f) || cam_in_body(o, sc)) return;
     if (e->type == EN_BEAR) {
         if (e->aggro && e->alive) skin_draw(&skin_bear, &e->sa, o, e->yaw, kinds[EN_BEAR].scale, col(70, 40, 30), 0.22f, SKIN_ALL_PARTS, 0);
         else skin_draw(&skin_bear, &e->sa, o, e->yaw, kinds[EN_BEAR].scale, col(0, 0, 0), 0.0f, SKIN_ALL_PARTS, 0);
@@ -4774,6 +4783,7 @@ void game_render(void)
         {
         static float tn[24][4];
         int ntn = world_trees_near(target.x, target.z, 10.0f, tn, 24);
+        V3 braco = v3(-sinf(cam.yaw) * cosf(cam.pitch), sinf(cam.pitch), -cosf(cam.yaw) * cosf(cam.pitch));
         for (i = 0; i < w_nobjs + 2 + ntn; i++) {
             float dx = -sinf(cam.yaw), dz = -cosf(cam.yaw), ox, oz, t, px, pz;
             float r, top, bx, by, bz;
@@ -4785,6 +4795,7 @@ void game_render(void)
             } else if (i < w_nobjs) {
                 const Obj *o = &w_objs[i];
                 bx = o->x; by = o->y; bz = o->z;
+                if (fabsf(bx - target.x) < 9.0f && fabsf(bz - target.z) < 9.0f) dist = world_cam_lamps(i, target, braco, dist);
                 kind = world_cam_block(i, &r, &top);
                 if (!kind) continue;   /* cerca, placa e fogueira nao seguram a camera */
             } else {

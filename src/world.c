@@ -1191,23 +1191,36 @@ static float canto_fit(Canto *c, int r, float *s)
     return n ? e - c->volta : c->volta - e;
 }
 
-/* textura num ponto perto do canto e a distancia (metros) ate a linha; va e vb: a das beiras de kx e ky ali (valem alem das pontas) */
-static float canto_v(const Canto *c, float x, float z, float va, float vb, float *dist)
+/* ponto da linha do canto mais perto de (x, z) */
+static int canto_perto(const Canto *c, float x, float z)
 {
-    float b2 = 1e9f, v = va;
-    int i;
-    for (i = 0; i + 1 < c->n; i++) {
-        float dx = c->x[i + 1] - c->x[i], dz = c->z[i + 1] - c->z[i], ex = x - c->x[i], ez = z - c->z[i], t = (ex * dx + ez * dz) / (dx * dx + dz * dz), d2;
-        t = clampf(t, 0.0f, 1.0f);
+    int i, m = 0;
+    float b2 = 1e9f;
+    for (i = 0; i < c->n; i++) {
+        float ex = x - c->x[i], ez = z - c->z[i], d2 = ex * ex + ez * ez;
+        if (d2 < b2) { b2 = d2; m = i; }
+    }
+    return m;
+}
+
+/* textura num ponto perto do canto e a distancia (metros, + para o lado da grama) ate a linha. m: o ponto dela mais perto da celula.
+   va e vb: a textura das beiras de kx e ky ali (valem alem das pontas) */
+static float canto_v(const Canto *c, int m, float x, float z, float va, float vb, float *dist)
+{
+    float b2 = 1e9f, v = va, side = 0.0f;
+    int i, i1 = m + 7 < c->n - 1 ? m + 7 : c->n - 1;
+    for (i = m > 7 ? m - 7 : 0; i < i1; i++) {
+        float dx = c->x[i + 1] - c->x[i], dz = c->z[i + 1] - c->z[i], ex = x - c->x[i], ez = z - c->z[i], t, d2, sd = ex * dz - ez * dx;
+        t = clampf((ex * dx + ez * dz) / (dx * dx + dz * dz), 0.0f, 1.0f);
         ex -= dx * t; ez -= dz * t;
         d2 = ex * ex + ez * ez;
         if (d2 >= b2) continue;
-        b2 = d2;
+        b2 = d2; side = sd;
         if (i == 0 && t <= 0.0f) v = va;
         else if (i + 2 == c->n && t >= 1.0f) v = vb + c->volta;
         else v = c->v0 + c->rep * (c->l[i] + (c->l[i + 1] - c->l[i]) * t);
     }
-    *dist = sqrtf(b2);
+    *dist = side > 0.0f ? -sqrtf(b2) : sqrtf(b2);          /* a textura cresce com a terra a direita */
     return v;
 }
 
@@ -1276,6 +1289,7 @@ static void rb_vert(int a, int b, CV *p)
     p->d = p->s = 0.0f;
 }
 
+static void emit_count(const GVert *q, int n, int tex);      /* primeira passada da malha: so conta */
 typedef struct { int k; float d[CHUNK + 1][CHUNK + 1], s[CHUNK + 1][CHUNK + 1], f[CHUNK + 1][CHUNK + 1]; } PrimGrid;
 static const int cell_v[4][2] = { { 0, 0 }, { 0, 1 }, { 1, 1 }, { 1, 0 } };      /* em volta; triangulos (0 1 2) e (0 2 3) */
 static Col road_c[2];
@@ -1348,48 +1362,59 @@ static void dirt_cell(const PrimGrid *g, int a, int b, int detail, GEmit emit)
 
 /* a malha de um pedaco e montada em duas passadas seguidas (contar e guardar): a segunda aproveita as medidas da primeira */
 #define UNI_MAX 24
-static int road_again, n_uni;
+static int road_again, n_uni, road_ci = -1, road_cj;      /* road_ci, road_cj: o pedaco medido por ultimo, completo */
 static struct { float d[UNI_N + 1][UNI_N + 1], s[UNI_N + 1][UNI_N + 1]; } uni_mem[UNI_MAX];
 
-/* celula em que duas se encontram: a uniao e medida de novo em pedacos menores. kb < 0: so a estrada ka, na ponta dela */
-static void union_cell(int ka, int kb, int a, int b, GEmit emit)
+/* celula em que duas se encontram: a uniao e medida em pedacos menores, com as distancias de cada uma interpoladas nos triangulos do
+   terreno (como nas celulas vizinhas). gb = NULL: so a estrada ga, na ponta dela */
+static void union_cell(const PrimGrid *ga, const PrimGrid *gb, int a, int b, GEmit emit)
 {
     CV c[4], g[UNI_N + 1][UNI_N + 1];
-    float mn = 1e9f, mx = -1e9f, th0 = 0.0f;
-    int i, j, q, mem = n_uni++, pronto = road_again && mem < UNI_MAX;
-    if (kb >= 0 && ka > kb) { q = ka; ka = kb; kb = q; }
-    for (q = 0; q < 4; q++) rb_vert(a + cell_v[q][0], b + cell_v[q][1], &c[q]);
-    if (kb >= N_ROADS && !pronto) praca_d(kb - N_ROADS, 0.5f * (c[0].x + c[2].x), 0.5f * (c[0].z + c[2].z), &th0);
+    float mn = 1e9f, mx = -1e9f, da_[4], sa_[4], db_[4], sb_[4], th0 = 0.0f;
+    int i, j, q, ka, kb, mem = n_uni++, pronto = road_again && mem < UNI_MAX, m = -1, mc = -1;
+    if (gb && ga->k > gb->k) { const PrimGrid *t = ga; ga = gb; gb = t; }
+    ka = ga->k; kb = gb ? gb->k : -1;
+    for (q = 0; q < 4; q++) {
+        int u = a + cell_v[q][0], v = b + cell_v[q][1];
+        rb_vert(u, v, &c[q]);
+        da_[q] = ga->d[u][v]; sa_[q] = ga->s[u][v];
+        db_[q] = gb ? gb->d[u][v] : 99.0f; sb_[q] = gb ? gb->s[u][v] : 0.0f;
+    }
+    if (kb >= N_ROADS && !pronto) {              /* a volta do angulo, a partir do meio da celula */
+        praca_d(kb - N_ROADS, 0.5f * (c[0].x + c[2].x), 0.5f * (c[0].z + c[2].z), &th0);
+        for (q = 0; q < 4; q++) { if (sb_[q] - th0 > PI_F) sb_[q] -= 2.0f * PI_F; else if (th0 - sb_[q] > PI_F) sb_[q] += 2.0f * PI_F; }
+    }
     for (i = 0; i <= UNI_N; i++)
         for (j = 0; j <= UNI_N; j++) {
             /* a borda passa 2,5 cm para cima da celula vizinha: sem frestas onde o lado dela nao tem vertices */
             float u = (float)i / UNI_N + (i == 0 ? -0.0125f : i == UNI_N ? 0.0125f : 0.0f), v = (float)j / UNI_N + (j == 0 ? -0.0125f : j == UNI_N ? 0.0125f : 0.0f);
-            const float *p0 = (const float *)&c[0], *p1 = (const float *)&c[i >= j ? 3 : 1], *p2 = (const float *)&c[2];
-            float w1 = i >= j ? u - v : v - u, w2 = i >= j ? v : u, da, sa, db, sb, fa = 99.0f, fb = 99.0f, va = 0.0f, vb = 0.0f, k, t;
+            int q1 = i >= j ? 3 : 1;
+            const float *p0 = (const float *)&c[0], *p1 = (const float *)&c[q1], *p2 = (const float *)&c[2];
+            float w1 = i >= j ? u - v : v - u, w2 = i >= j ? v : u, w0 = 1.0f - w1 - w2, da, sa, db, sb, fa, fb = 99.0f, va, vb = 0.0f, k, t;
             float *o = (float *)&g[i][j];
-            for (q = 0; q < 8; q++) o[q] = p0[q] + (p1[q] - p0[q]) * w1 + (p2[q] - p0[q]) * w2;
+            for (q = 0; q < 8; q++) o[q] = p0[q] * w0 + p1[q] * w1 + p2[q] * w2;
             if (pronto) {
                 g[i][j].d = uni_mem[mem].d[i][j]; g[i][j].s = uni_mem[mem].s[i][j];
                 mn = fminf(mn, g[i][j].d); mx = fmaxf(mx, g[i][j].d);
                 continue;
             }
-            if (prim_eval(ka, g[i][j].x, g[i][j].z, &da, &sa)) { fa = prim_f(ka, da, sa); va = kb < 0 ? ponta_v(ka, da, sa) : beira_v(ka, da, sa); } else da = 99.0f;
-            if (kb >= 0 && prim_eval(kb, g[i][j].x, g[i][j].z, &db, &sb)) {
-                if (kb >= N_ROADS) { if (sb - th0 > PI_F) sb -= 2.0f * PI_F; else if (th0 - sb > PI_F) sb += 2.0f * PI_F; }
-                fb = prim_f(kb, db, sb); vb = beira_v(kb, db, sb);
-            } else db = 99.0f;
+            da = da_[0] * w0 + da_[q1] * w1 + da_[2] * w2; sa = sa_[0] * w0 + sa_[q1] * w1 + sa_[2] * w2;
+            db = db_[0] * w0 + db_[q1] * w1 + db_[2] * w2; sb = sb_[0] * w0 + sb_[q1] * w1 + sb_[2] * w2;
+            fa = prim_f(ka, da, sa); va = kb < 0 ? ponta_v(ka, da, sa) : beira_v(ka, da, sa);
+            if (kb >= 0) { fb = prim_f(kb, db, sb); vb = beira_v(kb, db, sb); }
             k = kb < 0 ? 0.0f : uni_k(ka, da, kb, db);
             t = k > 0.0f ? clampf(0.5f + 0.5f * (fb - fa) / k, 0.0f, 1.0f) : fa <= fb ? 1.0f : 0.0f;
             if (kb == 3 && da < 0.0f) t = 1.0f;    /* do outro lado da estrada o desvio nao conta: ele nasce em cima dela */
             g[i][j].d = fb + (fa - fb) * t - k * t * (1.0f - t);
             g[i][j].s = t >= 0.5f ? va : vb;
             if (k > 0.0f && g[i][j].d > EDGE_D0 - 0.8f && g[i][j].d < EDGE_D1 + 0.8f) {
-                const Canto *cn = &cantos[kb < N_ROADS ? 12 : ka * 4 + (kb > N_ROADS ? 2 : 0) + (da < 0.0f)];
+                int ic = kb < N_ROADS ? 12 : ka * 4 + (kb > N_ROADS ? 2 : 0) + (da < 0.0f);
+                const Canto *cn = &cantos[ic];
                 float r, w = lerpf(kb < N_ROADS ? road_ws(kb, sb) : 1.0f, road_ws(ka, sa), t);
-                g[i][j].s = cn->kx == ka ? canto_v(cn, g[i][j].x, g[i][j].z, va, vb, &r) : canto_v(cn, g[i][j].x, g[i][j].z, vb, va, &r);
+                if (ic != mc) { mc = ic; m = canto_perto(cn, 0.5f * (c[0].x + c[2].x), 0.5f * (c[0].z + c[2].z)); }
+                g[i][j].s = cn->kx == ka ? canto_v(cn, m, g[i][j].x, g[i][j].z, va, vb, &r) : canto_v(cn, m, g[i][j].x, g[i][j].z, vb, va, &r);
                 /* na curva a beira tem a mesma largura: mede a partir da linha do canto */
-                r = g[i][j].d < BEIRA_M ? BEIRA_M - r / w : BEIRA_M + r / w;
-                g[i][j].d = lerpf(g[i][j].d, r, smooth(0.0f, 0.5f, 1.0f - fabsf(fa - fb) / k));
+                g[i][j].d = lerpf(g[i][j].d, BEIRA_M + r / w, smooth(0.0f, 0.5f, 1.0f - fabsf(fa - fb) / k));
             }
             if (mem < UNI_MAX) { uni_mem[mem].d[i][j] = g[i][j].d; uni_mem[mem].s[i][j] = g[i][j].s; }
             mn = fminf(mn, g[i][j].d); mx = fmaxf(mx, g[i][j].d);
@@ -1414,7 +1439,7 @@ static void chunk_roads(int ci, int cj, int detail, GEmit emit)
     float x0 = (float)(ci * CHUNK) * W_CELL, z0 = (float)(cj * CHUNK) * W_CELL, x1 = x0 + CHUNK * W_CELL, z1 = z0 + CHUNK * W_CELL;
     int i, j, k, a, b, q, t;
     n_uni = 0;
-    if (!road_again) np = 0;
+    if (!road_again) { np = 0; road_ci = detail ? ci : -1; road_cj = cj; }
     for (k = 0; k < N_PRIM && np < 6 && !road_again; k++) {
         PrimGrid *g = &pg[np];
         if (k < N_ROADS) { if (!road_in_cell(k, x0, z0, x1, z1)) continue; }
@@ -1424,11 +1449,17 @@ static void chunk_roads(int ci, int cj, int detail, GEmit emit)
             if (v[0] + r < x0 || v[0] - r > x1 || v[1] + r < z0 || v[1] - r > z1) continue;
         }
         g->k = k; np++;
-        for (a = 0; a <= CHUNK; a++)
-            for (b = 0; b <= CHUNK; b++) {
-                if (!prim_eval(k, x0 + (float)a * W_CELL, z0 + (float)b * W_CELL, &g->d[a][b], &g->s[a][b])) g->d[a][b] = g->f[a][b] = 99.0f, g->s[a][b] = 0.0f;
-                else g->f[a][b] = prim_f(k, g->d[a][b], g->s[a][b]);
-            }
+        {
+            int tr = -1, tr0 = -1, perto;                /* trecho da estrada: o do ponto anterior e o do comeco da fileira */
+            for (a = 0; a <= CHUNK; a++)
+                for (b = 0, tr = tr0; b <= CHUNK; b++) {
+                    float x = x0 + (float)a * W_CELL, z = z0 + (float)b * W_CELL, *d = &g->d[a][b], *s = &g->s[a][b];
+                    if (k >= N_ROADS) perto = prim_eval(k, x, z, d, s);
+                    else if ((perto = road_coords_from(k, &tr, x, z, d, s)) != 0) *d /= road_ws(k, *s);
+                    if (b == 0) tr0 = tr;
+                    if (perto) g->f[a][b] = prim_f(k, *d, *s); else { *d = g->f[a][b] = 99.0f; *s = 0.0f; }
+                }
+        }
     }
     if (!np) return;
     if (!road_again) {
@@ -1467,9 +1498,9 @@ static void chunk_roads(int ci, int cj, int detail, GEmit emit)
             const PrimGrid *g = &pg[manda];
             int ponta = 0;
             if (g->k == 3) { float s0, s1; road_span(3, &s0, &s1); for (q = 0; q < 4; q++) if (g->s[a + cell_v[q][0]][b + cell_v[q][1]] > s1) ponta = 1; }
-            if (ponta) union_cell(3, -1, a, b, emit); else dirt_cell(g, a, b, 1, emit);
+            if (ponta) union_cell(g, NULL, a, b, emit); else dirt_cell(g, a, b, 1, emit);
         }
-        else if (nn > 1) union_cell(pg[near[0]].k, pg[near[1]].k, a, b, emit);
+        else if (nn > 1) union_cell(&pg[near[0]], &pg[near[1]], a, b, emit);
     }
     if (!detail) return;
     /* sulcos das rodas, cada estrada com os seus: os do desvio nascem em cima dos da estrada e vao se separando */
@@ -1514,38 +1545,48 @@ static void chunk_roads(int ci, int cj, int detail, GEmit emit)
     }
 }
 
-/* calcamento da praca: fileiras de pedras em volta do poco (a terra debaixo dele vem de chunk_roads). O chao das vilas e plano */
+/* calcamento da praca: fileiras de pedras em volta do poco (a terra debaixo dele vem de chunk_roads). O chao das vilas e plano.
+   Vai em fatias, do poco para fora: cada lote da VU1 fica um pedaco compacto da praca, e so os que encostam na camera passam pelo EE */
+#define PAV_MAX   40                     /* pedras na maior fileira */
+#define PAV_FATIAS 8
 static void chunk_plaza(int ci, int cj, int detail, GEmit emit)
 {
+    static GVert w[PAV_MAX + 1][2];      /* cada quina da fileira uma vez so: 0 dentro, 1 fora */
     float x0 = (float)(ci * CHUNK) * W_CELL, z0 = (float)(cj * CHUNK) * W_CELL, x1 = x0 + CHUNK * W_CELL, z1 = z0 + CHUNK * W_CELL;
-    int v, k, nl = -1, q, anel;
+    int v, k, o, nl = -1, fat, anel;
     V3 L[12];
     if (!detail) return;
     for (v = 0; v < 4; v++) {
         float vx = vilas[v][0], vz = vilas[v][1], rp = praca_r(v) - 2.5f;
         int nr = (int)((rp - 1.7f) / 0.5f);
         if (vx + rp < x0 || vx - rp > x1 || vz + rp < z0 || vz - rp > z1) continue;
-        if (nl < 0) nl = chunk_lamps(ci, cj, L, 12);
-        for (anel = 0; anel < nr; anel++) {
-            int N = 14 + anel * 2;
-            float ra = 1.7f + 0.5f * (float)anel, rb = ra + 0.5f, rep = floorf((ra + 0.25f) * 6.2832f / 1.78f + 0.5f);
+        if (nl < 0 && emit != emit_count) nl = chunk_lamps(ci, cj, L, 12);
+        for (fat = 0; fat < PAV_FATIAS; fat++) for (anel = 0; anel < nr; anel++) {
+            int N = 14 + anel * 2, k1 = N * (fat + 1) / PAV_FATIAS, pronta = -1;
+            float ra = 1.7f + 0.5f * (float)anel, rep = floorf((ra + 0.25f) * 6.2832f / 1.78f + 0.5f), v0 = hash2(anel + 4, v);
             if (rep < 1.0f) rep = 1.0f;
-            for (k = 0; k < N; k++) {
+            for (k = N * fat / PAV_FATIAS; k < k1; k++) {
                 GVert f[4];
-                float am = ((float)k + 0.5f) * 6.2831853f / (float)N, cx = vx + sinf(am) * (ra + rb) * 0.5f, cz = vz + cosf(am) * (ra + rb) * 0.5f;
+                float am = ((float)k + 0.5f) * 6.2831853f / (float)N, cx = vx + sinf(am) * (ra + 0.25f), cz = vz + cosf(am) * (ra + 0.25f);
+                int e;
                 if (cx < x0 || cx >= x1 || cz < z0 || cz >= z1) continue;                 /* cada face fica num pedaco so */
-                for (q = 0; q < 4; q++) {
-                    int o = q == 1 || q == 2, h = q >= 2;                                 /* 0 dentro/antes, 1 fora/antes, 2 fora/depois, 3 dentro/depois */
-                    float an = (float)(k + h) * 6.2831853f / (float)N, r = o ? rb : ra, sh;
-                    int xi, zi;
-                    f[q].x = vx + sinf(an) * r; f[q].z = vz + cosf(an) * r; f[q].y = 5.052f;
-                    xi = (int)(f[q].x / W_CELL + 0.5f); zi = (int)(f[q].z / W_CELL + 0.5f);
-                    sh = 1.02f * (0.90f + 0.18f * vnoise(f[q].x * 0.9f, f[q].z * 0.9f)) * clampf(vcol_get(xi, zi).g / 104.0f, 0.62f, 1.0f);
-                    f[q].r = f[q].g = f[q].b = tex_road_gain * sh * (0.90f + 0.22f * hash2(anel * 31 + v, k + h == N ? 0 : k + h));
-                    f[q].u = o ? TXU(126.5f) : TXU(93.5f);
-                    f[q].v = (float)(k + h) * rep / (float)N + hash2(anel + 4, v);
-                    f[q].nl = nl > 0 ? lamp_ground(v3(f[q].x, f[q].y, f[q].z), L, nl) : 0.0f;
+                if (emit == emit_count) { emit(f, 4, TX_ESTRADA); continue; }             /* so contando: tanto faz onde fica */
+                for (e = pronta == k ? k + 1 : k; e <= k + 1; e++) {
+                    float an = (float)e * 6.2831853f / (float)N, sn = sinf(an), cs = cosf(an);
+                    float tom = tex_road_gain * 1.02f * (0.90f + 0.22f * hash2(anel * 31 + v, e == N ? 0 : e));
+                    for (o = 0; o < 2; o++) {
+                        GVert *p = &w[e][o];
+                        float r = ra + 0.5f * (float)o;
+                        p->x = vx + sn * r; p->z = vz + cs * r; p->y = 5.052f;
+                        p->r = p->g = p->b = tom * (0.90f + 0.18f * vnoise(p->x * 0.9f, p->z * 0.9f)) *
+                                             clampf(vcol_get((int)(p->x / W_CELL + 0.5f), (int)(p->z / W_CELL + 0.5f)).g / 104.0f, 0.62f, 1.0f);
+                        p->u = o ? TXU(126.5f) : TXU(93.5f);
+                        p->v = (float)e * rep / (float)N + v0;
+                        p->nl = nl > 0 ? lamp_ground(v3(p->x, p->y, p->z), L, nl) : 0.0f;
+                    }
                 }
+                pronta = k + 1;
+                f[0] = w[k][0]; f[1] = w[k][1]; f[2] = w[k + 1][1]; f[3] = w[k + 1][0];
                 emit(f, 4, TX_ESTRADA);
             }
         }
@@ -1589,12 +1630,15 @@ static void chunk_cells(int ci, int cj, GEmit emit)
 #define CH_FAR_R   68.0f
 #define CH_NEAR_R  30.0f
 #define CH_KEEP    12.0f      /* folga para soltar (nao montar e soltar na divisa) */
+#define PRE_MAX    6000
+static unsigned char pre_face[PRE_MAX];                 /* as faces da primeira passada: textura (0x80 = quadrilatero) */
+static int pre_n, pre_ci = -1, pre_cj;
 static void emit_count(const GVert *q, int n, int tex)
 {
     int kind = vu1_tex_static(tex);
     (void)q;
-    if (n == 4 && kind) vu1_mesh_quad(kind);
-    else for (n -= 2; n > 0; n--) vu1_mesh_tri(kind);
+    if (n == 4 && kind) { if (pre_n < PRE_MAX) pre_face[pre_n++] = (unsigned char)(0x80 | kind); }
+    else for (n -= 2; n > 0; n--) if (pre_n < PRE_MAX) pre_face[pre_n++] = (unsigned char)kind;
 }
 static float mesh_lamp;                /* a maior luz de lampiao na malha que esta sendo montada */
 static void emit_mesh(const GVert *q, int n, int tex)
@@ -1610,14 +1654,24 @@ static void emit_mesh(const GVert *q, int n, int tex)
         if (v->nl > mesh_lamp) mesh_lamp = v->nl;
     }
 }
+/* uma passada so conta as faces e a outra faz os vertices; nos pedacos pesados (praca, bifurcacao) cada uma vai num quadro, para nao
+   pesar tudo em um so: -1 com pre_ci >= 0 = falta a segunda */
 static int build_chunk(int i, int j)
 {
-    int m;
-    if (!vu1_ready() || !vu1_mesh_begin2(6000)) return -1;
-    chunk_cells(i, j, emit_count); chunk_roads(i, j, 1, emit_count); chunk_plaza(i, j, 1, emit_count);
+    int m, k;
+    if (!vu1_ready()) return -1;
+    if (pre_ci != i || pre_cj != j) {
+        pre_n = 0;
+        chunk_cells(i, j, emit_count); chunk_roads(i, j, 1, emit_count); chunk_plaza(i, j, 1, emit_count);
+        pre_ci = i; pre_cj = j;
+        if (pre_n > 250) return -1;
+    }
+    pre_ci = -1;
+    if (!vu1_mesh_begin2(pre_n * 2 + 2)) return -1;
+    for (k = 0; k < pre_n; k++) if (pre_face[k] & 0x80) vu1_mesh_quad(pre_face[k] & 0x7f); else vu1_mesh_tri(pre_face[k]);
     if (!vu1_mesh_layout()) return -1;
     mesh_lamp = 0.0f;
-    road_again = 1;                              /* o mesmo pedaco: vale o que a primeira passada mediu */
+    road_again = road_ci == i && road_cj == j;   /* o mesmo pedaco: vale o que a primeira passada mediu */
     chunk_cells(i, j, emit_mesh); chunk_roads(i, j, 1, emit_mesh); chunk_plaza(i, j, 1, emit_mesh);
     road_again = 0;
     m = vu1_mesh_end();
@@ -2323,7 +2377,6 @@ void world_draw_terrain(void)
 {
     static VV vv[CHUNK + 1][CHUNK + 1];
     float V[12];
-    static int far_ok;
     int ci, cj, a, b, miss = 0, bi[2] = { -1, -1 }, bj[2] = { -1, -1 };
     float bd[2] = { 1e9f, 1e9f }, ch_r;
     V3 cp0 = r_cam_pos();
@@ -2334,13 +2387,17 @@ void world_draw_terrain(void)
     memcpy(ee_V, V, sizeof(V));
     ee_linv = linv;
     ee_lampk = world_lamp_k() * linv;
-    {   /* memoria apertada (ou uma malha que nao coube): o chao de longe e o primeiro a ceder o lugar */
+    {   /* ate onde o chao vai pela VU1: com folga, tudo o que aparece (leva ~1,2 MB); com a memoria apertada (ou uma malha que nao
+           coube) o chao de longe e o primeiro a ceder o lugar, aos poucos. O que fica de fora o EE desenha, bem mais devagar */
+        static float raio = CH_FAR_R;
         static int fails, hold;
         float mb = plat_free_mb();
-        if (vu1_fail_count != fails || (far_ok && mb < 1.8f)) { fails = vu1_fail_count; hold = 600; }
-        if (hold > 0) { hold--; far_ok = 0; }
-        else if (mb > 3.4f) far_ok = 1;              /* o chao de longe leva ate ~1,2 MB */
-        ch_r = far_ok ? CH_FAR_R : CH_NEAR_R;
+        if (vu1_fail_count != fails) { fails = vu1_fail_count; raio -= 8.0f; hold = 300; }
+        else if (mb < 1.3f) { raio -= 0.5f; hold = 300; }
+        else if (hold > 0) hold--;
+        else if (mb > 1.9f) raio += 0.25f;
+        raio = clampf(raio, CH_NEAR_R, CH_FAR_R);
+        ch_r = raio;
     }
     {   /* a luz dos lampioes ou a escuridao mudaram de passo: as malhas com lampiao por perto precisam da luz nova */
         int lv = (int)(w_window_light * 16.0f + 0.5f), key;
@@ -2452,9 +2509,12 @@ void world_draw_terrain(void)
                         r_tri_view_tex(&q[0], &q[1], &q[2], ground_tex(i, j));
                     }
                 }
-            /* estradas e pracas: completas so perto (no PC sempre passam por aqui) */
-            chunk_plaza(ci, cj, dc < 34.0f, emit_ee);
-            chunk_roads(ci, cj, dc < 34.0f, emit_ee);
+            /* estradas e pracas: completas so perto (no PC sempre passam por aqui). Medir a estrada custa caro: num pedaco de longe
+               que ja vai ganhar a malha da VU1 (um por quadro), ela espera a malha */
+            if (!vu1_active() || dc < 40.0f || dc >= ch_r) {
+                chunk_plaza(ci, cj, dc < 34.0f, emit_ee);
+                chunk_roads(ci, cj, dc < 34.0f, emit_ee);
+            }
 
             /* agua perto da camera: pelo EE (recorta), com a mesma cor por profundidade */
           water_ee:
@@ -2480,7 +2540,7 @@ void world_draw_terrain(void)
         } }
     /* um pedaco por quadro; dois depois de um salto (carregar o jogo, acordar na vila), quando faltam muitos */
     if (vu1_ready())
-        for (a = 0; a < (miss > 12 ? 2 : 1); a++) if (bi[a] >= 0) ch_vu[bi[a]][bj[a]] = build_chunk(bi[a], bj[a]);
+        for (a = 0; a < (miss > 12 && pre_ci < 0 ? 2 : 1); a++) if (bi[a] >= 0) ch_vu[bi[a]][bj[a]] = build_chunk(bi[a], bj[a]);
 }
 
 /* lenha e brasas: as chamas e a fumaca sao particulas (game.c, world_fires). As fogueiras dos acampamentos (s = 1) so ficam acesas a
@@ -2718,6 +2778,7 @@ int world_chimneys(float px, float pz, float range, V3 *pos, int max)
     return n;
 }
 
+#define LAMP_CAM_R 0.8f
 int world_cam_block(int i, float *r, float *top)
 {
     const Obj *o = &w_objs[i];
@@ -2728,6 +2789,24 @@ int world_cam_block(int i, float *r, float *top)
     p = &prop_info[o->model];
     *r = p->camr * o->s; *top = p->camtop * o->s;
     return p->camr <= 0.0f ? 0 : p->hz > 0.0f ? 2 : 1;
+}
+
+/* lampioes pendurados nas casas e nos postes: a camera para antes de encostar neles (colada num, ele tapava meia tela).
+   p: de onde sai o braco da camera; dir: direcao dele; devolve o comprimento que pode ter */
+float world_cam_lamps(int i, V3 p, V3 dir, float dist)
+{
+    const Obj *o = &w_objs[i];
+    int k;
+    if (nature(o->type) || o->type == OB_FIRE || o->type == OB_BLOCK) return dist;
+    for (k = 0; k < 4 && prop_lamps[o->model][k][1] >= 0.0f; k++) {
+        const float *l = prop_lamps[o->model][k];
+        V3 e = v3sub(obj_point(o, l[0], l[1], l[2]), p);
+        float t = v3dot(e, dir), d2 = v3dot(e, e) - t * t, r2 = LAMP_CAM_R * LAMP_CAM_R - d2;
+        if (t < 0.0f || r2 <= 0.0f) continue;
+        t -= sqrtf(r2);
+        if (t < dist) dist = t > 0.7f ? t : 0.7f;
+    }
+    return dist;
 }
 
 /* distancia, de (x, z) na direcao (dx, dz), ate a parede do objeto retangular i (1e9 = nao cruza) */
@@ -2752,6 +2831,18 @@ float world_cam_wall(int i, float x, float z, float dx, float dz)
     return t0 > t1 || t1 < 0.0f ? 1e9f : t0 > 0.0f ? t0 : 0.0f;
 }
 
+/* a camera entrou debaixo do telhadinho do poco ou do toldo da barraca? Ele some enquanto isso: sobravam lascas dele na frente dela */
+static int cam_under(const Obj *o, V3 cp)
+{
+    float hx, hz, top, c, s, ex = cp.x - o->x, ez = cp.z - o->z;
+    if (o->model == PM_WELL) { hx = 1.50f; hz = 1.20f; top = 2.9f; }
+    else if (o->model == PM_STALL) { hx = 1.55f; hz = 1.00f; top = 2.6f; }
+    else return 0;
+    if (nature(o->type) || fabsf(ex) > 2.5f || fabsf(ez) > 2.5f || cp.y > o->y + top) return 0;
+    c = cosf(o->yaw); s = sinf(o->yaw);
+    return fabsf(ex * c - ez * s) < hx * o->s && fabsf(ex * s + ez * c) < hz * o->s;
+}
+
 void world_draw_objects(void)
 {
     int i;
@@ -2773,7 +2864,7 @@ void world_draw_objects(void)
             bound = sqrtf(h * h + r * r);
             c = v3(o->x, o->y + h, o->z);
         }
-        if (!r_sphere_visible(c, bound)) continue;
+        if (!r_sphere_visible(c, bound) || cam_under(o, cp)) continue;
         if (o->type == OB_FIRE) { draw_fire(o); continue; }
         d = r_view_dist(c);
         /* casas, taverna e lampioes ja tem a propria luz por vertice */

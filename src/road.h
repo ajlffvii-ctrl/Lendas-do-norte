@@ -12,6 +12,8 @@ void  road_init(void);
 float road_dist(float x, float z);                 /* distancia ao eixo da estrada mais perto (ate ROAD_FAR) */
 /* na estrada r: d = distancia ao eixo com sinal (+ a direita de quem vai), s = metros desde o comeco; 0 = longe */
 int   road_coords(int r, float x, float z, float *d, float *s);
+/* o mesmo para pontos vizinhos, um atras do outro: *k guarda o trecho do anterior (-1 no primeiro) e a busca comeca dele */
+int   road_coords_from(int r, int *k, float x, float z, float *d, float *s);
 float road_bed(float x, float z, float *y);        /* altura do leito e quanto o relevo cede a ele (0 a 1) */
 int   road_in_cell(int r, float x0, float z0, float x1, float z1);  /* a estrada r passa a menos de 5 m deste retangulo? */
 float road_len(int r);

@@ -170,6 +170,34 @@ int road_coords(int r, float x, float z, float *d, float *s)
     return 1;
 }
 
+static float seg_d2(int k, float x, float z, float *t)
+{
+    const RoadPt *p = &rp[k];
+    float dx = p[1].x - p[0].x, dz = p[1].z - p[0].z, ex = x - p[0].x, ez = z - p[0].z;
+    *t = clampf((ex * dx + ez * dz) / (dx * dx + dz * dz), 0.0f, 1.0f);
+    ex -= dx * *t; ez -= dz * *t;
+    return ex * ex + ez * ez;
+}
+
+int road_coords_from(int r, int *k, float x, float z, float *d, float *s)
+{
+    int a = r0[r], b = r0[r + 1] - 2, i = *k, dir;
+    float t = 0.0f, u, best, d2;
+    if (i < a || i > b) {
+        i = nearest(x, z, a, b + 1, d, &t);
+        if (i < 0) { *k = -1; return 0; }
+    } else {
+        best = seg_d2(i, x, z, &t);
+        for (dir = -1; dir <= 1; dir += 2)             /* anda pela estrada enquanto chega mais perto */
+            for (; i + dir >= a && i + dir <= b && (d2 = seg_d2(i + dir, x, z, &u)) <= best; i += dir) { best = d2; t = u; }
+        if (best > ROAD_FAR * ROAD_FAR) { *k = -1; return 0; }
+        *d = sqrtf(best);
+    }
+    *k = i;
+    side(i, t, x, z, d, s);
+    return 1;
+}
+
 int road_in_cell(int r, float x0, float z0, float x1, float z1)
 {
     int cx = (int)((x0 + x1) * 0.5f / ROAD_CELL), cz = (int)((z0 + z1) * 0.5f / ROAD_CELL), i;

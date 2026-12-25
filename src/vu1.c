@@ -51,9 +51,14 @@ static int build_t, build_k;       /* duas passadas: triangulo e vertice (dentro
 static int build_slot = -1;
 
 /* quadro */
-static packet2_t *frame_pks[2], *frame_pk;
+#ifdef LDN_SINGLEBUF
+#define NBUF 1                     /* em serie a VU1 termina antes de o EE montar o quadro seguinte: um de cada basta */
+#else
+#define NBUF 2
+#endif
+static packet2_t *frame_pks[NBUF], *frame_pk;
 #define ARENA_FLOATS ((CONST_QW + 4 * VU1_MAX_BONES) * 4 * 32)
-static float arenas[2][ARENA_FLOATS] __attribute__((aligned(64)));
+static float arenas[NBUF][ARENA_FLOATS] __attribute__((aligned(64)));
 static float *arena = arenas[0];
 static int cur_buf, in_flight;
 static int arena_qw;
@@ -119,10 +124,12 @@ int vu1_init(void)
     dma_channel_wait(DMA_CHANNEL_VIF1, 0);
     packet2_free(p);
 
-    frame_pks[0] = packet2_create(16000, P2_TYPE_NORMAL, P2_MODE_CHAIN, 1);
-    frame_pks[1] = packet2_create(16000, P2_TYPE_NORMAL, P2_MODE_CHAIN, 1);
+    {
+        int i;
+        ready = 1;
+        for (i = 0; i < NBUF; i++) { frame_pks[i] = packet2_create(16000, P2_TYPE_NORMAL, P2_MODE_CHAIN, 1); if (!frame_pks[i]) ready = 0; }
+    }
     frame_pk = frame_pks[0];
-    ready = frame_pks[0] != NULL && frame_pks[1] != NULL;
 #ifdef LDN_VUOFF
     enabled = 0;
 #else
@@ -856,7 +863,6 @@ void vu1_frame_kick(void)
     if (frame_tris == 0) return;
     /* FLUSH espera a VU1 e o GIF (PATH1) terminarem; os NOPs depois enchem a FIFO do VIF,
        entao o fim do DMA so chega depois que o desenho acabou de verdade */
-#ifndef LDN_SINGLEBUF
     packet2_chain_open_cnt(frame_pk, 0, 0, 0);
     packet2_vif_flush(frame_pk, 0);
     {
@@ -865,7 +871,6 @@ void vu1_frame_kick(void)
         for (k = 0; k < 69; k++) packet2_vif_nop(frame_pk, 0);
     }
     packet2_chain_close_tag(frame_pk);
-#endif
     packet2_utils_vu_add_end_tag(frame_pk);
     dma_channel_send_packet2(frame_pk, DMA_CHANNEL_VIF1, 1);   /* sem esperar: roda junto com o EE */
     in_flight = 1;
