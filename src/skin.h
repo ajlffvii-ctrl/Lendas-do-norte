@@ -68,7 +68,8 @@ typedef struct {
     const float *joints;         /* 4 ossos de junta (cotovelos e joelhos), 6 numeros cada: osso, osso de cima, osso de baixo,
                                     centro da dobra (x, y, z na pose de bind); NULL = sem. Giram metade da dobra */
     const float *jpos;           /* nbones*3: articulacoes na pose de bind (modelos com clipes de quaternios) */
-    const float *leg;            /* pernas em relacao as do homem: proporcao, tornozelo deste corpo, tornozelo do homem; NULL = homem */
+    const float *leg;            /* em relacao ao homem: proporcao das pernas, tornozelo deste corpo, tornozelo do homem, inclinacao do
+                                    pescoco (cosseno e seno de meio angulo); NULL = homem */
 } SkinModel;
 
 typedef enum {
@@ -103,6 +104,8 @@ typedef enum { CLIP_IDLE, CLIP_WALK, CLIP_RUN, CLIP_ATTACK, CLIP_DEATH, CLIP_HIT
                CLIP_HIT_R, CLIP_STAGGER, CLIP_PARRIED, CLIP_DOWN,
                /* bandidos com adagas */
                CLIP_DG_IDLE, CLIP_DG1, CLIP_DG2, CLIP_DG3,
+               /* arco na mao: parado, andando, trotando, correndo; sacar e guardar */
+               CLIP_BW_IDLE, CLIP_BW_WALK, CLIP_BW_RUN, CLIP_BW_SPRINT, CLIP_BW_DRAW, CLIP_BW_STOW,
                CLIP_COUNT } SkinClipId;
 
 /* estado de animacao de uma instancia, com transicao suave entre clipes */
@@ -126,10 +129,11 @@ typedef struct SkinAnim_ {
 typedef struct { Col skin; Col hair; const Col *armor; Col under; Col iris; float couro, barba; } SkinLook;
 
 /* partes dos modelos do heroi: 0 corpo (sem a cabeca), cabelo e barba (cabeca.h troca as malhas), depois os equipamentos */
-enum { HP_HAIR = 1, HP_BEARD, HP_LASHES = 5, HP_ARM_IRON,   /* HP_LASHES: cilios do olho aberto (na piscada vem os de HP_LIDS) */
-       HP_ARM_STEEL, HP_WPN_IRON, HP_WPN_STEEL, HP_WPN_AXE, HP_WPN_MACE,
+enum { HP_HAIR = 1, HP_BEARD, HP_LASHES = 5,                    /* HP_LASHES: cilios do olho aberto (na piscada vem os de HP_LIDS) */
+       HP_BOW, HP_QUIVER,                                      /* arco e aljava (arco.h) */
+       HP_WPN_IRON, HP_WPN_STEEL, HP_WPN_AXE, HP_WPN_MACE,
        HP_SHD_WOOD, HP_SHD_IRON,
-       HP_UNDER, HP_COVER,                                     /* COVER = pele/roupa sob a roupa de baixo */
+       HP_UNDER, HP_ARROW,                                     /* ARROW = flecha na mao ou na corda */
        HP_SHE_IRON, HP_SHE_STEEL, HP_SHE_AXE, HP_SHE_MACE,     /* armas embainhadas no quadril */
        HP_SCAB_IRON, HP_SCAB_STEEL, HP_SHB_WOOD, HP_SHB_IRON,  /* bainhas e escudos nas costas */
        HP_HEAD, HP_OF_P1, HP_OF_P2, HP_OF_R,                   /* moradores: cabeca + roupa inteira */
@@ -137,8 +141,17 @@ enum { HP_HAIR = 1, HP_BEARD, HP_LASHES = 5, HP_ARM_IRON,   /* HP_LASHES: cilios
        HP_LIDS,                                                /* palpebras fechadas (so quando pisca) */
        HP_MOUTH };                                             /* boca aberta (so enquanto fala) */
 
+/* ossos que nenhuma malha do corpo usa (pontas de dedo): servem ao arco (empunhadura, braco de cima, braco de baixo, corda), a flecha e a
+   aljava. Quem desenha escreve a posicao deles em skin_bones() depois de animar */
+enum { BO_ARCO = 22, BO_CIMA = 26, BO_BAIXO = 30, BO_CORDA = 46, BO_FLECHA = 50, BO_ALJAVA = 54 };
+
 /* partes que usam a textura da cabeca */
 #define HP_CABECA ((1u << HP_HEAD) | (1u << HP_HAIR) | (1u << HP_BEARD) | (1u << HP_LASHES) | (1u << HP_LIDS) | (1u << HP_MOUTH))
+
+/* matrizes dos ossos (pose de bind -> personagem) deste instante; valem ate a proxima pose, e os BO_* podem ser escritos */
+float (*skin_bones(const SkinModel *m, const SkinAnim *a))[12];
+/* mistura de duas posicoes rigidas (giro e lugar): o = A (w = 0) .. B (w = 1) */
+void skin_mix_frame(float *o, const float *A, const float *B, float w);
 
 /* contadores do quadro (medidor): partes desenhadas pelo EE, personagens inteiros pelo EE */
 void skin_vu_release(const SkinModel *m, unsigned keep);

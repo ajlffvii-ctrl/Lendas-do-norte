@@ -67,6 +67,15 @@ static void atalho_arco(int novo)
     for (i = 0; i < 4 && !ja; i++) if (atalho[i] >= 0 && atalho[i] < N_ITEMS && items[atalho[i]].cat == EQ_BOW) { atalho[i] = novo; ja = 1; }
 }
 
+/* o arco vira a arma da vez (1) ou da lugar a espada (0). Quem saca e guarda e o Quadrado; armado, a troca se completa sozinha */
+static void arma_arco(int on)
+{
+    static int dica;
+    if (on && equipped[EQ_BOW] < 0) return;
+    if (on && !pl.bow_mode && !pl.drawn && dica < 2) { dica++; msg_push("Quadrado: sacar o arco   R1: puxar a corda"); }
+    pl.bow_mode = on;
+}
+
 static int beber(int s)
 {
     int *n = s == SC_CURA ? &pl.potions : s == SC_VIGOR ? &pl.spots : &pl.mpots;
@@ -93,17 +102,16 @@ static void atalho_usa(int k, int livre)
     if (s >= SC_CURA) { beber(s); return; }
     if (!owned[s]) return;
     c = items[s].cat;
-    if (c == EQ_BOW) {                                     /* entra e sai do modo arco (a arma vai para a bainha) */
+    if (c == EQ_BOW) {                                     /* escolhe o arco, ou volta para a espada; armado, uma arma da lugar a outra */
         if (!livre) return;
         if (equipped[EQ_BOW] != s) { equip_item(s); pl.bow_mode = 0; }
-        pl.bow_mode ^= 1;
-        if (pl.bow_mode) msg_push("Segure R1 para puxar a corda, solte para atirar");
-        if (pl.bow_mode && pl.drawn) start_draw(0);
+        arma_arco(!pl.bow_mode);
     } else if (c == EQ_WEAPON) {
         if (!livre) return;
         if (equipped[EQ_WEAPON] == s && !pl.bow_mode) { start_draw(!pl.drawn); return; }      /* a mesma arma: saca ou guarda */
-        pl.bow_mode = 0;
         if (equipped[EQ_WEAPON] != s) { pl.drawn = 0; equip_item(s); }
+        if (pl.bow_in) { pl.bow_mode = 0; return; }        /* o arco volta para as costas e a arma sai em seguida (update_player) */
+        pl.bow_mode = 0;
         start_draw(1);
     } else if (c == EQ_SHIELD || c == EQ_HOOD) {
         if (c == EQ_SHIELD && !livre) return;
@@ -393,7 +401,7 @@ static void gira_heroi(const Input *in, float dt)
     preview_yaw += in->rx * 2.5f * dt;
     if (in->buttons & BTN_L2) preview_yaw -= 2.0f * dt;
     if (in->buttons & BTN_R2) preview_yaw += 2.0f * dt;
-    skin_play(&pl_sa, CLIP_IDLE, 0, 1.0f);
+    skin_play(&pl_sa, state == ST_EQUIP && pl.bow_mode ? CLIP_BW_IDLE : CLIP_IDLE, 0, 1.0f);
     pl.yaw = preview_yaw;
 }
 
@@ -417,6 +425,8 @@ static int eq_list(int ab, int *out)
     return n;
 }
 static int eq_on(int s) { return s < N_ITEMS && equipped[items[s].cat] == s; }
+/* equipado e em uso: das armas, so a da vez (a espada ou o arco) */
+static int eq_vez(int s) { return eq_on(s) && (items[s].cat == EQ_BOW ? pl.bow_mode : items[s].cat == EQ_WEAPON ? !pl.bow_mode : 1); }
 static int item_dano(int s) { return (int)((14.0f + (float)pl.level * 3.0f) * items[s].dmg + 0.5f); }
 
 static void open_equip(void)
@@ -450,8 +460,14 @@ static void update_equip(const Input *in, unsigned pressed, float dt)
         if (pressed & BTN_CROSS) {
             int s = list[eq_row];
             if (s >= SC_CURA) beber(s);
-            else if (eq_on(s)) equipped[items[s].cat] = -1;          /* tirar */
-            else { equip_item(s); if (items[s].cat == EQ_BOW) atalho_arco(s); }
+            else if (eq_vez(s)) {                                    /* tirar */
+                equipped[items[s].cat] = -1;
+                if (items[s].cat == EQ_BOW) pl.bow_mode = 0;
+            } else {                                                 /* vestir; arma: passa a ser a da vez */
+                if (!eq_on(s)) { equip_item(s); if (items[s].cat == EQ_BOW) atalho_arco(s); }
+                if (items[s].cat == EQ_BOW) pl.bow_mode = 1;
+                else if (items[s].cat == EQ_WEAPON) pl.bow_mode = 0;
+            }
         }
     }
     gira_heroi(in, dt);
@@ -508,7 +524,7 @@ static void draw_equip(void)
         ui_texto(150, yy, 29, at_nome(s), c, 0, 0.05f);
         sprintf(buf, "%d", q);
         ui_texto(626, yy, 29, buf, q == 0 ? UC_FALTA : c, 2, 0.02f);
-        if (eq_on(s)) ui_losango(562, yy, 7.5f, UC_OURO2);
+        if (eq_on(s)) ui_losango(562, yy, 7.5f, eq_vez(s) ? UC_OURO2 : cor_a(UC_OURO2, 0.38f));      /* apagado: equipada, mas a outra arma e a da vez */
     }
     if (n) {
         int s = list[eq_row], at = s < N_ITEMS ? equipped[items[s].cat] : -1;
@@ -528,7 +544,7 @@ static void draw_equip(void)
     ui_linha(64, 796, 1150, cor_a(UC_TINTA, 0.5f), cor_a(UC_TINTA, 0.0f));
     {
         int s = n ? list[eq_row] : -1;
-        const char *const pe[] = { "X", s >= SC_CURA ? "BEBER" : s >= 0 && eq_on(s) ? "TIRAR" : s >= 0 && items[s].dmg <= 0.0f && items[s].cat != EQ_SHIELD ? "VESTIR" : "EQUIPAR",
+        const char *const pe[] = { "X", s >= SC_CURA ? "BEBER" : s >= 0 && eq_vez(s) ? "TIRAR" : s >= 0 && eq_on(s) ? "USAR" : s >= 0 && items[s].dmg <= 0.0f && items[s].cat != EQ_SHIELD ? "VESTIR" : "EQUIPAR",
                                    "Q + D", "PÔR NO ATALHO", "O", "VOLTAR", 0 };
         static const char *const pd[] = { "R3", "GIRAR", 0 };
         ui_ajuda(72, 838, 0, pe);
@@ -692,7 +708,7 @@ static void pag_controles(void)
 {
     static const char *const t[12][2] = {
         { "R1", "Atacar; segure: golpe forte" }, { "L1", "Defender; na hora certa, apara" }, { "L1 + R1", "Empurrar" }, { "X", "Esquivar, falar, abrir" },
-        { "Q", "Sacar ou guardar a arma" }, { "T", "Pular" }, { "L2", "Bola de fogo" }, { "R2", "Correr (segure)" },
+        { "Q", "Sacar ou guardar a espada ou o arco" }, { "T", "Pular" }, { "L2", "Bola de fogo" }, { "R2", "Correr (segure)" },
         { "O", "Equipamentos" }, { "D", "Atalhos" }, { "R3", "Travar a mira" }, { "L3", "Aproximar a câmera" },
     };
     int i;
@@ -705,7 +721,7 @@ static void pag_controles(void)
         else ui_botao(p, 560, y);
         ui_texto(690, y, 26, t[i][1], UC_TINTA, 0, 0.03f);
     }
-    ui_paragrafo(560, 724, 640, 24, 32, "Com o arco: segure R1 para puxar a corda e solte para atirar.", C_FRACA, 0.03f, -1);
+    ui_paragrafo(560, 724, 640, 24, 32, "Direcional para a direita: espada ou arco. Com o arco, segure R1 para puxar a corda e solte para atirar.", C_FRACA, 0.03f, -1);
 }
 
 static void pag_opcoes(void)

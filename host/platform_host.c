@@ -407,6 +407,10 @@ void plat_end(void)
             }
         }
     host_frame++;
+    if (nsnaps && nodraw >= 0 && !getenv("NODRAW")) {        /* so desenha os quadros que vao ser gravados */
+        nodraw = 1;
+        for (i = 0; i < nsnaps; i++) if (snaps[i] == host_frame) nodraw = 0;
+    }
 }
 
 /* ---------- texturas (igual ao GS: modula a cor do vertice e neblina por vertice) ---------- */

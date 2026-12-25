@@ -24,14 +24,14 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 |---|---|
 | Analógico esquerdo | Andar |
 | Analógico direito | Câmera |
-| Quadrado | Sacar / guardar a arma (o herói começa com a espada na bainha e o escudo nas costas; com a arma guardada anda e corre normalmente). R1 ou L1 com a arma guardada também sacam |
+| Quadrado | Sacar / guardar a arma escolhida: a espada (na bainha) com o escudo, ou o arco (nas costas). Com a arma guardada o herói anda e corre normalmente. R1 ou L1 com a arma guardada também sacam |
 | R1 | Toque: golpes leves em sequência de três (não gastam vigor). Segure: golpe forte da arma (25 de vigor). Correndo: ataque com salto (14 de vigor). Logo depois de uma esquiva ou de aparar: estocada. Com o arco: segure para puxar a corda e solte para atirar |
 | L1 (segurar) | Defender de frente, gastando vigor: com o escudo, com a arma atravessada (deixa passar um pouco) ou com os braços. Sem vigor, a defesa cede |
 | L1 (na hora da pancada) | Aparar: a arma do inimigo volta e ele fica de guarda aberta, levando 60% a mais de dano |
 | L1 + R1 | Empurrar com o escudo, ou com um chute se não houver escudo (12 de vigor): desequilibra o inimigo |
 | L2 | Bola de fogo (20 de magia) |
 | R2 (segurar) | Correr |
-| Direcional | Quatro atalhos, mostrados no canto da tela. No começo: cima = cura (+50 vida), baixo = magia (+50 magia), esquerda = vigor (+80 vigor), direita = troca entre espada e arco. Nos equipamentos, Quadrado + uma direção põe ali o item escolhido (poção, arma, escudo, arco ou traje) |
+| Direcional | Quatro atalhos, mostrados no canto da tela. No começo: cima = cura (+50 vida), baixo = magia (+50 magia), esquerda = vigor (+80 vigor), direita = escolhe entre espada e arco (com a arma na mão, ele guarda uma e saca a outra). Nos equipamentos, Quadrado + uma direção põe ali o item escolhido (poção, arma, escudo, arco ou traje) |
 | X | Esquivar (18 de vigor): rola na direção do analógico; com alvo travado, salta para os lados ou para trás; parado, salta para trás. Perto de alguém ou de um baú, fora de luta: falar, abrir, continuar o diálogo |
 | Triângulo | Pular |
 | Bola | Equipamentos |
@@ -53,7 +53,7 @@ Com o PS2SDK e o gsKit instalados (ou a imagem Docker `ps2dev/ps2dev`): `make`
 ## Personagens
 
 Corpos humanos realistas do **Universal Base Characters** e animações da **Universal Animation Library**,
-ambos de [Quaternius](https://quaternius.com), licença CC0 (domínio público). O cenário e a maça são gerados por código.
+ambos de [Quaternius](https://quaternius.com), licença CC0 (domínio público). O cenário e as armas são gerados por código.
 
 **Roupas**: três conjuntos (camisa de caçador, camisa de linho e túnica de lã com gorro), cada um no corpo masculino e no
 feminino, feitos por `tools/build_clothes.py` como roupa de verdade:
@@ -66,7 +66,9 @@ feminino, feitos por `tools/build_clothes.py` como roupa de verdade:
 - textura de 256x256 por roupa (`tools/assar.py`, `tools/materiais.py`): trama do tecido, costuras, pespontos, couro gasto e a
   sombra das dobras tirada da malha de alta resolução;
 - três malhas com a mesma tabela de vértices: herói (~3.900 triângulos), morador de perto (~2.200) e morador de longe
-  (~750, a partir de 7,5 m);
+  (~750, a partir de 7,5 m). As duas leves saem da do herói por `tools/refaz_niveis.py` (`tools/niveis.c`): cada triângulo é tirado na
+  ordem que menos muda a aparência em seis poses do corpo, sem esticar a textura; a roupa é desenhada de vários lados, comparada com a do
+  herói, e onde ficou diferente a redução é refeita;
 - cotovelos e joelhos têm um osso de junta que gira metade da dobra (`pose_joints` em `src/skin.c`), para a manga folgada
   não murchar quando o braço cruza.
 
@@ -79,9 +81,8 @@ verde, sem gorro.
 O aceno de cumprimento é montado por código em cima do `Idle_Loop` e a conversa usa o `Idle_Talking_Loop` da Universal
 Animation Library.
 
-As **espadas** (ferro e aço longa), o **machado** e os **escudos** (madeira e ferro) vêm do **Fantasy Props MegaKit** de
-[Quaternius](https://quaternius.com/packs/fantasypropsmegakit.html) (CC0), com a cor tirada da textura do kit em cada
-triângulo.
+As **espadas** (ferro e aço longa), o **machado**, a **maça** e os **escudos** (madeira e ferro) são modelados por código em
+`tools/build_armas.py`, com 280 a 550 triângulos cada um e sem furos. A espada na bainha tem só o punho: a lâmina não aparece.
 
 As **armaduras** seguem o mesmo caminho das roupas (camisa simulada por baixo, peças por cima, tudo assado numa textura de
 256x256) e são modeladas por código em `tools/armaduras.py`, a partir de imagens de referência; nenhuma malha ou textura
@@ -139,7 +140,8 @@ sangue, aditiva para fogo e faíscas).
 **Árvores, pedras, toco e arbustos** vêm do **low poly nature pack** de
 [flo-bit](https://github.com/flo-bit/low-poly-asset-packs), licença CC0 — obrigado! Cada modelo tem uma versão
 perto e uma longe, feitas por `tools/build_trees.py` (redução QEM, cor já iluminada por face e coordenadas de
-textura): `python3 tools/build_trees.py PASTA/nature-pack/obj src`.
+textura): `python3 tools/build_trees.py PASTA/nature-pack/obj src` e depois
+`python3 tools/build_textures.py`, que redesenha os impostores.
 
 **Florestas densas sem pesar:** as árvores e os arbustos não são objetos comuns (72 bytes cada), e sim registros
 de 10 bytes numa grade de 16 m (cerca de 300 KB para 30 mil plantas), gerados na carga em manchas grandes de floresta
@@ -152,8 +154,10 @@ essa distância. A sombra das copas no chão é carimbada por árvore na carga, 
 
 As copas são só de árvores de copa (os pinheiros saíram). As copas dos carvalhos e os arbustos são **planos com
 textura recortada** (cachos de folhas, folhas miúdas com frutinhas, desenhados por `tools/make_textures.py`, com alfa): o GS descarta os pixels transparentes pelo
-teste de alfa, então não precisa ordenar nada. A copa original do pacote fica por dentro, afundada e mais escura,
-dando volume. Perto da câmera o chão ganha **tufos de capim (baixo e alto), flores do campo, pedrinhas e, na floresta,
+teste de alfa, então não precisa ordenar nada. Cada cacho fica no meio de um pedaço igual da copa, para nenhum galho
+ficar sem folha, e a copa original do pacote fica por dentro, afundada, mais escura e com as mesmas folhas, dando
+volume. Na versão longe o tronco e a copa são reduzidos separados, senão os galhos sumiam e a copa ficava solta no ar.
+Perto da câmera o chão ganha **tufos de capim (baixo e alto), flores do campo, pedrinhas e, na floresta,
 samambaias** (uma malha de 2 x 2 m
 por célula de grama, inclinada no plano do terreno e desenhada só até 16 m). As pedras têm musgo nas faces de cima. As bordas da terra batida e dos
 caminhos são irregulares, com manchas de cascalho e grama pisada.
@@ -178,9 +182,10 @@ o rosto, os olhos e os fios de cabelo:
   (`tools/raios.c`), faces e nariz mais corados, olheiras, sardas e poros. A imagem é neutra: o jogo multiplica pelo tom de pele, pela cor
   do cabelo e pela cor dos olhos em cada vértice, então duas imagens servem para o herói, os moradores, os bandidos e o Senhor Draugr;
 - **pescoço e colo**: uma pele só com o rosto, recortada do corpo original e pintada na mesma imagem, que desce por baixo de todas as golas.
-  `tools/corta_pescocos.py` tira o pescoço que cada roupa trazia, afasta o pano onde a pele encostaria nele (conferido em 36 poses do jogo,
-  `tools/poses_gola.npz`), fecha as frestas ao lado das golas e faz a parte de trás das golas altas andar com o pescoço;
-  `tools/corta_cabecas.py` costura o corpo sem roupa na beirada do colo;
+  `tools/corta_pescocos.py` tira o pescoço que cada roupa trazia, afasta o pano onde a pele encostaria nele (conferido em 40 poses do jogo,
+  `tools/poses_gola.npz`), fecha as frestas entre a gola e a camisa e faz a parte de trás das golas altas andar com o pescoço;
+  `tools/corta_cabecas.py` costura o corpo sem roupa na beirada do colo e arruma as dobras da pele atrás dos braços. O pescoço da mulher
+  se inclina 10 graus a mais para a frente, acompanhando o peito (`PESCOCO_F` em `tools/clipc.py`, `neck_lean` em `src/skin.c`);
 - **raiz do cabelo e da barba**: cada vértice guarda quanto o couro cabeludo e o queixo escurecem com a cor do cabelo. É o que faz a cabeça
   raspada e a barba por fazer, e esconde a pele entre as mechas;
 - **cabelos e barbas** (`tools/cabelos.py`): montados por código com mechas que seguem a forma da cabeça e caem por cima dos ombros, tranças de
@@ -194,7 +199,7 @@ o rosto, os olhos e os fios de cabelo:
 As animações de gente ficam em `src/clip_data.c` (gerado por `tools/build_combat.py`): só o giro de 22 ossos em quatérnios de 16
 bits e a posição do quadril, com um quadro onde faz falta (juntos nos golpes rápidos, longe nas pausas; o erro fica abaixo de uns
 poucos milímetros). As posições saem da cadeia de ossos na hora, então o mesmo golpe serve para homem, mulher, bandidos e
-mortos-vivos, e os dedos vêm de umas poucas poses de mão. Todas as animações, já com as de combate, ocupam 481 KB; antes, sem elas,
+mortos-vivos, e os dedos vêm de umas poucas poses de mão. Todas as animações, já com as de combate e as do arco, ocupam 498 KB; antes, sem elas,
 eram 2,6 MB.
 
 **Casas e taverna** são construções próprias, modeladas por código em `tools/build_casas.py` (as malhas não vêm de pacotes;
@@ -235,7 +240,9 @@ Para refazer os modelos: ajuste os caminhos no topo de `tools/human.py` e rode
 `python3 tools/build_humans.py src`, que regenera `src/skin_data*.c`. Para refazer as animações: `python3 tools/build_combat.py`
 (só precisa do que está no repositório). Os clipes que vieram antes do combate novo (andar, correr, conversar, arco, sair da
 terra...) ficam em `tools/clips_src.npz`, extraídos do que `build_humans.py`, `build_ual2.py`, `build_bow.py` e `build_rise.py`
-geraram.
+geraram. A ordem completa, quando a malha das roupas muda: `build_clothes.py`, `refaz_niveis.py`, `build_combat.py`, `poses_do_jogo.py` (fotografa
+as poses do próprio jogo para os passos seguintes), `build_cabecas.py`, `corta_pescocos.py`, `corta_cabecas.py` e `build_armas.py`. O arco, a
+flecha e a aljava são de `build_arco.py`.
 
 Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
 
@@ -243,7 +250,7 @@ Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
 |---|---|---|
 | Herói / heroína | ~3900 da roupa + 1270 da cabeça + 180 a 1010 de cabelo e barba | a mesma roupa + 360 + 70 a 220 |
 | Moradores e bandidos | ~2200 + 1270 + 180 a 1010 | ~750 + 360 + 70 a 220 |
-| Morto-vivo | ~2330 | ~700 |
+| Morto-vivo | ~2330 | ~790 |
 | Senhor Draugr | ~2990 + cabeça | ~1000 + cabeça |
 
 ## Vila de Pedrafria
@@ -368,7 +375,7 @@ os passos; o fio alinhado com o corte) e `tools/clipc.py` compacta. O rolamento 
   poção. Todos vestem **túnicas de lã com gorro** em cores escuras.
   - **Duas adagas** (túnica marrom) e **uma adaga** (a bandida de túnica cor de ferrugem): mais rápidos para correr e golpear,
     com golpes mais fracos.
-  - **Arqueiro** (túnica verde escura, aljava no quadril): vê o herói de mais longe (22 m), mantém distância (de 9 a
+  - **Arqueiro** (túnica verde escura, aljava no quadril): vê o herói de mais longe (22 m), saca o arco, mantém distância (de 9 a
     20 m, recuando de costas se o herói chega perto), para, puxa a corda e atira; a flecha erra mais de longe e o
     escudo segura de frente. Se o herói chegar a 4,5 m, guarda o arco nas costas e luta de adaga. Morto, deixa de 3 a
     6 flechas.
@@ -408,11 +415,12 @@ fundo, o túmulo do chefe. Tudo é modelado por código em `tools/build_cemiteri
 
 O herói começa com o **arco de caça** e 20 flechas (aljava no quadril direito, arco atravessado nas costas).
 
-- **Direcional direita** troca entre espada e arco (a espada vai para a bainha). No modo arco, **segure R1** para
-  puxar a corda: o herói gira o tronco de lado, estende o braço do arco e puxa a corda até o queixo, a câmera chega
-  mais perto do ombro e aparece uma mira que fecha conforme a corda é puxada. **Solte R1** para atirar (precisa
-  puxar pelo menos 0,3 s; puxada cheia em ~0,9 s dá mais dano e uma flecha mais rápida). Dá para andar devagar
-  mirando.
+- **Direcional direita** escolhe entre espada e arco. **Quadrado** saca o arco das costas (e guarda); com uma arma na mão, trocar guarda
+  uma e já saca a outra.
+- Com o arco na mão o herói fica em guarda, e **anda, corre e dispara** com ele abaixado ao lado do corpo, pronto para erguer.
+- **Segure R1** para puxar a corda (com o arco guardado, R1 saca primeiro): o herói gira o tronco de lado, estende o braço do arco e puxa a
+  corda até o queixo, a câmera chega mais perto do ombro e aparece uma mira que fecha conforme a corda é puxada. **Solte R1** para atirar
+  (precisa puxar pelo menos 0,3 s; puxada cheia em ~0,9 s dá mais dano e uma flecha mais rápida). Dá para andar devagar mirando.
 - A flecha vai para onde o centro da tela aponta (primeiro inimigo ou chão no raio da câmera, até 70 m), com
   gravidade leve e compensada na saída, então acerta a mira. Com a mira travada (R3) ela vai no alvo.
 - **Ataque furtivo**: flecha em inimigo que ainda não viu o herói dá dano dobrado. Inimigo atingido de longe
@@ -420,15 +428,19 @@ O herói começa com o **arco de caça** e 20 flechas (aljava no quadril direito
 - As flechas fincam no chão e nas árvores; passar por cima de uma flecha sua pega de volta.
 - **Flechas** no Armazém da Ingrid (feixe de 10 por 15 de ouro) e na aljava dos arqueiros. O **arco longo** (Ferraria
   do Ulf, 150 de ouro) tem mais dano (x1,45) e flecha mais rápida, mas puxa mais devagar.
-- A animação do arco foi feita para o jogo, sem material de terceiros (o pacote de arqueiro de Kevin Iglesias, que
-  não é CC0, serviu só de referência visual para as fases do movimento). `tools/build_bow.py` cria três clipes sobre o
-  repouso de cada modelo, direto nas matrizes de pele: **puxar** (0,8 s: a mão busca a flecha na aljava, ergue o arco e encaixa a flecha junto dele,
-  depois puxa a corda até o canto da boca enquanto o tronco termina de virar de lado), **mirar** (segura respirando)
-  e **soltar** (0,8 s: a mão da corda escapa para trás, o braço do arco cede um pouco e o arco abaixa). O quadril gira
-  com os pés plantados, a coluna gira o resto e a cabeça volta para o alvo; cada braço vai por IK de dois ossos
-  (ombro, cotovelo, palma), com os cotovelos mudando de direção conforme a fase, e a mão do arco gira no antebraço
-  para o punho ficar de pé. Os mesmos clipes servem para o herói e os bandidos arqueiros. Arco, corda, flechas, aljava e adagas são desenhados a parte, presos aos ossos das mãos
-  (`skin_bone_frame`).
+- **Arco, flechas e aljava** (`tools/build_arco.py`, `src/arco_data.c`) são partes do modelo, desenhadas pela VU1 junto com o corpo. O jogo
+  escreve a cada quadro onde estão a empunhadura, os dois braços do arco, a corda, a flecha e a aljava (`arco_pose` em `src/game.c`), nos
+  ossos das pontas dos dedos, que nenhuma malha usa. O comprimento da corda não muda, então os braços do arco vergam quando ela é puxada. A
+  aljava é de couro costurado, com boca enrolada, duas cintas com rebites e ponteira de bronze; mostra até 9 flechas, conforme quantas restam,
+  e se afasta da coxa quando a perna abre.
+- As animações foram feitas para o jogo, sem material de terceiros (o pacote de arqueiro de Kevin Iglesias, que não é CC0, serviu só de
+  referência visual para as fases do movimento):
+  - **puxar** (0,8 s: a mão busca a flecha na aljava, ergue o arco, encaixa a flecha e puxa a corda até o canto da boca enquanto o tronco termina
+    de virar de lado), **mirar** e **soltar** vêm de `tools/build_bow.py`;
+  - **sacar** e **guardar** (a mão esquerda vai às costas e volta com o arco, sem parar as pernas de quem está andando), **parado em guarda**,
+    **andar**, **correr** e **disparar** com o arco são de `tools/build_combat.py`. Os três últimos usam as pernas da Universal Animation Library,
+    com o tronco e o braço do arco próprios, e o passo não pula quando se saca ou guarda no meio da corrida.
+  - Os mesmos clipes servem para o herói, a heroína e os bandidos arqueiros, que sacam o arco quando veem o herói.
 
 ## Jogo salvo (Memory Card)
 
@@ -473,6 +485,7 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
 - `src/telas.h`: HUD, pausa, equipamentos, criação de personagem, conversas, lojas e telas (incluído por `game.c`)
 - `src/ui.c`, `src/ui_data.c`: desenho 2D (letras, ícones, barras, linhas) e os atlas gerados por `tools/build_ui.py`
 - `src/cabeca_data.c`: rostos, pescoços, cabelos e barbas (gerado por `tools/build_cabecas.py`)
+- `src/armas_data.c`, `src/arco_data.c`: armas, escudos, arcos, flecha e aljava (gerados por `tools/build_armas.py` e `tools/build_arco.py`)
 - `src/cloth.c`: tecido simulado (Verlet) para capas e para a aba de pano da armadura
 - `src/skin.c`: animação por esqueleto (skinning) com transição suave entre animações
 - `src/skin_data*.c`: modelos convertidos (gerados)
@@ -495,7 +508,7 @@ um escurecido leve.
   chefe tem a barra grande embaixo da bússola; os outros inimigos mostram uma barrinha só quando travados ou feridos há pouco.
 - **Letras**: [Jost](https://github.com/indestructible-type/Jost), de Owen Earl (indestructible type), licença SIL Open Font License 1.1
   (`assets/ui/Jost-OFL.txt`). `tools/build_ui.py` desenha três tamanhos num atlas de 4 bits, com o espaço entre pares de letras. Os ícones são os
-  modelos do próprio jogo fotografados em 48x48 (`assets/ui/icones/`).
+  modelos do próprio jogo fotografados em 48x48 (`assets/ui/icones/`; os das armas e escudos por `tools/icones_armas.py`).
 - **No PS2** (`ui_flush` em `src/platform_ps2.c`): tudo é medido em 1280x896 e desenhado no fim do quadro, em quatro grupos (formas, ícones, letras e o que
   vai por cima). Os dois atlas entram na vaga das roupas dos moradores só nessa hora, então não ocupam memória de vídeo a mais. As linhas
   horizontais ficam entre duas linhas da TV, para não tremerem no vídeo entrelaçado.
@@ -503,8 +516,8 @@ um escurecido leve.
 ## Equipamentos
 
 **Bola** (ou EQUIPAMENTOS na pausa) abre a tela. L1/R1 ou o direcional para os lados trocam a aba: **trajes** (com o capuz), **armas** (com os arcos),
-**escudos** e **poções**. O direcional para cima e para baixo escolhe, **X** veste, tira ou bebe, **Quadrado + uma direção** põe o item naquele atalho do
-direcional, e o analógico direito gira o personagem. Embaixo da lista aparece o que muda com o item (defesa, dano, velocidade).
+**escudos** e **poções**. O direcional para cima e para baixo escolhe, **X** veste, tira ou bebe (e escolhe qual arma usar, entre a espada e o arco equipados),
+**Quadrado + uma direção** põe o item naquele atalho do direcional, e o analógico direito gira o personagem. Embaixo da lista aparece o que muda com o item (defesa, dano, velocidade).
 
 - Trajes, capuz e escudos somam **defesa**, que reduz o dano recebido: viajante 12, camisa de linho 16, camisa de caçador 22, túnica de lã 28, armadura de couro 32, cota de malha 42, armadura de aço 54, capuz de couro +4.
 - Cada arma tem **dano** e **velocidade** próprios (o machado e a maça batem mais forte, mas são mais lentos).

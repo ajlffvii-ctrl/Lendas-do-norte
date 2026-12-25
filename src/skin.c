@@ -200,6 +200,13 @@ static void qpose_mix(QPose *a, const QPose *b, float w)
     for (i = 0; i < 3; i++) a->p[i] += (b->p[i] - a->p[i]) * w;
 }
 
+/* pescoco da mulher: mais inclinado para a frente que o do homem no mesmo clipe. A cabeca vai junto sem mudar para onde olha */
+static void neck_lean(const SkinModel *m, QPose *Q)
+{
+    float *q = Q->q[4], c = m->leg[3], s = m->leg[4], w = q[0], x = q[1], y = q[2], z = q[3];
+    q[0] = w * c - x * s; q[1] = w * s + x * c; q[2] = y * c + z * s; q[3] = z * c - y * s;
+}
+
 /* giro e posicao de um osso, preso no pai */
 static void qbone(const SkinModel *m, const QPose *Q, int c, float (*o)[12])
 {
@@ -314,6 +321,7 @@ static void qpose(const SkinModel *m, const SkinAnim *a, float (*o)[12], int lg)
         for (b = CORE_LEGS; b < SKIN_CORE; b++) quat_mix(Q.q[b], L.q[b], lw);
         for (i = 0; i < 3; i++) Q.p[i] += (L.p[i] - Q.p[i]) * lw;
     }
+    if (m->leg) neck_lean(m, &Q);
     for (b = 0; b < SKIN_CORE; b++) qbone(m, &Q, b, o);
     for (b = 0; b < SKIN_FING; b++) hand_mul(o[skin_fing[b]], o[b < 15 ? 10 : 34], F[b]);
     memcpy(o[0], ident, sizeof ident);
@@ -455,6 +463,22 @@ static void pose(const SkinModel *m, const SkinAnim *a)
     sl->legs = lg ? L : 0;
     if (lg) { sl->lclip = L->clip; sl->lprev = L->prev; sl->lt = L->t; sl->lprev_t = L->prev_t;
               sl->lblend = L->blend; sl->lw = a->legs_w; }
+}
+
+float (*skin_bones(const SkinModel *m, const SkinAnim *a))[12] { pose(m, a); return bm; }
+
+void skin_mix_frame(float *o, const float *A, const float *B, float w)
+{
+    float a[4], b[4], t[3], l = 0.0f;
+    int i;
+    mat_quat(A, a);
+    mat_quat(B, b);
+    for (i = 0; i < 4; i++) l += a[i] * b[i];
+    l = l < 0.0f ? -w : w;
+    for (i = 0; i < 4; i++) a[i] = a[i] * (1.0f - w) + b[i] * l;
+    for (i = 0; i < 3; i++) t[i] = A[i * 4 + 3] + (B[i * 4 + 3] - A[i * 4 + 3]) * w;
+    quat_mat(a, o);
+    for (i = 0; i < 3; i++) o[i * 4 + 3] = t[i];
 }
 
 static V3 xform(int b, const float *p)

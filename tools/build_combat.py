@@ -512,7 +512,56 @@ def queda():
     return T, Q, P, r, False
 
 
-BIB = dict(RL=rolamento, KD=queda)
+# ------------------------------------------------------------------ arco na mao (HP_BOW): a "lamina" da mao esquerda (lb) e o braco de cima dele
+BASE_A = dict(hip=(0, 0.045, 0), pelv=(-8, 1, 0), chest=(-15, 0, 0), look=(1, 0, 0), fl=(0.150, 0.165, 0, 0, 0), fr=(-0.155, -0.120, 0, -40, 0),
+              lh=(-52, 0.44, 1.02), lp=(0.45, -0.85, -0.45), lb=(28, 56, 1), rh=(66, 0.29, 0.95), rp=(-0.6, -0.3, -0.8), bl=(-10, -10))
+W0 = mov('W0', 3.2, _onda(BASE_A, 3.2, 10, dict(hip=((0.008, 0.006, 0.004), 0), pelv=((0.8, 0, 0.3), 0.2), chest=((1.2, 1.4, 0.4), 0.5), look=((-2.0, 0.8, 0), 0.2), lh=((1.0, 0.004, 0.012), 0.9),
+                                                      lb=((2.0, 2.0, 0), 1.2), rh=((1.4, 0.004, 0.012), 0.8))), base=BASE_A, fio=-1, loop=True, fim=False)
+# sacar: o tronco vira, a mao esquerda vai atras das costas, pega o arco (troca em meta['troca']) e o traz pela esquerda ate a frente
+WS = mov('WS', 0.86, [
+    (0.0, dict(hip=(0, 0.035, 0), pelv=(0, 0, 0), chest=(0, 1, 0), look=(0, 0, 0), lh=(-78, 0.24, 0.92), lp=(0.5, 0.1, -0.9), lb=(-10, -20, 0.6), rh=(62, 0.28, 0.93))),
+    (0.13, dict(hip=(-0.01, 0.025, 0.0), pelv=(6, 0, -1), chest=(18, 3, -3), look=(6, 2, 0), lh=(-118, 0.33, 1.00), lp=(0.7, 0.0, -0.8), lb=(20, 40, 1), rh=(56, 0.31, 0.98))),
+    (0.26, dict(hip=(-0.02, 0.015, 0.01), pelv=(9, 2, -2), chest=(27, 7, -6), look=(3, 1, 0), lh=(-164, 0.27, 1.13), lp=(0.95, -0.1, -0.6), lb=(30, 66, 1), rh=(46, 0.35, 1.04))),
+    (0.33, dict(chest=(26, 6, -6), lh=(-160, 0.29, 1.12), lb=(26, 70, 1))),
+    (0.47, dict(hip=(0.01, 0.025, 0.02), pelv=(-2, 1, 0), chest=(4, 2, -2), look=(1, 0, 0), lh=(-102, 0.50, 1.10), lp=(0.6, -0.5, -0.6), lb=(-8, 72, 1), rh=(40, 0.33, 1.05))),
+    (0.62, dict(hip=(0.01, 0.028, 0.02), pelv=(-10, 1, 1), chest=(-19, -1, 1), lh=(-48, 0.50, 1.15), lp=(0.7, -0.7, -0.2), lb=(18, 66, 1), rh=(38, 0.29, 1.04))),
+], base=BASE_A, fio=-1, troca=0.28)
+WG = mov('WG', 0.84, [            # guardar: o caminho de volta
+    (0.16, dict(hip=(0.01, 0.03, 0.0), pelv=(-2, 1, 0), chest=(2, 2, -1), look=(4, 1, 0), lh=(-84, 0.48, 1.12), lp=(0.6, -0.5, -0.6), lb=(-4, 72, 1), rh=(44, 0.30, 1.00))),
+    (0.35, dict(hip=(-0.02, 0.015, 0.01), pelv=(9, 2, -2), chest=(27, 7, -6), look=(6, 1, 0), lh=(-158, 0.29, 1.13), lp=(0.95, -0.1, -0.6), lb=(28, 68, 1), rh=(48, 0.34, 1.03))),
+    (0.45, dict(chest=(27, 6, -6), lh=(-165, 0.26, 1.12), lb=(30, 66, 1))),
+    (0.60, dict(hip=(-0.01, 0.03, 0.0), pelv=(4, 0, -1), chest=(12, 2, -2), look=(2, 0, 0), lh=(-112, 0.30, 0.98), lp=(0.6, 0.0, -0.9), lb=(10, 20, 0.8), rh=(58, 0.29, 0.95))),
+    (0.84, dict(hip=(0, 0.035, 0), pelv=(0, 0, 0), chest=(0, 1, 0), look=(0, 0, 0), lh=(-78, 0.24, 0.92), lp=(0.5, 0.1, -0.9), lb=(-10, -20, 0.6), rh=(62, 0.28, 0.93))),
+], base=BASE_A, fio=-1, troca=0.40)
+
+
+def _anda_arco(vaga, off, bal, stave, pole, mexe):
+    """andar, trotar e correr com o arco na mao: pernas, tronco e braco direito da biblioteca; a mao esquerda leva o arco ao lado do corpo.
+    off: pulso em relacao ao ombro (x para fora, y, z); bal: quanto do balanco do braco original fica (x, y, z); stave: direcao do braco de
+    cima do arco (yaw, pitch); mexe: quanto essa direcao balanca com o passo (graus)"""
+    import clipc
+    z, tab, _ = _legado(); a, n, fps, _ = tab['m'][vagas().index(vaga)]; S = bb.to_mats(z[a].astype(float))[:n].copy(); T = np.arange(n + 1) / fps
+    r = rig_de('h'); W = np.array([r.jp(s, 'hand_l') - r.jp(s, 'upperarm_l') for s in S]); d = W - W.mean(0); fase = d[:, 2] / max(np.abs(d[:, 2]).max(), 1e-6)
+    for i in range(n):
+        s = S[i]; Rc = s[4, :3, :3]; alvo = r.jp(s, 'upperarm_l') + np.array(off) + d[i] * np.array(bal)
+        sh, E, P, R1, R2, f = r.braco(s, 'l', alvo, np.array(pole, float), Rc, 0.965)
+        b = rig.dir_of(stave[0] + mexe[0] * fase[i], stave[1] + mexe[1] * fase[i]); ca = np.clip(np.dot(b, f), -1, 1); lim = np.cos(np.radians(38.0))
+        if abs(ca) > lim:
+            b = f * lim * np.sign(ca) + rig.unit(b - f * ca, R2 @ rig.Z) * np.sqrt(1 - lim * lim)
+        Rh = rig.between(R2 @ rig.Z, b) @ R2; R2 = rig.axis_rot(f, rig.twist_about(Rh @ R2.T, f) * 0.62) @ R2
+        r._set(s, 'upperarm_l', R1, sh); r._set(s, 'lowerarm_l', R2, E); r._set(s, 'hand_l', Rh, P); s[rig.FING[:15]] = s[10] @ r.rel[:15]; s[r.leaf[:5]] = s[10]
+    q, p, _ = clipc.para_q(S, 'm'); F = clipc.dedos(S)
+    for i in range(1, len(q)):
+        q[i] *= np.where((q[i] * q[i - 1]).sum(1, keepdims=True) < 0, -1.0, 1.0)
+    return T, q, p, None, True, F
+
+
+def andar_arco(): return _anda_arco('WALK', (0.12, -0.42, 0.10), (0.5, 0.5, 0.40), (9, 24), (0.7, -0.1, -0.8), (0, 5))
+def trotar_arco(): return _anda_arco('RUN', (0.14, -0.30, 0.20), (0.4, 0.5, 0.34), (13, 32), (0.8, -0.3, -0.7), (3, 7))
+def correr_arco(): return _anda_arco('SPRINT', (0.15, -0.31, 0.15), (0.4, 0.5, 0.36), (12, 18), (0.8, -0.2, -0.7), (4, 9))
+
+
+BIB = dict(RL=rolamento, KD=queda, W1=andar_arco, W2=trotar_arco, W3=correr_arco)
 _pronto = {}
 
 
@@ -520,9 +569,9 @@ def pronto(nome, tolk=1.6):
     """movimento -> clipe compacto (+ tudo que serviu para medir)"""
     import clipc
     if nome in BIB and nome not in _pronto:
-        T, q, p, rt, loop = BIB[nome]()
-        c = clipc.compacta(None, T, loop, 'm', rt, tolk=tolk, proprio=0, qp=(q, p), F=np.repeat(_dedos_guarda(), len(q), 0))
-        _pronto[nome] = c, T, clipc.matrizes(q, p, clipc.juntas('m')[1]), rt, None
+        T, q, p, rt, loop, *F = BIB[nome]()
+        c = clipc.compacta(None, T, loop, 'm', rt, tolk=0.5 if loop else tolk, proprio=0, qp=(q, p), F=F[0] if F else np.repeat(_dedos_guarda(), len(q), 0))
+        _pronto[nome] = c, T, clipc.matrizes(q, p, clipc.juntas('m')[1], clipc.mat(F[0][0]) if F else None), rt, None
     if nome not in _pronto:
         m = MOV[nome]
         T, S, rt, inf = m.assa(rig_de(m.corpo))
@@ -560,7 +609,8 @@ def _vira_mao(S, T, troca, saca, sx):
 HEROI = dict(IDLE='ID', ATTACK='E1', ATTACK2='E2', ATTACK3='E3', POWER='EP', HIT='HL', CAST='MG', UIDLE='PI', UATK1='P1', UATK2='P2', UATK3='P3', UPOWER='PP', BLOCK='GI',
              SWDASH='ED', SWTHRUST='EE', AX1='A1', AX2='A2', AX3='A3', AXPOWER='AP', MC1='M1', MC2='M2', MC3='M3', MCPOWER='MP', KICK='CH', SHBASH='GB',
              BLOCK_HIT='GH', PARRY='PA', WGUARD='WI', WGUARD_HIT='WH', WPARRY='WP', FGUARD='FI', FGUARD_HIT='FH', ROLL='RL', HOP_L='SL', HOP_R='SR', HOP_B='SB',
-             HIT_R='HR', STAGGER='ST', PARRIED='PD', DOWN='KD', DG_IDLE='B0', DG1='B1', DG2='B2', DG3='B3')
+             HIT_R='HR', STAGGER='ST', PARRIED='PD', DOWN='KD', DG_IDLE='B0', DG1='B1', DG2='B2', DG3='B3',
+             BW_IDLE='W0', BW_WALK='W1', BW_RUN='W2', BW_SPRINT='W3', BW_DRAW='WS', BW_STOW='WG')
 MORTO = dict(ATTACK='D1', ATTACK2='D2', ATTACK3='D3', HIT='DH', HIT_R='DH', STAGGER='DS', PARRIED='DS', DOWN='KD')
 MORTO_USA = ('IDLE', 'WALK', 'RUN', 'DEATH', 'RISE', 'SLAM', 'SFWD', 'SBACK', 'SLEFT', 'SRIGHT')
 # golpes (src/combat_data.h): nome, vaga, movimento, instante em que o corpo espera armado enquanto o botao esta apertado
@@ -591,7 +641,9 @@ def golpes_h():
         d = MOV[m]; h2 = d.meta.get('hit2', (9, 9))
         L.append('    { CLIP_%s, %.3ff, %.3ff, %.3ff, %.3ff, %.3ff, %.3ff, %.3ff, %.3ff, %.3ff },   /* %s */' %
                  (v, d.dur, *d.meta['hit'], *h2, d.meta['chain'], d.meta['som'], d.meta.get('som2', 9), w, n))
-    L += ['};', '#define CAST_AT %.3ff      /* a bola de fogo sai da mao */' % MOV['MG'].meta['solta'], '', '#endif', '']
+    L += ['};', '#define CAST_AT %.3ff      /* a bola de fogo sai da mao */' % MOV['MG'].meta['solta'],
+          '/* arco: duracao de sacar e de guardar, e quando ele passa das costas para a mao (e de volta) */',
+          'static const float bw_saca[2] = { %.3ff, %.3ff }, bw_guarda[2] = { %.3ff, %.3ff };' % (MOV['WS'].dur, MOV['WS'].meta['troca'], MOV['WG'].dur, MOV['WG'].meta['troca']), '', '#endif', '']
     open(os.path.join(SRC, 'combat_data.h'), 'w').write('\n'.join(L))
 
 
@@ -632,7 +684,7 @@ def _arco(nome, S, T, sx):
         q[i] *= np.where((q[i] * q[i - 1]).sum(1, keepdims=True) < 0, -1.0, 1.0)
     T2 = np.linspace(0, T[-1], int(round(T[-1] * 60)) + 1)
     S = clipc.matrizes(_em(T, q, T2), _em(T, p, T2), J, clipc.mat(clipc.dedos(S)[0]))
-    aljava = np.array([-0.165, 1.13, -0.20, 1.0])               # penas das flechas, presas a bacia (draw_quiver, game.c)
+    aljava = np.array([-0.205, 1.12 if sx == 'm' else 1.10, -0.18, 1.0])     # penas das flechas, presas a bacia (tools/build_arco.py)
     if 'load' in nome:
         w = pchip([0, 0.12, 0.165, 0.30, 5], [0, 1, 1, 0, 0], T2)[:, 0]
     else:
@@ -653,6 +705,25 @@ def _arco(nome, S, T, sx):
             alvo = W + Rc @ np.array([-0.05, 0.015, -0.15])
         S[i] = _leva_mao(S[i], J, 'r', alvo, float(w[i]))
     return S, T2
+
+
+def _pescoco_f(S, Sm):
+    """clipes prontos da mulher: a conversao apontou o pescoco dela na mesma direcao do dele, mas o dela nasce 8 graus mais inclinado,
+    entao ele ficava virado para tras, com uma dobra na nuca. Volta o giro para o do homem; a cabeca nao gira, so acompanha"""
+    import clipc
+    J = clipc.juntas('f')[1]
+    a, b = S[:, 5, :3, :3], Sm[:, 5, :3, :3]
+    D = np.einsum('fji,fjk->ik', a, b[:len(a)]) if len(a) <= len(b) else np.einsum('fji,fjk->ik', a[:len(b)], b)
+    U, _, V = np.linalg.svd(D)                                   # o mesmo giro no clipe inteiro
+    D = U @ np.diag([1, 1, np.linalg.det(U @ V)]) @ V
+    S = S.copy()
+    P5 = np.einsum('fij,j->fi', S[:, 5, :3, :3], J[5]) + S[:, 5, :3, 3]
+    P6 = np.einsum('fij,j->fi', S[:, 6, :3, :3], J[6]) + S[:, 6, :3, 3]
+    S[:, 5, :3, :3] = S[:, 5, :3, :3] @ D
+    S[:, 5, :3, 3] = P5 - np.einsum('fij,j->fi', S[:, 5, :3, :3], J[5])
+    N = np.einsum('fij,j->fi', S[:, 5, :3, :3], J[6]) + S[:, 5, :3, 3]
+    S[:, 6, :3, 3] += N - P6
+    return S
 
 
 def gera(dest=None):
@@ -679,6 +750,8 @@ def gera(dest=None):
             arr, n, fps, loop = tab[g][k]
             if (arr, n, sx) not in cache:
                 S = bb.to_mats(z[arr].astype(float))[:n]
+                if g == 'f' and tab['m'][k][0] != arr:
+                    S = _pescoco_f(S, bb.to_mats(z[tab['m'][k][0]].astype(float)))
                 T = np.arange(n + 1 if loop else n) / fps
                 sw = {'26': (0.27, 1), '28': (0.30, 1), '27': (0.56, 0), '29': (0.58, 0)}.get(arr[-2:]) if arr.startswith('orig_') else None
                 if arr.startswith(('bow_load', 'bow_shot')):
@@ -701,8 +774,9 @@ def gera(dest=None):
         h.append('const float skin_jpos_%s[195] = {' % s)
         h += ['    ' + ', '.join('%.5ff' % v for v in J[s][i:i + 4].ravel()) + ',' for i in range(0, 65, 4)] + ['};', '']
     rm, rf = rig_de('m'), rig_de('f')
-    h.append('/* pernas da mulher em relacao as do homem: proporcao, altura do tornozelo dela e dele */')
-    h.append('const float skin_leg_f[3] = { %.5ff, %.5ff, %.5ff };' % (rf.kl, J['f'][57][1], J['m'][57][1]))
+    h.append('/* mulher em relacao ao homem: proporcao das pernas, altura do tornozelo dela e dele, inclinacao do pescoco (meio angulo) */')
+    t = np.radians(clipc.PESCOCO_F) / 2
+    h.append('const float skin_leg_f[5] = { %.5ff, %.5ff, %.5ff, %.5ff, %.5ff };' % (rf.kl, J['f'][57][1], J['m'][57][1], np.cos(t), np.sin(t)))
     h.append('')
     t = h + out.txt + ['']
     for tn, L in ent.items():

@@ -1614,7 +1614,7 @@ def well_extra(m):
         soffit(m, prof, -1.28, 1.28, side, V(0.9, 0.9, 0.9), nu=2, nv=2, back=True)
         for sx in (1, -1):
             a, b = prof(0), prof(1)
-            carve(m, (sx * 1.30, a[1] - .02, a[0] * side), (sx * 1.30, b[1] - .02, b[0] * side), (sx, 0, 0), 0.17, 0.05, V(1, 1, 1), back=False, seg=1)
+            carve(m, (sx * 1.30, a[1] - .02, a[0] * side), (sx * 1.30, b[1] - .02, b[0] * side), (sx, 0, 0), 0.17, 0.05, V(1, 1, 1), back=True, seg=1)     # o avesso aparece por baixo do telhadinho
 
 
 def forge_extra(m):

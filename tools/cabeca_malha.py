@@ -392,9 +392,25 @@ def reduz_cabeca(cb, alvo, alvo_colo, lod):
             if u not in visto and not ficou[u]:
                 heapq.heappush(fila, (d + np.linalg.norm(P[u] - P[v]), u, s))
     G = vai[G]; bom = (G[:, 0] != G[:, 1]) & (G[:, 1] != G[:, 2]) & (G[:, 0] != G[:, 2]); G, ig = G[bom], ig[bom]
-    so_colo = np.isin(np.arange(len(P)), [v for (v, n) in cb.uv if n == "colo"]); w = np.where(so_colo, *((0.36, 1.0) if lod == 0 else (0.42, 1.0)))
-    G, ig = reduz(P, G, ig, cb.uv, alvo_colo, w, trava)
+    G, ig = reduz_baixo(cb, G, ig, alvo_colo, trava)
     return np.vstack([F, G]), np.concatenate([il, ig])
+
+
+def reduz_baixo(cb, G, ig, alvo, trava):
+    """pescoco e colo: cada triangulo sai na ordem que menos muda a forma em varias poses (o pescoco dobra para a frente quando o tronco
+    inclina: na pose de bind, reta, a nuca ficava com dois ou tres pontos so e aparecia quebrada)"""
+    import niveis
+    z = np.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), "poses_corpo.npz"))["f" if cb.fem else "m"]; Ps = [cb.P]
+    for M in z:
+        M = M.copy(); M[[b for b in range(65) if b not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 31, 32, 33, 34)]] = M[6]          # queixo e palpebras: vao com a cabeca
+        A = M[cb.wb[:, 0]] * cb.ww[:, :1, None] + M[cb.wb[:, 1]] * cb.ww[:, 1:, None]; Ps.append(np.einsum("nij,nj->ni", A[:, :, :3], cb.P) + A[:, :, 3])
+    nomes = sorted(set(ig)); cl = np.array([nomes.index(i) for i in ig]); ch = sorted({(v, i) for t, i in zip(G, ig) for v in t}); ix = {c: k for k, c in enumerate(ch)}
+    T = np.array([[ix[(v, i)] for v in t] for t, i in zip(G, ig)]); uv = np.array([cb.uv[c] for c in ch]); c = cb.P[G].mean(1)
+    a3 = np.linalg.norm(np.cross(cb.P[G[:, 1]] - cb.P[G[:, 0]], cb.P[G[:, 2]] - cb.P[G[:, 0]]), axis=1); d1, d2 = uv[T[:, 1]] - uv[T[:, 0]], uv[T[:, 2]] - uv[T[:, 0]]; a2 = np.abs(d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0])
+    esc = np.sqrt(np.bincount(cl, a3) / np.maximum(np.bincount(cl, a2), 1e-12)); uvm = uv * esc[[nomes.index(i) for _, i in ch]][:, None]
+    d = colo_lugar(c, cb.anel, cb.fem)[1]; vale = np.where(cl == nomes.index("pescoco"), 1.0, np.clip(1.0 - (d - 0.02) / 0.06, 0.30, 1.0))
+    T, k = niveis.junta(Ps, G, T, cl, uvm, alvo, np.repeat(vale[:, None], 4, 1), np.full(len(nomes), 0.02), trava)
+    return np.array([[ch[v][0] for v in t] for t in T]), ig[k]
 
 
 def peso_rosto(cb, P):

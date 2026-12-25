@@ -36,6 +36,7 @@ TX_BARK, TX_NEEDLES, TX_SNOW, TX_ROCK, TX_KWOOD = 6, 7, 4, 3, 14
 TX_LEAVES, TX_PINEBR, TX_TUFT, TX_FLOWERS, TX_BUSHLEAF = 19, 20, 21, 22, 23    # folhagem com recorte (src/tex.h)
 LEAFY = ("leaves", "leaves_dark", "DarkGreen")
 # folhagem por planos com recorte: (base perto, base longe, planos perto, planos longe)
+TRONCO_LONGE = 74          # triangulos do tronco do carvalho de longe (dos 110)
 FOLIAGE = {"oak": (240, 110, 36, 14), "pine": (130, 60, 12, 7), "bush": (50, 24, 22, 9)}
 MAT = {
     "Gray": (TX_ROCK, (132, 129, 122), 0.9),
@@ -96,8 +97,30 @@ def reduce(V, F, mats, target):
     return np.asarray(V), np.asarray(F), mats
 
 
-def bake(V, F, mats, oak, dark=1.0, bark=None):
-    """vertices soltos: x y z r g b u v, textura por triangulo"""
+def reduce_apart(V, F, mats, ntrunk, nleaves):
+    """tronco e copa reduzidos cada um com a sua conta de triangulos"""
+    tr = np.array([m.startswith("trunk") for m in mats])
+    Vs, Fs, Ms, o = [], [], [], 0
+    for k, n in ((tr, ntrunk), (~tr, nleaves)):
+        u, iv = np.unique(F[k], return_inverse=True)
+        v, f, m = reduce(V[u], iv.reshape(-1, 3), [x for x, q in zip(mats, k) if q], n)
+        Vs.append(v); Fs.append(f + o); Ms += m; o += len(v)
+    return np.vstack(Vs), np.vstack(Fs), Ms
+
+
+def no_cacho(P, n, sc, k):
+    """u, v dos cantos de um triangulo do miolo da copa na textura do cacho de folhas: os cantos caem na beirada recortada dela, para o
+    triangulo nao mostrar as quinas"""
+    e1 = np.cross(n, [0, 1, 0] if abs(n[1]) < 0.9 else [1, 0, 0]); e1 /= np.linalg.norm(e1)
+    q = np.c_[P @ e1, P @ np.cross(n, e1)]
+    ang = k * 2.399963                                  # cada triangulo pega as folhas de um jeito
+    q = q @ np.array([[np.cos(ang), -np.sin(ang)], [np.sin(ang), np.cos(ang)]])
+    lo, hi = q.min(0), q.max(0)
+    return 0.5 + (q - (lo + hi) / 2) * np.clip(0.88 / (hi - lo).max(), 0.6 * sc, 1.9 * sc)
+
+
+def bake(V, F, mats, oak, dark=1.0, bark=None, folha=None):
+    """vertices soltos: x y z r g b u v, textura por triangulo. folha: (textura, cor, escala) do cacho, para o miolo da copa"""
     out, tex = [], []
     for f, m in zip(F, mats):
         k = mat_of(m)
@@ -122,6 +145,13 @@ def bake(V, F, mats, oak, dark=1.0, bark=None):
             ctr = (a + b + c) / 3
             moss = np.clip((n[1] - 0.35) / 0.4, 0, 1) * (0.55 + 0.45 * np.sin(ctr[0] * 7.1 + ctr[2] * 5.3))
             col = np.clip(np.array(base) * 0.82 * kl * (1 - moss) + np.array([78, 98, 52]) * kl * moss, 0, 255)
+        if folha is not None and k in LEAFY:            # as mesmas folhas dos cachos: sem isso o miolo aparecia como um bloco liso
+            tx = folha[0]
+            col = np.clip(np.array([folha[1]] * 3) * kl * (0.88 if k == "leaves_dark" else 1.0), 0, 255)
+            for p, t in zip((a, b, c), no_cacho(np.array([a, b, c]), n, folha[2], len(tex))):
+                out.append([p[0], p[1], p[2], col[0], col[1], col[2], t[0], t[1]])
+            tex.append(tx)
+            continue
         an = np.abs(n)
         for p in (a, b, c):
             if an[1] >= an[0] and an[1] >= an[2]:
@@ -160,6 +190,24 @@ def _vnormals(V, F):
     return N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
 
 
+def espalha(V, FL, A, n, rng):
+    """triangulos da copa para os cachos de folhas, um no meio de cada pedaco igual da copa:
+    ao acaso, um galho inteiro podia ficar so com o miolo liso"""
+    c = rng.choice(len(FL), 60 * n, p=A / A.sum())
+    P = V[FL[c]].mean(1)
+    esc = [0]
+    d = np.linalg.norm(P - P[0], axis=1)
+    while len(esc) < n:                                 # comeca espalhado
+        k = int(np.argmax(d))
+        esc.append(k)
+        d = np.minimum(d, np.linalg.norm(P - P[k], axis=1))
+    C = P[esc]
+    for _ in range(12):                                 # e cada um vai para o meio do seu pedaco
+        g = np.argmin(np.linalg.norm(P[:, None] - C[None], axis=2), axis=1)
+        C = np.array([P[g == k].mean(0) if (g == k).any() else C[k] for k in range(n)])
+    return c[np.argmin(np.linalg.norm(P[:, None] - C[None], axis=2), axis=0)]
+
+
 def foliage(kind, V, F, mats, ncards, seed):
     """planos com textura de folhas: cachos sobre a copa (carvalho/arbusto) ou galhos em volta do tronco (pinheiro)"""
     rng = np.random.default_rng(seed)
@@ -171,7 +219,10 @@ def foliage(kind, V, F, mats, ncards, seed):
         txl = TX_LEAVES if kind == "oak" else TX_BUSHLEAF
         g = _gain("leaves" if kind == "oak" else "bushleaf")
         A = 0.5 * np.linalg.norm(np.cross(V[FL[:, 1]] - V[FL[:, 0]], V[FL[:, 2]] - V[FL[:, 0]]), axis=1)
-        fi = rng.choice(len(FL), ncards, p=A / A.sum())
+        if kind == "bush":                              # a parte de baixo do arbusto encosta no chao: folha ali nao aparece
+            nf = np.cross(V[FL[:, 1]] - V[FL[:, 0]], V[FL[:, 2]] - V[FL[:, 0]])
+            A = A * ~((nf[:, 1] < 0.1 * np.linalg.norm(nf, axis=1)) & (V[FL][:, :, 1].mean(1) < y0 + 0.4 * (y1 - y0)))
+        fi = espalha(V, FL, A, ncards, rng)
         size = (1.5 if kind == "oak" else 0.6) * (V[FL][:, :, 1].max() / (6.0 if kind == "oak" else 0.85)) ** 0.5
         for f in fi:
             a, b, c = V[FL[f, 0]], V[FL[f, 1]], V[FL[f, 2]]
@@ -354,11 +405,15 @@ def main():
         for li, (lod, tgt) in enumerate((("near", tn), ("far", tf))):
             if kind:
                 fb = FOLIAGE[kind]
-                V2 = shrink_leaves(V, F, mats, {"oak": 0.3, "pine": 0.3, "bush": 0.1}[kind])
+                V2 = shrink_leaves(V, F, mats, {"oak": 0.26, "pine": 0.3, "bush": 0.1 + 0.08 * li}[kind])   # o miolo enche os vaos entre os cachos
                 if kind == "oak":
                     V2 = thin_trunk(V2, F, mats)
-                Vr, Fr, Mr = reduce(V2, F, mats, fb[li])
-                vs, tex = bake(Vr, Fr, Mr, oak, dark=0.72 if kind != "pine" else 0.6, bark=BARK.get(name))
+                if kind == "oak" and li == 1:       # de longe o tronco tem a conta dele: junto com a copa ele perdia os galhos e ela ficava solta no ar
+                    Vr, Fr, Mr = reduce_apart(V2, F, mats, TRONCO_LONGE, fb[li] - TRONCO_LONGE)
+                else:
+                    Vr, Fr, Mr = reduce(V2, F, mats, fb[li])
+                fl = {"oak": (TX_LEAVES, _gain("leaves"), 0.67), "bush": (TX_BUSHLEAF, _gain("bushleaf"), 1.67)}.get(kind)
+                vs, tex = bake(Vr, Fr, Mr, oak, dark=0.84 if fl else 0.6, bark=BARK.get(name), folha=fl)
                 ex, et = foliage(kind, V, F, mats, fb[2 + li], zlib.crc32(name.encode()) & 0xffff)
                 vs = np.vstack([vs, np.array(ex, float)]) if ex else vs
                 tex = list(tex) + et

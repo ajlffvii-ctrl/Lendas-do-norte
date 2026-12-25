@@ -10,6 +10,7 @@ import build_bow as bb
 CORE = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 31, 32, 33, 34, 55, 56, 57, 58, 60, 61, 62, 63]
 UP = [-1, 0, 1, 2, 3, 4, 3, 6, 7, 8, 3, 10, 11, 12, 0, 14, 15, 16, 0, 18, 19, 20]
 FING = [11, 12, 13, 15, 16, 17, 19, 20, 21, 23, 24, 25, 27, 28, 29, 35, 36, 37, 39, 40, 41, 43, 44, 45, 47, 48, 49, 51, 52, 53]
+PESCOCO_F = 10.0             # graus a mais para a frente no pescoco da mulher, em todos os clipes (neck_lean em skin.c)
 _J = {}
 
 

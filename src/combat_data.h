@@ -35,5 +35,7 @@ static const AtkData atk_data[AT_COUNT] = {
     { CLIP_ATTACK3, 1.280f, 0.500f, 0.630f, 9.000f, 9.000f, 9.000f, 0.450f, 9.000f, 0.000f },   /* CL3 */
 };
 #define CAST_AT 0.240f      /* a bola de fogo sai da mao */
+/* arco: duracao de sacar e de guardar, e quando ele passa das costas para a mao (e de volta) */
+static const float bw_saca[2] = { 0.860f, 0.280f }, bw_guarda[2] = { 0.840f, 0.400f };
 
 #endif
