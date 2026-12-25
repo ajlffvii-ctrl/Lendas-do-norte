@@ -191,7 +191,10 @@ cor dos vértices. O poço, a banca, a forja, a mesa e os caixotes ainda usam pe
 **Estradas** (`src/road.c`): o traçado são curvas suaves (Catmull-Rom) entre as vilas. O leito de terra batida, os dois sulcos de
 carroça e as beiras irregulares com cascalho são faixas recortadas nos próprios triângulos do terreno, com textura própria
 (`tex_estrada` em `tools/make_textures.py`), e vão na mesma malha da VU1 do pedaço de chão. O relevo é alisado debaixo da
-estrada. As praças das quatro vilas são calçadas com pedras em círculos, e as entradas têm lampiões e cercas.
+estrada. As praças das quatro vilas são calçadas com pedras em círculos, e as entradas têm lampiões e cercas. Onde duas estradas
+se encontram, ou uma estrada entra na praça, a terra batida é desenhada como uma área só (`chunk_roads` em `src/world.c`): vale
+a borda mais próxima, com o canto arredondado, e a beira com capim e pedrinhas dá a volta no contorno sem atravessar o caminho.
+O desvio do cemitério sai da estrada de Ventoalto em curva, com os sulcos se separando aos poucos.
 
 **Texturas**: fotos do [ambientCG](https://ambientcg.com) (CC0: grama Grass007, terra Ground015, rocha Rock026,
 neve Snow013, areia Ground025, casca Bark001/Bark002, tábuas Planks004/Planks023B), texturas do kit de

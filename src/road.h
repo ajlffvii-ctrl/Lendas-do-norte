@@ -6,6 +6,7 @@
 #define N_ROADS   4
 #define ROAD_FAR  14.5f      /* road_dist nao procura mais longe que isto */
 #define ROAD_CELL 16.0f      /* lado da celula da grade de busca */
+#define ROAD_FORK 18.0f      /* o desvio (3) nasce em cima da estrada 1, a estes metros do comeco dela e no mesmo rumo */
 
 void  road_init(void);
 float road_dist(float x, float z);                 /* distancia ao eixo da estrada mais perto (ate ROAD_FAR) */

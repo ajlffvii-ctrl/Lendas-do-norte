@@ -93,14 +93,14 @@ def quantize(rgb):
 
 def alpha_tex(name, n, a=None):
     """RGBA com recorte: 255 cores para os pixels opacos, indice 255 = transparente (alfa 0).
-    Cor propria (como 'col'): escala para media 128; mipmaps pela media com alfa"""
+    Cor propria (como 'col'): escala para media 128 (a folha das estradas ja vem na escala certa); mipmaps pela media com alfa"""
     if a is None:
         a = getattr(mt, "tex_" + name)(n)
     rgb, al = a[..., :3], a[..., 3] / 255.0
     op = al >= 0.5
     # cor dos pixels de borda: so dos opacos vizinhos (sem halo escuro)
     lum = rgb[op] @ np.array([0.3, 0.59, 0.11])
-    sc = min(128.0 / lum.mean(), 250.0 / np.percentile(rgb[op], 99.7))
+    sc = 1.0 if name == "estrada" else min(128.0 / lum.mean(), 250.0 / np.percentile(rgb[op], 99.7))
     rgbs = np.clip(rgb * sc, 0, 255)
     pim = Image.fromarray(np.round(np.where(op[..., None], rgbs, rgbs[op].mean(0))).astype(np.uint8))
     nc = 254 if name in NEUTRO else 255
@@ -319,7 +319,7 @@ def main():
             continue
         if mode == "alpha":
             idx, pal, alpha, amips, s = alpha_tex(name, n)
-            gains[name] = 128.0 / s
+            gains[name] = 128.0 / (mt.ESTRADA_PAV if name == "estrada" else s)
             vals = pal[:, 0] | (pal[:, 1] << 8) | (pal[:, 2] << 16) | (alpha << 24)
             lines.append("static const unsigned int tp_%s[256] __attribute__((aligned(16))) = {" % name)
             for i in range(0, 256, 8):
@@ -355,7 +355,7 @@ def main():
     carr(lines, "ti_fx", fidx)
     for lv, m in enumerate(fmips):
         carr(lines, "ti_fx_m%d" % (lv + 1), m)
-    lines.append("/* cor do vertice que devolve a cor propria da folha das estradas (world.c monta as estradas) */")
+    lines.append("/* cor do vertice que devolve a cor propria das pedras do calcamento (world.c monta as estradas) */")
     lines.append("const float tex_road_gain = %.3ff;" % gains["estrada"])
     lines.append("")
     lines.append("const TexImage tex_images[TX_COUNT] = {")

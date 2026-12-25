@@ -16,10 +16,13 @@ static const float cp1[][2] = { { 488, 518 }, { 501, 518 }, { 513, 516 }, { 527,
     { 639, 428 }, { 667, 405 }, { 688, 379 }, { 717, 362 }, { 739, 334 }, { 763, 312 }, { 786, 301 }, { 800, 300 } };
 static const float cp2[][2] = { { 488, 518 }, { 475, 518 }, { 462, 520 }, { 449, 531 }, { 438, 553 }, { 420, 578 }, { 411, 607 }, { 391, 636 },
     { 371, 662 }, { 357, 695 }, { 334, 718 }, { 322, 747 }, { 306, 770 }, { 300, 787 }, { 300, 800 } };
-/* o desvio entra pelo portao do cemiterio (527, 489) e vai reto ate o tumulo do fundo */
-static const float cp3[][2] = { { 509, 517 }, { 514, 509.5f }, { 517.5f, 499.5f }, { 521.8f, 492.3f }, { 527.0f, 489.0f }, { 535.5f, 483.6f }, { 543.5f, 478.5f } };
+/* o desvio sai por cima da estrada 1 (os dois primeiros pontos sao dela, postos em road_init) e vai se afastando em curva, entra pelo
+   portao do cemiterio (527, 489) e vai reto ate o tumulo do fundo */
+static float cp3[][2] = { { 0, 0 }, { 0, 0 }, { 513.4f, 515.17f }, { 515.98f, 512.44f }, { 517.27f, 508.97f }, { 517.84f, 505.02f }, { 518.29f, 500.88f },
+    { 519.31f, 496.53f }, { 521.6f, 492.6f }, { 527.0f, 489.0f }, { 535.5f, 483.6f }, { 543.5f, 478.5f } };
 #define NCP(a) ((int)(sizeof(a) / sizeof(a[0])))
-static const struct { const float (*p)[2]; int n; } ctrl[N_ROADS] = { { cp0, NCP(cp0) }, { cp1, NCP(cp1) }, { cp2, NCP(cp2) }, { cp3, NCP(cp3) } };
+static const struct { const float (*p)[2]; int n; } ctrl[N_ROADS] = { { cp0, NCP(cp0) }, { cp1, NCP(cp1) }, { cp2, NCP(cp2) },
+    { (const float (*)[2])cp3, NCP(cp3) } };
 
 typedef struct { float x, z, s, y; } RoadPt;
 static RoadPt rp[MAXP];
@@ -49,8 +52,10 @@ void road_init(void)
     int r, i, k, n = 0, pass, cx, cz;
     if (cell_seg) return;
     for (r = 0; r < N_ROADS; r++) {
-        float lx = ctrl[r].p[0][0], lz = ctrl[r].p[0][1], acc = 0.0f, s = 0.0f, ex, ez;
+        float lx, lz, acc = 0.0f, s = 0.0f, ex, ez, step = r == 3 ? STEP * 0.5f : STEP;       /* o desvio tem curvas mais fechadas */
         r0[r] = n;
+        if (r == 3) for (k = 0; k < 2; k++) road_at(1, ROAD_FORK + 3.0f * (float)k, &cp3[k][0], &cp3[k][1], &ex, &ez);
+        lx = ctrl[r].p[0][0]; lz = ctrl[r].p[0][1];
         rp[n].x = lx; rp[n].z = lz; rp[n].s = 0.0f; n++;
         for (i = 0; i + 1 < ctrl[r].n; i++)
             for (k = 1; k <= 64; k++) {
@@ -58,7 +63,7 @@ void road_init(void)
                 spline(ctrl[r].p, ctrl[r].n, i, (float)k / 64.0f, &x, &z);
                 d = dist2d(x, z, lx, lz);
                 acc += d; s += d; lx = x; lz = z;
-                if (acc >= STEP && n < MAXP - 1) { rp[n].x = x; rp[n].z = z; rp[n].s = s; n++; acc = 0.0f; }
+                if (acc >= step && n < MAXP - 1) { rp[n].x = x; rp[n].z = z; rp[n].s = s; n++; acc = 0.0f; }
             }
         ex = ctrl[r].p[ctrl[r].n - 1][0]; ez = ctrl[r].p[ctrl[r].n - 1][1];
         if (acc > 0.5f && n < MAXP - 1) { rp[n].x = ex; rp[n].z = ez; rp[n].s = s; n++; }
@@ -201,17 +206,18 @@ void road_set_height(float (*base)(float x, float z), int (*flat)(float x, float
     int r, i, k;
     for (i = 0; i < r0[N_ROADS]; i++) rp[i].y = base(rp[i].x, rp[i].z);
     for (r = 0; r < N_ROADS; r++) {
-        if (r == N_ROADS - 1) {                  /* o desvio comeca na altura da estrada de onde sai */
-            const RoadPt *a = &rp[r0[r]];
-            float best = 1e9f;
-            for (i = r0[1]; i < r0[2]; i++) {
-                float d = dist2d(a->x, a->z, rp[i].x, rp[i].z);
-                if (d < best) { best = d; rp[r0[r]].y = rp[i].y; }
+        int i0 = r0[r];
+        if (r == 3)                              /* enquanto esta em cima da estrada 1 o desvio tem a altura dela */
+            for (i = i0; i + 1 < r0[r + 1]; i++) {
+                float d, t;
+                k = nearest(rp[i].x, rp[i].z, r0[1], r0[2] - 1, &d, &t);
+                if (k < 0 || d > 2.5f) break;
+                rp[i].y = rp[k].y + (rp[k + 1].y - rp[k].y) * t;
+                i0 = i;
             }
-        }
         for (k = 0; k < 60; k++) {               /* alisa ao longo de uns 15 m: a estrada nao sobe e desce cada calombo */
-            float prev = rp[r0[r]].y;
-            for (i = r0[r] + 1; i + 1 < r0[r + 1]; i++) {
+            float prev = rp[i0].y;
+            for (i = i0 + 1; i + 1 < r0[r + 1]; i++) {
                 float y = rp[i].y;
                 if (!flat(rp[i].x, rp[i].z)) rp[i].y = 0.25f * prev + 0.5f * y + 0.25f * rp[i + 1].y;
                 prev = y;

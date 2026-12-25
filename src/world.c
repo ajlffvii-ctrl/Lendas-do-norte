@@ -620,12 +620,15 @@ static void entrance(int r, float s, float dir, int par)
     }
     for (k = -1; k <= 1; k += 2)
         for (q = 0; q < 2; q++) {
-            int o, livre = 1;
-            beside(r, s + dir * (3.0f + 4.05f * (float)q), 3.5f * (float)k, &x, &z, &dx, &dz);
-            for (o = 0; o < N_ROADS; o++) {              /* nao fecha outra estrada */
-                float d, t;
-                if (o != r && road_coords(o, x, z, &d, &t) && fabsf(d) < 5.0f && t > -2.0f) livre = 0;
+            int o, e, livre = 1;
+            for (e = -1; e <= 1; e++) {                  /* nao fecha outra estrada (olha o meio e as pontas da cerca) */
+                beside(r, s + dir * (3.0f + 4.05f * (float)q) + 2.0f * (float)e, 3.5f * (float)k, &x, &z, &dx, &dz);
+                for (o = 0; o < N_ROADS; o++) {
+                    float d, t;
+                    if (o != r && road_coords(o, x, z, &d, &t) && fabsf(d) < 3.05f && t > -2.0f) livre = 0;
+                }
             }
+            beside(r, s + dir * (3.0f + 4.05f * (float)q), 3.5f * (float)k, &x, &z, &dx, &dz);
             if (livre) add_prop(PM_FENCE, x, z, atan2f(-dz, dx), 1.0f);
         }
 }
@@ -938,14 +941,23 @@ static int cut(const CV *p, int n, int f, float lim, float sg, CV *o)
     return m;
 }
 
-/* faixas de uma estrada: de d0 a d1 (na largura da estrada principal), pedaco da folha TX_ESTRADA em u, altura acima do chao */
+/* faixas do chao batido, em larguras a partir do eixo da estrada: leito ate BED_CUT, beira irregular (com capim) de EDGE_D0 a EDGE_D1, e
+   os dois sulcos das rodas. As faixas sao pedacos da folha TX_ESTRADA (u); cada uma fica um pouco mais alta que a de baixo */
 #define TXU(px) ((float)(px) / 128.0f)
-static const struct { float d0, d1, u0, u1, rep, voff, lift; } bands[] = {
-    { -1.80f, 1.80f, 0, 0, 0, 0, 0.030f },                                    /* leito: terra batida */
-    { 1.66f, 2.80f, TXU(1.5f), TXU(54.5f), 0.375f, 0.0f, 0.036f },            /* beiras irregulares, com capim */
-    { -2.80f, -1.66f, TXU(54.5f), TXU(1.5f), 0.375f, 0.43f, 0.036f },
-    { 0.44f, 1.12f, TXU(57.5f), TXU(90.5f), 0.45f, 0.21f, 0.042f },           /* sulcos das rodas */
-    { -1.12f, -0.44f, TXU(90.5f), TXU(57.5f), 0.45f, 0.70f, 0.042f },
+#define BED_D    1.80f       /* a borda do leito: raio das pracas, medida das distancias */
+#define BED_CUT  1.90f       /* ele entra um pouco debaixo da beira, que comeca recortada */
+#define EDGE_D0  1.66f
+#define EDGE_D1  2.80f
+#define EDGE_U0  TXU(1.5f)
+#define EDGE_KU  (TXU(53.0f) / (EDGE_D1 - EDGE_D0))
+#define EDGE_REP 0.375f      /* repeticoes da folha por metro de beira */
+#define RUT_REP  0.45f
+#define LIFT_BED  0.030f
+#define LIFT_EDGE 0.036f
+#define LIFT_RUT  0.042f
+static const struct { float d0, d1, u0, u1, voff; } ruts[2] = {
+    { 0.44f, 1.12f, TXU(57.5f), TXU(90.5f), 0.21f },
+    { -1.12f, -0.44f, TXU(90.5f), TXU(57.5f), 0.70f },
 };
 #define ROAD_BASE  col(128, 104, 72)
 #define ROAD_GRAVEL col(126, 119, 108)
@@ -989,17 +1001,12 @@ static void emit_poly(const CV *p, int n, const Col *c, float lift, int tex, flo
     GVert q[12];
     int i;
     for (i = 0; i < n; i++) {
+        Col k = colmix(c[0], c[1], p[i].m);          /* terra e cascalho: a folha da beira e relativa a mesma cor */
         q[i].x = p[i].x; q[i].y = p[i].y + lift; q[i].z = p[i].z;
-        if (tex == TX_DIRT) {
-            Col k = colmix(c[0], c[1], p[i].m);
-            q[i].r = k.r * p[i].l; q[i].g = k.g * p[i].l; q[i].b = k.b * p[i].l;
-            q[i].u = p[i].x * T_UV; q[i].v = p[i].z * T_UV;
-        } else {                                     /* a folha tem a cor de c0 = ROAD_BASE: acompanha a mistura de cascalho do leito */
-            Col k = colmix(ROAD_BASE, ROAD_GRAVEL, p[i].m);
-            q[i].r = c[0].r * p[i].l * k.r / 128.0f; q[i].g = c[0].g * p[i].l * k.g / 104.0f; q[i].b = c[0].b * p[i].l * k.b / 72.0f;
-            q[i].u = u0 + (p[i].d - d0) * ku; q[i].v = p[i].s * kv + v0;
-        }
-        q[i].nl = tex == TX_DIRT ? p[i].nl : p[i].nl * 0.58f;      /* a folha ja e parda: a mesma luz pareceria mais forte */
+        q[i].r = k.r * p[i].l; q[i].g = k.g * p[i].l; q[i].b = k.b * p[i].l;
+        if (tex == TX_DIRT) { q[i].u = p[i].x * T_UV; q[i].v = p[i].z * T_UV; }
+        else { q[i].u = u0 + (p[i].d - d0) * ku; q[i].v = p[i].s * kv + v0; }
+        q[i].nl = p[i].nl;
     }
     if (n == 4) { emit(q, 4, tex); return; }
     for (i = 1; i + 1 < n; i += 2) {                 /* leque: de dois em dois triangulos */
@@ -1015,126 +1022,531 @@ static int chunk_lamps(int ci, int cj, V3 *L, int max)
     return world_lamps(((float)ci + 0.5f) * CHUNK * W_CELL, ((float)cj + 0.5f) * CHUNK * W_CELL, 12.0f + LAMP_R, L, max);
 }
 
-/* estradas em cima do pedaco (ci, cj); detail 0: so o leito, mais largo (de longe, sem a malha da VU1) */
+/* ---- o chao batido e um so: a uniao das estradas e das pracas ----
+   Cada estrada e cada praca diz a que distancia o ponto esta da sua propria beira (em larguras, com BED_D na divisa). Vale a menor,
+   com o canto arredondado onde duas se encontram, e o contorno da uniao recebe uma beira so: nenhuma atravessa o leito da outra */
+#define N_PRIM (N_ROADS + 4)          /* 0 a 3: estradas; depois as pracas das quatro vilas */
+#define UNI_K  1.5f                   /* quanto o canto e arredondado */
+#define UNI_N  4                      /* celula do terreno em UNI_N x UNI_N pedacos nos encontros */
+
+/* largura relativa da estrada r, ora mais larga, ora mais estreita; o desvio nasce com a largura da estrada de onde sai */
+static float road_ws(int r, float s)
+{
+    float w = road_w[r] * (0.92f + 0.18f * vnoise(s * 0.11f, (float)r * 7.0f));
+    if (r == 3 && s < 13.0f) w = lerpf(road_ws(1, s + ROAD_FORK), w, smooth(1.5f, 13.0f, s));
+    return w;
+}
+
+static float praca_r(int v) { return v == 0 ? 9.7f : 8.7f; }
+static float praca_d(int v, float x, float z, float *th)
+{
+    float ex = x - vilas[v][0], ez = z - vilas[v][1], a = atan2f(ex, ez), f = (float)v * 1.7f;
+    *th = a;
+    return BED_D + sqrtf(ex * ex + ez * ez) - praca_r(v)
+         - 0.34f * sinf(2.0f * a + f) - 0.26f * sinf(3.0f * a + 2.1f * f + 1.0f) - 0.16f * sinf(5.0f * a + 3.3f * f);
+}
+
+/* lugar do ponto na estrada ou praca k: d em larguras (nas estradas com sinal, + a direita) e s ao longo dela (metros; na praca,
+   o angulo). 0 = longe */
+static int prim_eval(int k, float x, float z, float *d, float *s)
+{
+    if (k >= N_ROADS) {
+        if (dist2d(x, z, vilas[k - N_ROADS][0], vilas[k - N_ROADS][1]) > 20.0f) return 0;
+        *d = praca_d(k - N_ROADS, x, z, s);
+        return 1;
+    }
+    if (!road_coords(k, x, z, d, s)) return 0;
+    *d /= road_ws(k, *s);
+    return 1;
+}
+
+/* distancia ate a beira; as estradas terminam redondas (debaixo do calcamento) */
+static float prim_f(int k, float d, float s)
+{
+    float s0, s1, o;
+    if (k >= N_ROADS) return d;
+    road_span(k, &s0, &s1);
+    o = s < s0 ? s0 - s : s > s1 ? s - s1 : 0.0f;
+    if (o <= 0.0f) return fabsf(d);
+    o /= road_ws(k, s);
+    return sqrtf(d * d + o * o);
+}
+
+/* arredondado do canto entre a e b (a < b) neste ponto; entre a estrada e o desvio, so no bico de grama entre os dois */
+static float uni_k(int a, float da, int b, float db)
+{
+    if (b >= N_ROADS) return a < 3 ? UNI_K : 0.0f;             /* o desvio nao chega em nenhuma praca */
+    return a == 1 && b == 3 && da > 0.0f && db < 0.0f ? UNI_K : 0.0f;
+}
+
+/* textura ao longo da beira de cada estrada (0 direita, 1 esquerda) e praca: v = s * rep + c, crescendo sempre no mesmo sentido em
+   volta do chao batido */
+static struct { float rep, c; } beira[N_PRIM][2];
+static float beira_v(int k, float d, float s) { int l = k < N_ROADS && d < 0.0f; return s * beira[k][l].rep + beira[k][l].c; }
+
+/* cantos: a linha do meio da beira em volta de cada encontro, da beira de kx ate a de ky. A textura anda com o comprimento dela, para
+   nao esticar na curva, e chega certa nas duas pontas. Dois por entrada de vila (direita e esquerda da estrada) e o bico do desvio */
+#define N_CANTOS 13
+#define CANTO_P  28
+#define BEIRA_M  (0.5f * (EDGE_D0 + EDGE_D1))
+typedef struct { int kx, ky, n; float x[CANTO_P], z[CANTO_P], l[CANTO_P], v0, rep, volta; } Canto;
+static Canto cantos[N_CANTOS];
+
+/* ponto a w larguras da estrada (lado +1 direita, -1 esquerda) ou praca k, na altura s dela */
+static void prim_point(int k, float lado, float s, float w, float *x, float *z)
+{
+    if (k >= N_ROADS) {
+        float th, sn = sinf(s), cs = cosf(s), r;
+        *x = vilas[k - N_ROADS][0]; *z = vilas[k - N_ROADS][1];
+        r = w + 1.0f - praca_d(k - N_ROADS, *x + sn, *z + cs, &th);
+        *x += sn * r; *z += cs * r;
+    } else {
+        float dx, dz;
+        road_at(k, s, x, z, &dx, &dz);
+        w *= lado * road_ws(k, s);
+        *x += dz * w; *z -= dx * w;
+    }
+}
+static float prim_fv(int k, float x, float z, float *v)
+{
+    float d, t;
+    if (!prim_eval(k, x, z, &d, &t)) return 99.0f;
+    if (v) *v = beira_v(k, d, t);
+    return prim_f(k, d, t);
+}
+
+/* metade do canto: a partir do bico, pela beira de k (ds metros de cada vez), ate a outra (o) nao fazer mais efeito */
+static int canto_lado(int k, float lado, float s, float ds, int o, float *px, float *pz)
+{
+    int n, i;
+    for (n = 0; n < CANTO_P / 2 - 1; n++) {
+        float a = BEIRA_M, b = BEIRA_M + UNI_K * 0.25f, x, z;
+        s += ds;
+        for (i = 0; i < 8; i++) {                /* larguras em que a uniao vale BEIRA_M */
+            float m = 0.5f * (a + b), f, t;
+            prim_point(k, lado, s, m, &x, &z);
+            f = prim_fv(o, x, z, NULL);
+            t = clampf(0.5f + 0.5f * (f - m) / UNI_K, 0.0f, 1.0f);
+            if (f + (m - f) * t - UNI_K * t * (1.0f - t) < BEIRA_M) a = m; else b = m;
+        }
+        prim_point(k, lado, s, 0.5f * (a + b), &x, &z);
+        px[n] = x; pz[n] = z;
+        prim_point(k, lado, s, BEIRA_M, &x, &z);
+        if (prim_fv(o, x, z, NULL) > BEIRA_M + UNI_K + 0.35f) { n++; break; }
+    }
+    return n;
+}
+
+/* c: r e a estrada (lado +1 ou -1) que sai de cima de k no metro s, andando ds por vez; primeiro: a beira vem dela para a de k */
+static void canto_build(Canto *c, int r, float lado, float s, float ds, int k, int primeiro)
+{
+    float ax[CANTO_P / 2], az[CANTO_P / 2], bx[CANTO_P / 2], bz[CANTO_P / 2], x = 0.0f, z = 0.0f, d = 0.0f, t = 0.0f, w = BEIRA_M + UNI_K * 0.25f, h = ds;
+    int i, na, nb, n = 0;
+    for (i = 0; i < 160; i++, s += ds) {         /* o bico: onde as duas valem o mesmo */
+        prim_point(r, lado, s, w, &x, &z);
+        if (!prim_eval(k, x, z, &d, &t) || d >= w) break;
+    }
+    for (i = 0; i < 8; i++) {
+        h *= 0.5f;
+        prim_point(r, lado, s, w, &x, &z);
+        s += prim_eval(k, x, z, &d, &t) && d < w ? h : -h;
+    }
+    prim_point(r, lado, s, w, &x, &z);
+    prim_eval(k, x, z, &d, &t);
+    na = canto_lado(r, lado, s, ds > 0.0f ? 0.36f : -0.36f, k, ax, az);
+    {   /* para que lado a beira de k se afasta de r */
+        float u = k >= N_ROADS ? 0.36f / praca_r(k - N_ROADS) : 0.36f, lk = d < 0.0f ? -1.0f : 1.0f, x1, z1, x2, z2;
+        prim_point(k, lk, t + u, BEIRA_M, &x1, &z1); prim_point(k, lk, t - u, BEIRA_M, &x2, &z2);
+        if (prim_fv(r, x1, z1, NULL) < prim_fv(r, x2, z2, NULL)) u = -u;
+        nb = canto_lado(k, lk, t, u, r, bx, bz);
+    }
+    if (primeiro) {
+        c->kx = r; c->ky = k;
+        for (i = na - 1; i >= 0; i--, n++) { c->x[n] = ax[i]; c->z[n] = az[i]; }
+        c->x[n] = x; c->z[n++] = z;
+        for (i = 0; i < nb; i++, n++) { c->x[n] = bx[i]; c->z[n] = bz[i]; }
+    } else {
+        c->kx = k; c->ky = r;
+        for (i = nb - 1; i >= 0; i--, n++) { c->x[n] = bx[i]; c->z[n] = bz[i]; }
+        c->x[n] = x; c->z[n++] = z;
+        for (i = 0; i < na; i++, n++) { c->x[n] = ax[i]; c->z[n] = az[i]; }
+    }
+    c->n = n;
+    c->l[0] = 0.0f;
+    for (i = 1; i < n; i++) c->l[i] = c->l[i - 1] + dist2d(c->x[i], c->z[i], c->x[i - 1], c->z[i - 1]);
+}
+
+/* textura do canto a partir das que chegam nas duas pontas. Devolve quanto somar na beira da estrada r (uma das duas) para ela ter ali
+   a densidade certa, sem esticar; s: onde a linha encosta na beira dela */
+static float canto_fit(Canto *c, int r, float *s)
+{
+    float va = 0.0f, vb = 0.0f, e, d;
+    int n = c->n - 1;
+    prim_fv(c->kx, c->x[0], c->z[0], &va); prim_fv(c->ky, c->x[n], c->z[n], &vb);
+    e = EDGE_REP * c->l[n] - (vb - va);
+    c->volta = floorf(e + 0.5f);                                              /* repeticoes inteiras de diferenca */
+    c->v0 = va; c->rep = (vb + c->volta - va) / c->l[n];
+    n = c->kx == r ? 0 : n;
+    prim_eval(r, c->x[n], c->z[n], &d, s);
+    return n ? e - c->volta : c->volta - e;
+}
+
+/* textura num ponto perto do canto e a distancia (metros) ate a linha; va e vb: a das beiras de kx e ky ali (valem alem das pontas) */
+static float canto_v(const Canto *c, float x, float z, float va, float vb, float *dist)
+{
+    float b2 = 1e9f, v = va;
+    int i;
+    for (i = 0; i + 1 < c->n; i++) {
+        float dx = c->x[i + 1] - c->x[i], dz = c->z[i + 1] - c->z[i], ex = x - c->x[i], ez = z - c->z[i], t = (ex * dx + ez * dz) / (dx * dx + dz * dz), d2;
+        t = clampf(t, 0.0f, 1.0f);
+        ex -= dx * t; ez -= dz * t;
+        d2 = ex * ex + ez * ez;
+        if (d2 >= b2) continue;
+        b2 = d2;
+        if (i == 0 && t <= 0.0f) v = va;
+        else if (i + 2 == c->n && t >= 1.0f) v = vb + c->volta;
+        else v = c->v0 + c->rep * (c->l[i] + (c->l[i + 1] - c->l[i]) * t);
+    }
+    *dist = sqrtf(b2);
+    return v;
+}
+
+/* textura da beira na ponta do desvio, em frente ao tumulo: da direita da volta no fim da estrada e segue pela esquerda */
+static float ponta_v(int k, float d, float s)
+{
+    float s0, s1, vr, vl, volta;
+    road_span(k, &s0, &s1);
+    vr = beira_v(k, 1.0f, s1); vl = beira_v(k, -1.0f, s1);
+    volta = floorf(vl - vr + PI_F * BEIRA_M * road_ws(k, s1) * EDGE_REP + 0.5f);
+    if (s <= s1) return d >= 0.0f ? beira_v(k, d, s) : beira_v(k, d, s) - volta;
+    return vr + (vl - volta - vr) * atan2f((s - s1) / road_ws(k, s), d) / PI_F;
+}
+
+static void beiras_init(void)
+{
+    int r, v, l;
+    float e, sa, sb;
+    for (r = 0; r < N_ROADS; r++)
+        for (l = 0; l < 2; l++) { beira[r][l].rep = l ? EDGE_REP : -EDGE_REP; beira[r][l].c = 0.0f; }
+    for (v = 0; v < 4; v++)
+        for (l = 0; l < 2; l++) {
+            beira[N_ROADS + v][l].rep = floorf(praca_r(v) * 6.2831853f * EDGE_REP + 0.5f) / 6.2831853f;      /* voltas inteiras */
+            beira[N_ROADS + v][l].c = 0.0f;
+        }
+    for (r = 0; r < 3; r++)
+        for (l = 0; l < 2; l++) {
+            float lado = l ? -1.0f : 1.0f;
+            Canto *a = &cantos[r * 4 + l], *b = &cantos[r * 4 + 2 + l];
+            canto_build(a, r, lado, 6.0f, 0.25f, N_ROADS, l == 0);
+            canto_build(b, r, lado, road_len(r) - 6.0f, -0.25f, N_ROADS + 1 + r, l == 1);
+            /* desloca a textura da estrada para casar com a primeira vila e estica um nada (menos de uma repeticao na estrada toda)
+               para casar com a segunda */
+            beira[r][l].c += canto_fit(a, r, &sa);
+            e = canto_fit(b, r, &sb) / (sb - sa);
+            beira[r][l].rep += e; beira[r][l].c -= sa * e;
+            canto_fit(a, r, &sa); canto_fit(b, r, &sb);
+        }
+    for (l = 0; l < 2; l++) {                                /* o desvio continua as beiras da estrada de onde sai */
+        beira[3][l].rep = beira[1][l].rep;
+        beira[3][l].c = beira[1][l].c + ROAD_FORK * beira[1][l].rep;
+    }
+    canto_build(&cantos[12], 3, -1.0f, 4.0f, 0.25f, 1, 0);
+    beira[3][1].c += canto_fit(&cantos[12], 3, &sa);
+    road_span(3, &e, &sb);                                   /* e chega certa na volta em frente ao tumulo */
+    e = beira_v(3, -1.0f, sb) - beira_v(3, 1.0f, sb) + PI_F * BEIRA_M * road_ws(3, sb) * EDGE_REP;
+    e = (floorf(e + 0.5f) - e) / (sb - sa);
+    beira[3][1].rep += e; beira[3][1].c -= sa * e;
+    canto_fit(&cantos[12], 3, &sa);
+}
+
+/* o que o chao tem em cada vertice da grade: altura, luz, lampioes e cascalho */
+typedef struct { int ci, cj, nl; V3 L[12]; unsigned char ok[CHUNK + 1][CHUNK + 1]; float l[CHUNK + 1][CHUNK + 1], nll[CHUNK + 1][CHUNK + 1], m[CHUNK + 1][CHUNK + 1]; } RoadBase;
+static RoadBase rb;
+static void rb_vert(int a, int b, CV *p)
+{
+    int xi = rb.ci * CHUNK + a, zi = rb.cj * CHUNK + b;
+    p->x = (float)xi * W_CELL; p->z = (float)zi * W_CELL; p->y = HGT(xi,zi);
+    if (!rb.ok[a][b]) {
+        rb.l[a][b] = vert_light(xi, zi) * (0.94f + 0.14f * hash2(xi, zi * 3 + 1));
+        rb.m[a][b] = smooth(0.42f, 0.72f, fbm(p->x * 0.19f + 31.0f, p->z * 0.19f + 17.0f)) * 0.55f;
+        rb.nll[a][b] = rb.nl ? lamp_ground(v3(p->x, p->y, p->z), rb.L, rb.nl) : 0.0f;
+        rb.ok[a][b] = 1;
+    }
+    p->l = rb.l[a][b]; p->nl = rb.nll[a][b]; p->m = rb.m[a][b];
+    p->d = p->s = 0.0f;
+}
+
+typedef struct { int k; float d[CHUNK + 1][CHUNK + 1], s[CHUNK + 1][CHUNK + 1], f[CHUNK + 1][CHUNK + 1]; } PrimGrid;
+static const int cell_v[4][2] = { { 0, 0 }, { 0, 1 }, { 1, 1 }, { 1, 0 } };      /* em volta; triangulos (0 1 2) e (0 2 3) */
+static Col road_c[2];
+
+/* leito e beira de um poligono com a distancia (d) sempre positiva para fora; v = s * kv + v0 */
+static void emit_dirt(const CV *p, int n, float kv, float v0, GEmit emit)
+{
+    CV u[12], w[12];
+    float mn = 1e9f, mx = -1e9f;
+    int i, m;
+    for (i = 0; i < n; i++) { mn = fminf(mn, p[i].d); mx = fmaxf(mx, p[i].d); }
+    if (mn < BED_CUT) {
+        m = cut(p, n, CV_D, BED_CUT, -1.0f, u);
+        if (m > 2) emit_poly(u, m, road_c, LIFT_BED, TX_DIRT, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, emit);
+    }
+    if (mx > EDGE_D0 && mn < EDGE_D1) {
+        m = cut(p, n, CV_D, EDGE_D0, 1.0f, u);
+        m = cut(u, m, CV_D, EDGE_D1, -1.0f, w);
+        if (m > 2) emit_poly(w, m, road_c, LIFT_EDGE, TX_ESTRADA, EDGE_U0, EDGE_KU, EDGE_D0, kv, v0, emit);
+    }
+}
+
+/* celula em que so uma estrada ou praca manda: a distancia e linear em cada triangulo. detail 0: so o leito, mais largo */
+static void dirt_cell(const PrimGrid *g, int a, int b, int detail, GEmit emit)
+{
+    CV c[4];
+    float s0 = -1e9f, s1 = 1e9f, mn = 1e9f, mx = -1e9f, smin = 1e9f, smax = -1e9f;
+    int q, t, k = g->k, road = k < N_ROADS;
+    for (q = 0; q < 4; q++) mn = fminf(mn, g->f[a + cell_v[q][0]][b + cell_v[q][1]]);
+    if (mn > EDGE_D1) return;
+    for (q = 0; q < 4; q++) {
+        rb_vert(a + cell_v[q][0], b + cell_v[q][1], &c[q]);
+        c[q].d = g->d[a + cell_v[q][0]][b + cell_v[q][1]]; c[q].s = g->s[a + cell_v[q][0]][b + cell_v[q][1]];
+        smin = fminf(smin, c[q].s); smax = fmaxf(smax, c[q].s);
+    }
+    if (road) { road_span(k, &s0, &s1); if (!detail && k == 3) s1 += 1.0f; }
+    else if (smax - smin > PI_F) for (q = 0; q < 4; q++) if (c[q].s < 0.0f) c[q].s += 2.0f * PI_F;       /* a volta do angulo */
+    if (road && smax - smin > 12.0f) return;
+    for (q = 0; q < 4; q++) mx = fmaxf(mx, road ? fabsf(c[q].d) : c[q].d);
+    if (mx <= EDGE_D0 && (!road || (smin >= s0 && smax <= s1))) { emit_poly(c, 4, road_c, LIFT_BED, TX_DIRT, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, emit); return; }
+    for (t = 0; t < 2; t++) {
+        CV p[12], u[12];
+        int n = 3, l;
+        p[0] = c[0]; p[1] = c[1 + t]; p[2] = c[2 + t];
+        if (road && smin < s0) { n = cut(p, n, CV_S, s0, 1.0f, u); memcpy(p, u, sizeof(CV) * (size_t)n); }
+        if (road && smax > s1 && n > 2) { n = cut(p, n, CV_S, s1, -1.0f, u); memcpy(p, u, sizeof(CV) * (size_t)n); }
+        if (n < 3) continue;
+        if (!detail) {
+            n = cut(p, n, CV_D, 2.2f, -1.0f, u); if (n < 3) continue;
+            if (road) { CV w[12]; n = cut(u, n, CV_D, -2.2f, 1.0f, w); memcpy(u, w, sizeof(CV) * (size_t)n); if (n < 3) continue; }
+            emit_poly(u, n, road_c, LIFT_BED, TX_DIRT, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, emit);
+            continue;
+        }
+        if (!road) { emit_dirt(p, n, beira[k][0].rep, beira[k][0].c, emit); continue; }
+        {   /* leito inteiro e depois as duas beiras */
+            CV w[12];
+            int m = cut(p, n, CV_D, BED_CUT, -1.0f, u);
+            if (m > 2) m = cut(u, m, CV_D, -BED_CUT, 1.0f, w);
+            if (m > 2) emit_poly(w, m, road_c, LIFT_BED, TX_DIRT, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, emit);
+        }
+        for (l = 0; l < 2; l++) {
+            CV w[12];
+            float sg = l ? -1.0f : 1.0f;
+            int m = cut(p, n, CV_D, sg * EDGE_D0, sg, u);
+            if (m > 2) m = cut(u, m, CV_D, sg * EDGE_D1, -sg, w);
+            if (m > 2) emit_poly(w, m, road_c, LIFT_EDGE, TX_ESTRADA, EDGE_U0, sg * EDGE_KU, sg * EDGE_D0, beira[k][l].rep, beira[k][l].c, emit);
+        }
+    }
+}
+
+/* a malha de um pedaco e montada em duas passadas seguidas (contar e guardar): a segunda aproveita as medidas da primeira */
+#define UNI_MAX 24
+static int road_again, n_uni;
+static struct { float d[UNI_N + 1][UNI_N + 1], s[UNI_N + 1][UNI_N + 1]; } uni_mem[UNI_MAX];
+
+/* celula em que duas se encontram: a uniao e medida de novo em pedacos menores. kb < 0: so a estrada ka, na ponta dela */
+static void union_cell(int ka, int kb, int a, int b, GEmit emit)
+{
+    CV c[4], g[UNI_N + 1][UNI_N + 1];
+    float mn = 1e9f, mx = -1e9f, th0 = 0.0f;
+    int i, j, q, mem = n_uni++, pronto = road_again && mem < UNI_MAX;
+    if (kb >= 0 && ka > kb) { q = ka; ka = kb; kb = q; }
+    for (q = 0; q < 4; q++) rb_vert(a + cell_v[q][0], b + cell_v[q][1], &c[q]);
+    if (kb >= N_ROADS && !pronto) praca_d(kb - N_ROADS, 0.5f * (c[0].x + c[2].x), 0.5f * (c[0].z + c[2].z), &th0);
+    for (i = 0; i <= UNI_N; i++)
+        for (j = 0; j <= UNI_N; j++) {
+            /* a borda passa 2,5 cm para cima da celula vizinha: sem frestas onde o lado dela nao tem vertices */
+            float u = (float)i / UNI_N + (i == 0 ? -0.0125f : i == UNI_N ? 0.0125f : 0.0f), v = (float)j / UNI_N + (j == 0 ? -0.0125f : j == UNI_N ? 0.0125f : 0.0f);
+            const float *p0 = (const float *)&c[0], *p1 = (const float *)&c[i >= j ? 3 : 1], *p2 = (const float *)&c[2];
+            float w1 = i >= j ? u - v : v - u, w2 = i >= j ? v : u, da, sa, db, sb, fa = 99.0f, fb = 99.0f, va = 0.0f, vb = 0.0f, k, t;
+            float *o = (float *)&g[i][j];
+            for (q = 0; q < 8; q++) o[q] = p0[q] + (p1[q] - p0[q]) * w1 + (p2[q] - p0[q]) * w2;
+            if (pronto) {
+                g[i][j].d = uni_mem[mem].d[i][j]; g[i][j].s = uni_mem[mem].s[i][j];
+                mn = fminf(mn, g[i][j].d); mx = fmaxf(mx, g[i][j].d);
+                continue;
+            }
+            if (prim_eval(ka, g[i][j].x, g[i][j].z, &da, &sa)) { fa = prim_f(ka, da, sa); va = kb < 0 ? ponta_v(ka, da, sa) : beira_v(ka, da, sa); } else da = 99.0f;
+            if (kb >= 0 && prim_eval(kb, g[i][j].x, g[i][j].z, &db, &sb)) {
+                if (kb >= N_ROADS) { if (sb - th0 > PI_F) sb -= 2.0f * PI_F; else if (th0 - sb > PI_F) sb += 2.0f * PI_F; }
+                fb = prim_f(kb, db, sb); vb = beira_v(kb, db, sb);
+            } else db = 99.0f;
+            k = kb < 0 ? 0.0f : uni_k(ka, da, kb, db);
+            t = k > 0.0f ? clampf(0.5f + 0.5f * (fb - fa) / k, 0.0f, 1.0f) : fa <= fb ? 1.0f : 0.0f;
+            if (kb == 3 && da < 0.0f) t = 1.0f;    /* do outro lado da estrada o desvio nao conta: ele nasce em cima dela */
+            g[i][j].d = fb + (fa - fb) * t - k * t * (1.0f - t);
+            g[i][j].s = t >= 0.5f ? va : vb;
+            if (k > 0.0f && g[i][j].d > EDGE_D0 - 0.8f && g[i][j].d < EDGE_D1 + 0.8f) {
+                const Canto *cn = &cantos[kb < N_ROADS ? 12 : ka * 4 + (kb > N_ROADS ? 2 : 0) + (da < 0.0f)];
+                float r, w = lerpf(kb < N_ROADS ? road_ws(kb, sb) : 1.0f, road_ws(ka, sa), t);
+                g[i][j].s = cn->kx == ka ? canto_v(cn, g[i][j].x, g[i][j].z, va, vb, &r) : canto_v(cn, g[i][j].x, g[i][j].z, vb, va, &r);
+                /* na curva a beira tem a mesma largura: mede a partir da linha do canto */
+                r = g[i][j].d < BEIRA_M ? BEIRA_M - r / w : BEIRA_M + r / w;
+                g[i][j].d = lerpf(g[i][j].d, r, smooth(0.0f, 0.5f, 1.0f - fabsf(fa - fb) / k));
+            }
+            if (mem < UNI_MAX) { uni_mem[mem].d[i][j] = g[i][j].d; uni_mem[mem].s[i][j] = g[i][j].s; }
+            mn = fminf(mn, g[i][j].d); mx = fmaxf(mx, g[i][j].d);
+        }
+    if (mn >= EDGE_D1) return;
+    if (mx <= EDGE_D0) { emit_poly(c, 4, road_c, LIFT_BED, TX_DIRT, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, emit); return; }
+    for (i = 0; i < UNI_N; i++)
+        for (j = 0; j < UNI_N; j++) {
+            CV p[4];
+            p[0] = g[i][j]; p[1] = g[i][j + 1]; p[2] = g[i + 1][j + 1]; p[3] = g[i + 1][j];
+            if (i != j) { emit_dirt(p, 4, 1.0f, 0.0f, emit); continue; }
+            emit_dirt(p, 3, 1.0f, 0.0f, emit);             /* em cima da dobra do terreno */
+            p[1] = p[2]; p[2] = p[3]; emit_dirt(p, 3, 1.0f, 0.0f, emit);
+        }
+}
+
+/* estradas e o chao das pracas em cima do pedaco (ci, cj); detail 0: so o leito, mais largo (de longe, sem a malha da VU1) */
 static void chunk_roads(int ci, int cj, int detail, GEmit emit)
 {
-    static const int tv[2][3][2] = { { {0,0}, {1,1}, {1,0} }, { {0,0}, {0,1}, {1,1} } };
-    static CV g[CHUNK + 1][CHUNK + 1];
-    static signed char ok[CHUNK + 1][CHUNK + 1];
-    static float base_l[CHUNK + 1][CHUNK + 1], base_nl[CHUNK + 1][CHUNK + 1], base_m[CHUNK + 1][CHUNK + 1];
-    float x0 = (float)(ci * CHUNK) * W_CELL, z0 = (float)(cj * CHUNK) * W_CELL;
-    int r, a, b, k, t, pronto = 0, nl;
-    V3 L[12];
-    Col edge = col(tex_road_gain, tex_road_gain, tex_road_gain), rut = colscale(edge, 0.94f);
-    for (r = 0; r < N_ROADS; r++) {
-        float s0, s1, w = road_w[r];
-        if (!road_in_cell(r, x0, z0, x0 + CHUNK * W_CELL, z0 + CHUNK * W_CELL)) continue;
-        if (!pronto) {
-            nl = chunk_lamps(ci, cj, L, 12);
-            for (a = 0; a <= CHUNK; a++)
-                for (b = 0; b <= CHUNK; b++) {
-                    int xi = ci * CHUNK + a, zi = cj * CHUNK + b;
-                    float x = (float)xi * W_CELL, z = (float)zi * W_CELL;
-                    if (road_dist(x, z) > 6.5f) continue;
-                    base_l[a][b] = vert_light(xi, zi) * (0.94f + 0.14f * hash2(xi, zi * 3 + 1));
-                    base_m[a][b] = smooth(0.42f, 0.72f, fbm(x * 0.19f + 31.0f, z * 0.19f + 17.0f)) * 0.55f;
-                    base_nl[a][b] = nl ? lamp_ground(v3(x, HGT(xi,zi), z), L, nl) : 0.0f;
-                }
-            pronto = 1;
+    static PrimGrid pg[6];
+    static int np;
+    float x0 = (float)(ci * CHUNK) * W_CELL, z0 = (float)(cj * CHUNK) * W_CELL, x1 = x0 + CHUNK * W_CELL, z1 = z0 + CHUNK * W_CELL;
+    int i, j, k, a, b, q, t;
+    n_uni = 0;
+    if (!road_again) np = 0;
+    for (k = 0; k < N_PRIM && np < 6 && !road_again; k++) {
+        PrimGrid *g = &pg[np];
+        if (k < N_ROADS) { if (!road_in_cell(k, x0, z0, x1, z1)) continue; }
+        else {
+            const float *v = vilas[k - N_ROADS];
+            float r = praca_r(k - N_ROADS) + 5.0f;
+            if (v[0] + r < x0 || v[0] - r > x1 || v[1] + r < z0 || v[1] - r > z1) continue;
         }
+        g->k = k; np++;
         for (a = 0; a <= CHUNK; a++)
             for (b = 0; b <= CHUNK; b++) {
-                CV *p = &g[a][b];
-                int xi = ci * CHUNK + a, zi = cj * CHUNK + b;
-                float ws;
-                p->x = (float)xi * W_CELL; p->z = (float)zi * W_CELL; p->y = HGT(xi,zi);
-                ok[a][b] = (signed char)road_coords(r, p->x, p->z, &p->d, &p->s);
-                if (!ok[a][b] || fabsf(p->d) > 6.5f) { if (!ok[a][b]) p->d = 99.0f; continue; }
-                ws = w * (0.92f + 0.18f * vnoise(p->s * 0.11f, (float)r * 7.0f));       /* ora mais larga, ora mais estreita */
-                p->d /= ws;
-                p->l = base_l[a][b]; p->nl = base_nl[a][b]; p->m = base_m[a][b];
+                if (!prim_eval(k, x0 + (float)a * W_CELL, z0 + (float)b * W_CELL, &g->d[a][b], &g->s[a][b])) g->d[a][b] = g->f[a][b] = 99.0f, g->s[a][b] = 0.0f;
+                else g->f[a][b] = prim_f(k, g->d[a][b], g->s[a][b]);
             }
-        road_span(r, &s0, &s1);
+    }
+    if (!np) return;
+    if (!road_again) {
+        rb.ci = ci; rb.cj = cj; memset(rb.ok, 0, sizeof(rb.ok));
+        rb.nl = chunk_lamps(ci, cj, rb.L, 12);
+    }
+    road_c[0] = ROAD_BASE; road_c[1] = ROAD_GRAVEL;
+    for (k = 0; k < CHUNK * CHUNK; k++) {
+        int near[6], nn = 0, manda = -1;
+        float mn[6];
+        a = cell_ord[k] / CHUNK; b = cell_ord[k] % CHUNK;
+        for (i = 0; i < np; i++) {
+            float m = 1e9f;
+            for (q = 0; q < 4; q++) m = fminf(m, pg[i].f[a + cell_v[q][0]][b + cell_v[q][1]]);
+            if (m > EDGE_D1 + UNI_K + 0.1f) continue;
+            for (j = nn++; j > 0 && mn[j - 1] > m; j--) { mn[j] = mn[j - 1]; near[j] = near[j - 1]; }      /* a mais perto primeiro */
+            mn[j] = m; near[j] = i;
+        }
+        if (!detail) { for (i = 0; i < nn; i++) dirt_cell(&pg[near[i]], a, b, 0, emit); continue; }
+        for (i = 0; i < nn && manda < 0; i++) {              /* uma so vale na celula inteira? */
+            const PrimGrid *g = &pg[near[i]];
+            int ok = 1;
+            if (g->k == 3 && nn > 1) for (q = 0; q < 4; q++) if (g->s[a + cell_v[q][0]][b + cell_v[q][1]] < 0.0f) ok = 0;     /* ainda nao comecou ali */
+            for (j = 0; j < nn && ok; j++) {
+                const PrimGrid *o = &pg[near[j]];
+                if (j == i) continue;
+                for (q = 0; q < 4; q++) {
+                    int u = a + cell_v[q][0], w = b + cell_v[q][1];
+                    float kk = g->k < o->k ? uni_k(g->k, g->d[u][w], o->k, o->d[u][w]) : uni_k(o->k, o->d[u][w], g->k, g->d[u][w]);
+                    if (g->f[u][w] + kk - 0.02f > o->f[u][w]) ok = 0;
+                }
+            }
+            if (ok) manda = near[i];
+        }
+        if (manda >= 0) {
+            const PrimGrid *g = &pg[manda];
+            int ponta = 0;
+            if (g->k == 3) { float s0, s1; road_span(3, &s0, &s1); for (q = 0; q < 4; q++) if (g->s[a + cell_v[q][0]][b + cell_v[q][1]] > s1) ponta = 1; }
+            if (ponta) union_cell(3, -1, a, b, emit); else dirt_cell(g, a, b, 1, emit);
+        }
+        else if (nn > 1) union_cell(pg[near[0]].k, pg[near[1]].k, a, b, emit);
+    }
+    if (!detail) return;
+    /* sulcos das rodas, cada estrada com os seus: os do desvio nascem em cima dos da estrada e vao se separando */
+    for (i = 0; i < np; i++) {
+        const PrimGrid *g = &pg[i];
+        Col rut[2];
+        float s0, s1, vo = g->k == 3 ? ROAD_FORK * RUT_REP : 0.0f, lift = LIFT_RUT + (g->k == 3 ? 0.005f : 0.0f);
+        if (g->k >= N_ROADS) break;
+        rut[0] = colscale(road_c[0], 0.94f); rut[1] = colscale(road_c[1], 0.94f);
+        road_span(g->k, &s0, &s1);
+        if (g->k == 3) s1 += 0.95f;                          /* ate debaixo das pedras do tumulo */
         for (k = 0; k < CHUNK * CHUNK; k++) {
             a = cell_ord[k] / CHUNK; b = cell_ord[k] % CHUNK;
             for (t = 0; t < 2; t++) {
                 CV p[3];
                 float dmin = 1e9f, dmax = -1e9f, smin = 1e9f, smax = -1e9f;
-                int q, f, longe = 0;
+                static const int tq[2][3] = { { 0, 1, 2 }, { 0, 2, 3 } };
                 for (q = 0; q < 3; q++) {
-                    p[q] = g[a + tv[t][q][0]][b + tv[t][q][1]];
-                    if (p[q].d > 50.0f) longe = 1;
-                    dmin = fminf(dmin, p[q].d); dmax = fmaxf(dmax, p[q].d);
-                    smin = fminf(smin, p[q].s); smax = fmaxf(smax, p[q].s);
+                    int u = a + cell_v[tq[t][q]][0], w = b + cell_v[tq[t][q]][1];
+                    dmin = fminf(dmin, g->d[u][w]); dmax = fmaxf(dmax, g->d[u][w]);
+                    smin = fminf(smin, g->s[u][w]); smax = fmaxf(smax, g->s[u][w]);
                 }
-                if (longe || dmin > 2.8f || dmax < -2.8f || smax < s0 || smin > s1 || smax - smin > 12.0f) continue;
-                for (f = 0; f < (detail ? 5 : 1); f++) {
+                if (dmax > 50.0f || dmin > 1.12f || dmax < -1.12f || smax < s0 || smin > s1 || smax - smin > 12.0f) continue;
+                for (q = 0; q < 3; q++) {
+                    int u = a + cell_v[tq[t][q]][0], w = b + cell_v[tq[t][q]][1];
+                    rb_vert(u, w, &p[q]);
+                    p[q].d = g->d[u][w]; p[q].s = g->s[u][w];
+                }
+                for (j = 0; j < 2; j++) {
                     CV u[12], v[12];
-                    Col c[2];
-                    float d0 = bands[f].d0, d1 = bands[f].d1, ku = (bands[f].u1 - bands[f].u0) / (d1 - d0);
-                    int n = 3;
-                    if (!detail) { d0 = -2.2f; d1 = 2.2f; }
-                    if (dmin >= d1 || dmax <= d0) continue;
-                    n = cut(p, n, CV_D, d0, 1.0f, u);
-                    n = cut(u, n, CV_D, d1, -1.0f, v);
+                    int n;
+                    if (dmin >= ruts[j].d1 || dmax <= ruts[j].d0) continue;
+                    n = cut(p, 3, CV_D, ruts[j].d0, 1.0f, u);
+                    n = cut(u, n, CV_D, ruts[j].d1, -1.0f, v);
                     if (smin < s0) { n = cut(v, n, CV_S, s0, 1.0f, u); memcpy(v, u, sizeof(CV) * (size_t)n); }
                     if (smax > s1) { n = cut(v, n, CV_S, s1, -1.0f, u); memcpy(v, u, sizeof(CV) * (size_t)n); }
-                    if (n < 3) continue;
-                    c[0] = f == 0 ? ROAD_BASE : f < 3 ? edge : rut; c[1] = ROAD_GRAVEL;
-                    emit_poly(v, n, c, bands[f].lift + 0.007f * (float)r, f ? TX_ESTRADA : TX_DIRT, bands[f].u0, ku, d0, bands[f].rep, bands[f].voff, emit);
+                    if (n > 2) emit_poly(v, n, rut, lift, TX_ESTRADA, ruts[j].u0, (ruts[j].u1 - ruts[j].u0) / (ruts[j].d1 - ruts[j].d0), ruts[j].d0,
+                                         RUT_REP, ruts[j].voff + vo, emit);
                 }
             }
         }
     }
 }
 
-/* praca da vila: aneis de pedras em volta do poco, terra batida e a beira irregular. O chao das vilas e plano */
+/* calcamento da praca: fileiras de pedras em volta do poco (a terra debaixo dele vem de chunk_roads). O chao das vilas e plano */
 static void chunk_plaza(int ci, int cj, int detail, GEmit emit)
 {
     float x0 = (float)(ci * CHUNK) * W_CELL, z0 = (float)(cj * CHUNK) * W_CELL, x1 = x0 + CHUNK * W_CELL, z1 = z0 + CHUNK * W_CELL;
-    int v, k, nl = -1, q;
+    int v, k, nl = -1, q, anel;
     V3 L[12];
+    if (!detail) return;
     for (v = 0; v < 4; v++) {
-        float vx = vilas[v][0], vz = vilas[v][1], rp = v == 0 ? 7.2f : 6.2f, rd = v == 0 ? 9.7f : 8.7f;
-        int anel, nr = (int)((rp - 1.7f) / 0.5f), layers = 3 + (detail ? nr + 1 : 1);
-        if (vx + 12.5f < x0 || vx - 12.5f > x1 || vz + 12.5f < z0 || vz - 12.5f > z1) continue;
+        float vx = vilas[v][0], vz = vilas[v][1], rp = praca_r(v) - 2.5f;
+        int nr = (int)((rp - 1.7f) / 0.5f);
+        if (vx + rp < x0 || vx - rp > x1 || vz + rp < z0 || vz - rp > z1) continue;
         if (nl < 0) nl = chunk_lamps(ci, cj, L, 12);
-        /* aneis 0 a 2: terra; 3: beira; depois as fileiras de pedra */
-        for (anel = 0; anel < layers; anel++) {
-            int pedra = anel - 4, N = anel < 4 ? 28 : 14 + pedra * 2, tex = anel < 3 ? TX_DIRT : TX_ESTRADA;
-            float ra, rb, y = 5.0f, rep = 0.0f;
-            if (anel < 3) { static const float f[4] = { 0.0f, 0.42f, 0.76f, 1.0f }; ra = rd * f[anel]; rb = rd * f[anel + 1]; y += 0.014f; }
-            else if (anel == 3) { ra = rd - 0.12f; rb = rd + 1.05f; y += 0.020f; rep = floorf(rd * 6.2832f * 0.375f + 0.5f); }
-            else { ra = 1.7f + 0.5f * (float)pedra; rb = ra + 0.5f; y += 0.052f; rep = floorf((ra + 0.25f) * 6.2832f / 1.78f + 0.5f); if (rep < 1.0f) rep = 1.0f; }
-            if (!detail && anel > 3) continue;
+        for (anel = 0; anel < nr; anel++) {
+            int N = 14 + anel * 2;
+            float ra = 1.7f + 0.5f * (float)anel, rb = ra + 0.5f, rep = floorf((ra + 0.25f) * 6.2832f / 1.78f + 0.5f);
+            if (rep < 1.0f) rep = 1.0f;
             for (k = 0; k < N; k++) {
                 GVert f[4];
                 float am = ((float)k + 0.5f) * 6.2831853f / (float)N, cx = vx + sinf(am) * (ra + rb) * 0.5f, cz = vz + cosf(am) * (ra + rb) * 0.5f;
-                int tri = ra < 0.01f;
                 if (cx < x0 || cx >= x1 || cz < z0 || cz >= z1) continue;                 /* cada face fica num pedaco so */
                 for (q = 0; q < 4; q++) {
                     int o = q == 1 || q == 2, h = q >= 2;                                 /* 0 dentro/antes, 1 fora/antes, 2 fora/depois, 3 dentro/depois */
-                    float an = (float)(k + h) * 6.2831853f / (float)N, w = (float)((k + h) % N), r = o ? rb : ra, sh, m;
-                    float wob = anel == 3 || (anel == 2 && o) ? (vnoise(w * 0.45f + 3.0f, (float)v * 5.0f) - 0.5f) * 1.6f : 0.0f;
+                    float an = (float)(k + h) * 6.2831853f / (float)N, r = o ? rb : ra, sh;
                     int xi, zi;
-                    r += wob;
-                    f[q].x = vx + sinf(an) * r; f[q].z = vz + cosf(an) * r; f[q].y = y;
+                    f[q].x = vx + sinf(an) * r; f[q].z = vz + cosf(an) * r; f[q].y = 5.052f;
                     xi = (int)(f[q].x / W_CELL + 0.5f); zi = (int)(f[q].z / W_CELL + 0.5f);
                     sh = 1.02f * (0.90f + 0.18f * vnoise(f[q].x * 0.9f, f[q].z * 0.9f)) * clampf(vcol_get(xi, zi).g / 104.0f, 0.62f, 1.0f);
-                    if (tex == TX_DIRT) {
-                        Col c = colmix(ROAD_BASE, ROAD_GRAVEL, smooth(0.42f, 0.72f, fbm(f[q].x * 0.19f + 31.0f, f[q].z * 0.19f + 17.0f)) * 0.55f);
-                        f[q].r = c.r * sh; f[q].g = c.g * sh; f[q].b = c.b * sh;
-                        f[q].u = f[q].x * T_UV; f[q].v = f[q].z * T_UV;
-                    } else {
-                        m = tex_road_gain * sh * (anel == 3 ? 1.0f : 0.90f + 0.22f * hash2(pedra * 31 + v, k + h == N ? 0 : k + h));
-                        f[q].r = f[q].g = f[q].b = m;
-                        f[q].u = anel == 3 ? (o ? TXU(54.5f) : TXU(1.5f)) : (o ? TXU(126.5f) : TXU(93.5f));
-                        f[q].v = (float)(k + h) * rep / (float)N + hash2(anel, v);
-                    }
-                    f[q].nl = nl > 0 ? lamp_ground(v3(f[q].x, f[q].y, f[q].z), L, nl) * (anel == 3 ? 0.58f : 1.0f) : 0.0f;
+                    f[q].r = f[q].g = f[q].b = tex_road_gain * sh * (0.90f + 0.22f * hash2(anel * 31 + v, k + h == N ? 0 : k + h));
+                    f[q].u = o ? TXU(126.5f) : TXU(93.5f);
+                    f[q].v = (float)(k + h) * rep / (float)N + hash2(anel + 4, v);
+                    f[q].nl = nl > 0 ? lamp_ground(v3(f[q].x, f[q].y, f[q].z), L, nl) : 0.0f;
                 }
-                if (tri) { f[0] = f[3]; f[0].x = vx; f[0].z = vz; emit(f, 3, tex); }
-                else emit(f, 4, tex);
+                emit(f, 4, TX_ESTRADA);
             }
         }
     }
@@ -1205,7 +1617,9 @@ static int build_chunk(int i, int j)
     chunk_cells(i, j, emit_count); chunk_roads(i, j, 1, emit_count); chunk_plaza(i, j, 1, emit_count);
     if (!vu1_mesh_layout()) return -1;
     mesh_lamp = 0.0f;
+    road_again = 1;                              /* o mesmo pedaco: vale o que a primeira passada mediu */
     chunk_cells(i, j, emit_mesh); chunk_roads(i, j, 1, emit_mesh); chunk_plaza(i, j, 1, emit_mesh);
+    road_again = 0;
     m = vu1_mesh_end();
     ch_lamp[i][j] = m >= 0 && mesh_lamp > 1.0f ? 1 : 0;
     return m;
@@ -1432,6 +1846,7 @@ void world_init(void)
     cell_order();
     road_init();
     road_set_height(base_height, flat_ground);
+    beiras_init();
     for (i = 0; i < NV; i++)
         for (j = 0; j < NV; j++)
             hgt[i][j] = hgt_enc(raw_height((float)i * W_CELL, (float)j * W_CELL));

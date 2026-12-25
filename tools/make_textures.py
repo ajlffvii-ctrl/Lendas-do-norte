@@ -640,6 +640,7 @@ def tex_nordico(n):
 
 # ---------------- estradas e cemiterio ----------------
 SS = 8                    # desenha 8 vezes maior e reduz pela media
+ESTRADA_PAV = 1.262       # escala das pedras do calcamento na folha das estradas (o vertice usa 128 / escala)
 
 
 def _photo(name, n=128):
@@ -685,7 +686,9 @@ def _pebble(rgb, sh, cx, cy, rx, ry, a, tone, H):
 
 def tex_estrada(n):
     """folha das estradas (repete no sentido da estrada): 0-55 a beira (terra que acaba na grama, com pontas de capim e pedrinhas),
-    56-91 o sulco das rodas, 92-127 uma fileira de pedras do calcamento. O que fica transparente deixa ver o chao de baixo"""
+    56-91 o sulco das rodas, 92-127 uma fileira de pedras do calcamento. O que fica transparente deixa ver o chao de baixo.
+    A beira e o sulco saem relativos a cor da terra (como a textura do leito, a cor vem do vertice): assim eles e o leito mudam
+    juntos quando anoitece ou quando um lampiao ilumina"""
     N = n * SS
     r = np.random.RandomState(8)
     out = np.zeros((n, n, 4))
@@ -713,7 +716,9 @@ def tex_estrada(n):
             continue
         q = r.uniform(1.0, 2.9) * SS
         _pebble(rgb, solid, x, y, q, q * r.uniform(0.6, 0.95), r.uniform(0, 3.1), np.array([134, 128, 118.0]) * r.uniform(0.78, 1.15), N)
-    al = (X < b).astype(float) * np.ones((N, W))
+    # o lado de dentro tambem e recortado torto, para nao aparecer uma linha reta entre a beira e o leito (que vai ate o pixel 13)
+    ini = np.clip(6.0 + 2.0 * per((2, 3, 5), 11) + 1.3 * per((7, 11, 13), 12) + 0.8 * per((19, 23, 29), 13), 1.5, 10.5)[:, None]
+    al = ((X < b) & (X > ini + 4.0 * (nz - 0.5))).astype(float)
     shade = np.ones((N, W))
     # pontas de capim: o recorte entra na terra e deixa ver a grama de baixo, com uma sombra fina ao lado
     def blade(x0, y0, ang, ln, w0):
@@ -779,7 +784,8 @@ def tex_estrada(n):
             c_ = tone * (0.55 + 0.45 * rock) * (_relief(hgt, 0.32) * (1.04 - 0.34 * np.clip(d, 0, 1) ** 4))[..., None]
             rgb = rgb * (1 - m[..., None]) + c_ * m[..., None]
             al = np.maximum(al, (d < 1.055).astype(float))        # um fio escuro em volta: a sombra no vao
-    out[:, 92:, :3] = _down(rgb); out[:, 92:, 3] = _down(al) * 255
+    out[:, 92:, :3] = _down(rgb) * ESTRADA_PAV; out[:, 92:, 3] = _down(al) * 255
+    out[:, :92, :3] *= 128.0 / base
     return out
 
 
