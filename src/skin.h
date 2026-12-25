@@ -104,8 +104,8 @@ typedef enum { CLIP_IDLE, CLIP_WALK, CLIP_RUN, CLIP_ATTACK, CLIP_DEATH, CLIP_HIT
                CLIP_HIT_R, CLIP_STAGGER, CLIP_PARRIED, CLIP_DOWN,
                /* bandidos com adagas */
                CLIP_DG_IDLE, CLIP_DG1, CLIP_DG2, CLIP_DG3,
-               /* arco na mao: parado, andando, trotando, correndo; sacar e guardar */
-               CLIP_BW_IDLE, CLIP_BW_WALK, CLIP_BW_RUN, CLIP_BW_SPRINT, CLIP_BW_DRAW, CLIP_BW_STOW,
+               /* arco na mao: parado em guarda, andando, trotando, correndo; sacar e guardar; parado descansando (sem inimigo por perto) */
+               CLIP_BW_IDLE, CLIP_BW_WALK, CLIP_BW_RUN, CLIP_BW_SPRINT, CLIP_BW_DRAW, CLIP_BW_STOW, CLIP_BW_RELAX,
                CLIP_COUNT } SkinClipId;
 
 /* estado de animacao de uma instancia, com transicao suave entre clipes */
@@ -143,7 +143,9 @@ enum { HP_HAIR = 1, HP_BEARD, HP_LASHES = 5,                    /* HP_LASHES: ci
 
 /* ossos que nenhuma malha do corpo usa (pontas de dedo): servem ao arco (empunhadura, braco de cima, braco de baixo, corda), a flecha e a
    aljava. Quem desenha escreve a posicao deles em skin_bones() depois de animar */
-enum { BO_ARCO = 22, BO_CIMA = 26, BO_BAIXO = 30, BO_CORDA = 46, BO_FLECHA = 50, BO_ALJAVA = 54 };
+enum { BO_ARCO = 22, BO_CIMA = 26, BO_BAIXO = 30, BO_CORDA = 46, BO_FLECHA = 50, BO_ALJAVA = 54, BO_ESCUDO = 64 };
+/* BO_ESCUDO (ponta do pe direito, tambem livre): escudo nas costas. Sem ninguem escrever nele, acompanha a coluna, com espaco para o arco */
+extern const float escudo_perto[2][13];                 /* armas_data.c: como encostar o escudo em cada roupa */
 
 /* partes que usam a textura da cabeca */
 #define HP_CABECA ((1u << HP_HEAD) | (1u << HP_HAIR) | (1u << HP_BEARD) | (1u << HP_LASHES) | (1u << HP_LIDS) | (1u << HP_MOUTH))

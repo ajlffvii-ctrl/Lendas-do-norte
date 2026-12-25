@@ -280,13 +280,43 @@ def maca():
 
 
 # ------------------------------------------------------------------ lugares (pose de bind): mao/antebraco do homem; cintura/costas; a mulher
-MAO, BACIA, ANTEBRACO, COSTAS = 34, 1, 9, 4
+MAO, BACIA, ANTEBRACO, COSTAS = 34, 1, 9, 64                  # 64: acompanha a coluna (4); o jogo encosta ele no corpo (BO_ESCUDO em skin.h)
 T_MAO = np.array([-0.7705, 1.4505, 0.0]); T_BRACO = np.array([0.5600, 1.5090, -0.0700])
 R_BAINHA = np.array([[0.0, 0.9569, 0.2904], [0.7950, 0.1762, -0.5804], [-0.6066, 0.2309, -0.7607]]); T_BAINHA = np.array([-1.1551, 1.4598, -0.6759])
 R_COSTAS = np.array([[0.0, 0.0, 1.0], [-0.9613, -0.2756, 0.0], [0.2756, -0.9613, 0.0]]); T_COSTAS = np.array([0.0700, 2.1828, 1.0515])
 F_MAO, F_BRACO = np.array([0.0656, -0.0372, 0.0138]), np.array([-0.0711, -0.0374, 0.0142])          # quanto muda na mulher
 F_BAINHA, F_COSTAS = np.array([-0.0570, -0.0173, -0.0027]), np.array([0.0, -0.0203, 0.0332])
 VIRA = np.array([[0.0, 0, 1], [0, 1, 0], [-1, 0, 0]])           # escudo de tabuas em pe nas costas
+
+
+# escudo nas costas: o lugar acima deixa espaco para o arco guardado entre ele e o corpo. Sem o arco ali ele encosta: sobe, gira em volta do
+# centro (graus em x) e entra na direcao do corpo quanto cada roupa deixa (m; na ordem de outfit.h). Medido por mede_encosto()
+ENCOSTA = dict(m=(0.0, -10.0, (0.100, 0.098, 0.089, 0.087, 0.100, 0.089)), f=(0.040, 4.0, (0.110, 0.109, 0.103, 0.082, 0.107, 0.061)))
+
+
+def mede_encosto():
+    """quanto o escudo pode entrar com cada roupa, sem tocar nela em nenhum quadro das animacoes com o arco na mao"""
+    import build_combat as bc
+    import clipc
+    import rig
+    src = "".join(open(os.path.join(RAIZ, "src", f)).read() for f in ("outfit_data.c", "outfit_data_f.c"))
+
+    def arr(n):
+        return np.array([float(x.strip().rstrip("f")) for x in re.search(r"\b%s\[\d*\] = \{([^;]*)\};" % n, src).group(1).split(",") if x.strip()])
+    for sx in "mf":
+        J = clipc.juntas(sx)[1]; PS = []; z, tab, _ = bc._legado(); ix = bc.vagas()
+        for n in ("WD", "W0", "W1", "W2", "W3"):
+            S = bc.pronto(n)[2]; q, p, _ = clipc.para_q(S[::max(1, len(S) // 14)], "m", False); PS.append(clipc.matrizes(q, p, J))
+        for v in ("BOW_AIM", "BOW_LOAD", "BOW_SHOT", "SBACK", "SFWD"):
+            a, n, _, _ = tab[sx][ix.index(v)]; S = bc.bb.to_mats(z[a].astype(float))[:n]; PS.append(S[::max(1, len(S) // 8)])
+        S = np.concatenate(PS); inv = np.linalg.inv(S[:, 4]); u, phi, _ = ENCOSTA[sx]; R = R_COSTAS @ VIRA; N = R[:, 1]
+        c = R_COSTAS @ T_BRACO + T_COSTAS + (F_COSTAS if sx == "f" else 0) + N * 0.022; cima = Y - N * N[1]; cima = cima / np.linalg.norm(cima)
+        for o in ("hunter", "linen", "wool", "couro", "malha", "aco"):
+            P, wb, ww = arr("of_%s_%s_pos" % (sx, o)).reshape(-1, 3), arr("of_%s_%s_wb" % (sx, o)).reshape(-1, 2).astype(int), arr("of_%s_%s_ww" % (sx, o)) / 255.0
+            k = np.isin(wb[:, 0], (1, 2, 3, 4, 5, 7, 31, 55, 60)) & (P[:, 2] < 0.03) & (P[:, 1] > 0.75); H = np.c_[P[k], np.ones(k.sum())]; w = ww[k][None, :, None]
+            X = np.einsum("fvij,vj->fvi", S[:, wb[k, 0]], H) * w + np.einsum("fvij,vj->fvi", S[:, wb[k, 1]], H) * (1 - w); X = np.einsum("fij,fvj->fvi", inv, X)[..., :3]
+            L = ((X - c - cima * u) @ rig.rx(phi)) @ R; r = np.hypot(L[..., 0], L[..., 2]); g = -L[..., 1] - 0.020 * np.clip((r - 0.235) / 0.02, 0, 1)
+            print(sx, "%-7s pode entrar %.1f cm" % (o, 100 * (g[r < 0.305].min() - 0.004)))
 
 
 def pecas():
@@ -306,6 +336,14 @@ def main():
     for n, (p, osso, R, t) in sorted(pecas().items(), key=lambda q: (q[0][:6], int(q[0][8:]))):
         m = p.malha(osso, R, t); ini.append("const SkinMesh %s = %s;" % (n, malha_c(out, n, m))); tot[n] = (len(m.P), len(m.T))
     open(os.path.join(RAIZ, "src/armas_data.c"), "w").write('/* Gerado por tools/build_armas.py - nao editar. Espadas, machado, maca e escudos do heroi e do guarda. */\n#include "skin.h"\n\n' + "\n".join(out) + "\n" + "\n".join(ini) + "\n")
+    with open(os.path.join(RAIZ, "src/armas_data.c"), "a") as f:
+        f.write("\n/* escudo encostado nas costas [homem, mulher]: giro (rad), centro do giro (y, z), subida (y, z), direcao de entrada (y, z) e\n"
+                "   quanto entra com cada roupa (OUTFIT_*) */\nconst float escudo_perto[2][13] = {\n")
+        for x in "mf":
+            N = (R_COSTAS @ VIRA)[:, 1]; c = R_COSTAS @ T_BRACO + T_COSTAS + (F_COSTAS if x == "f" else 0) + N * 0.022; u, phi, d = ENCOSTA[x]
+            cima = Y - N * N[1]; cima = cima / np.linalg.norm(cima) * u
+            f.write("    { %s },\n" % ", ".join("%.5ff" % v for v in (np.radians(phi), c[1], c[2], cima[1], cima[2], -N[1], -N[2], *d)))
+        f.write("};\n")
     fora = 0
     for f in sorted(glob.glob(os.path.join(RAIZ, "src/skin_data*.c"))):
         t = open(f).read(); t0 = len(t)
@@ -317,4 +355,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    mede_encosto() if sys.argv[1:] == ["mede"] else main()

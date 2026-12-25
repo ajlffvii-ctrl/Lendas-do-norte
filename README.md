@@ -70,7 +70,9 @@ feminino, feitos por `tools/build_clothes.py` como roupa de verdade:
   ordem que menos muda a aparência em seis poses do corpo, sem esticar a textura; a roupa é desenhada de vários lados, comparada com a do
   herói, e onde ficou diferente a redução é refeita;
 - cotovelos e joelhos têm um osso de junta que gira metade da dobra (`pose_joints` em `src/skin.c`), para a manga folgada
-  não murchar quando o braço cruza.
+  não murchar quando o braço cruza;
+- `tools/patch_pulsos.py` acerta o encontro da mão com a manga: a pele entra 6 cm na manga (nada de borda aparecendo quando o pulso dobra), a
+  ponta da manga não segue os dedos, e a manga que embolou na simulação é esticada de novo.
 
 Os moradores e os bandidos usam essas mesmas roupas com **tintas por parte** (camisa, calça, couro, botas, gorro): a cor
 multiplica a textura, então cada um tem a sua sem gastar mais memória. No PS2 o herói tem a textura dele fixa na memória de
@@ -199,7 +201,7 @@ o rosto, os olhos e os fios de cabelo:
 As animações de gente ficam em `src/clip_data.c` (gerado por `tools/build_combat.py`): só o giro de 22 ossos em quatérnios de 16
 bits e a posição do quadril, com um quadro onde faz falta (juntos nos golpes rápidos, longe nas pausas; o erro fica abaixo de uns
 poucos milímetros). As posições saem da cadeia de ossos na hora, então o mesmo golpe serve para homem, mulher, bandidos e
-mortos-vivos, e os dedos vêm de umas poucas poses de mão. Todas as animações, já com as de combate e as do arco, ocupam 498 KB; antes, sem elas,
+mortos-vivos, e os dedos vêm de umas poucas poses de mão. Todas as animações, já com as de combate e as do arco, ocupam 508 KB; antes, sem elas,
 eram 2,6 MB.
 
 **Casas e taverna** são construções próprias, modeladas por código em `tools/build_casas.py` (as malhas não vêm de pacotes;
@@ -240,8 +242,8 @@ Para refazer os modelos: ajuste os caminhos no topo de `tools/human.py` e rode
 `python3 tools/build_humans.py src`, que regenera `src/skin_data*.c`. Para refazer as animações: `python3 tools/build_combat.py`
 (só precisa do que está no repositório). Os clipes que vieram antes do combate novo (andar, correr, conversar, arco, sair da
 terra...) ficam em `tools/clips_src.npz`, extraídos do que `build_humans.py`, `build_ual2.py`, `build_bow.py` e `build_rise.py`
-geraram. A ordem completa, quando a malha das roupas muda: `build_clothes.py`, `refaz_niveis.py`, `build_combat.py`, `poses_do_jogo.py` (fotografa
-as poses do próprio jogo para os passos seguintes), `build_cabecas.py`, `corta_pescocos.py`, `corta_cabecas.py` e `build_armas.py`. O arco, a
+geraram. A ordem completa, quando a malha das roupas muda: `build_clothes.py`, `refaz_niveis.py`, `patch_pulsos.py`, `build_combat.py`, `poses_do_jogo.py` (fotografa
+as poses do próprio jogo para os passos seguintes), `build_cabecas.py`, `corta_pescocos.py`, `corta_cabecas.py` e `build_armas.py` (com `mede`, ele diz quanto o escudo pode encostar em cada roupa). O arco, a
 flecha e a aljava são de `build_arco.py`.
 
 Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
@@ -417,7 +419,10 @@ O herói começa com o **arco de caça** e 20 flechas (aljava no quadril direito
 
 - **Direcional direita** escolhe entre espada e arco. **Quadrado** saca o arco das costas (e guarda); com uma arma na mão, trocar guarda
   uma e já saca a outra.
-- Com o arco na mão o herói fica em guarda, e **anda, corre e dispara** com ele abaixado ao lado do corpo, pronto para erguer.
+- Com o arco na mão e **sem perigo por perto**, o herói parado descansa: peso numa perna, a mão direita na cintura, o arco em pé ao lado do corpo,
+  respirando e olhando em volta. Com um inimigo atento a menos de 26 m (ou logo depois de sacar, atirar ou levar uma pancada) ele fica **em
+  guarda**: de lado, joelhos soltos, o arco na frente e a mão direita livre perto da aljava. **Anda, corre e dispara** com o arco abaixado ao
+  lado do corpo, pronto para erguer.
 - **Segure R1** para puxar a corda (com o arco guardado, R1 saca primeiro): o herói gira o tronco de lado, estende o braço do arco e puxa a
   corda até o queixo, a câmera chega mais perto do ombro e aparece uma mira que fecha conforme a corda é puxada. **Solte R1** para atirar
   (precisa puxar pelo menos 0,3 s; puxada cheia em ~0,9 s dá mais dano e uma flecha mais rápida). Dá para andar devagar mirando.
@@ -433,12 +438,16 @@ O herói começa com o **arco de caça** e 20 flechas (aljava no quadril direito
   ossos das pontas dos dedos, que nenhuma malha usa. O comprimento da corda não muda, então os braços do arco vergam quando ela é puxada. A
   aljava é de couro costurado, com boca enrolada, duas cintas com rebites e ponteira de bronze; mostra até 9 flechas, conforme quantas restam,
   e se afasta da coxa quando a perna abre.
+- **As mãos seguram o arco de verdade** (`tools/maos.py`): os dedos da esquerda dão a volta na empunhadura, que fica na palma, e os da direita
+  prendem a corda em gancho e abrem no tiro. Parado ou andando, o arco fica um pouco virado na mão, com a corda por fora do braço.
+- **O escudo nas costas** tem um osso só dele: com o arco guardado entre os dois ele fica afastado; quando o arco sai, encosta na roupa (quanto,
+  em cada uma, está medido em `tools/build_armas.py`) e abre espaço de novo antes de o arco voltar (`escudo_pose` em `src/game.c`).
 - As animações foram feitas para o jogo, sem material de terceiros (o pacote de arqueiro de Kevin Iglesias, que não é CC0, serviu só de
   referência visual para as fases do movimento):
   - **puxar** (0,8 s: a mão busca a flecha na aljava, ergue o arco, encaixa a flecha e puxa a corda até o canto da boca enquanto o tronco termina
     de virar de lado), **mirar** e **soltar** vêm de `tools/build_bow.py`;
-  - **sacar** e **guardar** (a mão esquerda vai às costas e volta com o arco, sem parar as pernas de quem está andando), **parado em guarda**,
-    **andar**, **correr** e **disparar** com o arco são de `tools/build_combat.py`. Os três últimos usam as pernas da Universal Animation Library,
+  - **sacar** e **guardar** (a mão esquerda vai às costas e volta com o arco, sem parar as pernas de quem está andando), **parado em guarda**, **parado descansando**,
+    **andar**, **correr** e **disparar** com o arco são de `tools/build_combat.py`. Andar, correr e disparar usam as pernas da Universal Animation Library,
     com o tronco e o braço do arco próprios, e o passo não pula quando se saca ou guarda no meio da corrida.
   - Os mesmos clipes servem para o herói, a heroína e os bandidos arqueiros, que sacam o arco quando veem o herói.
 

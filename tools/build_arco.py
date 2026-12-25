@@ -16,6 +16,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import maos    # noqa: E402
 from build_cabecas import Malha, malha_c    # noqa: E402
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -209,6 +210,8 @@ def main():
         f.write("const SkinMesh aljava_malha[2][N_ALJAVA] = {\n    %s };\nconst SkinMesh aljava_leve = %s;\n" % (",\n    ".join(alj), leve))
         f.write("const ArcoMed arco_med[2] = { %s };\n" % ", ".join("{ %s }" % ", ".join("%.5ff" % v for v in m) for m in med))
         f.write("const float aljava_boca[2][3] = { %s };\n" % ", ".join("{ %s }" % ", ".join("%.4ff" % v for v in ALJ[s]["boca"]) for s in "mf"))
+        f.write("const float arco_gancho[2][3] = { %s };\n" % ", ".join("{ %s }" % ", ".join("%.4ff" % v for v in maos.GANCHO[s]) for s in "mf"))
+        f.write("const float arco_punho[2][3] = { %s };\n" % ", ".join("{ %s }" % ", ".join("%.4ff" % v for v in maos.PEGADA[s]) for s in "mf"))
     with open(os.path.join(RAIZ, "src/arco.h"), "w") as f:
         f.write('''/* Arcos, flecha e aljava. Gerado por tools/build_arco.py - nao editar */
 #ifndef ARCO_H
@@ -225,6 +228,8 @@ static const signed char aljava_flechas[N_ALJAVA] = { %s };
 typedef struct { float hl, raiz, py, pz, cz; } ArcoMed;
 extern const ArcoMed arco_med[2];
 extern const float aljava_boca[2][3];                /* centro da boca na pose de bind */
+extern const float arco_punho[2][3];                 /* [homem, mulher] meio do punho em relacao ao pulso esquerdo, na pose de bind */
+extern const float arco_gancho[2][3];                /* onde os dedos da mao direita prendem a corda, em relacao ao pulso */
 #define FLECHA_LEN %.2ff
 
 #endif

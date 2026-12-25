@@ -326,7 +326,7 @@ static void qpose(const SkinModel *m, const SkinAnim *a, float (*o)[12], int lg)
     for (b = 0; b < SKIN_FING; b++) hand_mul(o[skin_fing[b]], o[b < 15 ? 10 : 34], F[b]);
     memcpy(o[0], ident, sizeof ident);
     memcpy(o[59], o[58], sizeof ident);
-    memcpy(o[64], o[63], sizeof ident);
+    memcpy(o[BO_ESCUDO], o[4], sizeof ident);
     /* pontas dos dedos: as malhas nao usam (quatro delas viram ossos de junta em pose_joints) */
     for (b = 14; b <= 30; b += 4) memcpy(o[b], o[10], sizeof ident);
     for (b = 38; b <= 54; b += 4) memcpy(o[b], o[34], sizeof ident);

@@ -3990,6 +3990,22 @@ static void draw_shadows(void)
         }
 }
 
+/* escudo nas costas: longe do corpo enquanto o arco esta guardado entre os dois; w = 1 encosta ele na roupa */
+static void escudo_pose(const SkinModel *m, const SkinAnim *a, int sexo, int roupa, float w)
+{
+    float (*B)[12] = skin_bones(m, a);
+    const float *q = escudo_perto[sexo], *C = B[4];
+    float *M = B[BO_ESCUDO], c = cosf(q[0] * w), s = sinf(q[0] * w), d = q[7 + roupa];
+    float ty = q[1] - c * q[1] + s * q[2] + (q[3] + q[5] * d) * w, tz = q[2] - s * q[1] - c * q[2] + (q[4] + q[6] * d) * w;
+    int r;
+    for (r = 0; r < 12; r += 4) {
+        M[r] = C[r];
+        M[r + 1] = C[r + 1] * c + C[r + 2] * s;
+        M[r + 2] = C[r + 2] * c - C[r + 1] * s;
+        M[r + 3] = C[r + 1] * ty + C[r + 2] * tz + C[r + 3];
+    }
+}
+
 /* um morador (i = -1: Bjorn) */
 static void draw_villager(int i)
 {
@@ -4003,6 +4019,7 @@ static void draw_villager(int i)
     blink |= getenv("BLINK") != 0;
     if (getenv("MOUTH")) { ((SkinAnim *)sa)->jaw = (float)atof(getenv("MOUTH")); talk = 1; }
 #endif
+    if (v && (v->extra & (1u << HP_SHB_WOOD))) escudo_pose(vil_model(v), sa, v->female, v->outfit, 1.0f);
     lit = r_firelight_begin(v3(o.x, o.y + 1.0f, o.z), 0.5f);
     skin_draw_variant_hide(var, sa, o, v ? v->yaw : npc_yaw, 1.0f,
                            (blink ? 1u << HP_LASHES : 1u << HP_LIDS) | (talk ? 0u : 1u << HP_MOUTH));
@@ -4319,8 +4336,11 @@ static void update_cloth(float dt)
 
 static void animate(float dt)
 {
+    static float calmo;                              /* segundos sem perigo (inimigo atento por perto, tiro, sacar o arco, pancada) */
     int i;
     /* heroi */
+    if (fighting() || pl.aim_t > 0.0f || pl.shot_t > 0.0f || pl.bow_t > 0.0f || pl.flinch_t > 0.0f || enemy_near(26.0f)) calmo = 0.0f;
+    else calmo += dt;
     if (state == ST_DEAD) {
         if (pl_sa.clip != CLIP_DEATH) skin_play(&pl_sa, CLIP_DEATH, 1, 1.0f);
     } else if (pl.atk_t > 0.0f || pl.cast_t > 0.0f || pl.draw_t > 0.0f || pl.bow_t > 0.0f || pl.dodge_t > 0.0f || pl.stun_t > 0.0f || pl.parry_t > 0.0f) {
@@ -4345,7 +4365,11 @@ static void animate(float dt)
         if (pl.sprinting) skin_play_sync(&pl_sa, hero_model(), bw ? CLIP_BW_SPRINT : CLIP_SPRINT, 1.0f);
         else if (pl.move > 0.6f) skin_play_sync(&pl_sa, hero_model(), bw ? CLIP_BW_RUN : CLIP_RUN, 1.0f);
         else skin_play_sync(&pl_sa, hero_model(), bw ? CLIP_BW_WALK : CLIP_WALK, 0.7f + pl.move);
-    } else skin_play(&pl_sa, bow_hand() ? CLIP_BW_IDLE : !pl.drawn ? CLIP_RIDLE : unarmed() ? CLIP_UIDLE : CLIP_IDLE, 0, 1.0f);
+    } else if (bow_hand()) {                         /* parado com o arco: em guarda no perigo; passado ele, descansa com a mao na cintura */
+        int c = calmo > 1.0f ? CLIP_BW_RELAX : CLIP_BW_IDLE, d = pl_sa.clip == CLIP_BW_RELAX || pl_sa.clip == CLIP_BW_IDLE;
+        if (c != pl_sa.clip) { skin_play(&pl_sa, c, 0, 1.0f); skin_fade(&pl_sa, d ? 0.45f : c == CLIP_BW_RELAX ? 0.36f : 0.22f); }
+        else skin_play(&pl_sa, c, 0, 1.0f);
+    } else skin_play(&pl_sa, !pl.drawn ? CLIP_RIDLE : unarmed() ? CLIP_UIDLE : CLIP_IDLE, 0, 1.0f);
     /* com o alvo fixado o heroi fica de frente para o inimigo: tronco em guarda e pernas no sentido do passo */
     {
         int walking = state == ST_PLAY && pl.onground && pl.move > 0.15f && pl.spd > 0.05f && !pl.sprinting &&
@@ -4744,9 +4768,9 @@ static void arco_pose(const SkinModel *m, const SkinAnim *a, const ArcoPose *p)
 {
     float (*B)[12] = skin_bones(m, a);
     const ArcoMed *g = &arco_med[p->longo];
-    const float *hl = m->anchors[ANC_HAND_L].p, *hr = m->anchors[ANC_HAND_R].p, *c = m->anchors[ANC_CAPE_R].p, *J = m->jpos;
+    const float *pu = arco_punho[p->sexo], *ga = arco_gancho[p->sexo], *c = m->anchors[ANC_CAPE_R].p, *J = m->jpos;
     float *A = B[BO_ARCO], *S = B[BO_CORDA], cz = g->cz + p->treme, nz = cz, th = 0.0f, C[12], H[12];
-    V3 dir = fpt(B[34], hr[0], hr[1], hr[2]), grip = fpt(B[10], hl[0], hl[1], hl[2]), n;
+    V3 dir = fpt(B[34], J[102] + ga[0], J[103] + ga[1], J[104] + ga[2]), grip = fpt(B[10], J[30] + pu[0], J[31] + pu[1], J[32] + pu[2]), n;
     /* nas costas: do quadril esquerdo ao ombro direito, a corda rente ao corpo */
     if (p->mao < 1.0f) {
         V3 t = fpt(B[4], c[0] - 0.062f, J[16] + 0.080f, c[2] - 0.016f), b = fpt(B[1], -c[0] + 0.014f, J[4] - 0.050f, c[2] - 0.016f);
@@ -4754,8 +4778,9 @@ static void arco_pose(const SkinModel *m, const SkinAnim *a, const ArcoPose *p)
         f = v3norm(v3sub(f, v3scale(up, v3dot(f, up))));
         quadro(C, v3add(v3scale(v3add(t, b), 0.5f), v3scale(f, -g->cz)), up, f);
     }
-    if (p->mao > 0.0f) {             /* na mao: o braco de cima segue o polegar, a frente segue os nos dos dedos */
-        quadro(H, grip, fcol(B[10], 2), fcol(B[10], 0));
+    if (p->mao > 0.0f) {             /* na mao: o braco de cima segue o polegar; a frente, os nos dos dedos, virada 50 graus para dentro: */
+        quadro(H, grip, fcol(B[10], 2), v3sub(v3scale(fcol(B[10], 0), 0.643f), v3scale(fcol(B[10], 1), 0.766f)));      /* assim a corda */
+        /* passa por fora do braco e as pontas ficam longe da saia */
         if (p->mira > 0.0f) {        /* de pe: perpendicular a flecha, no plano vertical (o giro do punho nao entra) */
             V3 f = v3sub(grip, dir);
             float M[12], k = p->mira * p->mira * (3.0f - 2.0f * p->mira);
@@ -4788,7 +4813,7 @@ static void arco_pose(const SkinModel *m, const SkinAnim *a, const ArcoPose *p)
     memcpy(S, A, 12 * sizeof(float));
     S[3] = n.x - A[2] * g->cz; S[7] = n.y - A[6] * g->cz; S[11] = n.z - A[10] * g->cz;
     if (p->flecha >= 0.0f) {         /* encaixada na mao direita, passando rente ao punho do arco, em cima da mao esquerda */
-        V3 d = v3norm(v3sub(fpt(A, 0.019f, 0.030f, 0.0f), dir)), x;
+        V3 d = v3norm(v3sub(fpt(A, 0.022f, 0.042f, 0.0f), dir)), x;
         float *F = B[BO_FLECHA], k = p->flecha;
         if (k < 1.0f) d = v3norm(v3add(v3scale(v3(0.0f, -1.0f, 0.0f), 1.0f - k), v3scale(d, k + 0.02f)));
         x = v3cross(v3(0.0f, 1.0f, 0.0f), d);
@@ -4821,8 +4846,11 @@ static void hero_arco(void)
     static int cur = -1;
     const SkinModel *m = hero_model();
     int longo = equipped[EQ_BOW] == IT_BOW_LONG, k = (hero_sex * 2 + longo) * 4 + aljava_nivel(pl.arrows);
+    int roupa = equipped[EQ_ARMOR] < 0 ? OUTFIT_HUNTER : item_outfit(equipped[EQ_ARMOR]);
+    float some = 1.0f - sobe01(pl.bow_some), e = pl.bow_el * BOW_SPD;
     ArcoPose p;
-    if (equipped[EQ_BOW] < 0 || state == ST_CREATE) return;
+    if (state == ST_CREATE) return;
+    if (equipped[EQ_BOW] < 0) { escudo_pose(m, &pl_sa, hero_sex, roupa, 1.0f); return; }
     if (k != cur) {
         const SkinMesh *q = &aljava_malha[hero_sex][aljava_nivel(pl.arrows)];
         cur = k;
@@ -4832,8 +4860,11 @@ static void hero_arco(void)
     }
     p.sexo = hero_sex; p.longo = longo;
     p.mao = state == ST_EQUIP ? (float)pl.bow_mode : pl.bow_t <= 0.0f ? (float)bow_hand() :
-            pl.bow_to ? sobe01((pl.bow_el * BOW_SPD - bw_saca[1]) / 0.14f) : 1.0f - sobe01((pl.bow_el * BOW_SPD - bw_guarda[1]) / 0.14f);
-    p.mao *= 1.0f - sobe01(pl.bow_some);
+            pl.bow_to ? sobe01((e - bw_saca[1]) / 0.14f) : 1.0f - sobe01((e - bw_guarda[1]) / 0.14f);
+    /* o escudo encosta nas costas depois que o arco sai de tras dele, e abre espaco antes de o arco voltar */
+    escudo_pose(m, &pl_sa, hero_sex, roupa, some * (pl.bow_t <= 0.0f || state == ST_EQUIP ? p.mao :
+                pl.bow_to ? sobe01((e - bw_saca[1] - 0.10f) / 0.35f) : 1.0f - sobe01((e - 0.10f) / (bw_guarda[1] - 0.12f))));
+    p.mao *= some;
     p.mira = state == ST_EQUIP ? 0.0f : pl.bow_mira;
     p.puxa = clampf((pl.aim_t - 0.27f) / 0.06f, 0.0f, 1.0f);
     p.treme = pl.shot_t > 0.2f ? 0.030f * expf(-9.0f * (0.75f - pl.shot_t)) * sinf(95.0f * (0.75f - pl.shot_t)) : 0.0f;

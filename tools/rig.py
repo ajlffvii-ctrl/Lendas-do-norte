@@ -18,6 +18,7 @@ Controles (cada um e uma curva no tempo, ver Golpe):
   lf    (x, y, z, peso)   para onde olha a face do escudo (preso no antebraco esquerdo)
   lb    (yaw, pitch, peso)   direcao da "lamina" da mao esquerda (adaga, punho)
   lx    graus que a mao esquerda dobra para tras (palma para a frente: magia, empurrao)
+  rx    o mesmo na mao direita (mao apoiada na cintura)
 O que uma chave nao diz vem do repouso, medido na pose de base."""
 import numpy as np
 
@@ -144,7 +145,7 @@ class Rig:
         S = self.S0
         pv = self.jp(S, "pelvis")
         self.pv0 = pv
-        r = dict(root=(0, 0), hip=(0, 0, 0), pelv=(0, 0, 0), chest=(0, 0, 0), look=(0, 0, 0), ew=(0.0,), lf=(0, 0, 1, 0), lb=(0, 0, 0), lx=(0.0,))
+        r = dict(root=(0, 0), hip=(0, 0, 0), pelv=(0, 0, 0), chest=(0, 0, 0), look=(0, 0, 0), ew=(0.0,), lf=(0, 0, 1, 0), lb=(0, 0, 0), lx=(0.0,), rx=(0.0,))
         for s in "lr":
             b = self.jp(S, "ball_" + s)
             f = S[self.ix["foot_" + s], :3, :3] @ Z
@@ -296,6 +297,8 @@ class Rig:
         if roll:
             Rh = axis_rot(b, roll) @ Rh
         tw = twist_about(Rh @ R2.T, f)
+        if abs(float(c["rx"][0])) > 0.1:
+            Rh = Rh @ rz(-float(c["rx"][0]))
         self._set(S, "upperarm_r", R1, sh)
         self._set(S, "lowerarm_r", axis_rot(f, tw * 0.62) @ R2, E)
         self._set(S, "hand_r", Rh, W)

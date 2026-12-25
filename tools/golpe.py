@@ -12,7 +12,7 @@ import rig as R
 
 FPS = 120.0
 LEAD = dict(pelv=0.026, hip=0.018, chest=0.012, look=0.02, rh=0.0, rp=0.0, bl=-0.012, lh=-0.006, lp=0.0, root=0.0)
-DIM = dict(root=2, hip=3, pelv=3, chest=3, look=3, rh=3, lh=3, rp=3, lp=3, bl=2, ew=1, lf=4, lb=3, lx=1)
+DIM = dict(root=2, hip=3, pelv=3, chest=3, look=3, rh=3, lh=3, rp=3, lp=3, bl=2, ew=1, lf=4, lb=3, lx=1, rx=1)
 
 
 def pchip(t, y, x, d0=None, d1=None):

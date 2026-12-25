@@ -4611,3 +4611,5 @@ const SkinMesh aljava_malha[2][N_ALJAVA] = {
 const SkinMesh aljava_leve = { 248, 242, aljava_leve__pos, aljava_leve__nrm, aljava_leve__wb, aljava_leve__ww, aljava_leve__tri, 0, aljava_leve__flg, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, aljava_leve__vcol, 0, 0 };
 const ArcoMed arco_med[2] = { { 0.62000f, 0.08500f, 0.61197f, -0.12776f, -0.12776f }, { 0.74000f, 0.08500f, 0.73018f, -0.15008f, -0.15008f } };
 const float aljava_boca[2][3] = { { -0.2260f, 1.0350f, -0.1650f }, { -0.2260f, 1.0150f, -0.1650f } };
+const float arco_gancho[2][3] = { { -0.1490f, -0.0310f, 0.0100f }, { -0.1210f, -0.0270f, 0.0040f } };
+const float arco_punho[2][3] = { { 0.0920f, -0.0385f, 0.0120f }, { 0.0660f, -0.0360f, 0.0120f } };

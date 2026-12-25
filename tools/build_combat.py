@@ -5,6 +5,7 @@ import os
 import numpy as np
 
 import build_bow as bb
+import maos
 import rig
 from golpe import Mov
 
@@ -21,14 +22,16 @@ def _pose0(arr):
 
 
 def rig_de(corpo='m'):
-    """bonecos: m/f = heroi com a arma na mao (guarda de espada e escudo); p = punhos; d = morto-vivo"""
+    """bonecos: m/f = heroi com a arma na mao (guarda de espada e escudo); a = com o arco (q: mao direita na cintura); p = punhos; d = morto-vivo"""
     if corpo not in _rig:
-        S0 = _pose0({'m': 'anim_0', 'h': 'anim_0', 'f': 'anim_32', 'p': 'anim_15', 'd': 'ual2_zidle'}[corpo])[:1]
+        S0 = _pose0({'m': 'anim_0', 'h': 'anim_0', 'a': 'anim_0', 'q': 'anim_0', 'f': 'anim_32', 'p': 'anim_15', 'd': 'ual2_zidle'}[corpo])[:1]
         if corpo == 'd':                                         # as coxas dele vinham soltas do quadril
             import clipc
             q, p, _ = clipc.para_q(S0, 'm')
             S0 = clipc.matrizes(q, p, clipc.juntas('m')[1], clipc.mat(clipc.dedos(S0)[0]))
         r = _rig[corpo] = rig.Rig('f' if corpo == 'f' else 'm', S0[0])
+        if corpo in 'aq':
+            r.rel = maos.rel(r.J, maos.mao(r.J, 'l', *maos.ARCO), maos.mao(r.J, 'r', *(maos.SOLTA if corpo == 'a' else maos.PUNHO)))
         r.rest['hip'] = np.array([0.0, 0.015, 0.0])              # pes no chao (a pose antiga afundava 3 cm)
     return _rig[corpo]
 
@@ -513,10 +516,31 @@ def queda():
 
 
 # ------------------------------------------------------------------ arco na mao (HP_BOW): a "lamina" da mao esquerda (lb) e o braco de cima dele
-BASE_A = dict(hip=(0, 0.045, 0), pelv=(-8, 1, 0), chest=(-15, 0, 0), look=(1, 0, 0), fl=(0.150, 0.165, 0, 0, 0), fr=(-0.155, -0.120, 0, -40, 0),
-              lh=(-52, 0.44, 1.02), lp=(0.45, -0.85, -0.45), lb=(28, 56, 1), rh=(66, 0.29, 0.95), rp=(-0.6, -0.3, -0.8), bl=(-10, -10))
-W0 = mov('W0', 3.2, _onda(BASE_A, 3.2, 10, dict(hip=((0.008, 0.006, 0.004), 0), pelv=((0.8, 0, 0.3), 0.2), chest=((1.2, 1.4, 0.4), 0.5), look=((-2.0, 0.8, 0), 0.2), lh=((1.0, 0.004, 0.012), 0.9),
-                                                      lb=((2.0, 2.0, 0), 1.2), rh=((1.4, 0.004, 0.012), 0.8))), base=BASE_A, fio=-1, loop=True, fim=False)
+# em guarda: de lado, joelhos soltos, o arco na frente e a mao direita livre perto da aljava, pronta para pegar uma flecha
+BASE_A = dict(hip=(-0.012, 0.034, 0), pelv=(-20, 2, -1), chest=(-34, 2, 2), look=(0, 1, 0), fl=(0.120, 0.205, 0, 4, 0), fr=(-0.145, -0.150, 0, -52, 0),
+              lh=(-26, 0.53, 1.055), lp=(0.7, -0.75, -0.2), lb=(34, 69, 1), rh=(95.7, 0.335, 1.016), rp=(-0.6, -0.1, -1.0), bl=(-23.5, 30.1), rx=-28.1)
+W0 = mov('W0', 2.8, _onda(BASE_A, 2.8, 10, dict(hip=((0.006, 0.007, 0.004), 0), pelv=((0.8, 0, 0.3), 0.2), chest=((1.0, 1.5, 0.4), 0.5), look=((-1.5, 0.6, 0), 0.2), lh=((1.0, 0.004, 0.010), 0.9),
+                                                      lb=((1.6, 1.6, 0), 1.2), rh=((1.2, 0.003, 0.009), 0.8))), base=BASE_A, fio=-1, loop=True, fim=False, corpo='a')
+# descansando: o peso na perna direita (quadril para um lado, ombros para o outro), a mao direita fechada na cintura, entre a bolsa e a
+# aljava, e o arco de pe ao lado do corpo
+BASE_D = dict(hip=(-0.054, 0.082, -0.018), pelv=(-7, -1, -7), chest=(-17, -9, 6), look=(3, -1, -4), fl=(0.160, 0.180, 0, 22, 0), fr=(-0.115, -0.095, 0, -30, 0),
+              lh=(-61, 0.41, 1.03), lp=(0.45, -0.6, -1.0), lb=(-32, 71, 1), rh=(107.7, 0.245, 1.048), rp=(-0.95, 0, -0.4), bl=(-77.5, 61.1), rx=-33.7)
+
+
+def _descanso(base, per=6.4, k=16):
+    """duas respiradas; o peso balanca de leve no quadril e a cabeca olha para um lado e para o outro"""
+    from golpe import pchip
+    ch = []
+    for t in np.linspace(0, per, k + 1):
+        w = 2 * np.pi * t / per; r = 2 * w; s = np.sin
+        o = pchip([0, 1.0, 1.9, 3.0, 4.0, 5.2, 6.1, per], [0, 0, 13, 13, -7, -7, 0, 0], [t])[0, 0]
+        d = dict(hip=(0.007 * s(w), 0.0035 * s(r), 0.003 * s(w + 1.2)), pelv=(0.5 * s(w), 0, -0.7 * s(w)), chest=(1.2 * s(w + 0.3) + o * 0.12, 1.3 * s(r), 0.7 * s(w)),
+                 look=(o, 0.7 * s(r + 0.6) - abs(o) * 0.06, 0), lh=(0.8 * s(w), 0.002 * s(r), 0.003 * s(r + 0.4)), lb=(1.6 * s(w + 0.6), 1.2 * s(w + 1.4), 0), rh=(0, 0, 0.0015 * s(r)))
+        ch.append((t, {c: tuple(np.array(base[c], float) + np.array(v)) for c, v in d.items()}))
+    return ch
+
+
+WD = mov('WD', 6.4, _descanso(BASE_D), base=BASE_D, fio=-1, loop=True, fim=False, corpo='q')
 # sacar: o tronco vira, a mao esquerda vai atras das costas, pega o arco (troca em meta['troca']) e o traz pela esquerda ate a frente
 WS = mov('WS', 0.86, [
     (0.0, dict(hip=(0, 0.035, 0), pelv=(0, 0, 0), chest=(0, 1, 0), look=(0, 0, 0), lh=(-78, 0.24, 0.92), lp=(0.5, 0.1, -0.9), lb=(-10, -20, 0.6), rh=(62, 0.28, 0.93))),
@@ -525,14 +549,14 @@ WS = mov('WS', 0.86, [
     (0.33, dict(chest=(26, 6, -6), lh=(-160, 0.29, 1.12), lb=(26, 70, 1))),
     (0.47, dict(hip=(0.01, 0.025, 0.02), pelv=(-2, 1, 0), chest=(4, 2, -2), look=(1, 0, 0), lh=(-102, 0.50, 1.10), lp=(0.6, -0.5, -0.6), lb=(-8, 72, 1), rh=(40, 0.33, 1.05))),
     (0.62, dict(hip=(0.01, 0.028, 0.02), pelv=(-10, 1, 1), chest=(-19, -1, 1), lh=(-48, 0.50, 1.15), lp=(0.7, -0.7, -0.2), lb=(18, 66, 1), rh=(38, 0.29, 1.04))),
-], base=BASE_A, fio=-1, troca=0.28)
+], base=BASE_A, fio=-1, troca=0.28, corpo='a', dedos=[(0, 'ABERTA', 'SOLTA'), (0.25, 'ABERTA', 'SOLTA'), (0.33, 'ARCO', 'SOLTA')])
 WG = mov('WG', 0.84, [            # guardar: o caminho de volta
     (0.16, dict(hip=(0.01, 0.03, 0.0), pelv=(-2, 1, 0), chest=(2, 2, -1), look=(4, 1, 0), lh=(-84, 0.48, 1.12), lp=(0.6, -0.5, -0.6), lb=(-4, 72, 1), rh=(44, 0.30, 1.00))),
     (0.35, dict(hip=(-0.02, 0.015, 0.01), pelv=(9, 2, -2), chest=(27, 7, -6), look=(6, 1, 0), lh=(-158, 0.29, 1.13), lp=(0.95, -0.1, -0.6), lb=(28, 68, 1), rh=(48, 0.34, 1.03))),
     (0.45, dict(chest=(27, 6, -6), lh=(-165, 0.26, 1.12), lb=(30, 66, 1))),
     (0.60, dict(hip=(-0.01, 0.03, 0.0), pelv=(4, 0, -1), chest=(12, 2, -2), look=(2, 0, 0), lh=(-112, 0.30, 0.98), lp=(0.6, 0.0, -0.9), lb=(10, 20, 0.8), rh=(58, 0.29, 0.95))),
     (0.84, dict(hip=(0, 0.035, 0), pelv=(0, 0, 0), chest=(0, 1, 0), look=(0, 0, 0), lh=(-78, 0.24, 0.92), lp=(0.5, 0.1, -0.9), lb=(-10, -20, 0.6), rh=(62, 0.28, 0.93))),
-], base=BASE_A, fio=-1, troca=0.40)
+], base=BASE_A, fio=-1, troca=0.40, corpo='a', dedos=[(0, 'ARCO', 'SOLTA'), (0.43, 'ARCO', 'SOLTA'), (0.52, 'ABERTA', 'SOLTA')])
 
 
 def _anda_arco(vaga, off, bal, stave, pole, mexe):
@@ -541,7 +565,7 @@ def _anda_arco(vaga, off, bal, stave, pole, mexe):
     cima do arco (yaw, pitch); mexe: quanto essa direcao balanca com o passo (graus)"""
     import clipc
     z, tab, _ = _legado(); a, n, fps, _ = tab['m'][vagas().index(vaga)]; S = bb.to_mats(z[a].astype(float))[:n].copy(); T = np.arange(n + 1) / fps
-    r = rig_de('h'); W = np.array([r.jp(s, 'hand_l') - r.jp(s, 'upperarm_l') for s in S]); d = W - W.mean(0); fase = d[:, 2] / max(np.abs(d[:, 2]).max(), 1e-6)
+    r = rig_de('a'); W = np.array([r.jp(s, 'hand_l') - r.jp(s, 'upperarm_l') for s in S]); d = W - W.mean(0); fase = d[:, 2] / max(np.abs(d[:, 2]).max(), 1e-6)
     for i in range(n):
         s = S[i]; Rc = s[4, :3, :3]; alvo = r.jp(s, 'upperarm_l') + np.array(off) + d[i] * np.array(bal)
         sh, E, P, R1, R2, f = r.braco(s, 'l', alvo, np.array(pole, float), Rc, 0.965)
@@ -575,7 +599,8 @@ def pronto(nome, tolk=1.6):
     if nome not in _pronto:
         m = MOV[nome]
         T, S, rt, inf = m.assa(rig_de(m.corpo))
-        c = clipc.compacta(S[:-1] if m.loop else S, T, m.loop, 'm', rt, tolk=0.3 if m.loop else tolk, proprio=0)
+        F = maos.no_tempo(rig_de(m.corpo).J, m.meta['dedos'], T) if 'dedos' in m.meta else None
+        c = clipc.compacta(S[:-1] if m.loop else S, T, m.loop, 'm', rt, tolk=0.3 if m.loop else tolk, proprio=0, F=F)
         _pronto[nome] = c, T, S, rt, inf
     return _pronto[nome]
 
@@ -610,7 +635,7 @@ HEROI = dict(IDLE='ID', ATTACK='E1', ATTACK2='E2', ATTACK3='E3', POWER='EP', HIT
              SWDASH='ED', SWTHRUST='EE', AX1='A1', AX2='A2', AX3='A3', AXPOWER='AP', MC1='M1', MC2='M2', MC3='M3', MCPOWER='MP', KICK='CH', SHBASH='GB',
              BLOCK_HIT='GH', PARRY='PA', WGUARD='WI', WGUARD_HIT='WH', WPARRY='WP', FGUARD='FI', FGUARD_HIT='FH', ROLL='RL', HOP_L='SL', HOP_R='SR', HOP_B='SB',
              HIT_R='HR', STAGGER='ST', PARRIED='PD', DOWN='KD', DG_IDLE='B0', DG1='B1', DG2='B2', DG3='B3',
-             BW_IDLE='W0', BW_WALK='W1', BW_RUN='W2', BW_SPRINT='W3', BW_DRAW='WS', BW_STOW='WG')
+             BW_IDLE='W0', BW_WALK='W1', BW_RUN='W2', BW_SPRINT='W3', BW_DRAW='WS', BW_STOW='WG', BW_RELAX='WD')
 MORTO = dict(ATTACK='D1', ATTACK2='D2', ATTACK3='D3', HIT='DH', HIT_R='DH', STAGGER='DS', PARRIED='DS', DOWN='KD')
 MORTO_USA = ('IDLE', 'WALK', 'RUN', 'DEATH', 'RISE', 'SLAM', 'SFWD', 'SBACK', 'SLEFT', 'SRIGHT')
 # golpes (src/combat_data.h): nome, vaga, movimento, instante em que o corpo espera armado enquanto o botao esta apertado
@@ -699,12 +724,38 @@ def _arco(nome, S, T, sx):
             M = np.eye(4); M[:3, :3] = R; M[:3, 3] = pv - R @ pv
             k = [b for b in range(65) if 4 <= b <= 54]
             S[i, k] = M @ S[i, k]
-            alvo = (S[i, 1] @ aljava)[:3]
+            alvo = (S[i, 1] @ aljava)[:3] - S[i, 34, :3, :3] @ np.array(maos.GANCHO[sx])      # os dedos, nao o pulso, chegam nas penas
         else:
             Rc = S[i, 4, :3, :3]
             alvo = W + Rc @ np.array([-0.05, 0.015, -0.15])
         S[i] = _leva_mao(S[i], J, 'r', alvo, float(w[i]))
     return S, T2
+
+
+def _maos_arco(nome, S, T, sx):
+    """puxar, mirar e soltar foram feitos com o arco e a corda na linha dos ossos das maos. Agora o arco encosta na palma e a corda passa na
+    dobra dos dedos: os pulsos recuam para o arco e a flecha continuarem onde estavam. Volta tambem os dedos: a esquerda fechada no arco, a
+    direita que pega a flecha, prende a corda e abre no tiro"""
+    import clipc
+    J = clipc.juntas(sx)[1]
+    e = lambda a, b: np.clip((T[:len(S)] - a) / (b - a), 0, 1)
+    if 'load' in nome:
+        w = e(0.22, 0.31); D = [(0, 'ARCO', 'SOLTA'), (0.07, 'ARCO', 'SOLTOU'), (0.15, 'ARCO', 'CORDA'), (0.8, 'ARCO', 'CORDA')]
+    elif 'shot' in nome:
+        w = 1 - e(0.30, 0.80); D = [(0, 'ARCO', 'CORDA'), (0.05, 'ARCO', 'SOLTOU'), (0.35, 'ARCO', 'SOLTOU'), (0.7, 'ARCO', 'SOLTA')]
+    else:
+        w = np.ones(len(S)); D = [(0, 'ARCO', 'CORDA')]
+    w = w * w * (3 - 2 * w); S = S.copy()
+    for i in range(len(S)):
+        for lado, k, velho, novo, peso in (('l', 10, (0.08, 0, 0.02), maos.PEGADA[sx], 1.0), ('r', 34, (-0.08, 0, 0.02), maos.GANCHO[sx], w[i])):
+            alvo = S[i, k, :3, :3] @ (J[k] + velho) + S[i, k, :3, 3]
+            for _ in range(4 if peso > 0 else 0):               # a mao gira um pouco com o antebraco: repete ate assentar
+                W = S[i, k, :3, :3] @ J[k] + S[i, k, :3, 3]
+                quer = alvo - S[i, k, :3, :3] @ np.array(novo) if peso >= 1 else W + (alvo - S[i, k, :3, :3] @ np.array(novo) - W) * peso
+                S[i] = _leva_mao(S[i], J, lado, quer, 1.0)
+                if peso < 1:
+                    break
+    return S, maos.no_tempo(J, D, T[:len(S)])
 
 
 def _pescoco_f(S, Sm):
@@ -765,7 +816,10 @@ def gera(dest=None):
                         q[i] *= np.where((q[i] * q[i - 1]).sum(1, keepdims=True) < 0, -1.0, 1.0)
                     S2 = cq.matrizes(_em(T, q, T2), _em(T, p, T2), cq.juntas(sx)[1], cq.mat(cq.dedos(S)[0]))
                     S, T, n = _vira_mao(S2, T2, sw[0], sw[1], sx), T2, len(T2)
-                cache[arr, n, sx] = out.clipe((arr if n > 1 else arr + '_1') + ('_f' if g == 'f' and not arr.startswith(('anim_', 'orig_f')) and not arr.endswith('_f') else ''), clipc.compacta(S, T, loop, sx))
+                F = None
+                if arr.startswith('bow_'):
+                    S, F = _maos_arco(arr, S, T, sx)
+                cache[arr, n, sx] = out.clipe((arr if n > 1 else arr + '_1') + ('_f' if g == 'f' and not arr.startswith(('anim_', 'orig_f')) and not arr.endswith('_f') else ''), clipc.compacta(S, T, loop, sx, F=F))
             L.append(cache[arr, n, sx])
         ent[tn] = L
     J = {s: clipc.juntas(s)[1] for s in 'mf'}

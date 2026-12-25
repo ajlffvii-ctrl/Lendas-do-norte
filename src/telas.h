@@ -401,7 +401,7 @@ static void gira_heroi(const Input *in, float dt)
     preview_yaw += in->rx * 2.5f * dt;
     if (in->buttons & BTN_L2) preview_yaw -= 2.0f * dt;
     if (in->buttons & BTN_R2) preview_yaw += 2.0f * dt;
-    skin_play(&pl_sa, state == ST_EQUIP && pl.bow_mode ? CLIP_BW_IDLE : CLIP_IDLE, 0, 1.0f);
+    skin_play(&pl_sa, state == ST_EQUIP && pl.bow_mode ? CLIP_BW_RELAX : CLIP_IDLE, 0, 1.0f);
     pl.yaw = preview_yaw;
 }
 

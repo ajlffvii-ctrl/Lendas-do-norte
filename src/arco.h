@@ -13,6 +13,8 @@ static const signed char aljava_flechas[N_ALJAVA] = { 0, 3, 6, 9 };
 typedef struct { float hl, raiz, py, pz, cz; } ArcoMed;
 extern const ArcoMed arco_med[2];
 extern const float aljava_boca[2][3];                /* centro da boca na pose de bind */
+extern const float arco_punho[2][3];                 /* [homem, mulher] meio do punho em relacao ao pulso esquerdo, na pose de bind */
+extern const float arco_gancho[2][3];                /* onde os dedos da mao direita prendem a corda, em relacao ao pulso */
 #define FLECHA_LEN 0.80f
 
 #endif
