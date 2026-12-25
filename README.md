@@ -177,6 +177,10 @@ o rosto, os olhos e os fios de cabelo:
 - **pele** (`tools/cabeca_pele.py`): sombra suave calculada por raios em volta dos olhos, do nariz, da boca e das orelhas
   (`tools/raios.c`), faces e nariz mais corados, olheiras, sardas e poros. A imagem é neutra: o jogo multiplica pelo tom de pele, pela cor
   do cabelo e pela cor dos olhos em cada vértice, então duas imagens servem para o herói, os moradores, os bandidos e o Senhor Draugr;
+- **pescoço e colo**: uma pele só com o rosto, recortada do corpo original e pintada na mesma imagem, que desce por baixo de todas as golas.
+  `tools/corta_pescocos.py` tira o pescoço que cada roupa trazia, afasta o pano onde a pele encostaria nele (conferido em 36 poses do jogo,
+  `tools/poses_gola.npz`), fecha as frestas ao lado das golas e faz a parte de trás das golas altas andar com o pescoço;
+  `tools/corta_cabecas.py` costura o corpo sem roupa na beirada do colo;
 - **raiz do cabelo e da barba**: cada vértice guarda quanto o couro cabeludo e o queixo escurecem com a cor do cabelo. É o que faz a cabeça
   raspada e a barba por fazer, e esconde a pele entre as mechas;
 - **cabelos e barbas** (`tools/cabelos.py`): montados por código com mechas que seguem a forma da cabeça e caem por cima dos ombros, tranças de
@@ -468,7 +472,7 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
 - `src/game.c`: jogador, inimigos e missão
 - `src/telas.h`: HUD, pausa, equipamentos, criação de personagem, conversas, lojas e telas (incluído por `game.c`)
 - `src/ui.c`, `src/ui_data.c`: desenho 2D (letras, ícones, barras, linhas) e os atlas gerados por `tools/build_ui.py`
-- `src/cabeca_data.c`: rostos, cabelos e barbas (gerado por `tools/build_cabecas.py`)
+- `src/cabeca_data.c`: rostos, pescoços, cabelos e barbas (gerado por `tools/build_cabecas.py`)
 - `src/cloth.c`: tecido simulado (Verlet) para capas e para a aba de pano da armadura
 - `src/skin.c`: animação por esqueleto (skinning) com transição suave entre animações
 - `src/skin_data*.c`: modelos convertidos (gerados)

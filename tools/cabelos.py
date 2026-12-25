@@ -35,7 +35,7 @@ class Cranio:
     def __init__(s, p):
         cb = p.cb; s.p = p; s.fem = p.fem; s.ch = p.ch; s.ey = cb.olhos[0][0][1]; s.ez = cb.olhos[0][0][2]
         s.c = np.array([0.0, s.ey + 0.030, -0.012]); s.topo = cb.topo
-        V, F = cb.P, cb.F; s.na, s.ne = 72, 40
+        V, F = cb.P, cb.F[cb.antiga]; s.na, s.ne = 72, 40
         s.r = np.zeros((s.ne + 1, s.na))
         a, e1, e2 = V[F[:, 0]], V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]
         for i in range(s.ne + 1):
@@ -578,7 +578,7 @@ class Queixo(Cranio):
     def __init__(s, p):
         cb = p.cb; s.p = p; s.fem = p.fem; s.ch = p.ch; s.ey = cb.olhos[0][0][1]; s.ez = cb.olhos[0][0][2]; s.sy = p.ch._jaw["sy"]; s.hw = p.ch._jaw["hw"]; s.pz = float(p.ch._jaw["pivot"][2])
         s.c = np.array([0.0, s.sy - 0.004, s.ez - 0.052]); s.na, s.ne = 72, 48; s.r = np.zeros((s.ne + 1, s.na))
-        V, F = cb.P, cb.F; a, e1, e2 = V[F[:, 0]], V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]
+        V, F = cb.P, cb.F[cb.antiga]; a, e1, e2 = V[F[:, 0]], V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]
         for i in range(s.ne + 1):
             for j in range(s.na):
                 d = s.dir(2 * np.pi * j / s.na, R(-90 + 150.0 * i / s.ne)); h = np.cross(d, e2); det = (h * e1).sum(1); q = s.c - a; ok = np.abs(det) > 1e-12; f = np.where(ok, 1 / np.where(ok, det, 1), 0)

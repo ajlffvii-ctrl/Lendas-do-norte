@@ -21,6 +21,7 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOM = np.array([170.0, 118.0, 82.0])                 # cor de vertice da pele: a mesma das maos nas malhas de roupa
 F_TWO, F_EMIS, F_SKIN, F_HAIR, F_IRIS, F_CAB = 2, 4, 8, 16, 32, 128
 FACES = (1080, 340)                                  # triangulos de pele: perto, longe
+COLO = (300, 88)                                     # pescoco e colo, ate debaixo da gola das roupas
 CAB = 96
 
 
@@ -136,19 +137,19 @@ class Pessoa:
 
     def textura(s):
         s.img, s.msk = cp.atlas(s.cb, s.mapa)
-        s.tex = cp.final(s.img, s.msk)
+        s.tex = cp.casa_emenda(cp.final(s.img, s.msk), s.cb, s.mapa)
 
     def rosto(s, lod):
-        cb = s.cb; w = cm.peso_rosto(cb, cb.P)
-        if lod:
-            w = w ** 0.6
-        F, il = cm.reduz(cb.P, cb.F, cb.ilha, cb.uv, FACES[lod], w)
+        cb = s.cb; F, il = cm.reduz_cabeca(cb, FACES[lod], COLO[lod], lod)
         uvc = cm.cantos(cb, s.mapa, F, il)
+        # o que fica rente as golas afunda um pouco
+        P = cb.P.copy(); colo = np.unique(F[il == "colo"]); k = np.setdiff1d(np.unique(F[np.isin(il, ("pescoco", "colo"))]), np.unique(F[~np.isin(il, ("pescoco", "colo"))]))
+        P[k] = cm.afunda(P[k], cb.N[k], ~np.isin(k, colo), cb.anel, s.fem, lod)
         if lod == 0:
-            return Malha.cantos(cb.P, cb.N, s.wbj, s.wwj, F, uvc, TOM, F_SKIN | F_CAB, s.raiz)
+            return Malha.cantos(P, cb.N, s.wbj, s.wwj, F, uvc, TOM, F_SKIN | F_CAB, s.raiz)
         # longe: sem textura, com a cor dela em cada vertice (media em volta)
         import cv2
-        m = Malha.cantos(cb.P, cb.N, s.wbj, s.wwj, F, uvc, TOM, F_SKIN, s.raiz)
+        m = Malha.cantos(P, cb.N, s.wbj, s.wwj, F, uvc, TOM, F_SKIN, s.raiz)
         b = cv2.GaussianBlur(s.tex.astype(np.float32), (0, 0), 3.0)
         q = np.clip((m.UV * cm.AT).astype(int), 0, cm.AT - 1); m.C = np.clip(m.C * b[q[:, 1], q[:, 0]] / 128.0, 0, 255)
         # mesma posicao = mesma cor (as emendas nao aparecem)

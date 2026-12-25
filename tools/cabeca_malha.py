@@ -1,6 +1,7 @@
 """Cabecas do heroi e dos moradores: malha do rosto com a textura dela.
-Parte do corpo de Quaternius (Universal Base Characters, CC0): separa a cabeca e o pescoco com as ilhas de UV originais, reduz sem
-abrir as emendas entre as ilhas e arruma tudo num atlas de 256x256 (metade do rosto, lados, pescoco, olhos e mechas de cabelo)."""
+Parte do corpo de Quaternius (Universal Base Characters, CC0): separa a cabeca, o pescoco e o colo com as ilhas de UV originais, reduz sem
+abrir as emendas entre as ilhas e arruma tudo num atlas de 256x256 (rosto, lados, pescoco, colo, olhos e mechas de cabelo).
+O pescoco e o colo sao uma pele so, que desce por baixo da gola de todas as roupas: nenhuma roupa traz pele de pescoco."""
 import heapq
 import os
 import sys
@@ -15,13 +16,97 @@ AT = 256
 # lugar de cada coisa no atlas (x, y, largura, altura)
 R_ROSTO = (2, 2, 166, 158)
 R_LADO = ((172, 2, 40, 92), (214, 2, 40, 92))
-R_PESC = (2, 164, 166, 30)
+R_PESC = (2, 164, 82, 30)          # pescoco e colo: meia volta (frente a nuca), igual dos dois lados
+R_COLO = (86, 164, 82, 30)
 R_MECHA = (170, 98, 86, 158)
 R_OLHO = (2, 198, 56, 34)          # branco do olho
 R_IRIS = (60, 198, 34, 34)
 R_PELOS = (96, 198, 70, 56)        # barba
 R_FITA = (2, 236, 26, 18)          # couro e metal das trancas
 R_LISO = (32, 236, 26, 18)         # neutro (dentes, cilios)
+
+
+# colo: ate onde a pele desce por baixo da roupa. Graus em volta do eixo do pescoco (0 = frente, 180 = costas) e metros a partir da
+# base do pescoco; passa uns 2 cm do decote mais aberto de todas as roupas
+COLO_ANG = (0, 15, 30, 45, 60, 75, 90, 110, 130, 150, 180)
+COLO_FIM = {True: (.200, .186, .160, .118, .084, .066, .060, .055, .048, .050, .056), False: (.172, .162, .138, .100, .070, .056, .052, .052, .055, .062, .074)}
+COLO_EIXO = {True: -0.045, False: -0.050}
+
+
+# quanto a pele afunda (mm) onde alguma gola passa rente: linhas = distancia da base do pescoco (COLO_D, negativa acima dela), colunas = volta
+# (COLO_ANG). Medido com as seis roupas em 36 poses do jogo; na frente do pescoco e no meio do decote fica zero, e nas costas, sempre
+# cobertas, vai uns milimetros a mais. De longe (1) o pano tem triangulos grandes, que cortam caminho por dentro do corpo: mais fundo ainda
+COLO_D = (-0.045, -0.03, -0.015, 0, 0.01, 0.02, 0.035, 0.055, 0.085, 0.13, 0.2)
+AFUNDA = {
+    (True, 0): ((0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+               (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+               (0.0, 0.0, 0.0, 0.0, 0.0, 0.1, 0.2, 0.3, 0.3, 0.3, 0.3),
+               (0.0, 0.0, 0.0, 0.2, 0.6, 3.2, 5.0, 5.9, 6.0, 5.7, 4.3),
+               (0.0, 0.2, 0.8, 1.5, 1.9, 4.0, 8.2, 9.2, 10.0, 10.0, 8.0),
+               (0.0, 1.9, 4.7, 5.0, 6.0, 5.2, 5.8, 9.0, 13.0, 13.0, 10.0),
+               (0.0, 3.4, 4.8, 5.2, 6.4, 6.5, 5.9, 9.0, 14.0, 14.0, 11.0),
+               (0.0, 3.3, 4.1, 4.8, 6.2, 6.5, 6.0, 9.0, 14.0, 14.0, 11.0),
+               (0.0, 2.1, 4.1, 5.3, 5.6, 5.3, 4.6, 9.0, 14.0, 14.0, 11.0),
+               (0.2, 2.0, 3.8, 4.6, 4.2, 4.4, 4.1, 9.0, 14.0, 14.0, 11.0),
+               (0.5, 3.6, 4.0, 4.3, 3.8, 4.1, 4.1, 9.0, 14.0, 14.0, 11.0)),
+    (True, 1): ((0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+               (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+               (0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 1.8, 1.8, 1.8, 1.8, 0.2),
+               (0.0, 0.0, 0.2, 0.0, 0.3, 3.1, 12.0, 12.0, 6.3, 5.8, 1.8),
+               (0.0, 0.8, 2.3, 2.0, 2.7, 6.9, 12.6, 12.9, 9.9, 9.5, 8.4),
+               (0.0, 4.8, 12.3, 12.3, 7.9, 8.4, 12.3, 15.1, 18.7, 20.5, 17.2),
+               (0.3, 5.4, 12.3, 12.3, 8.6, 7.4, 8.0, 13.4, 20.1, 22.1, 19.0),
+               (1.9, 3.2, 5.7, 8.1, 8.6, 9.0, 9.0, 14.5, 20.7, 22.9, 19.2),
+               (0.6, 3.3, 4.7, 6.7, 8.6, 9.6, 9.9, 14.9, 20.8, 23.1, 19.2),
+               (0.9, 6.9, 6.8, 6.6, 7.5, 8.5, 9.6, 14.8, 20.8, 23.1, 19.2),
+               (1.0, 7.6, 7.5, 6.9, 7.2, 7.9, 9.2, 14.8, 20.8, 23.1, 19.2)),
+    (False, 0): ((0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+               (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+               (0.0, 0.1, 0.1, 0.1, 0.1, 0.1, 0.2, 0.3, 0.3, 0.3, 0.3),
+               (0.0, 0.8, 1.8, 3.0, 3.2, 3.4, 5.0, 5.7, 5.9, 6.0, 5.7),
+               (0.0, 2.9, 3.9, 4.5, 5.3, 6.0, 8.2, 8.0, 10.0, 10.0, 8.0),
+               (0.0, 4.7, 5.2, 5.7, 6.2, 6.3, 4.9, 9.0, 13.0, 13.0, 10.0),
+               (0.0, 4.4, 5.7, 6.2, 5.2, 2.5, 1.2, 9.0, 14.0, 14.0, 11.0),
+               (0.0, 3.2, 5.5, 6.0, 4.5, 1.7, 1.5, 9.0, 14.0, 14.0, 11.0),
+               (0.0, 6.0, 6.2, 5.1, 3.6, 2.1, 1.5, 9.0, 14.0, 14.0, 11.0),
+               (5.2, 6.4, 6.4, 5.5, 4.5, 3.2, 1.6, 9.0, 14.0, 14.0, 11.0),
+               (5.1, 6.3, 6.5, 6.3, 5.8, 4.3, 1.8, 9.0, 14.0, 14.0, 11.0)),
+    (False, 1): ((0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+               (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+               (0.0, 0.0, 1.7, 1.8, 1.8, 1.8, 1.8, 1.8, 1.8, 1.8, 1.6),
+               (0.0, 0.0, 4.2, 4.6, 6.6, 12.0, 12.3, 10.8, 10.5, 7.6, 1.2),
+               (0.0, 2.2, 6.5, 6.5, 11.3, 19.6, 19.6, 19.1, 19.6, 14.6, 2.0),
+               (0.0, 4.5, 7.9, 11.0, 23.8, 24.1, 17.9, 22.4, 24.0, 19.0, 2.6),
+               (0.3, 14.4, 15.4, 16.3, 24.4, 23.9, 13.8, 23.3, 24.6, 16.2, 2.4),
+               (5.9, 17.0, 22.3, 23.8, 25.3, 21.1, 12.8, 21.7, 24.4, 17.7, 5.2),
+               (12.9, 20.8, 25.1, 25.9, 25.7, 22.2, 13.4, 21.1, 22.7, 17.7, 7.3),
+               (15.6, 24.1, 26.0, 26.0, 26.0, 23.6, 13.6, 20.8, 21.0, 17.3, 7.6),
+               (15.6, 24.7, 26.0, 26.0, 26.0, 24.0, 13.6, 20.7, 20.1, 17.1, 7.6)),
+}
+
+
+def colo_lugar(P, anel, fem):
+    """(volta 0..180 graus, distancia da base do pescoco)"""
+    from scipy.spatial import cKDTree
+    return np.degrees(np.arctan2(np.abs(P[:, 0]), P[:, 2] - COLO_EIXO[fem])), cKDTree(anel).query(P)[0]
+
+
+def afunda(P, N, dentro, anel, fem, lod):
+    """pele rente a gola um pouco mais para dentro (tabela AFUNDA). dentro: ponto do pescoco, acima da base dele"""
+    a, d = colo_lugar(P, anel, fem); d = np.clip(np.where(dentro, -d, d), COLO_D[0], COLO_D[-1]); S = np.array(AFUNDA[fem, lod]) / 1000.0
+    i = np.interp(d, COLO_D, np.arange(len(COLO_D))); j = np.interp(a, COLO_ANG, np.arange(len(COLO_ANG)))
+    i0, j0 = np.minimum(i.astype(int), S.shape[0] - 2), np.minimum(j.astype(int), S.shape[1] - 2); u, v = i - i0, j - j0
+    s = (S[i0, j0] * (1 - v) + S[i0, j0 + 1] * v) * (1 - u) + (S[i0 + 1, j0] * (1 - v) + S[i0 + 1, j0 + 1] * v) * u
+    return P - N * s[:, None]
+
+
+def beirada(T):
+    """arestas de uma face so, na ordem da face"""
+    e = {}
+    for t in T:
+        for a, b in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
+            e.setdefault((min(a, b), max(a, b)), []).append((a, b))
+    return np.array([v[0] for v in e.values() if len(v) == 1])
 
 
 def ilhas_uv(I, UV, P):
@@ -57,12 +142,34 @@ class Cabeca:
         nomes = np.array(ch.jname); ny = bh.J(ch, "neck_01")[1]
         dom = nomes[J[np.arange(len(J)), W.argmax(1)]]
         fica = np.isin(dom, ["Head", "neck_01"])
-        sel = fica[I].all(1) & (V[I][:, :, 1].min(1) > ny - 0.07)
-        # sem as pontas largas do pescoco (trapezio): elas furavam a gola das roupas; a pele do colo vem com cada roupa
-        q = V[I]; sel &= ~((np.abs(q[:, :, 0]) > (0.054 if self.fem else 0.068)) & (q[:, :, 1] < ny + (-0.022 if self.fem else 0.012))).any(1)
-        I = I[sel]; us = np.unique(I); rm = -np.ones(len(V), int); rm[us] = np.arange(len(us)); I = rm[I]
+        # ilhas do corpo inteiro: a do pescoco (acima da base dele) e a do tronco, que comeca na beirada dela
+        kc = ilhas_uv(I, UV, V)[I[:, 0]]; c = V[I]
+        pesc = next(i for i in np.unique(kc) if (kc == i).sum() > 300 and abs(c[kc == i][:, :, 0].mean()) < 0.01
+                    and ny + 0.05 < c[kc == i][:, :, 1].max() < ny + 0.13)
+        _, um, so = np.unique(np.round(V, 5), axis=0, return_index=True, return_inverse=True)      # pela posicao: a costura da nuca nao e beirada
+        b = beirada(um[so.ravel()][I[kc == pesc]]); b = b[(V[b][:, :, 1] < ny + 0.045).all(1) & (V[b][:, :, 1] > ny - 0.05).all(1)]
+        self.anel = np.vstack([V[b[:, 0]] + (V[b[:, 1]] - V[b[:, 0]]) * t for t in np.linspace(0, 1, 12)])
+        chaves = {tuple(np.round(q, 5)) for q in V[np.unique(b)]}
+        tron = max((i for i in np.unique(kc) if i != pesc), key=lambda i: sum(tuple(np.round(q, 5)) in chaves for q in V[np.unique(I[kc == i])]))
+        cab = (kc == pesc) | (fica[I].all(1) & (c[:, :, 1].min(1) > ny - 0.07) & (kc != tron))
+        # pele antiga (sem as pontas largas do pescoco): o cabelo continua assentando nela
+        antiga = fica[I].all(1) & (c[:, :, 1].min(1) > ny - 0.07) & ~((np.abs(c[:, :, 0]) > (0.054 if self.fem else 0.068)) & (c[:, :, 1] < ny + (-0.022 if self.fem else 0.012))).any(1)
+        # colo: o tronco cortado bem na linha de COLO_FIM (nada de beirada em dentes)
+        import pecas
+        Wd = np.zeros((len(V), len(nomes)))
+        for j in range(J.shape[1]):
+            np.add.at(Wd, (np.arange(len(V)), J[:, j]), W[:, j])
+        fim = lambda p: (lambda a, d: d - np.interp(a, COLO_ANG, COLO_FIM[self.fem]))(*colo_lugar(p, self.anel, self.fem))
+        Tt = I[kc == tron]; Tt = Tt[(fim(V)[Tt] < 0.03).any(1)]; ut = np.unique(Tt); rm = -np.ones(len(V), int); rm[ut] = np.arange(len(ut))
+        f = fim(V[ut]); f = np.where(np.abs(f) < 0.0025, np.where(f < 0, -0.0025, 0.0025), f)      # a linha nao passa rente a nenhum ponto
+        Vt, Tt, (Ut, Nt, Wt) = pecas.cut_mesh(V[ut].astype(float), rm[Tt], [UV[ut].astype(float), N[ut].astype(float), Wd[ut]], f)
+        f = np.r_[f, np.zeros(len(Vt) - len(f))]; Tt = Tt[(f[Tt] < 1e-9).all(1)]
+        n = len(V); V, UV, N, Wd = np.vstack([V, Vt]), np.vstack([UV, Ut]), np.vstack([N, Nt]), np.vstack([Wd, Wt])
+        antiga = np.r_[antiga[cab], np.zeros(len(Tt), bool)]; I = np.vstack([I[cab], Tt + n]); colo = np.r_[np.zeros(cab.sum(), bool), np.ones(len(Tt), bool)]
+        J = np.argsort(-Wd, 1)[:, :4]; W = np.take_along_axis(Wd, J, 1)
+        us = np.unique(I); rm = -np.ones(len(V), int); rm[us] = np.arange(len(us)); I = rm[I]
         V, UV, N, J, W = V[us], UV[us], N[us], J[us], W[us]
-        k = ilhas_uv(I, UV, V)
+        k = ilhas_uv(I, UV, V); kcolo = set(np.unique(k[I[colo]]))
         # classifica as ilhas pelo tamanho e pelo lugar
         info = []
         for i in range(k.max() + 1):
@@ -72,7 +179,9 @@ class Cabeca:
         self.nome = {}
         for i in ordem:
             n, c, a, b = info[i]
-            if "rosto" not in self.nome.values() and c[2] > 0.02 and n > 300:
+            if i in kcolo:
+                self.nome[i] = "colo"
+            elif "rosto" not in self.nome.values() and c[2] > 0.02 and n > 300:
                 self.nome[i] = "rosto"
             elif abs(c[0]) > 0.02 and n > 100:
                 self.nome[i] = "lado0" if c[0] < 0 else "lado1"
@@ -83,7 +192,7 @@ class Cabeca:
         self.info = {self.nome[i]: info[i] for i in ordem}
         ilha = k[I[:, 0]]
         util = np.array([self.nome[i] != "dentro" for i in ilha])
-        I, ilha = I[util], ilha[util]
+        I, ilha, antiga = I[util], ilha[util], antiga[util]
         # solda por posicao
         _, prim, inv = np.unique(np.round(V, 5), axis=0, return_index=True, return_inverse=True)
         inv = inv.ravel()
@@ -103,6 +212,7 @@ class Cabeca:
         self.wb[ruim, 1] = self.wb[ruim, 0]
         dg = (self.F[:, 0] == self.F[:, 1]) | (self.F[:, 1] == self.F[:, 2]) | (self.F[:, 0] == self.F[:, 2])
         self.F, self.ilha = self.F[~dg], self.ilha[~dg]
+        self.antiga = antiga[~dg]
         # nos cantos da boca e dos olhos a normal do arquivo vem misturada com a do lado de dentro: vale a da pele
         fn = np.cross(self.P[self.F[:, 1]] - self.P[self.F[:, 0]], self.P[self.F[:, 2]] - self.P[self.F[:, 0]]); G = np.zeros_like(self.P)
         for j in range(3):
@@ -256,6 +366,37 @@ def reduz(P, F, ilha, uv, alvo, peso, trava=None):
     return np.array([F[i] for i in k]), np.array([ilha[i] for i in k])
 
 
+def reduz_cabeca(cb, alvo, alvo_colo, lod):
+    """primeiro o rosto e os lados (com o pescoco antigo junto, para a conta de erro); depois o pescoco e o colo, presos nos pontos da
+    emenda que sobraram: o rosto nao depende do que muda dali para baixo"""
+    P = cb.P; w = peso_rosto(cb, P); w = w ** 0.6 if lod else w
+    F, il = reduz(P, cb.F[cb.antiga], cb.ilha[cb.antiga], cb.uv, alvo, w)
+    baixo = np.isin(cb.ilha, ("pescoco", "colo")); G, ig = cb.F[baixo].copy(), cb.ilha[baixo]
+    cara = il != "pescoco"; F, il = F[cara], il[cara]
+    # pontos da emenda que o rosto perdeu vao para o vizinho que ficou, andando pela emenda
+    ar = lambda T: {(min(a, b), max(a, b)) for t in T for a, b in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0]))}
+    em = ar(cb.F[~baixo]) & ar(G); viz = {}
+    for a, b in em:
+        viz.setdefault(a, []).append(b); viz.setdefault(b, []).append(a)
+    ficou = np.isin(np.arange(len(P)), F); trava = np.zeros(len(P), bool); vai = np.arange(len(P)); fila = []
+    for v in viz:
+        if ficou[v]:
+            trava[v] = True; heapq.heappush(fila, (0.0, v, v))
+    visto = set()
+    while fila:
+        d, v, s = heapq.heappop(fila)
+        if v in visto:
+            continue
+        visto.add(v); vai[v] = s
+        for u in viz[v]:
+            if u not in visto and not ficou[u]:
+                heapq.heappush(fila, (d + np.linalg.norm(P[u] - P[v]), u, s))
+    G = vai[G]; bom = (G[:, 0] != G[:, 1]) & (G[:, 1] != G[:, 2]) & (G[:, 0] != G[:, 2]); G, ig = G[bom], ig[bom]
+    so_colo = np.isin(np.arange(len(P)), [v for (v, n) in cb.uv if n == "colo"]); w = np.where(so_colo, *((0.36, 1.0) if lod == 0 else (0.42, 1.0)))
+    G, ig = reduz(P, G, ig, cb.uv, alvo_colo, w, trava)
+    return np.vstack([F, G]), np.concatenate([il, ig])
+
+
 def peso_rosto(cb, P):
     """importancia: olhos, nariz, boca e orelhas contam mais; couro cabeludo e pescoco, menos"""
     w = np.ones(len(P))
@@ -295,30 +436,22 @@ class Mapa:
             self.t[nm] = (R, lo, (np.array([w, h]) - 3.0) / (hi - lo), np.array([x, y]) + 1.5)
         k = [vi for (vi, il) in cb.uv if il == "pescoco"]
         Y = cb.P[k][:, 1]; self.py = (Y.min(), Y.max())
-        self.pc = cb.P[k][:, [0, 2]].mean(0)
 
     def __call__(self, nm, uv, P):
-        """uv: n,2; P: n,3 (para o pescoco, que e desenrolado em cilindro)"""
-        if nm == "pescoco":
-            x, y, w, h = R_PESC
-            a = np.arctan2(P[:, 0] - self.pc[0], P[:, 2] - self.pc[1]) / (2 * np.pi) + 0.5      # frente no meio; emenda na nuca
-            return np.c_[x + 1.5 + a * (w - 3), y + 1.5 + (self.py[1] - P[:, 1]) / (self.py[1] - self.py[0]) * (h - 3)]
+        """uv: n,2; P: n,3 (para o pescoco e o colo, desenrolados em volta do eixo: frente na esquerda, nuca na direita)"""
+        if nm in ("pescoco", "colo"):
+            x, y, w, h = R_PESC if nm == "pescoco" else R_COLO
+            a, d = colo_lugar(P, self.cb.anel, self.cb.fem)
+            v = (self.py[1] - P[:, 1]) / (self.py[1] - self.py[0]) if nm == "pescoco" else d / np.interp(a, COLO_ANG, COLO_FIM[self.cb.fem])
+            return np.c_[x + 1.5 + a / 180 * (w - 3), y + 1.5 + np.clip(v, 0, 1) * (h - 3)]
         R, lo, s, o = self.t[nm]
         return (uv @ R.T - lo) * s + o
 
 
 def cantos(cb, mapa, F, ilha):
-    """uv de cada canto de face no atlas (0..1), tratando a volta do cilindro do pescoco"""
+    """uv de cada canto de face no atlas (0..1)"""
     T = np.zeros((len(F), 3, 2))
-    for i, f in enumerate(F):
-        nm = ilha[i]
-        q = mapa(nm, np.array([cb.uv[(v, nm)] for v in f]), cb.P[f])
-        if nm == "pescoco":
-            w = R_PESC[2] - 3
-            if q[:, 0].max() - q[:, 0].min() > w * 0.5:
-                q[q[:, 0] < R_PESC[0] + 1.5 + w * 0.5, 0] += w
-                over = q[:, 0].max() - (R_PESC[0] + R_PESC[2] - 0.5)
-                if over > 0:
-                    q[:, 0] = np.minimum(q[:, 0], R_PESC[0] + R_PESC[2] - 0.5)
-        T[i] = q / AT
+    for nm in np.unique(ilha):
+        k = ilha == nm; f = F[k]; q = np.array([cb.uv[(v, nm)] for v in f.ravel()])
+        T[k] = mapa(nm, q, cb.P[f.ravel()]).reshape(-1, 3, 2) / AT
     return T

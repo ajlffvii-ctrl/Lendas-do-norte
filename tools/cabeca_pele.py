@@ -94,6 +94,16 @@ def esferas(cb, k=1.0):
     return np.vstack(V), np.array(T)
 
 
+SOMBRA_QUEIXO = 0.45
+
+
+def longe_da_emenda(cb, P):
+    """distancia ate a emenda do pescoco com o rosto e os lados"""
+    from scipy.spatial import cKDTree
+    b = np.isin(cb.ilha, ("pescoco", "colo")); v = np.intersect1d(cb.F[b], cb.F[~b])
+    return cKDTree(cb.P[v]).query(P)[0]
+
+
 def rosto(cb, mapa):
     """pele: devolve (imagem RES x RES x 3 em fracao do tom, mascara) e as funcoes de lugar usadas pela barba e pelo couro cabeludo"""
     fem = cb.fem; ji = bh.jaw_info(cb.ch); (c0, r0), (c1, _) = cb.olhos
@@ -109,7 +119,7 @@ def rosto(cb, mapa):
     nrm = human.tex(human.TEX + ("T_Superhero_Female_Normal.png" if fem else "T_Superhero_Male_Normal.png")).astype(np.float32) / 127.5 - 1
     C = amostra(cor, uv); NM = amostra(cv2.GaussianBlur(nrm, (0, 0), 1.0), uv); NM2 = amostra(cv2.GaussianBlur(nrm, (0, 0), 5.0), uv)
     x, y, z = P.T; ax = np.abs(x)
-    ros = cb.ilha[f] == "rosto"
+    ros = cb.ilha[f] == "rosto"; pesc = cb.ilha[f] == "pescoco"; colo = cb.ilha[f] == "colo"; baixo = pesc | colo
     # ---- cor: so o miolo do rosto (olhos, nariz, boca, macas); fora dele a pele e lisa e a sombra do cabelo pintada some
     ref = np.array([186.0, 134.0, 90.0]) if fem else np.array([180.0, 128.0, 84.0])
     R = np.clip(C / ref, 0.2, 1.6)
@@ -124,11 +134,20 @@ def rosto(cb, mapa):
     S *= np.clip(np.where(ros, luz, 1 + 0.25 * det[:, 1]), 0.6, 1.35)[:, None]
     # ---- sombra suave de verdade (com os globos dos olhos no lugar)
     Ve, Te = esferas(cb, 0.99)
-    V = np.vstack([cb.P, Ve]); T = np.vstack([cb.F, Te + len(cb.P)])
+    V = np.vstack([cb.P, Ve]); T = np.vstack([cb.F[cb.antiga], Te + len(cb.P)])      # o rosto nao ve o colo
     fino = ao(V, T, P, N, 96, 0.022, 0.55); largo = ao(V, T, P, N, 96, 0.12, 0.9)
-    fino, largo = [np.clip(a / np.percentile(a, 90), 0, 1.05) for a in (fino, largo)]
+    if baixo.any():                                                            # pescoco e colo: com os ombros, passando de um para o outro
+        T = np.vstack([cb.F, Te + len(cb.P)]); k = np.where(baixo)[0]; q = ss(0.0, 0.020, longe_da_emenda(cb, P[k]))
+        fino[k] += (ao(V, T, P[k], N[k], 96, 0.022, 0.55) - fino[k]) * q; largo[k] += (ao(V, T, P[k], N[k], 96, 0.12, 0.9) - largo[k]) * q
+        # sombra do queixo no pescoco: quanto da luz de cima a cabeca tapa
+        cima = np.tile([0.0, 0.80, 0.60], (len(k), 1)); cima = N[k] * 0.8 + cima; cima /= np.linalg.norm(cima, axis=1, keepdims=True)
+        tapa = np.clip(1 - ao(V, T, P[k] + N[k] * 0.002, cima, 128, 0.22, 1.5), 0, 1)
+        a = cm.colo_lugar(P[k], cb.anel, fem)[0]; queixo = np.zeros(len(P)); queixo[k] = tapa * q * (1 - 0.75 * ss(55, 115, a))
+    fino, largo = [np.clip(a, 0, 1.05) for a in (fino, largo)]
     amb = (0.30 + 0.70 * fino) * (0.62 + 0.38 * largo)
-    S *= np.stack([amb ** 0.72, amb ** 0.95, amb ** 1.02], -1)                 # sombra da pele puxa para o vermelho
+    if baixo.any():
+        amb *= 1 - SOMBRA_QUEIXO * queixo
+    S *= np.where(baixo[:, None], np.stack([amb ** 0.84, amb ** 0.97, amb ** 1.02], -1), np.stack([amb ** 0.72, amb ** 0.95, amb ** 1.02], -1))    # sombra da pele puxa para o vermelho
     canto = np.exp(-(((ax - ji["hw"]) / 0.0065) ** 2 + ((y - sy) / 0.0050) ** 2)) * (z > ez)      # canto da boca: menos sombra
     S += (1 - S) * (0.55 if fem else 0.35) * canto[:, None]
     # ---- zonas de cor
@@ -155,7 +174,10 @@ def rosto(cb, mapa):
         S *= 1 - beira[:, None] * (0.46 if fem else 0.34) * np.where(d[:, 1:2] > 0, 1.0, 0.45) * np.array([0.9, 1.0, 1.0])
     # ---- pele viva: manchas largas, textura fina, sardas e poros
     m1, m2, m3, m4 = ruido(P, 1, 0.030), ruido(P, 2, 0.011), ruido(P, 3, 0.0042), ruido(P, 4, 0.0021)
-    S *= (1 + 0.022 * m1 + 0.022 * m2 + 0.030 * m3 + 0.030 * m4)[:, None]
+    fina = np.ones(len(P))                                                     # no pescoco a textura e mais grossa na altura: a parte fina viraria risco em pe
+    if baixo.any():
+        fina[baixo] -= 0.70 * ss(0.0, 0.015, longe_da_emenda(cb, P[baixo]))
+    S *= (1 + 0.022 * m1 + 0.022 * m2 + (0.030 * m3 + 0.030 * m4) * fina)[:, None]
     S *= 1 + m1[:, None] * np.array([0.012, -0.018, -0.014]) + ruido(P, 7, 0.017)[:, None] * np.array([0.010, -0.012, -0.010])
     rng = np.random.default_rng(5 if fem else 9)
     ok = np.where((ros) & (z > ez - 0.028) & (y > sy + 0.004) & (y < ey + 0.045) & (olho > 0.017) & (lab < 0.05))[0]
@@ -163,6 +185,8 @@ def rosto(cb, mapa):
     for q in ok:
         d = np.linalg.norm(P - P[q], axis=1); a = np.exp(-(d / rng.uniform(0.0008, 0.0014)) ** 2) * rng.uniform(0.07, 0.20)
         S *= 1 - a[:, None] * np.array([0.55, 0.85, 1.0])
+    if colo.any():   # perto do fim do colo a textura fica neutra: ali ele encosta na malha do corpo sem roupa, que nao tem textura
+        a, d = cm.colo_lugar(P[colo], cb.anel, fem); q = ss(0.98, 0.72, d / np.interp(a, cm.COLO_ANG, cm.COLO_FIM[fem]))[:, None]; S[colo] = 1 + (S[colo] - 1) * q
     if not fem:      # sombra da barba feita
         q = barba_zona(cb, P, 3.2)
         S *= 1 - q[:, None] * np.array([0.085, 0.074, 0.056]) * (1 + 0.6 * m4[:, None])
@@ -287,6 +311,20 @@ def final(img, msk):
     b = cv2.GaussianBlur(a.astype(np.float32), (0, 0), 0.8)
     a = a + (a - b) * 0.45                                                    # nitidez perdida na reducao
     return np.clip(a * 128, 0, 255)
+
+
+def casa_emenda(t, cb, mapa, alcance=4.0):
+    """iguala a cor dos dois lados da emenda do pescoco com o colo (no atlas eles sao dois retangulos, coluna com coluna): a diferenca que
+    sobrou dos relevos e da nitidez some aos poucos para cada lado"""
+    t = t.astype(np.float32).copy(); p, q = mapa("pescoco", None, cb.anel), mapa("colo", None, cb.anel); o = np.argsort(p[:, 0]); (x0, _, w, h), (x1, y1, _, _) = cm.R_PESC, cm.R_COLO
+    c = np.arange(w) + 0.5; yp = np.interp(c + x0, p[o, 0], p[o, 1]); yc = q[:, 1].mean()
+
+    def linha(x, y):
+        y = np.clip(y - 0.5, 0, cm.AT - 1.001); i = y.astype(int); f_ = (y - i)[:, None]; x = np.full(w, 0) + x + np.arange(w); return t[i, x] * (1 - f_) + t[i + 1, x] * f_
+    d = cv2.GaussianBlur((linha(x1, np.full(w, yc)) - linha(x0, yp))[None], (0, 0), 0.7)[0] / 2; r = np.arange(y1 - 1, y1 + h + 1)[:, None] + 0.5
+    t[y1 - 1:y1 + h + 1, x0:x0 + w] += np.exp(-(np.maximum(yp - r, 0) / alcance) ** 2)[..., None] * d
+    t[y1 - 1:y1 + h + 1, x1:x1 + w] -= np.exp(-(np.maximum(r - yc, 0) / alcance) ** 2)[..., None] * d
+    return np.clip(t, 0, 255)
 
 
 if __name__ == "__main__":
