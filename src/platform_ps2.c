@@ -17,6 +17,7 @@
 #include "platform.h"
 #include "vu1.h"
 #include "tex.h"
+#include "ui_data.h"
 
 static GSGLOBAL *gs;
 static char pad_buf[256] __attribute__((aligned(64)));
@@ -513,6 +514,7 @@ static u64 lod_k(float density, float extra)
 #define FIT_PAGES 19
 #define HERO_PAL_BLOCK 28
 static u32 fit_hero, fit_npc;             /* enderecos em bytes; 0 = nao coube (roupa so com cor por vertice) */
+static u32 ui_vram;                       /* onde entram os atlas do HUD: a vaga dos moradores */
 static int npc_on;                        /* moradores com textura */
 
 static u32 fit_l1(void) { return fit_npc + 8 * 8192; }
@@ -593,7 +595,12 @@ int plat_tex_init(void)
         base = gsKit_vram_alloc(gs, need + skew, GSKIT_ALLOC_USERBUFFER);
     }
     for (i = 0; i < TX_COUNT; i++) tex0v[i] = tex1v[i] = mipv[i] = 0;
-    if (base == GSKIT_ALLOC_ERROR) { tex_ok = 0; return 0; }      /* sem espaco: tudo sem textura */
+    if (base == GSKIT_ALLOC_ERROR) {      /* sem espaco: tudo sem textura; so as letras precisam de um lugar */
+        base = gsKit_vram_alloc(gs, 11 * 8192 + skew, GSKIT_ALLOC_USERBUFFER);
+        ui_vram = base == GSKIT_ALLOC_ERROR ? 0 : (base + 8191) & ~8191u;
+        tex_ok = 0;
+        return 0;
+    }
     tex_ok = 1;
     page = (base + 8191) & ~8191u;
     for (i = 1; i < TX_COUNT; i++) {
@@ -636,10 +643,15 @@ int plat_tex_init(void)
         tex1v[i] = GS_SETREG_TEX1(0, 3, 1, 4, 0, 0, lod_k(t->density, t->density < 60.0f ? 0.25f : 0.0f));
 #endif
     }
+    if (!fits) {                          /* sem as vagas de roupa: um lugar so para as letras */
+        base = gsKit_vram_alloc(gs, 11 * 8192 + 8191, GSKIT_ALLOC_USERBUFFER);
+        ui_vram = base == GSKIT_ALLOC_ERROR ? 0 : (base + 8191) & ~8191u;
+    }
     if (fits) {
         u32 sh;
         fit_hero = page;
         fit_npc = page + 8 * 8192;
+        ui_vram = fit_npc;
         sh = fit_shared();
         tex0v[TX_OUTFIT] = GS_SETREG_TEX0(fit_hero / 256, 4, GS_PSM_T8, 8, 8, 0, 0,
                                           (sh + HERO_PAL_BLOCK * 256) / 256, GS_PSM_CT32, 0, 0, GS_CLUT_STOREMODE_LOAD);
@@ -656,6 +668,11 @@ int plat_tex_init(void)
                                           pal / 256, GS_PSM_CT32, 0, 0, GS_CLUT_STOREMODE_LOAD);
         tex1v[TX_NPCFAR] = GS_SETREG_TEX1(0, 2, 1, 4, 0, 0, lod_k(75.0f, 0.0f));
         mipv[TX_NPCFAR] = GS_SETREG_MIPTBP1(sh / 256 + small_block(64), 2, sh / 256 + small_block(32), 2, sh / 256 + small_block(32), 2);
+        /* cabecas: a mesma vaga e os mesmos lugares; so o ajuste do mipmap muda (560 pontos por metro no rosto) */
+        tex0v[TX_HEAD] = tex0v[TX_NPC]; mipv[TX_HEAD] = mipv[TX_NPC];
+        tex1v[TX_HEAD] = GS_SETREG_TEX1(0, 3, 1, 4, 0, 0, lod_k(560.0f, -0.2f));
+        tex0v[TX_HEADFAR] = tex0v[TX_NPCFAR]; mipv[TX_HEADFAR] = mipv[TX_NPCFAR];
+        tex1v[TX_HEADFAR] = GS_SETREG_TEX1(0, 2, 1, 4, 0, 0, lod_k(280.0f, -0.2f));
         }
         npc_on = 1;            /* (LDN_NPCCOR: versao de teste com moradores so de cor, sem trocar textura no meio do quadro) */
 #endif
@@ -1058,6 +1075,127 @@ static void fx_end(void)
     ad_close(p0, p, 1);
 }
 
+/* ---------- desenho 2D: HUD e menus ----------
+   Fica guardado durante o quadro e entra na fila por ultimo, com a cena da VU1 ja pronta. Os dois atlas (ui_data.h) nao tem lugar fixo na
+   memoria de video: cada um vai, na propria fila, para a vaga das roupas dos moradores na hora de ser usado, e so ate a ultima linha
+   em uso (no quadro seguinte a primeira roupa volta para la). */
+#define MAX_UI 1700
+typedef struct { short x[4], y[4], u[4], v[4]; u32 c[4]; } UiQ;      /* 1/16 de pixel e de ponto do atlas */
+static UiQ uiq[MAX_UI];
+static unsigned char uicam[MAX_UI];      /* camada; bit 7: retangulo de uma cor (sprite) */
+static int nui;
+
+static short ui16(float f) { int i = (int)(f * 16.0f + 16384.5f) - 16384; return (short)clampi(i, -8000, 18000); }
+static void ui_vert(UiQ *q, int k, const UiV *v)
+{
+    q->x[k] = ui16(v->x); q->y[k] = ui16(v->y); q->u[k] = (short)(v->u * 16.0f); q->v[k] = (short)(v->v * 16.0f);
+    q->c[k] = (u32)v->r | (u32)v->g << 8 | (u32)v->b << 16 | (u32)v->a << 24;
+}
+void plat_ui_quad(int camada, const UiV *v)
+{
+    int k;
+    if (nui >= MAX_UI) return;
+    for (k = 0; k < 4; k++) ui_vert(&uiq[nui], k, v + k);
+    uicam[nui++] = (unsigned char)camada;
+}
+void plat_ui_rect(int camada, const UiV *a, const UiV *b)
+{
+    if (nui >= MAX_UI) return;
+    ui_vert(&uiq[nui], 0, a); ui_vert(&uiq[nui], 1, b);
+    uicam[nui++] = (unsigned char)(camada | 0x80);
+}
+
+#if defined(LDN_SERIAL) || defined(LDN_SINGLEBUF)
+#define UI_ZMSK 1
+#else
+#define UI_ZMSK 0        /* em paralelo a cena da VU1 vem depois: o Z maximo segura o lugar do HUD */
+#endif
+
+/* imagem (ate a linha usada) e paletas para a vaga; as paletas ficam no comeco da pagina compartilhada (os blocos 28 a 31 sao do heroi) */
+static void ui_send(int letras, int linhas)
+{
+    u32 pal = ui_vram + 10 * 8192;
+    if (letras) {
+        gsKit_texture_send_inline(gs, (u32 *)ui_letras_img, UI_LW, linhas, ui_vram, GS_PSM_T4, UI_LW / 64, GS_CLUT_TEXTURE);
+        gsKit_texture_send_inline(gs, (u32 *)ui_letras_pal, 8, 2, pal, GS_PSM_CT32, 1, GS_CLUT_TEXTURE);
+        gsKit_texture_send_inline(gs, (u32 *)(ui_letras_pal + 16), 8, 2, pal + 256, GS_PSM_CT32, 1, GS_CLUT_PALLETE);
+    } else {
+        gsKit_texture_send_inline(gs, (u32 *)ui_icones_img, UI_IW, linhas, ui_vram, GS_PSM_T8, UI_IW / 64, GS_CLUT_TEXTURE);
+        gsKit_texture_send_inline(gs, (u32 *)ui_icones_pal, 16, 16, pal, GS_PSM_CT32, 1, GS_CLUT_TEXTURE);
+        gsKit_texture_send_inline(gs, (u32 *)(ui_icones_pal + 256), 16, 16, pal + 4 * 256, GS_PSM_CT32, 1, GS_CLUT_PALLETE);
+    }
+}
+static u64 ui_tex0(int cam)
+{
+    u32 pal = ui_vram + 10 * 8192;
+    if (cam >= UI_LETRA)
+        return GS_SETREG_TEX0(ui_vram / 256, UI_LW / 64, GS_PSM_T4, 8, 10, 1, 0, (pal + (cam == UI_MASC ? 256 : 0)) / 256, GS_PSM_CT32, 0, 0, GS_CLUT_STOREMODE_LOAD);
+    return GS_SETREG_TEX0(ui_vram / 256, UI_IW / 64, GS_PSM_T8, 8, 8, 1, 0, (pal + (cam == UI_CINZA ? 4 * 256 : 0)) / 256, GS_PSM_CT32, 0, 0, GS_CLUT_STOREMODE_LOAD);
+}
+
+static void ui_flush(void)
+{
+    static const unsigned char grupo[6] = { 0, 1, 1, 2, 2, 3 };
+    /* o ponto de amostra do GS fica no canto do pixel: meio pixel a menos poe ele no meio, e cada pixel junta certinho 2x2 pontos do atlas */
+    int ox = gs->OffsetX - 8, oy = gs->OffsetY - 8, g, i, k, n[4] = { 0, 0, 0, 0 }, alto[4] = { 0, 0, 0, 0 };
+    u64 *p, *p0, qf = fbits(1.0f) << 32;
+    GSQUEUE *q = gs->CurQueue;
+    if (!nui) return;
+    if (!ui_vram) { nui = 0; return; }
+    if ((u32)q->pool_cur + 98304 >= (u32)q->pool_max[q->dbuf]) { queue_exec(); q = gs->CurQueue; }
+    p = p0 = gsKit_heap_alloc(gs, 5, 5 * 16, GIF_AD);
+    if (p0 == gs->CurQueue->last_tag) { *p++ = GIF_TAG_AD(5); *p++ = GIF_AD; }
+    *p++ = GS_SETREG_ZBUF(gs->ZBuffer / 8192, gs->PSMZ, UI_ZMSK); *p++ = GS_ZBUF_1;
+    *p++ = GS_SETREG_TEST(0, 0, 0, 0, 0, 0, 1, 1); *p++ = GS_TEST_1;            /* sem teste de alfa; profundidade sempre passa */
+    *p++ = GS_SETREG_ALPHA(0, 1, 0, 1, 0); *p++ = GS_ALPHA_1;                   /* (Cs - Cd) * As + Cd */
+    *p++ = GS_SETREG_TEX1(1, 0, 1, 1, 0, 0, 0); *p++ = GS_TEX1_1;               /* bilinear, sem mipmap */
+    *p++ = GS_SETREG_CLAMP(GS_CMODE_CLAMP, GS_CMODE_CLAMP, 0, 0, 0, 0); *p++ = GS_CLAMP_1;
+    ad_close(p0, p, 5);
+    for (i = 0; i < nui; i++) {
+        const UiQ *a = &uiq[i];
+        g = grupo[uicam[i] & 7];
+        n[g]++;
+        for (k = 0; k < ((uicam[i] & 0x80) ? 2 : 4); k++) if (a->v[k] > alto[g]) alto[g] = a->v[k];
+    }
+    for (g = 0; g < 4; g++) {
+        int tex = g == 1 || g == 2, nq = 0, prim = -1, cam = -1;
+        if (!n[g]) continue;
+        if (tex) {
+            int lin = ((alto[g] >> 4) + 32) & ~31, max_ = g == 2 ? UI_LH : UI_IH;
+            ui_send(g == 2, lin > max_ ? max_ : lin);
+            npc_img = 0;                                   /* a roupa que estava na vaga saiu */
+        }
+        for (i = 0; i < nui; i++) if (grupo[uicam[i] & 7] == g) nq += (uicam[i] & 0x80) ? (tex ? 7 : 4) : (tex ? 14 : 9);
+        if ((u32)q->pool_cur + (u32)nq * 16 + 4096 >= (u32)q->pool_max[q->dbuf]) break;      /* nao cabe: melhor sem o resto do que estourar */
+        p = p0 = gsKit_heap_alloc(gs, nq, nq * 16, GIF_AD);
+        if (p0 == gs->CurQueue->last_tag) { *p++ = GIF_TAG_AD(nq); *p++ = GIF_AD; }
+        for (i = 0; i < nui; i++) {
+            const UiQ *a = &uiq[i];
+            int c = uicam[i] & 7, ret = uicam[i] & 0x80;
+            if (grupo[c] != g) continue;
+            if (tex && c != cam) { *p++ = ui_tex0(c); *p++ = GS_TEX0_1; cam = c; }
+            if (ret) {
+                if (prim != 1) { *p++ = GS_SETREG_PRIM(GS_PRIM_PRIM_SPRITE, 0, tex, 0, 1, 0, 1, 0, 0); *p++ = GS_PRIM; prim = 1; }
+                *p++ = (u64)a->c[0] | qf; *p++ = GS_RGBAQ;
+            } else { *p++ = GS_SETREG_PRIM(GS_PRIM_PRIM_TRISTRIP, 1, tex, 0, 1, 0, 1, 0, 0); *p++ = GS_PRIM; prim = 0; }
+            for (k = 0; k < (ret ? 2 : 4); k++) {
+                if (!ret) { *p++ = (u64)a->c[k] | qf; *p++ = GS_RGBAQ; }
+                if (tex) { *p++ = GS_SETREG_UV(a->u[k], a->v[k]); *p++ = GS_UV; }
+                *p++ = GS_SETREG_XYZ2(a->x[k] + ox, a->y[k] + oy, ZMAX); *p++ = GS_XYZ2;
+            }
+        }
+        ad_close(p0, p, nq);
+    }
+    nui = 0;
+    p = p0 = gsKit_heap_alloc(gs, 2, 2 * 16, GIF_AD);
+    if (p0 == gs->CurQueue->last_tag) { *p++ = GIF_TAG_AD(2); *p++ = GIF_AD; }
+    *p++ = GS_SETREG_ZBUF(gs->ZBuffer / 8192, gs->PSMZ, 0); *p++ = GS_ZBUF_1;
+    *p++ = GS_SETREG_TEST(gs->Test->ATE, gs->Test->ATST, gs->Test->AREF, gs->Test->AFAIL, gs->Test->DATE, gs->Test->DATM, gs->Test->ZTE, gs->Test->ZTST);
+    *p++ = GS_TEST_1;
+    ad_close(p0, p, 2);
+    cur_tex = -1;
+}
+
 void plat_rect(float x, float y, float w, float h, unsigned char r, unsigned char g, unsigned char b)
 {
     if (!queue_room()) return;
@@ -1090,6 +1228,7 @@ void plat_end(void)
     tspr_flush();
     fx_flush();
     fx_end();
+    ui_flush();                    /* HUD e menus por cima de tudo */
     queue_exec();
     queue_wait();
     now = read_count();
@@ -1113,6 +1252,7 @@ void plat_end(void)
     }
     flipped_early = 0;
     if (nspr || nshd || nrfl || ntspr) { rfl_flush(); shd_flush(); tspr_flush(); fx_flush(); fx_end(); }
+    ui_flush();
     queue_exec();                  /* fundo, triangulos do EE e HUD deste quadro */
     prims = 0;
     dma_wait();

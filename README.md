@@ -10,12 +10,13 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 - Vida, magia e vigor, com subida de nível pela experiência
 - Lobos (com matilhas nas matas fechadas), ursos, bandidos com adagas e arcos, mortos-vivos que saem da terra (mais numerosos e perigosos à noite) e o chefe Senhor Draugr
 - Missão completa com o NPC Bjorn, bússola com marcador de objetivo e inimigos, baú escondido
-- Criação de personagem: sexo, cabelo, cor do cabelo, tom de pele e barba
+- Criação de personagem: 12 cabelos para cada sexo, 9 barbas, 8 cores de cabelo, 6 tons de pele e 6 cores de olhos
 - Roupas de tecido para o herói, os moradores e os bandidos: moldes costurados e simulados sobre o corpo, com textura própria
   (as capas estão desligadas por enquanto; `-DLDN_CAPES` liga)
 - Três armaduras (couro, cota de malha e aço) e um capuz de couro que serve com qualquer traje; os mortos-vivos têm roupa própria
 - Câmera colada no ombro estilo Skyrim (L3 alterna) e trava de mira estilo Dark Souls, com barra de vida do chefe
-- Textos em português com acentos (fonte própria)
+- Tela limpa: bússola, atalhos do direcional e três barras finas; menus de pausa, equipamentos, lojas e criação no mesmo estilo
+- Textos em português com acentos
 
 ## Controles
 
@@ -25,19 +26,18 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 | Analógico direito | Câmera |
 | Quadrado | Sacar / guardar a arma (o herói começa com a espada na bainha e o escudo nas costas; com a arma guardada anda e corre normalmente). R1 ou L1 com a arma guardada também sacam |
 | R1 | Toque: golpes leves em sequência de três (não gastam vigor). Segure: golpe forte da arma (25 de vigor). Correndo: ataque com salto (14 de vigor). Logo depois de uma esquiva ou de aparar: estocada. Com o arco: segure para puxar a corda e solte para atirar |
-| Direcional direita | Troca entre espada e arco (Quadrado no modo arco volta para a espada) |
 | L1 (segurar) | Defender de frente, gastando vigor: com o escudo, com a arma atravessada (deixa passar um pouco) ou com os braços. Sem vigor, a defesa cede |
 | L1 (na hora da pancada) | Aparar: a arma do inimigo volta e ele fica de guarda aberta, levando 60% a mais de dano |
 | L1 + R1 | Empurrar com o escudo, ou com um chute se não houver escudo (12 de vigor): desequilibra o inimigo |
 | L2 | Bola de fogo (20 de magia) |
 | R2 (segurar) | Correr |
-| Direcional | Poções: cima = cura (+50 vida), baixo = magia (+50 magia), esquerda = vigor (+80 vigor); direita = espada/arco |
+| Direcional | Quatro atalhos, mostrados no canto da tela. No começo: cima = cura (+50 vida), baixo = magia (+50 magia), esquerda = vigor (+80 vigor), direita = troca entre espada e arco. Nos equipamentos, Quadrado + uma direção põe ali o item escolhido (poção, arma, escudo, arco ou traje) |
 | X | Esquivar (18 de vigor): rola na direção do analógico; com alvo travado, salta para os lados ou para trás; parado, salta para trás. Perto de alguém ou de um baú, fora de luta: falar, abrir, continuar o diálogo |
 | Triângulo | Pular |
-| Bola | Inventário (equipamentos) |
+| Bola | Equipamentos |
 | L3 | Câmera colada no ombro / afastada |
 | R3 (ou Select) | Travar mira no inimigo (o herói anda em guarda, de frente para ele: de lado e para trás); analógico direito troca de alvo |
-| Start | Pausa com os objetivos da missão, status e controles (X abre os equipamentos) |
+| Start | Pausa: situação do herói, equipamentos, missões, controles, opções e salvar o jogo |
 
 ## Como compilar (sem PC)
 
@@ -170,11 +170,22 @@ faixas castanhas, fendas escuras e musgo embaixo; a neve só assenta onde a enco
 profundidade (raso esverdeado, fundo azul escuro) e vai pela VU1, um pedaço por trecho de terreno. Os lobos também
 vão pela VU1: cada peça do modelo feito por código vira um osso e o EE só calcula as matrizes.
 
-Os rostos dos moradores (e do herói de roupa) saem do corpo inteiro com orçamento próprio (cerca de 1.100
-triângulos), em vez da cabeça do corpo já reduzido. Os olhos são globos por anéis no lugar dos olhos originais do
-modelo (pupila, íris clara no meio e escura na borda, anel do limbo, branco com a sombra da pálpebra em cima e um
-brilho de luz), e todos piscam: as pálpebras são calotas no tom de pele, uma parte própria; os cílios ficam na borda da
-pálpebra de cima e, na piscada, trocam por cílios na emenda das pálpebras fechadas, virados para baixo, desenhada só durante a piscada (0,13 s a cada 2,5 a 6 s).
+**Rostos, cabelos e barbas** (`src/cabeca_data.c`, feito por `tools/build_cabecas.py`): a cabeça vem do corpo de Quaternius com as
+coordenadas de textura originais, reduzida sem abrir as emendas (`tools/cabeca_malha.py`), e cada sexo tem uma imagem de 256x256 com
+o rosto, os olhos e os fios de cabelo:
+
+- **pele** (`tools/cabeca_pele.py`): sombra suave calculada por raios em volta dos olhos, do nariz, da boca e das orelhas
+  (`tools/raios.c`), faces e nariz mais corados, olheiras, sardas e poros. A imagem é neutra: o jogo multiplica pelo tom de pele, pela cor
+  do cabelo e pela cor dos olhos em cada vértice, então duas imagens servem para o herói, os moradores, os bandidos e o Senhor Draugr;
+- **raiz do cabelo e da barba**: cada vértice guarda quanto o couro cabeludo e o queixo escurecem com a cor do cabelo. É o que faz a cabeça
+  raspada e a barba por fazer, e esconde a pele entre as mechas;
+- **cabelos e barbas** (`tools/cabelos.py`): montados por código com mechas que seguem a forma da cabeça e caem por cima dos ombros, tranças de
+  três pernas, coques e rabos. LONGO, REPARTIDO e COQUES são os do pacote de Quaternius (CC0) com os fios novos na textura. Debaixo do gorro
+  aparecem só as pontas compridas; debaixo do capuz, um cabelo rente. A barba acompanha a mandíbula na fala;
+- **no PS2** as cabeças de perto são desenhadas juntas no fim dos personagens (`skin_heads_flush` em `src/skin.c`): as duas imagens passam uma
+  vez por quadro pela vaga das roupas dos moradores, só o nível de 128x128 (22 KB cada) durante o jogo e a imagem inteira nas conversas, lojas,
+  equipamentos e criação. De longe a cor vai nos vértices, sem imagem;
+- todos piscam: as pálpebras são calotas na cor da pele em volta do olho, com os cílios, desenhadas só durante a piscada (0,13 s a cada 2,5 a 6 s).
 
 As animações de gente ficam em `src/clip_data.c` (gerado por `tools/build_combat.py`): só o giro de 22 ossos em quatérnios de 16
 bits e a posição do quadril, com um quadro onde faz falta (juntos nos golpes rápidos, longe nas pausas; o erro fica abaixo de uns
@@ -226,8 +237,8 @@ Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
 
 | Personagem | Perto (corpo + cabelo) | Longe |
 |---|---|---|
-| Herói / heroína | ~2970 + 160 a 450 | ~900 + 60 a 130 |
-| Bjorn | ~2170 + 640 | ~800 + 180 |
+| Herói / heroína | ~3900 da roupa + 1270 da cabeça + 180 a 1010 de cabelo e barba | a mesma roupa + 360 + 70 a 220 |
+| Moradores e bandidos | ~2200 + 1270 + 180 a 1010 | ~750 + 360 + 70 a 220 |
 | Morto-vivo | ~2330 | ~700 |
 | Senhor Draugr | ~2990 + cabeça | ~1000 + cabeça |
 
@@ -247,7 +258,7 @@ Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
 - Construções novas: taverna (casa comprida com duas chaminés, mesas e barris), ferraria com forja ao ar
   livre (lareira com brasas e fogo, coifa, bigorna e suporte de armas), banca do armazém com toldo e
   frascos, placas penduradas com o símbolo de cada loja e poço novo de pedra com água.
-- Os moradores usam a cabeça do herói, cabelos próprios e as roupas de tecido, cada um com as suas cores; as malhas ficam
+- Os moradores usam o rosto do herói ou da heroína, com cabelos, barbas, olhos e tons de pele próprios, e as roupas de tecido, cada um com as suas cores; as malhas ficam
   prontas na VU1 (`skin_variant` em `src/skin.c`) e quem usa a mesma peça com a mesma cor divide a malha.
 - Lojas: a câmera recua com suavidade e deixa o vendedor à esquerda; a lista fica no canto inferior direito.
 - Forja com chamas, brasas e fumaça; chaminés soltando fumaça; faíscas na bigorna do Ulf, no escudo
@@ -291,7 +302,7 @@ virada para ele (meia-Lambert com a normal de cada triângulo): na VU1 a luz fic
 (que não era usado) e o microprograma a soma depois da tinta da noite, para ela não ser apagada; o EE limita a soma
 para a cor não passar de 255. Personagens (herói, moradores, inimigos), casas, a forja, caixas e árvores perto do
 fogo recebem uma luz só, no meio deles: menos "noite" e um tom laranja. Não há mais disco de brilho em volta da
-chama: só a chama, as faíscas, a fumaça e a luz que ela joga em volta. A pausa mostra a hora (ex.: `HORA 19:30 ENTARDECER`)
+chama: só a chama, as faíscas, a fumaça e a luz que ela joga em volta. A pausa mostra a hora
 e o jogo salvo guarda a hora.
 
 ## Fim do mapa: cordilheira nevada
@@ -417,13 +428,13 @@ O herói começa com o **arco de caça** e 20 flechas (aljava no quadril direito
 
 ## Jogo salvo (Memory Card)
 
-Na pausa, **R2 salva** no Memory Card do slot 1 (pasta `LENDASDONORTE`, cerca de 40 KB). No navegador do PS2 o jogo
+Na pausa, **SALVAR JOGO** grava no Memory Card do slot 1 (pasta `LENDASDONORTE`, cerca de 40 KB). No navegador do PS2 o jogo
 salvo aparece com o título "LENDAS DO NORTE / PROGRESSO" e um ícone 3D do escudo do herói (`icon.sys` e `lendas.ico`,
-gerados por `tools/build_icon.py`). Na tela de título, se houver jogo salvo, **X continua** e START começa um novo.
+gerados por `tools/build_icon.py`). Na tela de título, se houver jogo salvo, aparecem **CONTINUAR** e **NOVO JOGO**.
 Ficam guardados: posição, vida/magia/vigor, nível, ouro, poções, aparência do herói, equipamentos, a missão de
 Bjorn, os baús abertos, as missões das vilas (os inimigos que faltavam voltam ao lugar), a hora do dia, o arco, as
 flechas e o modo (espada ou arco). O arquivo tem conferência (soma) e versão: um jogo salvo danificado é recusado com
-aviso. Um jogo salvo antes do arco (versão 1) continua abrindo e ganha o arco de caça com 20 flechas; as
+aviso. Jogos salvos de versões antigas continuam abrindo (os atalhos do direcional começam no padrão). Um jogo salvo antes do arco (versão 1) ganha o arco de caça com 20 flechas; as
 armaduras de jogos salvos antigos voltam ao inventário, agora com os modelos novos, e um jogo salvo de antes do capuz abre sem ele. Usa os módulos `MCMAN`/`MCSERV` da ROM
 do console; no simulador de PC vira o arquivo `lendas_save.bin` (ou o de `SAVEFILE`).
 
@@ -454,8 +465,10 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
 - `src/road.c`: traçado das estradas
 - `src/prop_data.c`, `src/tree_data.c`, `src/tex_data.c`: modelos e texturas (gerados por `tools/`)
 - `src/clip_data.c`, `src/combat_data.h`: animações e tempos dos golpes (gerados por `tools/build_combat.py`)
-- `src/game.c`: jogador, inimigos, missão, HUD e menus
-- `src/font.c`: fonte bitmap com acentos
+- `src/game.c`: jogador, inimigos e missão
+- `src/telas.h`: HUD, pausa, equipamentos, criação de personagem, conversas, lojas e telas (incluído por `game.c`)
+- `src/ui.c`, `src/ui_data.c`: desenho 2D (letras, ícones, barras, linhas) e os atlas gerados por `tools/build_ui.py`
+- `src/cabeca_data.c`: rostos, cabelos e barbas (gerado por `tools/build_cabecas.py`)
 - `src/cloth.c`: tecido simulado (Verlet) para capas e para a aba de pano da armadura
 - `src/skin.c`: animação por esqueleto (skinning) com transição suave entre animações
 - `src/skin_data*.c`: modelos convertidos (gerados)
@@ -469,9 +482,25 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
   missão inteira sozinho (no fim deve mostrar `st=5 q=5 boss=1 amu=1`); `ROBO=7160` com `host/roteiro_cemiterio.txt` mata lobos
   pelo mapa e depois fica parado no cemitério, para conferir que os mortos continuam atacando (a vida tem de cair)
 
+## Telas
+
+O HUD, a pausa, os equipamentos, as lojas, as conversas e a criação de personagem usam o mesmo estilo: letras finas, linhas claras e losangos sobre
+um escurecido leve.
+
+- **Durante o jogo**: a bússola em cima com a missão, os quatro atalhos do direcional com ícone e quantidade, e as barras de vida, vigor e magia. O
+  chefe tem a barra grande embaixo da bússola; os outros inimigos mostram uma barrinha só quando travados ou feridos há pouco.
+- **Letras**: [Jost](https://github.com/indestructible-type/Jost), de Owen Earl (indestructible type), licença SIL Open Font License 1.1
+  (`assets/ui/Jost-OFL.txt`). `tools/build_ui.py` desenha três tamanhos num atlas de 4 bits, com o espaço entre pares de letras. Os ícones são os
+  modelos do próprio jogo fotografados em 48x48 (`assets/ui/icones/`).
+- **No PS2** (`ui_flush` em `src/platform_ps2.c`): tudo é medido em 1280x896 e desenhado no fim do quadro, em quatro grupos (formas, ícones, letras e o que
+  vai por cima). Os dois atlas entram na vaga das roupas dos moradores só nessa hora, então não ocupam memória de vídeo a mais. As linhas
+  horizontais ficam entre duas linhas da TV, para não tremerem no vídeo entrelaçado.
+
 ## Equipamentos
 
-Na pausa, aperte **X** para abrir a tela de equipamentos. L1/R1 (ou o direcional para os lados) trocam a categoria (trajes, armas, escudos, arcos e capuz), o direcional para cima e para baixo escolhe o item e **X** equipa ou tira. O analógico direito gira o personagem.
+**Bola** (ou EQUIPAMENTOS na pausa) abre a tela. L1/R1 ou o direcional para os lados trocam a aba: **trajes** (com o capuz), **armas** (com os arcos),
+**escudos** e **poções**. O direcional para cima e para baixo escolhe, **X** veste, tira ou bebe, **Quadrado + uma direção** põe o item naquele atalho do
+direcional, e o analógico direito gira o personagem. Embaixo da lista aparece o que muda com o item (defesa, dano, velocidade).
 
 - Trajes, capuz e escudos somam **defesa**, que reduz o dano recebido: viajante 12, camisa de linho 16, camisa de caçador 22, túnica de lã 28, armadura de couro 32, cota de malha 42, armadura de aço 54, capuz de couro +4.
 - Cada arma tem **dano** e **velocidade** próprios (o machado e a maça batem mais forte, mas são mais lentos).

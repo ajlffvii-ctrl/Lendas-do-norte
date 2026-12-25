@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include "platform.h"
 #include "game.h"
-#include "font.h"
+#include "ui.h"
 #include "audio.h"
 
 int main(int argc, char **argv)
@@ -15,10 +15,11 @@ int main(int argc, char **argv)
     {   /* tela de carregamento simples */
         int i;
         for (i = 0; i < 3; i++) {
-            plat_begin(16, 20, 32);
-            font_draw_centered(plat_width() * 0.5f, plat_height() * 0.42f, 3, "LENDAS DO NORTE", 245, 214, 120, 1);
-            font_draw_centered(plat_width() * 0.5f, plat_height() * 0.55f, 2, "CARREGANDO...", 220, 220, 220, 1);
-            plat_rect(plat_width() * 0.3f, plat_height() * 0.65f, plat_width() * 0.4f, 8, 60, 60, 70);
+            plat_begin(9, 12, 18);
+            ui_quatro(UM_ESTRELA, 640, 330, 62, UC_TINTA);
+            ui_texto(640, 452, 46, "LENDAS DO NORTE", UC_TINTA, 1, 0.20f);
+            ui_fio(440, 492, 400, cor_a(UC_TINTA, 0.7f), 0.4f, 0.6f);
+            ui_texto(640, 526, 23, "CARREGANDO", cor_a(UC_TINTA, 0.7f), 1, 0.24f);
             plat_end();
         }
     }

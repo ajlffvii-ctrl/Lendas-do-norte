@@ -1,6 +1,7 @@
 /* Lendas do Norte - animacao por esqueleto (skinning) no EE */
 #include "skin.h"
 #include "tex.h"
+#include "cabeca.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include "render.h"
@@ -515,6 +516,10 @@ static Col fit_tint(const SkinMesh *s, int i, const SkinLook *look)
 
 /* textura das malhas de roupa que estao sendo montadas ou desenhadas: TX_OUTFIT (heroi), TX_NPC ou TX_NPCFAR */
 static int fit_tex = TX_OUTFIT;
+/* cabecas: TX_HEAD (imagem inteira) ou TX_HEADFAR; a mesma o quadro todo, porque as malhas podem ser de mais de uma pessoa */
+static int head_tex = TX_HEADFAR;
+void skin_heads_near(int on) { head_tex = on ? TX_HEAD : TX_HEADFAR; }
+static const TexImage *head_img(const SkinModel *m) { return &cabeca_tex[m == &skin_hero_f]; }
 
 /* cor de um canto do triangulo i (vertice v): por vertice (roupas com a sombra ja pintada) ou a do triangulo */
 static Col corner_color(const SkinMesh *s, int i, int v, const SkinLook *look)
@@ -527,8 +532,15 @@ static Col corner_color(const SkinMesh *s, int i, int v, const SkinLook *look)
     fl = s->flags[i];
     if (fl & 16) c = col(look->hair.r * c.r * (1.0f / 150.0f), look->hair.g * c.g * (1.0f / 150.0f),
                          look->hair.b * c.b * (1.0f / 150.0f));
-    else if (fl & 8) c = col(c.r * look->skin.r, c.g * look->skin.g, c.b * look->skin.b);
-    else if (s->uv) {
+    else if (fl & 8) {
+        c = col(c.r * look->skin.r, c.g * look->skin.g, c.b * look->skin.b);
+        if (s->pelo && s->pelo[v]) {        /* raiz do cabelo e da barba escurecendo a pele */
+            float m = ((float)(s->pelo[v] >> 4) * look->couro + (float)(s->pelo[v] & 15) * look->barba) * (1.0f / 15.0f);
+            if (m > 0.0f) c = colmix(c, col(look->hair.r * 0.50f + c.r * 0.22f, look->hair.g * 0.50f + c.g * 0.22f, look->hair.b * 0.50f + c.b * 0.22f), m > 1.0f ? 1.0f : m);
+        }
+    } else if (fl & 128) {
+        if (fl & 32) c = col(c.r * look->iris.r * (1.0f / 128.0f), c.g * look->iris.g * (1.0f / 128.0f), c.b * look->iris.b * (1.0f / 128.0f));
+    } else if (s->uv) {
         Col t = fit_tint(s, i, look);
         c = col(c.r * t.r * (1.0f / 128.0f), c.g * t.g * (1.0f / 128.0f), c.b * t.b * (1.0f / 128.0f));
     }
@@ -669,6 +681,18 @@ static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, cons
             }
         }
         if (s->uv && fit_tint(s, i, look).r < 0.0f) continue;      /* peca que esta aparencia nao usa */
+        if ((fl & 128) && s->uv && plat_tex_queue(head_tex)) {
+            /* cabeca: a cor (pele, cabelo, iris) por vertice vezes a imagem */
+            const unsigned short *t0 = s->uv + i0 * 2, *t1 = s->uv + i1 * 2, *t2 = s->uv + i2 * 2;
+            Col q0 = corner_color(s, i, i0, look), q1 = corner_color(s, i, i1, look), q2 = corner_color(s, i, i2, look);
+            q0 = col(q0.r * k0, q0.g * k0, q0.b * k0); q1 = col(q1.r * k1, q1.g * k1, q1.b * k1); q2 = col(q2.r * k2, q2.g * k2, q2.b * k2);
+            if (amt > 0.0f) { q0 = colmix(q0, tint, amt); q1 = colmix(q1, tint, amt); q2 = colmix(q2, tint, amt); }
+            a0.r = q0.r; a0.g = q0.g; a0.b = q0.b; a0.u = t0[0] * (1.0f / 32768.0f); a0.v = t0[1] * (1.0f / 32768.0f);
+            a1.r = q1.r; a1.g = q1.g; a1.b = q1.b; a1.u = t1[0] * (1.0f / 32768.0f); a1.v = t1[1] * (1.0f / 32768.0f);
+            a2.r = q2.r; a2.g = q2.g; a2.b = q2.b; a2.u = t2[0] * (1.0f / 32768.0f); a2.v = t2[1] * (1.0f / 32768.0f);
+            r_tri_view_tex(&a0, &a1, &a2, head_tex);
+            continue;
+        }
         if ((fl & 64) && s->uv && plat_tex_queue(fit_tex)) {
             /* tecido e couro com textura propria: a luz (e a tinta) modulam a textura, como na VU1 */
             const unsigned short *t0 = s->uv + i0 * 2, *t1 = s->uv + i1 * 2, *t2 = s->uv + i2 * 2;
@@ -691,7 +715,7 @@ static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, cons
 #ifdef LDN_NOMETAL
         if (0) {
 #else
-        if ((fl & 32) && !s->nanc) {
+        if ((fl & (32 | 128)) == 32 && !s->nanc) {
 #endif
             /* metal: textura de reflexo pela normal (como a VU1); a neblina fica com o GS */
             float ny0 = vny[i0], ny1 = vny[i1], ny2 = vny[i2], nx0 = vnx[i0], nx1 = vnx[i1], nx2 = vnx[i2];
@@ -750,12 +774,13 @@ static Col vert_color(const SkinMesh *s, int i, int v, const SkinLook *look)
 /* monta a malha da parte na VU1 em duas passadas (sem buffer do tamanho dela): a textura de cada triangulo, depois os vertices */
 static int build_vu_mesh(const SkinMesh *s, const SkinLook *look)
 {
-    int i, k, tex_ok = s->uv && plat_tex0(fit_tex);
+    int i, k, tex_ok = s->uv && plat_tex0(fit_tex), cab_ok = s->uv && plat_tex0(head_tex);
     if (!vu1_mesh_begin2(s->ntris)) return -1;
     for (i = 0; i < s->ntris; i++) {
         int fl = s->flags[i], kind = 0;
         if (s->uv && fit_tint(s, i, look).r < 0.0f) continue;
-        if ((fl & 64) && tex_ok) kind = vu1_tex_fit(fit_tex);
+        if (fl & 128) kind = cab_ok ? vu1_tex_fit(head_tex) : 0;
+        else if ((fl & 64) && tex_ok) kind = vu1_tex_fit(fit_tex);
 #ifndef LDN_NOMETAL
         else if (fl & 32) kind = vu1_tex_metal(TX_METAL);
 #endif
@@ -779,10 +804,16 @@ static int build_vu_mesh(const SkinMesh *s, const SkinLook *look)
             V3 n = fn;
             float amb = 0.55f;
             if (s->vcol) c = vert_color(s, i, v, look);
-            if ((fl & 32) && !(fl & 4)) amb = 0.8f;   /* metal: o reflexo ja da o volume; sem breu nas costas */
+            if ((fl & (32 | 128)) == 32 && !(fl & 4)) amb = 0.8f;   /* metal: o reflexo ja da o volume; sem breu nas costas */
             if (fl & 4) { n = v3(0, 0, 0); amb = 1.0f; }
             else if (!(fl & 1)) n = v3((float)s->nrm[v * 3] / 127.0f, (float)s->nrm[v * 3 + 1] / 127.0f,
                                        (float)s->nrm[v * 3 + 2] / 127.0f);
+            if ((fl & 128) && cab_ok) {   /* cabeca: cor por vertice vezes a imagem */
+                vu1_mesh_vertex_skin_tex(p[0], p[1], p[2], (float)s->ww[v] / 255.0f, n.x, n.y, n.z, amb,
+                                         c.r, c.g, c.b, s->wb[v * 2], s->wb[v * 2 + 1],
+                                         s->uv[v * 2] * (1.0f / 32768.0f), s->uv[v * 2 + 1] * (1.0f / 32768.0f), head_tex);
+                continue;
+            }
             if ((fl & 64) && tex_ok) {   /* roupa com textura propria */
                 vu1_mesh_vertex_skin_tex(p[0], p[1], p[2], (float)s->ww[v] / 255.0f, n.x, n.y, n.z, amb,
                                          ft.r, ft.g, ft.b, s->wb[v * 2], s->wb[v * 2 + 1],
@@ -792,7 +823,7 @@ static int build_vu_mesh(const SkinMesh *s, const SkinLook *look)
 #ifdef LDN_NOMETAL
             if (0)
 #else
-            if (fl & 32)   /* metal: desenhado com a textura de reflexo */
+            if ((fl & (32 | 128)) == 32)   /* metal: desenhado com a textura de reflexo */
 #endif
                 vu1_mesh_vertex_metal(p[0], p[1], p[2], (float)s->ww[v] / 255.0f, n.x, n.y, n.z, amb,
                                       c.r, c.g, c.b, s->wb[v * 2], s->wb[v * 2 + 1], TX_METAL);
@@ -950,18 +981,39 @@ void skin_set_part(const SkinModel *m, int part, const SkinMesh *l0, const SkinM
     }
 }
 
+/* o que da aparencia muda as cores desta malha: 1 pele, 2 cabelo, 4 roupa (armor e under), 8 raiz do cabelo e da barba, 16 iris */
+static int mesh_uses(const SkinMesh *s)
+{
+    int i, u = 0;
+    if (s->reg) u |= s->uv ? 4 : 7;
+    if (s->pelo) u |= 2 | 8;
+    for (i = 0; i < s->ntris; i++) {
+        if (s->flags[i] & 16) u |= 2;
+        else if (s->flags[i] & 8) u |= 1;
+        else if ((s->flags[i] & (128 | 32)) == (128 | 32)) u |= 16;
+    }
+    return u;
+}
+
 static void vu_recolor(const SkinModel *m, const SkinLook *look)
 {
-    int k, l, i, slot;
+    int k, l, i, slot, mudou = 0;
+    const SkinLook *a;
     for (slot = 0; slot < 4; slot++) if (look_model[slot] == m) break;
     if (slot == 4 || !memcmp(&look_last[slot], look, sizeof(SkinLook))) return;
+    a = &look_last[slot];
+    if (memcmp(&a->skin, &look->skin, sizeof(Col))) mudou |= 1;
+    if (memcmp(&a->hair, &look->hair, sizeof(Col))) mudou |= 2;
+    if (a->armor != look->armor || memcmp(&a->under, &look->under, sizeof(Col))) mudou |= 4;
+    if (a->couro != look->couro || a->barba != look->barba) mudou |= 8;
+    if (memcmp(&a->iris, &look->iris, sizeof(Col))) mudou |= 16;
     look_last[slot] = *look;
     for (k = 0; k < m->nparts; k++)
         for (l = 0; l < 2; l++) {
             const SkinMesh *s = m->parts[k].lod[l];
             int vu = vu_of(s);
-            if (vu < 0) continue;
-            if (s->uv) {      /* lotes de textura e de cor misturados: remonta (so quando muda o tom de pele) */
+            if (vu < 0 || !(mesh_uses(s) & mudou)) continue;
+            if (s->uv) {      /* lotes de textura e de cor misturados: remonta (so quando muda a aparencia) */
                 if (l == 1 && s == m->parts[k].lod[0]) continue;
                 vu1_mesh_free(vu);
                 for (i = 0; i < nvumap; i++) if (vumap[i].s == s) vumap[i].vu = build_any(s, look);
@@ -994,8 +1046,8 @@ typedef struct {
     SkinLook look;
     Col pal[7];
     unsigned parts;
-    int fit;                     /* parte com malhas proprias (roupa com textura), -1 = nenhuma */
-    const SkinMesh *fitm[2];     /* perto, longe */
+    const SkinMesh *own[32][2];  /* partes com malhas proprias (roupa, cabelo, barba): perto, longe; 0 = as do modelo */
+    int fit;                     /* a parte da roupa com textura, -1 = nenhuma */
     const void *fitt;            /* imagem dela */
     short vu[32][2];
     int built;                   /* bit 0: malhas de perto prontas; bit 1: as de longe */
@@ -1004,7 +1056,7 @@ typedef struct {
 static Variant variants[MAX_VARIANTS];
 static int nvariants;
 
-static const SkinMesh *var_mesh(const Variant *v, int k, int l) { return k == v->fit ? v->fitm[l] : v->m->parts[k].lod[l]; }
+static const SkinMesh *var_mesh(const Variant *v, int k, int l) { return v->own[k][l] ? v->own[k][l] : v->m->parts[k].lod[l]; }
 
 int skin_variant(const SkinModel *m, const SkinLook *look, unsigned parts)
 {
@@ -1018,6 +1070,7 @@ int skin_variant(const SkinModel *m, const SkinLook *look, unsigned parts)
     v->parts = parts;
     v->built = 0;
     v->fit = -1;
+    memset(v->own, 0, sizeof(v->own));
     for (k = 0; k < 32; k++) v->vu[k][0] = v->vu[k][1] = -1;
     (void)l;
     return nvariants++;
@@ -1028,23 +1081,20 @@ void skin_variant_wear(int vi, int part, const SkinMesh *near_, const SkinMesh *
     Variant *v;
     if (vi < 0 || vi >= nvariants) return;
     v = &variants[vi];
-    v->fit = part; v->fitm[0] = near_; v->fitm[1] = far_; v->fitt = tex;
+    v->fit = part; v->fitt = tex;
+    skin_variant_part(vi, part, near_, far_);
+}
+
+void skin_variant_part(int vi, int part, const SkinMesh *near_, const SkinMesh *far_)
+{
+    Variant *v;
+    if (vi < 0 || vi >= nvariants) return;
+    v = &variants[vi];
+    v->own[part][0] = near_; v->own[part][1] = far_;
     v->parts |= 1u << part;
 }
 
 const void *skin_variant_tex(int vi) { return vi >= 0 && vi < nvariants && variants[vi].fit >= 0 ? variants[vi].fitt : 0; }
-
-/* o que da aparencia muda as cores desta malha: 1 pele, 2 cabelo, 4 roupa (armor e under) */
-static int mesh_uses(const SkinMesh *s)
-{
-    int i, u = 0;
-    if (s->reg) u |= s->uv ? 4 : 7;
-    for (i = 0; i < s->ntris; i++) {
-        if (s->flags[i] & 16) u |= 2;
-        else if (s->flags[i] & 8) u |= 1;
-    }
-    return u;
-}
 
 /* malha igual ja montada por outra aparencia (mesma malha e mesmas cores que contam nela): boca e cilios de todos,
    cabeca de quem tem o mesmo tom de pele, o guarda com a espada na mao ou na bainha... fica uma vez so na memoria */
@@ -1056,6 +1106,8 @@ static int variant_twin(const Variant *v, int k, int l)
         const Variant *o = &variants[i];
         if (o == v || !o->built || o->vu[k][l] < 0 || var_mesh(o, k, l) != s) continue;
         if (u < 0) u = mesh_uses(s);
+        if ((u & 8) && (o->look.couro != v->look.couro || o->look.barba != v->look.barba)) continue;
+        if ((u & 16) && memcmp(&o->look.iris, &v->look.iris, sizeof(Col))) continue;
         if ((u & 1) && memcmp(&o->look.skin, &v->look.skin, sizeof(Col))) continue;
         if ((u & 2) && memcmp(&o->look.hair, &v->look.hair, sizeof(Col))) continue;
         if ((u & 4) && (!o->look.armor != !v->look.armor || (v->look.armor && memcmp(o->pal, v->pal, sizeof(v->pal))) ||
@@ -1156,6 +1208,37 @@ static void apply_jaw(const SkinModel *m, float open)
     }
 }
 
+/* cabecas com textura: esperam o fim dos personagens (skin_heads_flush), porque a imagem delas ocupa a vaga das roupas dos moradores.
+   Assim cada imagem (homem, mulher) vai uma vez so por quadro para a memoria de video */
+static struct { const TexImage *img; const float *blk; int qw, n, id[8]; } cabs[24];
+static int ncabs;
+
+void skin_heads_flush(void)
+{
+    int i, k, v;
+    for (v = 0; v < 2; v++)
+        for (i = 0; i < ncabs; i++) {
+            if (cabs[i].img != &cabeca_tex[v]) continue;
+            plat_outfit_npc(cabs[i].img, head_tex == TX_HEADFAR);
+            vu1_skin_again(cabs[i].blk, cabs[i].qw);
+            for (k = 0; k < cabs[i].n; k++) { vu1_mesh_head_tex(cabs[i].id[k], head_tex); vu1_draw_skinned(cabs[i].id[k]); }
+        }
+    ncabs = 0;
+}
+
+static void heads_add(const TexImage *img, const int *id, unsigned parts)
+{
+    int k;
+    if (ncabs == (int)(sizeof cabs / sizeof cabs[0])) skin_heads_flush();
+    cabs[ncabs].img = img;
+    cabs[ncabs].blk = vu1_skin_block(&cabs[ncabs].qw);
+    cabs[ncabs].n = 0;
+    if (!cabs[ncabs].blk) return;
+    for (k = 0; k < 32; k++)
+        if ((parts & (1u << k)) && cabs[ncabs].n < 8) cabs[ncabs].id[cabs[ncabs].n++] = id[k];
+    ncabs++;
+}
+
 static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale,
                         Col tint, float amt, unsigned parts, const SkinLook *look, const Variant *var)
 {
@@ -1192,10 +1275,15 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
             } else if (id[k] >= 0) nvu++;
         }
         if (nvu) {
+            unsigned cab = 0;
             if (var && var->fit >= 0 && id[var->fit] >= 0) plat_outfit_npc(var->fitt, lod);
             vu1_begin_skinned((const float (*)[12])bv, m->nbones, 0.62f / scale, tint.r, tint.g, tint.b, amt);
-            for (k = 0; k < m->nparts && k < 32; k++)
-                if (id[k] >= 0 && !PART(k)->nanc) vu1_draw_skinned(id[k]);
+            for (k = 0; k < m->nparts && k < 32; k++) {
+                if (id[k] < 0 || PART(k)->nanc) continue;
+                if (lod == 0 && ((HP_CABECA >> k) & 1u) && PART(k)->uv) cab |= 1u << k;      /* a cabeca vem depois da roupa, com a imagem dela */
+                else vu1_draw_skinned(id[k]);
+            }
+            if (cab) heads_add(head_img(m), id, cab);
         }
         if (ndyn) {
             vu1_begin_skinned(ident, 1, 0.62f, tint.r, tint.g, tint.b, amt);
@@ -1221,8 +1309,12 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
     if (var && var->fit >= 0) plat_outfit_npc(var->fitt, lod);      /* no PC tudo passa por aqui */
 #endif
     for (k = 0; k < m->nparts; k++)
-        if (parts & (1u << k))
-            draw_mesh(PART(k), scale, tint, amt, look);
+        if ((parts & ~HP_CABECA) & (1u << k)) draw_mesh(PART(k), scale, tint, amt, look);
+#ifdef HOST_BUILD
+    if (lod == 0 && (parts & HP_CABECA)) plat_outfit_npc(head_img(m), head_tex == TX_HEADFAR);
+#endif
+    for (k = 0; k < m->nparts && k < 32; k++)
+        if ((parts & HP_CABECA) & (1u << k)) draw_mesh(PART(k), scale, tint, amt, look);
     fit_tex = TX_OUTFIT;
 #undef PART
 }

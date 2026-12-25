@@ -546,6 +546,22 @@ static float *plain_vertex(const VuMesh *m, int vertex)
     return m->data + (m->bdata[vertex / BATCH_VERTS * 4] + 2 + vertex % BATCH_VERTS * 4) * 4;
 }
 
+void vu1_mesh_head_tex(int mesh, int tex)
+{
+    VuMesh *m;
+    int b;
+    if (mesh < 0 || mesh >= nmeshes) return;
+    m = &meshes[mesh];
+    for (b = 0; b < m->nb; b++) {
+        int t = m->bdata[b * 4 + 2];
+        float *blk;
+        if ((t != TX_HEAD && t != TX_HEADFAR) || t == tex) continue;
+        blk = m->data + m->bdata[b * 4] * 4;
+        tex_tags((u64 *)(blk + 4), m->bdata[b * 4 + 3] * 3, tex, 0);
+        m->bdata[b * 4 + 2] = tex;
+    }
+}
+
 void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b)
 {
     VuMesh *m;
@@ -812,6 +828,9 @@ void vu1_draw_static(int mesh)
     call_mesh(mesh);
 }
 
+static const float *skin_blk;            /* matrizes do personagem atual, na memoria do quadro */
+static int skin_qw;
+
 void vu1_begin_skinned(const float (*bone_view)[12], int nbones, float kd,
                        float tint_r, float tint_g, float tint_b, float tint_amt)
 {
@@ -836,6 +855,21 @@ void vu1_begin_skinned(const float (*bone_view)[12], int nbones, float kd,
     for (b = 0; b < nbones; b++) put_columns(blk + (CONST_QW + 4 * b) * 4, bone_view[b]);
     upload(blk, CONST_QW + 4 * nbones);
     skin_ok = 1;
+    skin_blk = blk; skin_qw = CONST_QW + 4 * nbones;
+}
+
+const float *vu1_skin_block(int *qw)
+{
+    *qw = skin_qw;
+    return skin_ok ? skin_blk : 0;
+}
+
+void vu1_skin_again(const float *blk, int qw)
+{
+    if (!ready || !blk) return;
+    static_set = 0;
+    skin_ok = 1; skin_blk = blk; skin_qw = qw;
+    upload(blk, qw);
 }
 
 void vu1_draw_skinned(int mesh)

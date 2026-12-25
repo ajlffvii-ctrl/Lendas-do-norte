@@ -12,7 +12,8 @@ typedef struct {
     const unsigned char *ww;     /* nverts peso do 1o osso (0..255) */
     const unsigned short *tris;  /* ntris*3 */
     const unsigned char *cols;   /* ntris*3 */
-    const unsigned char *flags;  /* ntris: 1 plano, 2 dois lados, 4 emissivo, 8 pele, 16 cabelo, 32 metal, 64 textura da roupa */
+    const unsigned char *flags;  /* ntris: 1 plano, 2 dois lados, 4 emissivo, 8 pele, 16 cabelo, 32 metal, 64 textura da roupa,
+                                    128 textura da cabeca (cabeca.h; com 32 junto: iris) */
     const unsigned char *reg;    /* ntris: regiao de roupa 1..7 (0 = fixa) ou NULL */
     const unsigned char *mod;    /* ntris: sombreado da textura x100 para a regiao */
     /* roupa presa a pele (opcional): cada vertice = ate 3 "ancoras" (vertices do corpo) + afastamento */
@@ -27,6 +28,7 @@ typedef struct {
     const unsigned char *vcol;   /* nverts*3 cor por vertice (opcional; se houver, cols pode ser NULL) */
     const unsigned short *uv;    /* nverts*2 u,v / 32768 na textura da roupa (triangulos com flag 64). Nestas malhas reg
                                     e a regiao que SkinLook.armor tinge (ver outfit.h) e mod nao existe */
+    const unsigned char *pelo;   /* nverts: quanto a cor do cabelo tinge a pele aqui: 4 bits de cima = couro cabeludo, de baixo = barba */
 } SkinMesh;
 
 /* Clipe de animacao. Dois formatos:
@@ -119,10 +121,12 @@ typedef struct SkinAnim_ {
 /* armor: 7 cores (botas, barra da calca, calca, cinto, tronco, manga, antebraco) ou NULL. Nas roupas com textura
    propria: 7 tintas por regiao (outfit.h), 128 = cor da textura, r < 0 = sem a peca */
 /* sem armadura (armor NULL): pele a mostra e roupa de baixo na cor under */
-typedef struct { Col skin; Col hair; const Col *armor; Col under; } SkinLook;
+/* iris: cor dos olhos (128 = neutro). couro e barba: 0..1, quanto a raiz do cabelo e da barba escurece a pele (cabeca raspada, barba por
+   fazer, e por baixo do cabelo para nao aparecer pele entre as mechas) */
+typedef struct { Col skin; Col hair; const Col *armor; Col under; Col iris; float couro, barba; } SkinLook;
 
-/* partes dos modelos do heroi: 0 corpo, 1..4 cabelos/barba, depois os equipamentos */
-enum { HP_LASHES = 5, HP_ARM_IRON,   /* HP_LASHES: cilios do olho aberto (na piscada vem os de HP_LIDS) */
+/* partes dos modelos do heroi: 0 corpo (sem a cabeca), cabelo e barba (cabeca.h troca as malhas), depois os equipamentos */
+enum { HP_HAIR = 1, HP_BEARD, HP_LASHES = 5, HP_ARM_IRON,   /* HP_LASHES: cilios do olho aberto (na piscada vem os de HP_LIDS) */
        HP_ARM_STEEL, HP_WPN_IRON, HP_WPN_STEEL, HP_WPN_AXE, HP_WPN_MACE,
        HP_SHD_WOOD, HP_SHD_IRON,
        HP_UNDER, HP_COVER,                                     /* COVER = pele/roupa sob a roupa de baixo */
@@ -132,6 +136,9 @@ enum { HP_LASHES = 5, HP_ARM_IRON,   /* HP_LASHES: cilios do olho aberto (na pis
        HP_BODY_IRON, HP_BODY_STEEL,                            /* corpo sem o que a armadura de ferro/aco esconde */
        HP_LIDS,                                                /* palpebras fechadas (so quando pisca) */
        HP_MOUTH };                                             /* boca aberta (so enquanto fala) */
+
+/* partes que usam a textura da cabeca */
+#define HP_CABECA ((1u << HP_HEAD) | (1u << HP_HAIR) | (1u << HP_BEARD) | (1u << HP_LASHES) | (1u << HP_LIDS) | (1u << HP_MOUTH))
 
 /* contadores do quadro (medidor): partes desenhadas pelo EE, personagens inteiros pelo EE */
 void skin_vu_release(const SkinModel *m, unsigned keep);
@@ -173,6 +180,12 @@ int  skin_variant(const SkinModel *m, const SkinLook *look, unsigned parts);
 /* roupa com textura propria desta aparencia: malhas de perto e de longe no lugar da parte part, e a imagem (TexImage).
    A malha do modelo naquela parte nao muda (o heroi usa a mesma vaga) */
 void skin_variant_wear(int v, int part, const SkinMesh *near_, const SkinMesh *far_, const void *tex);
+/* troca uma parte desta aparencia (cabelo, barba); malhas de perto e de longe */
+void skin_variant_part(int v, int part, const SkinMesh *near_, const SkinMesh *far_);
+/* cabecas: 1 = alguem com o rosto perto da camera (conversa, loja, menus com o heroi): imagem inteira. Vale para o quadro todo */
+void skin_heads_near(int on);
+/* desenha as cabecas com textura que ficaram esperando: chamar depois de todos os personagens do quadro */
+void skin_heads_flush(void);
 const void *skin_variant_tex(int v);         /* para desenhar em sequencia quem usa a mesma textura */
 const SkinModel *skin_variant_model(int v);
 int  skin_variant_stream(int v, int want);   /* malhas da aparencia: 0 solta, 1 so a de longe, 2 perto e longe (uma por chamada) */

@@ -43,6 +43,8 @@ typedef struct {
 
 enum { RF_LIT = 0, RF_EMISSIVE = 1 };
 
+/* luz do proximo r_begin presa a camera, em vez do sol (menus com o heroi) */
+void r_menu_sun(float dir, float cima, float frente);
 void r_begin(const Camera *cam, Col sky_top, Col fog);
 Col  r_fog_color(void);
 V3   r_to_view(V3 p);

@@ -125,6 +125,15 @@ int r_art_active(void) { return art_mode != 0; }
 
 int r_tri_count;
 
+/* luz do proximo r_begin presa a camera (menus com o heroi): para a direita, para cima e para a frente da tela */
+static V3 sun_tela;
+static int sun_da_tela;
+void r_menu_sun(float dir, float cima, float frente)
+{
+    sun_tela = v3(dir, cima, frente);
+    sun_da_tela = 1;
+}
+
 void r_begin(const Camera *cam, Col sky_top, Col fog)
 {
     float W = (float)plat_width(), H = (float)plat_height();
@@ -151,6 +160,8 @@ void r_begin(const Camera *cam, Col sky_top, Col fog)
     plat_set_fog((unsigned char)clampf(fog.r, 0, 255), (unsigned char)clampf(fog.g, 0, 255),
                  (unsigned char)clampf(fog.b, 0, 255));
     sun_dir = v3norm(v3(0.45f, 0.8f, -0.35f));
+    if (sun_da_tela) sun_dir = v3norm(v3sub(v3add(v3scale(cam_r, sun_tela.x), v3scale(cam_u, sun_tela.y)), v3scale(cam_f, sun_tela.z)));
+    sun_da_tela = 0;
     r_tri_count = 0;
 
     if (vu1_active()) {

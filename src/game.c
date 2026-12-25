@@ -8,9 +8,10 @@
 #include "render.h"
 #include "tex.h"
 #include "world.h"
-#include "font.h"
+#include "ui.h"
 #include "models.h"
 #include "skin.h"
+#include "cabeca.h"
 #include "outfit.h"
 #include "audio.h"
 #include "cloth.h"
@@ -195,21 +196,30 @@ static int lock_t = -1;
 static float lock_flick;
 
 /* aparencia do heroi (tela de criacao) */
-static int hero_sex, hero_hair, hero_hcol, hero_skin, hero_beard = 1;
+static int hero_sex, hero_hair, hero_hcol, hero_skin, hero_beard = 1, hero_iris;
 static int create_row;
 static int filtro = 0;
-static float preview_yaw = PI_F, preview_zoom = 2.9f, prev_lx, prev_ly;
-static const char *hair_names[2][4] = {
-    { "LONGO", "REPARTIDO", "RASPADO", "CARECA" },
-    { "LONGO", "COQUE", "RASPADO", "REPARTIDO" }
+static float preview_yaw = PI_F, prev_lx, prev_ly;
+/* cabelos e barbas: malhas e nomes em cabeca.h. A ordem de tudo aqui vale para os jogos salvos (coisa nova so no fim); as tabelas
+   _ordem dizem como as cores aparecem no criador */
+enum { CB_LONGO, CB_CURTO = 4, CB_PARATRAS, CB_RABO, CB_COQUE, CB_MOICANO, CB_TRANCA, CB_LONGO_TR, CB_SOLTO };                  /* homem (1 a 3: repartido, raspado, careca) */
+enum { CF_LONGO, CF_COQUES, CF_RABO = 4, CF_TRANCA_LADO, CF_DUAS_TR, CF_CHANEL, CF_SOLTO, CF_COROA, CF_GUERREIRA, CF_CURTINHO };  /* mulher (2 e 3: raspado, repartido) */
+enum { BA_NADA, BA_CHEIA, BA_FAZER, BA_CURTA, BA_CAVANHAQUE, BA_BIGODE, BA_LONGA, BA_TRANCADA, BA_COSTELETAS, BA_BIFURCADA };
+#define CARECA 3
+#define N_HCOL 8
+#define N_SKIN 6
+#define N_IRIS 6
+static const Col hcol_vals[N_HCOL] = {   /* castanho, loiro, ruivo, preto, grisalho, branco, castanho claro, ruivo escuro */
+    { 112, 72, 40 }, { 206, 166, 92 }, { 168, 72, 32 }, { 42, 36, 32 }, { 150, 146, 140 }, { 236, 234, 228 }, { 152, 108, 62 }, { 118, 46, 26 }
 };
-static const char *hcol_names[6] = { "CASTANHO", "LOIRO", "RUIVO", "PRETO", "GRISALHO", "BRANCO" };
-static const Col hcol_vals[6] = {
-    { 112, 72, 40 }, { 206, 166, 92 }, { 168, 72, 32 }, { 42, 36, 32 }, { 150, 146, 140 }, { 236, 234, 228 }
+static const unsigned char hcol_ordem[N_HCOL] = { 3, 0, 6, 1, 2, 7, 4, 5 };
+#define PELE(r, g, b) { (r) / 170.0f, (g) / 118.0f, (b) / 82.0f }        /* a cor de base da pele nas malhas e (170, 118, 82) */
+static const Col skin_vals[N_SKIN] = {   /* clara, bronzeada, morena, negra, palida, castanha */
+    PELE(212.0f, 164.0f, 136.0f), PELE(192.0f, 140.0f, 104.0f), PELE(158.0f, 110.0f, 78.0f), PELE(92.0f, 62.0f, 46.0f), PELE(226.0f, 184.0f, 162.0f), PELE(126.0f, 84.0f, 58.0f)
 };
-static const char *skin_names[4] = { "CLARA", "BRONZEADA", "MORENA", "NEGRA" };
-static const Col skin_vals[4] = {
-    { 1.0f, 1.0f, 1.0f }, { 0.9f, 0.8f, 0.7f }, { 0.74f, 0.6f, 0.48f }, { 0.52f, 0.4f, 0.32f }
+static const unsigned char skin_ordem[N_SKIN] = { 4, 0, 1, 2, 5, 3 };
+static const Col iris_vals[N_IRIS] = {   /* azul, verde, castanho, cinza, mel, azul gelo */
+    { 88, 124, 164 }, { 88, 130, 84 }, { 112, 72, 40 }, { 122, 130, 138 }, { 168, 116, 44 }, { 150, 186, 208 }
 };
 
 /* ---------- equipamentos ---------- */
@@ -220,7 +230,6 @@ enum { EQ_ARMOR, EQ_CAPE, EQ_WEAPON, EQ_SHIELD, EQ_BOW, EQ_HOOD, EQ_NCAT };
 #else
 #define CAPES 0
 #endif
-static const char *eq_cat_names[EQ_NCAT] = { "TRAJES", "CAPAS", "ARMAS", "ESCUDOS", "ARCOS", "CAPUZ" };
 
 /* tintas das roupas de tecido, por regiao (outfit.h): botas, gorro, calca, couro (cinto, bolsa, bracadeiras), camisa,
    camisa de baixo, metal. Multiplicam a textura: 128 = cor dela; r = -1 tira a peca */
@@ -247,26 +256,26 @@ enum { IT_TRAVEL, IT_LEATHER, IT_IRON, IT_STEEL,
        IT_HUNTER, IT_LINEN, IT_WOOL, IT_HOOD, N_ITEMS };      /* (a ordem vale para os jogos salvos: item novo so no fim) */
 
 static const Item items[N_ITEMS] = {
-    { "ROUPAS DE VIAJANTE", EQ_ARMOR, HP_OF_P2, pal_travel, {0, 0, 0}, 0, 0, 12, "TÚNICA SIMPLES DE ESTRADA, CINTO E BOTAS" },
-    { "ARMADURA DE COURO", EQ_ARMOR, HP_OF_P2, pal_natural, {0, 0, 0}, 0, 0, 32, "COURO GROSSO, OMBREIRA EM TRÊS CAMADAS E SAIOTE DE TIRAS" },
-    { "COTA DE MALHA", EQ_ARMOR, HP_OF_P2, pal_natural, {0, 0, 0}, 0, 0, 42, "ANÉIS DE FERRO, OMBREIRAS DE COURO E CINTO LARGO" },
-    { "ARMADURA DE AÇO", EQ_ARMOR, HP_OF_P2, pal_natural, {0, 0, 0}, 0, 0, 54, "OMBREIRAS E BRAÇAIS DE AÇO SOBRE COTA DE MALHA" },
-    { "CAPA DE LÃ MARROM", EQ_CAPE, 0, 0, {128, 108, 82}, 0, 0, 1, "SIMPLES E QUENTE" },
-    { "CAPA VERMELHA", EQ_CAPE, 0, 0, {136, 30, 28}, 0, 0, 2, "TOMADA DO SENHOR DRAUGR" },
-    { "CAPA AZUL", EQ_CAPE, 0, 0, {42, 62, 124}, 0, 0, 2, "TINGIDA COM ANIL DO SUL" },
-    { "MANTO DE PELE", EQ_CAPE, 0, 0, {184, 178, 166}, 0, 0, 5, "PELE DE LOBO BRANCO" },
-    { "ESPADA DE FERRO", EQ_WEAPON, HP_WPN_IRON, 0, {0, 0, 0}, 1.0f, 1.0f, 0, "EQUILIBRADA" },
-    { "ESPADA LONGA DE AÇO", EQ_WEAPON, HP_WPN_STEEL, 0, {0, 0, 0}, 1.3f, 1.0f, 0, "LÂMINA LONGA E AFIADA" },
-    { "MACHADO DE GUERRA", EQ_WEAPON, HP_WPN_AXE, 0, {0, 0, 0}, 1.45f, 0.9f, 0, "MAIS DANO, UM POUCO MAIS LENTO" },
-    { "MAÇA DE FERRO", EQ_WEAPON, HP_WPN_MACE, 0, {0, 0, 0}, 1.6f, 0.85f, 0, "PESADA E LENTA" },
-    { "ESCUDO DE MADEIRA", EQ_SHIELD, HP_SHD_WOOD, 0, {0, 0, 0}, 0, 0, 10, "TÁBUAS DE CARVALHO COM ARO" },
-    { "ESCUDO DE FERRO", EQ_SHIELD, HP_SHD_IRON, 0, {0, 0, 0}, 0, 0, 20, "COM O BRASÃO DE PEDRAFRIA" },
-    { "ARCO DE CAÇA", EQ_BOW, 0, 0, {0, 0, 0}, 1.0f, 1.0f, 0, "TEIXO LEVE, PUXADA RÁPIDA" },
-    { "ARCO LONGO", EQ_BOW, 0, 0, {0, 0, 0}, 1.45f, 0.8f, 0, "MAIS DANO E ALCANCE, PUXADA LENTA" },
-    { "CAMISA DE CAÇADOR", EQ_ARMOR, HP_OF_P2, pal_natural, {0, 0, 0}, 0, 0, 22, "LINHO VERDE, CINTO, BOLSA A TIRACOLO E BOTAS ALTAS" },
-    { "CAMISA DE LINHO", EQ_ARMOR, HP_OF_P2, pal_natural, {0, 0, 0}, 0, 0, 16, "LINHO CRU, BRAÇADEIRAS DE COURO E CINTO LONGO" },
-    { "TÚNICA DE LÃ", EQ_ARMOR, HP_OF_P2, pal_natural, {0, 0, 0}, 0, 0, 28, "LÃ GROSSA, GORRO, BOLSA NO CINTO E CALÇA REMENDADA" },
-    { "CAPUZ DE COURO", EQ_HOOD, 0, 0, {0, 0, 0}, 0, 0, 4, "MANTO CURTO E DUAS FIVELAS. SERVE COM QUALQUER TRAJE" },
+    { "ROUPAS DE VIAJANTE", EQ_ARMOR, HP_OF_P2, pal_travel, {0, 0, 0}, 0, 0, 12, "Túnica simples de estrada, cinto e botas" },
+    { "ARMADURA DE COURO", EQ_ARMOR, HP_OF_P2, pal_natural, {0, 0, 0}, 0, 0, 32, "Couro grosso, ombreira em três camadas e saiote de tiras" },
+    { "COTA DE MALHA", EQ_ARMOR, HP_OF_P2, pal_natural, {0, 0, 0}, 0, 0, 42, "Anéis de ferro, ombreiras de couro e cinto largo" },
+    { "ARMADURA DE AÇO", EQ_ARMOR, HP_OF_P2, pal_natural, {0, 0, 0}, 0, 0, 54, "Ombreiras e braçais de aço sobre cota de malha" },
+    { "CAPA DE LÃ MARROM", EQ_CAPE, 0, 0, {128, 108, 82}, 0, 0, 1, "Simples e quente" },
+    { "CAPA VERMELHA", EQ_CAPE, 0, 0, {136, 30, 28}, 0, 0, 2, "Tomada do Senhor Draugr" },
+    { "CAPA AZUL", EQ_CAPE, 0, 0, {42, 62, 124}, 0, 0, 2, "Tingida com anil do sul" },
+    { "MANTO DE PELE", EQ_CAPE, 0, 0, {184, 178, 166}, 0, 0, 5, "Pele de lobo branco" },
+    { "ESPADA DE FERRO", EQ_WEAPON, HP_WPN_IRON, 0, {0, 0, 0}, 1.0f, 1.0f, 0, "Equilibrada" },
+    { "ESPADA LONGA DE AÇO", EQ_WEAPON, HP_WPN_STEEL, 0, {0, 0, 0}, 1.3f, 1.0f, 0, "Lâmina longa e afiada" },
+    { "MACHADO DE GUERRA", EQ_WEAPON, HP_WPN_AXE, 0, {0, 0, 0}, 1.45f, 0.9f, 0, "Mais dano, um pouco mais lento" },
+    { "MAÇA DE FERRO", EQ_WEAPON, HP_WPN_MACE, 0, {0, 0, 0}, 1.6f, 0.85f, 0, "Pesada e lenta" },
+    { "ESCUDO DE MADEIRA", EQ_SHIELD, HP_SHD_WOOD, 0, {0, 0, 0}, 0, 0, 10, "Tábuas de carvalho com aro" },
+    { "ESCUDO DE FERRO", EQ_SHIELD, HP_SHD_IRON, 0, {0, 0, 0}, 0, 0, 20, "Com o brasão de Pedrafria" },
+    { "ARCO DE CAÇA", EQ_BOW, 0, 0, {0, 0, 0}, 1.0f, 1.0f, 0, "Teixo leve, puxada rápida" },
+    { "ARCO LONGO", EQ_BOW, 0, 0, {0, 0, 0}, 1.45f, 0.8f, 0, "Mais dano e alcance, puxada lenta" },
+    { "CAMISA DE CAÇADOR", EQ_ARMOR, HP_OF_P2, pal_natural, {0, 0, 0}, 0, 0, 22, "Linho verde, cinto, bolsa a tiracolo e botas altas" },
+    { "CAMISA DE LINHO", EQ_ARMOR, HP_OF_P2, pal_natural, {0, 0, 0}, 0, 0, 16, "Linho cru, braçadeiras de couro e cinto longo" },
+    { "TÚNICA DE LÃ", EQ_ARMOR, HP_OF_P2, pal_natural, {0, 0, 0}, 0, 0, 28, "Lã grossa, gorro, bolsa no cinto e calça remendada" },
+    { "CAPUZ DE COURO", EQ_HOOD, 0, 0, {0, 0, 0}, 0, 0, 4, "Manto curto e duas fivelas. Serve com qualquer traje" },
 };
 /* roupa (outfit.h) de cada item de vestir */
 static int item_outfit(int it)
@@ -277,8 +286,12 @@ static int item_outfit(int it)
 
 static unsigned char owned[N_ITEMS];
 static int equipped[EQ_NCAT];            /* item equipado em cada categoria, ou -1 */
-static int eq_cat, eq_row;
 static void msg_push(const char *s);
+/* atalhos do direcional (telas.h) */
+static int atalho[4];
+static void atalho_padrao(void);
+static void atalho_usa(int k, int livre);
+static void atalho_arco(int novo);
 
 /* ---- som ---- */
 /* sorteio proprio do som (nao mexe na sequencia aleatoria do jogo) */
@@ -330,7 +343,7 @@ static void give_item(int it)
     char buf[64];
     if (owned[it] || (items[it].cat == EQ_CAPE && !CAPES)) return;
     owned[it] = 1;
-    sprintf(buf, "NOVO EQUIPAMENTO: %s", items[it].name);
+    sprintf(buf, "Novo equipamento: %s", items[it].name);
     msg_push(buf);
 }
 
@@ -340,7 +353,7 @@ static void reward_item(int it, int gold)
     char buf[64];
     if (!owned[it]) { give_item(it); return; }
     pl.gold += gold;
-    sprintf(buf, "+%d OURO (VOCÊ JÁ TEM %s)", gold, items[it].name);
+    sprintf(buf, "+%d ouro (você já tem: %s)", gold, items[it].name);
     msg_push(buf);
 }
 
@@ -361,6 +374,9 @@ static void equip_defaults(void)
     if (getenv("HEROSEX")) hero_sex = atoi(getenv("HEROSEX"));
     if (getenv("HEROHAIR")) hero_hair = atoi(getenv("HEROHAIR"));
     if (getenv("HEROSKIN")) hero_skin = atoi(getenv("HEROSKIN"));
+    if (getenv("HEROBEARD")) hero_beard = atoi(getenv("HEROBEARD"));
+    if (getenv("HEROHCOL")) hero_hcol = atoi(getenv("HEROHCOL"));
+    if (getenv("HEROIRIS")) hero_iris = atoi(getenv("HEROIRIS"));
     if (getenv("HEROARMOR")) { equip_item(atoi(getenv("HEROARMOR"))); equipped[EQ_CAPE] = -1; }
     if (getenv("HEROHOOD")) { owned[IT_HOOD] = 1; equip_item(IT_HOOD); }
     if (getenv("HERONOGEAR")) equipped[EQ_WEAPON] = equipped[EQ_SHIELD] = equipped[EQ_BOW] = -1;   /* previa da roupa */
@@ -381,6 +397,31 @@ static int in_hand(int shield)
 /* de capuz? ele faz parte da malha de cada traje (sem traje nao ha onde prender) */
 static int hero_hood(void) { return equipped[EQ_HOOD] == IT_HOOD && equipped[EQ_ARMOR] >= 0; }
 
+/* cabelo que aparece (-1 = nenhum: raspado, careca ou escondido). Debaixo do gorro da tunica de la so sobra o que passa dele: os
+   compridos viram o longo solto */
+static int cabelo_visto(int sexo, int estilo, int gorro)
+{
+    static const signed char deb[2][N_CABELO] = { { 0, -1, -1, -1, -1, -1, 0, -1, -1, 0, 0, 0 }, { 0, 0, -1, -1, 0, 0, 0, 0, 0, -1, 0, -1 } };
+    if (gorro) estilo = deb[sexo][estilo];
+    return estilo >= 0 && cabelo_malha[sexo][estilo][0].ntris ? estilo : -1;
+}
+static int hero_gorro(void) { return equipped[EQ_ARMOR] == IT_WOOL && !hero_hood(); }
+static int hero_cabelo(void)
+{
+    if (hero_hood()) return cabelo_couro[hero_sex][hero_hair] > 0.8f ? N_CABELO : -1;      /* rente, para nao furar o capuz */
+    return cabelo_visto(hero_sex, hero_hair, hero_gorro());
+}
+
+/* cores e raizes da cabeca: o couro cabeludo escurece debaixo do cabelo (tapado = capuz ou gorro) */
+static void look_cabeca(SkinLook *l, int sexo, int cabelo, int cor, int barba, int iris, int tapado)
+{
+    l->hair = hcol_vals[cor];
+    l->iris = iris_vals[iris];
+    l->couro = cabelo_couro[sexo][cabelo];
+    if (tapado && l->couro > 0.0f && l->couro < 0.85f) l->couro = 0.85f;
+    l->barba = sexo ? 0.0f : barba_tinta[barba];
+}
+
 static unsigned hero_parts(void)
 {
     unsigned m = 1u;
@@ -388,6 +429,7 @@ static unsigned hero_parts(void)
     for (c = 0; c < EQ_NCAT; c++) {
         int p;
         if (equipped[c] < 0 || !(p = items[equipped[c]].part)) continue;
+        if (state == ST_CREATE && (c == EQ_WEAPON || c == EQ_SHIELD)) continue;      /* no criador nada tapa o cabelo */
         if (c == EQ_WEAPON) {
             m |= 1u << (hand ? p : HP_SHE_IRON + (p - HP_WPN_IRON));
             if (p == HP_WPN_IRON) m |= 1u << HP_SCAB_IRON;
@@ -395,17 +437,14 @@ static unsigned hero_parts(void)
         } else if (c == EQ_SHIELD) m |= 1u << (shand ? p : HP_SHB_WOOD + (p - HP_SHD_WOOD));
         else m |= 1u << p;
     }
-    if (equipped[EQ_ARMOR] < 0) m |= 1u << HP_UNDER;      /* sem roupa: roupa de baixo */
-    else m = (m & ~1u) | (1u << HP_HEAD);                 /* roupa inteira (ja com as maos): so a cabeca do corpo */
+    m |= 1u << HP_HEAD;
+    if (equipped[EQ_ARMOR] < 0) m |= 1u << HP_UNDER;      /* sem roupa: corpo e roupa de baixo */
+    else m &= ~1u;                                        /* roupa inteira (ja com as maos) */
 #ifdef HOST_BUILD
     if (getenv("HIDEBODY")) m &= ~1u;
 #endif
-    if (hero_sex) m |= 1u << (1 + (hero_hood() ? 2 :                       /* debaixo do capuz: cabelo rente */
-                                   (hero_hair == 1 && equipped[EQ_ARMOR] == IT_WOOL) ? 0 : hero_hair));   /* cabelo volumoso fica preso debaixo do gorro */
-    else {
-        if (hero_hair < 3) m |= 1u << (1 + (hero_hood() ? 2 : hero_hair));
-        if (hero_beard) m |= 1u << 4;
-    }
+    if (hero_cabelo() >= 0) m |= 1u << HP_HAIR;
+    if (!hero_sex && barba_malha[hero_beard][0].ntris) m |= 1u << HP_BEARD;
     return m;
 }
 
@@ -419,7 +458,7 @@ static SkinLook hero_look(void)
 {
     SkinLook l;
     l.skin = skin_vals[hero_skin];
-    l.hair = hcol_vals[hero_hcol];
+    look_cabeca(&l, hero_sex, hero_hair, hero_hcol, hero_beard, hero_iris, hero_hood() || hero_gorro());
     l.armor = equipped[EQ_ARMOR] >= 0 ? items[equipped[EQ_ARMOR]].pal : 0;
     if (hero_hood() && (equipped[EQ_ARMOR] == IT_WOOL || equipped[EQ_ARMOR] == IT_HUNTER)) l.armor = pal_nocap;   /* o gorro e a gola virada dao lugar ao capuz */
     l.under = hero_sex ? col(36, 34, 38) : col(196, 186, 162);   /* preto / linho */
@@ -764,7 +803,7 @@ void game_init(void)
     {
         SkinLook l0;
         l0.skin = skin_vals[0];
-        l0.hair = hcol_vals[0];
+        look_cabeca(&l0, 0, CARECA, 0, 0, 0, 0);
         l0.armor = 0;                     /* antes ficava com lixo da pilha (ponteiro invalido) */
         l0.under = col(196, 186, 162);
         skin_vu_prepare_lazy(&skin_hero_m, &l0);
@@ -892,36 +931,36 @@ static void talk_npc(void)
     dlg_who = -1;
     switch (quest) {
     case 0:
-        dlg_lines[0] = "Viajante! Que bom ver um rosto novo\nem Pedrafria.";
-        dlg_lines[1] = "Lobos famintos descem da floresta e\natacam nossos rebanhos.";
-        dlg_lines[2] = "Cace três deles e eu lhe pago bem.\nEles rondam a mata a leste da vila.";
+        dlg_lines[0] = "Viajante! Que bom ver um rosto novo em Pedrafria.";
+        dlg_lines[1] = "Lobos famintos descem da floresta e atacam nossos rebanhos.";
+        dlg_lines[2] = "Cace três deles e eu lhe pago bem. Eles rondam a mata a leste da vila.";
         dlg_n = 3; dialog_start(1);
         break;
     case 1:
-        sprintf(line, "Ainda ouço os uivos... Faltam %d lobos.\nProcure na mata a leste.", 3 - wolves_killed);
+        sprintf(line, "Ainda ouço os uivos... Faltam %d lobos. Procure na mata a leste.", 3 - wolves_killed);
         dlg_lines[0] = line;
         dlg_n = 1; dialog_start(0);
         break;
     case 2:
-        dlg_lines[0] = "Você conseguiu! Tome estas moedas\ne duas poções.";
-        dlg_lines[1] = "Mas há algo pior. No cemitério de\nValdrun, a nordeste, os mortos despertaram.";
-        dlg_lines[2] = "O Senhor Draugr dorme no túmulo do\nfundo e só se levanta se os outros caírem.";
-        dlg_lines[3] = "Ele é muito mais forte que os outros e\nguarda o Amuleto de Valdrun. Traga-o a mim.";
+        dlg_lines[0] = "Você conseguiu! Tome estas moedas e duas poções.";
+        dlg_lines[1] = "Mas há algo pior. No cemitério de Valdrun, a nordeste, os mortos despertaram.";
+        dlg_lines[2] = "O Senhor Draugr dorme no túmulo do fundo e só se levanta se os outros caírem.";
+        dlg_lines[3] = "Ele é muito mais forte que os outros e guarda o Amuleto de Valdrun. Traga-o a mim.";
         dlg_n = 4; dialog_start(3);
         break;
     case 3:
-        dlg_lines[0] = "O cemitério fica a nordeste. Saia pelo\nportão leste e siga a placa da estrada.";
-        dlg_lines[1] = "Se o Senhor Draugr erguer os braços,\nafaste-se: aquele golpe derruba qualquer um.";
+        dlg_lines[0] = "O cemitério fica a nordeste. Saia pelo portão leste e siga a placa da estrada.";
+        dlg_lines[1] = "Se o Senhor Draugr erguer os braços, afaste-se: aquele golpe derruba qualquer um.";
         dlg_n = 2; dialog_start(0);
         break;
     case 4:
-        dlg_lines[0] = "O Amuleto de Valdrun! Agora os mortos\nvoltarão a dormir.";
-        sprintf(line, "Pedrafria lhe deve a vida, %s.\nAceite esta recompensa.", heroi());
+        dlg_lines[0] = "O Amuleto de Valdrun! Agora os mortos voltarão a dormir.";
+        sprintf(line, "Pedrafria lhe deve a vida, %s. Aceite esta recompensa.", heroi());
         dlg_lines[1] = line;
         dlg_n = 2; dialog_start(5);
         break;
     default:
-        sprintf(line, "Volte sempre, %s.\nAs portas de Pedrafria estão abertas.", heroi());
+        sprintf(line, "Volte sempre, %s. As portas de Pedrafria estão abertas.", heroi());
         dlg_lines[0] = line;
         dlg_n = 1; dialog_start(0);
         break;
@@ -981,9 +1020,9 @@ static void dialog_finished(void)
         int q = dlg_after - 50;
         char nb[64];
         sq_state[q] = 3;
-        if (q == SQ_MACHADO) { pl.gold += 80; pl.potions += 2; msg_push("+80 OURO, +2 POÇÕES DE CURA"); gain_xp(60); }
-        else if (q == SQ_LOBOS) { pl.gold += 100; pl.spots += 2; pl.potions += 1; msg_push("+100 OURO, +1 POÇÃO DE CURA, +2 DE VIGOR"); gain_xp(80); }
-        else { pl.gold += 120; pl.mpots += 3; pl.potions += 1; msg_push("+120 OURO, +1 POÇÃO DE CURA, +3 DE MAGIA"); gain_xp(100); }
+        if (q == SQ_MACHADO) { pl.gold += 80; pl.potions += 2; msg_push("+80 ouro, +2 poções de cura"); gain_xp(60); }
+        else if (q == SQ_LOBOS) { pl.gold += 100; pl.spots += 2; pl.potions += 1; msg_push("+100 ouro, +1 poção de cura, +2 de vigor"); gain_xp(80); }
+        else { pl.gold += 120; pl.mpots += 3; pl.potions += 1; msg_push("+120 ouro, +1 poção de cura, +3 de magia"); gain_xp(100); }
         sprintf(nb, "MISSÃO CONCLUÍDA: %s", sq_title[q]);
         notice_show(nb);
         dlg_who = -1;
@@ -998,7 +1037,7 @@ static void dialog_finished(void)
         break;
     case 3:
         pl.gold += 50; pl.potions += 2; pl.mpots += 1;
-        msg_push("+50 OURO, +2 POÇÕES DE CURA, +1 DE MAGIA");
+        msg_push("+50 ouro, +2 poções de cura, +1 de magia");
         reward_item(IT_LEATHER, 120);
         give_item(IT_HOOD);
         quest = 3;
@@ -1006,7 +1045,7 @@ static void dialog_finished(void)
         break;
     case 5:
         pl.gold += 150;
-        msg_push("+150 OURO");
+        msg_push("+150 ouro");
         reward_item(IT_STEEL, 350);
         give_item(IT_MACE);
         give_item(IT_CAPE_FUR);
@@ -1027,16 +1066,16 @@ static const char *objective(void)
 {
     static char buf[64];
     switch (quest) {
-    case 0: return "FALE COM BJORN NA VILA";
-    case 1: sprintf(buf, "CACE OS LOBOS (%d/3)", wolves_killed); return buf;
-    case 2: return "VOLTE E FALE COM BJORN";
+    case 0: return "Fale com Bjorn na vila";
+    case 1: sprintf(buf, "Cace os lobos (%d/3)", wolves_killed); return buf;
+    case 2: return "Volte e fale com Bjorn";
     case 3:
-        if (boss_dead) return "PEGUE O AMULETO NO BAÚ";
-        if (cem_st >= CS_TREMOR || cem_kills >= CEM_GRAVES) return "DERROTE O SENHOR DRAUGR";
-        if (cem_kills > 0 || cem_st > CS_CALM) { sprintf(buf, "DERROTE OS MORTOS (%d/%d)", cem_kills, CEM_GRAVES); return buf; }
-        return "VÁ AO CEMITÉRIO DE VALDRUN";
-    case 4: return "LEVE O AMULETO A BJORN";
-    default: return "MISSÃO CONCLUÍDA";
+        if (boss_dead) return "Pegue o amuleto no baú";
+        if (cem_st >= CS_TREMOR || cem_kills >= CEM_GRAVES) return "Derrote o Senhor Draugr";
+        if (cem_kills > 0 || cem_st > CS_CALM) { sprintf(buf, "Derrote os mortos (%d/%d)", cem_kills, CEM_GRAVES); return buf; }
+        return "Vá ao cemitério de Valdrun";
+    case 4: return "Leve o amuleto a Bjorn";
+    default: return "Missão concluída";
     }
 }
 
@@ -1060,8 +1099,8 @@ static int objective_pos(float *x, float *z)
 }
 
 /* ---------- jogo salvo (Memory Card) ---------- */
-/* versao 2 = versao 1 + arco (itens novos, flechas, modo). Um jogo salvo na versao 1 continua abrindo */
-#define SAVE_VERSION 2
+/* versao 2 = versao 1 + arco (itens novos, flechas, modo); versao 3 = versao 2 + atalhos do direcional. As antigas continuam abrindo */
+#define SAVE_VERSION 3
 #define V1_ITEMS 14
 #define V1_CATS 4
 typedef struct {
@@ -1084,8 +1123,11 @@ typedef struct {
     signed char hood_eq;              /* item do capuz + 1; 0 = sem (jogos salvos antes dele) */
     signed char pad;
     int arrows;
+    /* versao 3 */
+    signed char atalho[4];
+    int iris, livre[2];
 } SaveData;
-#define SAVE_V1_SIZE ((int)offsetof(SaveData, owned2))
+static int save_size(int v) { return v == 1 ? (int)offsetof(SaveData, owned2) : v == 2 ? (int)offsetof(SaveData, atalho) : (int)sizeof(SaveData); }
 static int save_exists;
 
 static unsigned int save_sum(const SaveData *d, int size)
@@ -1099,12 +1141,14 @@ static unsigned int save_sum(const SaveData *d, int size)
 
 static int save_valid(const SaveData *d, int n)
 {
-    int sz = d->version == 1 ? SAVE_V1_SIZE : (int)sizeof(*d);
-    if (n < 16 || memcmp(d->magic, "LDN1", 4) || (d->version != 1 && d->version != SAVE_VERSION)) return 0;
+    int sz;
+    if (n < 16 || memcmp(d->magic, "LDN1", 4) || d->version < 1 || d->version > SAVE_VERSION) return 0;
+    sz = save_size(d->version);
     return n == sz && d->size == sz && d->sum == save_sum(d, sz);
 }
 
-static void game_save(void)
+/* devolve o motivo do problema, ou 0 se gravou */
+static const char *game_save(void)
 {
     SaveData d;
     int i, r;
@@ -1123,10 +1167,12 @@ static void game_save(void)
     d.hood_eq = (signed char)(equipped[EQ_HOOD] + 1);
     d.bow_eq = (signed char)equipped[EQ_BOW]; d.bow_mode = (signed char)pl.bow_mode; d.arrows = pl.arrows;
     d.filtro = filtro; d.cam_mode = cam_mode;
+    for (i = 0; i < 4; i++) d.atalho[i] = (signed char)atalho[i];
+    d.iris = hero_iris;
     d.sum = save_sum(&d, (int)sizeof(d));
     r = plat_save_write(&d, (int)sizeof(d));
-    if (r > 0) { save_exists = 1; notice_show("JOGO SALVO NO MEMORY CARD"); }
-    else msg_push(plat_save_error());
+    if (r > 0) { save_exists = 1; return 0; }
+    return plat_save_error();
 }
 
 static void save_probe(void)
@@ -1140,8 +1186,13 @@ static int game_load(void)
 {
     SaveData d;
     int i, n = plat_save_read(&d, (int)sizeof(d));
-    if (!save_valid(&d, n)) { msg_push(n ? "JOGO SALVO DANIFICADO" : plat_save_error()); return 0; }
-    hero_sex = d.sex; hero_hair = d.hair; hero_hcol = d.hcol; hero_skin = d.skin; hero_beard = d.beard;
+    if (!save_valid(&d, n)) { msg_push(n ? "Jogo salvo danificado" : plat_save_error()); return 0; }
+    hero_sex = d.sex & 1; hero_hair = d.hair; hero_hcol = d.hcol; hero_skin = d.skin; hero_beard = d.beard;
+    if (hero_hair < 0 || hero_hair >= N_CABELO) hero_hair = 0;
+    if (hero_hcol < 0 || hero_hcol >= N_HCOL) hero_hcol = 0;
+    if (hero_skin < 0 || hero_skin >= N_SKIN) hero_skin = 0;
+    if (hero_beard < 0 || hero_beard >= N_BARBA) hero_beard = 0;
+    hero_iris = d.version >= 3 && d.iris > 0 && d.iris < N_IRIS ? d.iris : 0;
     pl.maxhp = d.maxhp; pl.maxmp = d.maxmp; pl.maxsp = d.maxsp;
     reset_player();
     pl.x = d.x; pl.z = d.z; pl.yaw = d.yaw;
@@ -1164,6 +1215,8 @@ static int game_load(void)
     }
     owned[IT_TRAVEL] = 1;
     pl.arrows = d.arrows; pl.bow_mode = d.bow_mode && equipped[EQ_BOW] >= 0;
+    atalho_padrao();
+    if (d.version >= 3) for (i = 0; i < 4; i++) atalho[i] = d.atalho[i];
     cemetery_reset();
     for (i = 0; i < N_SQ; i++) {
         int k;
@@ -1359,7 +1412,7 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
             cem_kills++;
             sprintf(buf, "MORTOS DO CEMITÉRIO: %d/%d", cem_kills, CEM_GRAVES);
             msg_push(buf);
-            if (fxr() < 0.35f) { pl.potions++; msg_push("+1 POÇÃO DE CURA"); }
+            if (fxr() < 0.35f) { pl.potions++; msg_push("+1 poção de cura"); }
         }
     }
     e->home_t = 150.0f;           /* matilha da mata, urso e bandido voltam para casa depois de um tempo */
@@ -1368,7 +1421,7 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
         int q = e->qtag - 1;
         if (sq_state[q] == 1 && sq_count[q] + 1 < sq_need[q]) {
             char qb[48];
-            sprintf(qb, "%s: %d/%d", q == SQ_LOBOS ? "MATILHA" : "TÚMULO", sq_count[q] + 1, sq_need[q]);
+            sprintf(qb, "%s: %d/%d", q == SQ_LOBOS ? "Matilha" : "Túmulo", sq_count[q] + 1, sq_need[q]);
             msg_push(qb);
         }
         if (sq_state[q] == 1 && ++sq_count[q] >= sq_need[q]) {
@@ -1378,7 +1431,7 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
     }
     if (e->type == EN_WOLF) {
         int g = 5 + (int)(rnd() * 8.0f);
-        if (dmg_by_guard) { msg_push("TORVALD ABATEU UM LOBO"); g = 0; }
+        if (dmg_by_guard) { msg_push("Torvald abateu um lobo"); g = 0; }
         else {
             pl.gold += g;
             sprintf(buf, "LOBO ABATIDO  +%d OURO", g);
@@ -1399,11 +1452,11 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
         pl.gold += g;
         sprintf(buf, "%s %s  +%d OURO", kinds[e->type].name, e->type == EN_BEAR ? "ABATIDO" : "DERROTADO", g);
         msg_push(buf);
-        if (e->type == EN_BANDIT && ernd() < 0.3f) { pl.potions++; msg_push("+1 POÇÃO DE CURA"); }
+        if (e->type == EN_BANDIT && ernd() < 0.3f) { pl.potions++; msg_push("+1 poção de cura"); }
         if (e->type == EN_BANDIT && e->look == 1 && equipped[EQ_BOW] >= 0) {   /* aljava do arqueiro */
             int n = 3 + (int)(ernd() * 4.0f);
             pl.arrows += n;
-            sprintf(buf, "+%d FLECHAS", n);
+            sprintf(buf, "+%d flechas", n);
             msg_push(buf);
         }
         if (e->type == EN_BANDIT) sfx_at(e->look == 2 ? SFX_M_MORTE : SFX_H_MORTE, e->x, e->y + 1.4f, e->z, 85);
@@ -1414,10 +1467,10 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
         sfx_at(SFX_RUGIDO, e->x, e->y + 1.8f, e->z, 95);
         give_item(IT_CAPE_RED);
         pl.gold += 150; pl.potions += 3;
-        msg_push("+150 OURO  +3 POÇÕES DE CURA");
+        msg_push("+150 ouro  +3 poções de cura");
         gain_xp(180);
     } else {
-        if (!(e->fl & EF_CEM)) msg_push("DRAUGR DESTRUÍDO");
+        if (!(e->fl & EF_CEM)) msg_push("Draugr destruído");
         gain_xp(35);
     }
 }
@@ -1498,7 +1551,7 @@ static void do_parry(Enemy *e)
     slow_mo(0.20f, 0.28f);
     shake_t = 0.12f;
     pl.sp = clampf(pl.sp + 10.0f, 0.0f, pl.maxsp);
-    msg_push("APAROU! CONTRA-ATAQUE COM R1");
+    msg_push("Aparou! Contra-ataque com R1");
     e->poise = 0.0f;
     if (e->boss) { e->open_t = 0.9f; e->slam = 0.0f; enemy_stun(e, CLIP_STAGGER, 0.80f, 1.25f); }
     else if (kinds[e->type].beast) { e->open_t = 1.1f; enemy_stun(e, CLIP_HIT, 0.95f, 0.8f); e->vx -= sinf(e->yaw) * 5.0f; e->vz -= cosf(e->yaw) * 5.0f; }
@@ -1518,7 +1571,7 @@ static int player_hit(float dmg, float sx, float sz, int fl, Enemy *src)
             pl.sp = clampf(pl.sp + 15.0f, 0.0f, pl.maxsp);
             slow_mo(0.34f, 0.32f);
             audio_sfx(SFX_GOLPE3, 60, 0);
-            msg_push("ESQUIVA PERFEITA! PRÓXIMO GOLPE x1,5");
+            msg_push("Esquiva perfeita! Próximo golpe x1,5");
         }
         return 0;
     }
@@ -1548,7 +1601,7 @@ static int player_hit(float dmg, float sx, float sz, int fl, Enemy *src)
         dmg *= 1.0f - 0.7f * pl.sp / cost;                    /* vigor acabou: a defesa cede e o corpo cambaleia */
         pl.sp = 0.0f;
         fl |= AF_HEAVY;
-        msg_push("DEFESA QUEBRADA");
+        msg_push("Defesa quebrada");
     }
     pl.hp -= dmg;
     pl.hurt = 0.35f;
@@ -1778,7 +1831,7 @@ static void attack_step(const Input *in, float dt)
                     pl.atk_el = pl_sa.t = 0.10f;             /* o corpo ja esta armado: pula o comeco */
                     return;
                 }
-                msg_push("SEM VIGOR PARA GOLPE FORTE");
+                msg_push("Sem vigor para golpe forte");
             } else if (a->wind > 0.0f && el0 + adt > a->wind) adt = clampf(a->wind - el0, adt * 0.08f, adt);
         }
     }
@@ -1837,7 +1890,7 @@ static void dodge_start(void)
 {
     float dx, dz, s, c, f, r;
     int lk = lock_t >= 0 && en[lock_t].alive;
-    if (pl.sp < DODGE_COST * 0.5f) { msg_push("SEM VIGOR PARA ESQUIVAR"); return; }
+    if (pl.sp < DODGE_COST * 0.5f) { msg_push("Sem vigor para esquivar"); return; }
     player_drop();
     pl.sp = clampf(pl.sp - DODGE_COST, 0.0f, pl.maxsp);
     if (lk) pl.yaw = atan2f(en[lock_t].x - pl.x, en[lock_t].z - pl.z);
@@ -1983,7 +2036,7 @@ static void shoot_arrow(void)
     pl.bow_out = 1.6f;
     skin_play(&pl_sa, CLIP_BOW_SHOT, 1, 1.0f);
     audio_sfx(SFX_GOLPE1 + (int)(srnd() * 3.0f) % 3, 55, 0);
-    if (pl.arrows == 0) msg_push("ACABARAM AS FLECHAS");
+    if (pl.arrows == 0) msg_push("Acabaram as flechas");
 }
 
 /* bandido arqueiro solta a flecha no peito do jogador (com um erro que cresce com a distancia) */
@@ -2012,7 +2065,7 @@ static void update_arrows(float dt)
             /* flecha do jogador fincada: passar por cima pega de volta */
             if (!a->foe && dist2d(pl.x, pl.z, a->p.x, a->p.z) < 1.1f && fabsf(pl.y - a->p.y) < 1.6f) {
                 a->active = 0; pl.arrows++;
-                msg_push("+1 FLECHA");
+                msg_push("+1 flecha");
             }
             continue;
         }
@@ -2031,7 +2084,7 @@ static void update_arrows(float dt)
                 cx = p0.x + sx * t - e->x; cz = p0.z + sz * t - e->z; cy = p0.y + (a->p.y - p0.y) * t;
                 if (cx * cx + cz * cz < r * r && cy > y0 && cy < y1) {
                     float dmg = a->dmg, vl = sqrtf(a->v.x * a->v.x + a->v.z * a->v.z) + 1e-4f;
-                    if (!e->aggro && e->hp > 0.0f) { dmg *= 2.0f; msg_push("ATAQUE FURTIVO! DANO x2"); }
+                    if (!e->aggro && e->hp > 0.0f) { dmg *= 2.0f; msg_push("Ataque furtivo! Dano x2"); }
                     enemy_damage(e, dmg, a->v.x / vl * 0.25f, a->v.z / vl * 0.25f);
                     e->alert = 8.0f;
                     a->active = 0;
@@ -2195,8 +2248,8 @@ static void update_player(const Input *in, unsigned pressed, float dt)
         static int dica;
         if (!dica && pl.drawn && !pl.bow_mode && enemy_near(9.0f)) {
             dica = 1;
-            msg_push("L1: DEFENDER. NA HORA DA PANCADA, APARA");
-            msg_push("X: ESQUIVAR   L1 + R1: EMPURRAR");
+            msg_push("L1: defender. Na hora da pancada, apara");
+            msg_push("X: esquivar   L1 + R1: empurrar");
         }
     }
     /* tempos do combate */
@@ -2232,14 +2285,11 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     {
         int free_ = pl.atk_t <= 0.0f && pl.cast_t <= 0.0f && pl.draw_t <= 0.0f && pl.onground && state == ST_PLAY &&
                     pl.aim_t <= 0.0f && pl.dodge_t <= 0.0f && pl.stun_t <= 0.0f;
-        /* direcional direita: troca espada e arco (o arco so fica na mao para atirar; a espada vai para a bainha) */
-        if ((pressed & BTN_RIGHT) && state == ST_PLAY) {
-            if (equipped[EQ_BOW] < 0) msg_push("NENHUM ARCO EQUIPADO (BOLA: INVENTÁRIO)");
-            else if (free_) {
-                pl.bow_mode ^= 1;
-                msg_push(pl.bow_mode ? "ARCO: SEGURE R1 PARA PUXAR, SOLTE PARA ATIRAR" : "ESPADA: QUADRADO SACA");
-                if (pl.bow_mode && pl.drawn) start_draw(0);
-            }
+        /* direcional: os quatro atalhos (pocoes, armas, arco...), escolhidos no menu de equipamentos */
+        if (state == ST_PLAY) {
+            static const unsigned dir[4] = { BTN_UP, BTN_RIGHT, BTN_DOWN, BTN_LEFT };
+            int k;
+            for (k = 0; k < 4; k++) if (pressed & dir[k]) atalho_usa(k, free_);
         }
         if ((pressed & BTN_SQUARE) && free_) {
             if (pl.bow_mode) { pl.bow_mode = 0; start_draw(1); }   /* Quadrado no modo arco: volta para a espada */
@@ -2253,7 +2303,7 @@ static void update_player(const Input *in, unsigned pressed, float dt)
     if (pl.bow_mode && state == ST_PLAY) {
         int can = pl.draw_t <= 0.0f && pl.atk_t <= 0.0f && pl.cast_t <= 0.0f && !pl.drawn && pl.dodge_t <= 0.0f && pl.stun_t <= 0.0f;
         if ((in->buttons & BTN_R1) && can) {
-            if (pl.arrows <= 0) { if (pressed & BTN_R1) msg_push("SEM FLECHAS (ARMAZÉM DA INGRID)"); }
+            if (pl.arrows <= 0) { if (pressed & BTN_R1) msg_push("Sem flechas: a Ingrid vende no armazém"); }
             else pl.aim_t += dt * items[equipped[EQ_BOW]].speed;
         } else if (pl.aim_t > 0.0f) {
             if (pl.aim_t >= 0.4f && can) shoot_arrow();      /* antes disso a flecha nem esta na corda */
@@ -2273,7 +2323,7 @@ static void update_player(const Input *in, unsigned pressed, float dt)
         else if (!(in->buttons & BTN_L1) && pl.guard_rest > 0.0f) pl.guard_rest -= dt;
         if (pl.blocking && (pressed & BTN_R1)) {                 /* L1 + R1: empurra com o escudo (ou com o pe) */
             if (pl.sp >= SHOVE_COST) { pl.sp -= SHOVE_COST; begin_attack(ATK_SHOVE, 0); }
-            else msg_push("SEM VIGOR PARA EMPURRAR");
+            else msg_push("Sem vigor para empurrar");
         }
     }
     if (!(in->buttons & BTN_R2) || pl.sp >= 40.0f) pl.winded = 0;
@@ -2365,7 +2415,7 @@ static void update_player(const Input *in, unsigned pressed, float dt)
                 int t = assist_target(24.0f);
                 if (t >= 0) pl.yaw = atan2f(en[t].x - pl.x, en[t].z - pl.z);
             }
-        } else msg_push("MAGIA INSUFICIENTE");
+        } else msg_push("Magia insuficiente");
     }
     if (pl.cast_t > 0.0f) {
         float t0 = CAST_LEN - pl.cast_t, rx, rz;
@@ -2373,32 +2423,6 @@ static void update_player(const Input *in, unsigned pressed, float dt)
         skin_root(hero_model(), CLIP_CAST, t0, t0 + dt, &rx, &rz);
         if (len < 0.05f) root_move(&pl.x, &pl.z, pl.yaw, rx, rz, 0.45f);
         if (t0 < CAST_AT && t0 + dt >= CAST_AT) { cast_fireball(); audio_sfx(SFX_GOLPE3, 50, 0); }
-    }
-
-    /* pocoes no direcional: cima cura, baixo magia, esquerda vigor */
-    if (pressed & BTN_UP) {
-        if (pl.potions > 0 && pl.hp < pl.maxhp) {
-            pl.potions--;
-            pl.hp = clampf(pl.hp + 50.0f, 0.0f, pl.maxhp);
-            msg_push("POÇÃO DE CURA: +50 VIDA");
-            spawn_particles(v3(pl.x, pl.y + 1.2f, pl.z), 8, col(240, 80, 90), 2.5f);
-        } else if (pl.potions == 0) msg_push("SEM POÇÕES DE CURA");
-    }
-    if (pressed & BTN_DOWN) {
-        if (pl.mpots > 0 && pl.mp < pl.maxmp) {
-            pl.mpots--;
-            pl.mp = clampf(pl.mp + 50.0f, 0.0f, pl.maxmp);
-            msg_push("POÇÃO DE MAGIA: +50 MAGIA");
-            spawn_particles(v3(pl.x, pl.y + 1.2f, pl.z), 8, col(90, 130, 250), 2.5f);
-        } else if (pl.mpots == 0) msg_push("SEM POÇÕES DE MAGIA");
-    }
-    if (pressed & BTN_LEFT) {
-        if (pl.spots > 0 && pl.sp < pl.maxsp) {
-            pl.spots--;
-            pl.sp = clampf(pl.sp + 80.0f, 0.0f, pl.maxsp);
-            msg_push("POÇÃO DE VIGOR: +80 VIGOR");
-            spawn_particles(v3(pl.x, pl.y + 1.2f, pl.z), 8, col(90, 210, 100), 2.5f);
-        } else if (pl.spots == 0) msg_push("SEM POÇÕES DE VIGOR");
     }
 
     if (pl.hurt > 0.0f) pl.hurt -= dt;
@@ -3164,6 +3188,14 @@ static void update_projectiles(float dt)
     }
 }
 
+/* cabelo e barba proprios de uma aparencia */
+static void variant_cabeca(int var, int sexo, int estilo, int barba, int gorro)
+{
+    int c = cabelo_visto(sexo, estilo, gorro);
+    if (c >= 0) skin_variant_part(var, HP_HAIR, &cabelo_malha[sexo][c][0], &cabelo_malha[sexo][c][1]);
+    if (!sexo && barba_malha[barba][0].ntris) skin_variant_part(var, HP_BEARD, &barba_malha[barba][0], &barba_malha[barba][1]);
+}
+
 /* Bjorn, o anciao: corpo do heroi, cabelo e barba brancos (aparencia propria, como os moradores) */
 static int npc_var = -1;
 static const Col pal_bjorn[7];
@@ -3171,11 +3203,12 @@ static void variant_wear(int var, int female, int fit);
 static void npc_init(void)
 {
     SkinLook l;
-    l.skin = col(0.96f, 0.90f, 0.86f);
-    l.hair = hcol_vals[5];
+    l.skin = skin_vals[4];
+    look_cabeca(&l, 0, CB_LONGO, 5, BA_LONGA, 5, 0);
     l.armor = pal_bjorn;
     l.under = col(196, 186, 162);
-    npc_var = skin_variant(&skin_hero_m, &l, (1u << HP_HEAD) | (1u << 1) | (1u << 4) | (1u << HP_LIDS) | (1u << HP_LASHES) | (1u << HP_MOUTH));
+    npc_var = skin_variant(&skin_hero_m, &l, (1u << HP_HEAD) | (1u << HP_LIDS) | (1u << HP_LASHES) | (1u << HP_MOUTH));
+    variant_cabeca(npc_var, 0, CB_LONGO, BA_LONGA, 0);
     variant_wear(npc_var, 0, OUTFIT_LINEN);
 }
 
@@ -3193,11 +3226,11 @@ static void open_chest(int i)
 {
     Chest *c = &chests[i];
     if (c->quest) {
-        if (!boss_dead) { msg_push("UM PODER SOMBRIO SELA ESTE BAÚ"); return; }
+        if (!boss_dead) { msg_push("Um poder sombrio sela este baú"); return; }
         c->opened = 1;
         has_amulet = 1;
         pl.gold += 100; pl.potions += 2; pl.mpots += 2; pl.spots += 1;
-        msg_push("+100 OURO E POÇÕES (2 CURA, 2 MAGIA, 1 VIGOR)");
+        msg_push("+100 ouro e poções (2 cura, 2 magia, 1 vigor)");
         give_item(IT_SWORD_STEEL);
         give_item(IT_SHIELD_IRON);
         notice_show("AMULETO DE VALDRUN OBTIDO");
@@ -3205,7 +3238,7 @@ static void open_chest(int i)
     } else if (i == 1) {
         c->opened = 1;
         pl.gold += 60; pl.potions += 3; pl.spots += 2;
-        msg_push("BAÚ ESCONDIDO: +60 OURO, +3 POÇÕES DE CURA, +2 DE VIGOR");
+        msg_push("Baú escondido: +60 ouro, +3 de cura, +2 de vigor");
         give_item(IT_AXE);
         give_item(IT_CAPE_BLUE);
     }
@@ -3213,7 +3246,6 @@ static void open_chest(int i)
     pl.yaw = atan2f(c->x - pl.x, c->z - pl.z);
 }
 
-static void panel(float x, float y, float w, float h, unsigned char r, unsigned char g, unsigned char b);
 /* ------------------------------------------------------------------ */
 /* moradores da vila: rotinas, falas e lojas                           */
 /* ------------------------------------------------------------------ */
@@ -3232,7 +3264,7 @@ typedef struct {
 
 typedef struct {
     const char *name, *role;
-    int female, shop, hair, hcol, beard;
+    int female, shop, hair, hcol, beard, iris;
     Col skin;
     const Col *pal;
     unsigned extra;
@@ -3274,11 +3306,11 @@ static const char *sq_objective(int q)
 {
     static char buf[64];
     if (sq_state[q] == 2) {
-        sprintf(buf, "VOLTE A %s (%s)", vil[sq_giver[q]].name, sq_place[q]);
+        sprintf(buf, "Volte a %s (%s)", vil[sq_giver[q]].name, sq_place[q]);
         return buf;
     }
-    if (q == SQ_MACHADO) return "PROCURE O MACHADO NA MATA";
-    sprintf(buf, q == SQ_LOBOS ? "CACE A MATILHA (%d/%d)" : "DESTRUA OS DRAUGR DO TÚMULO (%d/%d)", sq_count[q], sq_need[q]);
+    if (q == SQ_MACHADO) return "Procure o machado na mata";
+    sprintf(buf, q == SQ_LOBOS ? "Cace a matilha (%d/%d)" : "Destrua os Draugr do túmulo (%d/%d)", sq_count[q], sq_need[q]);
     return buf;
 }
 
@@ -3382,7 +3414,7 @@ static void villagers_init(void)
 
     /* Ulf, o ferreiro: martela na bigorna, cuida da forja e arruma as armas */
     v = add_vil("ULF", "FERREIRO", 0, SHOP_SMITH);
-    v->hair = 3; v->hcol = 3; v->beard = 1; v->skin = skin_vals[1]; v->pal = pal_ulf;
+    v->hair = CARECA; v->hcol = 3; v->beard = BA_TRANCADA; v->iris = 2; v->skin = skin_vals[1]; v->pal = pal_ulf;
     v->outfit = OUTFIT_LINEN;
     v->stops[0] = mk_stop(world_house_point(1, 6.8f, 2.15f), 9.0f, CLIP_FOLD, ys + PI_F);
     v->stops[1] = mk_stop(world_house_point(1, 5.3f, 2.05f), 4.0f, CLIP_RIDLE, ys + PI_F);
@@ -3392,7 +3424,7 @@ static void villagers_init(void)
 
     /* Ingrid, a comerciante: atras da banca, confere as caixas e passa em casa */
     v = add_vil("INGRID", "ARMAZÉM", 1, SHOP_STORE);
-    v->hair = 1; v->hcol = 1; v->pal = pal_ingrid; v->outfit = OUTFIT_HUNTER;
+    v->hair = CF_COROA; v->hcol = 1; v->pal = pal_ingrid; v->outfit = OUTFIT_HUNTER;
     v->stops[0] = mk_stop(world_house_point(2, 1.9f, 3.6f), 10.0f, CLIP_FOLD, yh);
     v->stops[1] = mk_stop(world_house_point(2, -0.6f, 3.6f), 3.5f, CLIP_RIDLE, yh + 2.2f);
     v->stops[2] = mk_stop(world_house_point(2, 1.9f, 3.6f), 8.0f, CLIP_FOLD, yh);
@@ -3400,7 +3432,7 @@ static void villagers_init(void)
 
     /* Helga, a taverneira: porta, mesas e barris */
     v = add_vil("HELGA", "TAVERNA", 1, SHOP_TAVERN);
-    v->hair = 3; v->hcol = 2; v->skin = skin_vals[1]; v->pal = pal_helga; v->outfit = OUTFIT_LINEN;
+    v->hair = CF_DUAS_TR; v->hcol = 2; v->iris = 1; v->skin = skin_vals[0]; v->pal = pal_helga; v->outfit = OUTFIT_LINEN;
     v->stops[0] = mk_stop(wp(TAVERN_X, TAVERN_Z - 4.2f), 7.0f, CLIP_RIDLE, PI_F);
     v->stops[1] = mk_stop(wp(TAVERN_X - 3.4f, TAVERN_Z - 4.0f), 0.0f, CLIP_RIDLE, FACE_KEEP);
     v->stops[2] = mk_stop(wp(TAVERN_X - 5.2f, TAVERN_Z - 5.6f), 4.0f, CLIP_TALK, PI_F * 0.5f);
@@ -3412,7 +3444,7 @@ static void villagers_init(void)
 
     /* Sven, o pastor: cerca, conversa com Astrid no poco, caixotes */
     v = add_vil("SVEN", "PASTOR", 0, SHOP_NONE);
-    v->hair = 1; v->hcol = 0; v->beard = 1; v->pal = pal_sven; v->outfit = OUTFIT_WOOL;
+    v->hair = CB_LONGO; v->hcol = 0; v->beard = BA_CURTA; v->iris = 2; v->pal = pal_sven; v->outfit = OUTFIT_WOOL;
     v->stops[0] = mk_stop(wp(VILLAGE_X - 10.8f, VILLAGE_Z + 2.0f), 6.0f, CLIP_FOLD, -PI_F * 0.5f);
     v->stops[1] = mk_stop(wp(VILLAGE_X - 6.0f, VILLAGE_Z - 1.6f), 0.0f, CLIP_RIDLE, FACE_KEEP);
     v->stops[2] = mk_stop(wp(VILLAGE_X + 1.9f, VILLAGE_Z - 3.4f), 8.0f, CLIP_TALK, -PI_F * 0.5f);
@@ -3424,7 +3456,7 @@ static void villagers_init(void)
 
     /* Astrid: vai a banca da Ingrid, conversa com Sven e volta para casa */
     v = add_vil("ASTRID", "MORADORA", 1, SHOP_NONE);
-    v->hair = 0; v->hcol = 5; v->skin = skin_vals[0]; v->pal = pal_astrid; v->outfit = OUTFIT_WOOL;
+    v->hair = CF_LONGO; v->hcol = 5; v->iris = 3; v->skin = skin_vals[4]; v->pal = pal_astrid; v->outfit = OUTFIT_WOOL;
     v->stops[0] = mk_stop(world_house_point(3, 0.0f, 3.2f), 5.0f, CLIP_FOLD, y3);
     v->stops[1] = mk_stop(wp(VILLAGE_X + 0.5f, VILLAGE_Z - 3.4f), 8.0f, CLIP_TALK, PI_F * 0.5f);
     v->stops[1].meet = 3;
@@ -3434,7 +3466,7 @@ static void villagers_init(void)
 
     /* Torvald, o guarda: ronda a vila com a espada na bainha e o escudo nas costas */
     v = add_vil("TORVALD", "GUARDA", 0, SHOP_NONE);
-    v->hair = 2; v->hcol = 1; v->beard = 1; v->pal = pal_torvald;
+    v->hair = CB_COQUE; v->hcol = 1; v->beard = BA_BIFURCADA; v->pal = pal_torvald;
     v->extra = (1u << HP_SHE_IRON) | (1u << HP_SCAB_IRON) | (1u << HP_SHB_WOOD);
     v->outfit = OUTFIT_MAIL;
     v->guard = 1;
@@ -3452,22 +3484,22 @@ static void villagers_init(void)
             float st[3][4];      /* x, z (em relacao ao centro), espera (s), animacao (0 parado, 1 bracos cruzados, 2 conversa) */
             float look[3][2];    /* para onde olha ao chegar (em relacao ao centro) */
         } nv[6] = {
-            { "ERIK", "LENHADOR", 1, 0, 1, 0, 1, 1, OUTFIT_HUNTER,
+            { "ERIK", "LENHADOR", 1, 0, CB_PARATRAS, 0, BA_CHEIA, 1, OUTFIT_HUNTER,
               { { -2.0f, 3.6f, 8.0f, 1 }, { 1.8f, 4.6f, 6.0f, 0 }, { -3.6f, -1.2f, 0.0f, 0 } },
               { { -3.0f, 2.0f }, { 3.0f, 3.0f }, { 0, 0 } } },
-            { "FREYA", "CAÇADORA", 1, 1, 0, 2, 0, 0, OUTFIT_HUNTER,
+            { "FREYA", "CAÇADORA", 1, 1, CF_GUERREIRA, 2, 0, 0, OUTFIT_HUNTER,
               { { 2.6f, -2.4f, 7.0f, 1 }, { -1.8f, -2.8f, 5.0f, 2 }, { 3.6f, 1.0f, 0.0f, 0 } },
               { { 4.0f, -2.0f }, { 0, 0 }, { 0, 0 } } },
-            { "LEIF", "PASTOR", 2, 0, 0, 1, 1, 0, OUTFIT_WOOL,
+            { "LEIF", "PASTOR", 2, 0, CB_LONGO, 1, BA_BIGODE, 0, OUTFIT_WOOL,
               { { 3.4f, 0.8f, 7.0f, 1 }, { -2.4f, 3.0f, 5.0f, 0 }, { -3.2f, -2.6f, 0.0f, 0 } },
               { { 6.0f, 0.8f }, { 3.0f, 3.0f }, { 0, 0 } } },
-            { "SIGRID", "TECELÃ", 2, 1, 1, 4, 0, 1, OUTFIT_LINEN,
+            { "SIGRID", "TECELÃ", 2, 1, CF_TRANCA_LADO, 4, 0, 1, OUTFIT_LINEN,
               { { -2.2f, -3.0f, 8.0f, 2 }, { 1.8f, 4.4f, 6.0f, 0 }, { 3.2f, -3.4f, 0.0f, 0 } },
               { { 0, 0 }, { 3.0f, 3.0f }, { 0, 0 } } },
-            { "RAGNAR", "COVEIRO", 3, 0, 3, 4, 1, 2, OUTFIT_WOOL,
+            { "RAGNAR", "COVEIRO", 3, 0, CARECA, 4, BA_LONGA, 2, OUTFIT_WOOL,
               { { -3.0f, -2.4f, 6.0f, 1 }, { 2.2f, -3.2f, 0.0f, 0 }, { 1.6f, 4.6f, 7.0f, 0 } },
               { { -6.0f, -4.0f }, { 0, 0 }, { 3.0f, 3.0f } } },
-            { "YRSA", "CURANDEIRA", 3, 1, 3, 3, 0, 3, OUTFIT_LINEN,
+            { "YRSA", "CURANDEIRA", 3, 1, CF_SOLTO, 3, 0, 3, OUTFIT_LINEN,
               { { -1.6f, 3.4f, 8.0f, 0 }, { 3.6f, 0.6f, 5.0f, 1 }, { -3.4f, 0.2f, 0.0f, 0 } },
               { { 0, 0 }, { 4.0f, -2.0f }, { 0, 0 } } },
         };
@@ -3479,6 +3511,7 @@ static void villagers_init(void)
             world_place_pos(nv[i].vila, &vx, &vz);
             v = add_vil(nv[i].name, nv[i].role, nv[i].female, SHOP_NONE);
             v->hair = nv[i].hair; v->hcol = nv[i].hcol; v->beard = nv[i].beard; v->skin = skin_vals[nv[i].skin];
+            v->iris = nv[i].skin >= 2 ? 2 : i % 4;
             v->pal = pals[i]; v->outfit = nv[i].outfit;
             for (k = 0; k < 3; k++) {
                 float sx = vx + nv[i].st[k][0], sz = vz + nv[i].st[k][1];
@@ -3496,26 +3529,25 @@ static void villagers_init(void)
         SkinLook l;
         unsigned parts = (1u << HP_HEAD) | vil[i].extra;
         Col pc[7];
+        int gorro;
         v = &vil[i];
+        gorro = v->outfit == OUTFIT_WOOL && v->pal[FIT_CAP - 1].r >= 0.0f;
         l.skin = v->skin;
-        l.hair = hcol_vals[v->hcol];
+        look_cabeca(&l, v->female, v->hair, v->hcol, v->beard, v->iris, gorro);
         l.armor = v->pal;
         if (v->outfit == OUTFIT_HUNTER) { memcpy(pc, v->pal, sizeof(pc)); pc[FIT_CAP - 1] = pc[FIT_SHIRT - 1]; l.armor = pc; }   /* gola virada: a cor da camisa */
         l.under = col(196, 186, 162);
-        if (v->female) parts |= 1u << (1 + v->hair);
-        else {
-            if (v->hair < 3) parts |= 1u << (1 + v->hair);
-            if (v->beard) parts |= 1u << 4;
-        }
         parts |= (1u << HP_LIDS) | (1u << HP_LASHES) | (1u << HP_MOUTH);   /* palpebras e cilios: trocam na piscada */
         v->variant = skin_variant(v->female ? &skin_hero_f : &skin_hero_m, &l, parts);
         variant_wear(v->variant, v->female, v->outfit);
+        variant_cabeca(v->variant, v->female, v->hair, v->beard, gorro);
         v->blink_t = 1.0f + (float)i * 0.73f;
         if (v->guard) {
             /* espada na mao e escudo no braco (luta) */
             unsigned ap = (parts & ~((1u << HP_SHE_IRON) | (1u << HP_SHB_WOOD))) | (1u << HP_WPN_IRON) | (1u << HP_SHD_WOOD);
             v->variant_armed = skin_variant(&skin_hero_m, &l, ap);
             variant_wear(v->variant_armed, 0, v->outfit);
+            variant_cabeca(v->variant_armed, 0, v->hair, v->beard, gorro);
         }
         v->target = -1;
         v->x = v->stops[0].x; v->z = v->stops[0].z;
@@ -3573,7 +3605,7 @@ static int guard_update(Villager *v, const SkinModel *m, float dt)
         skin_play(&v->sa, CLIP_DRAW_S, 1, 1.4f);
         v->swap_t = 0.55f;
         v->greet_t = 0.0f;
-        if (v->calm_t <= 0.0f) msg_push("TORVALD: LOBOS NA VILA!");
+        if (v->calm_t <= 0.0f) msg_push("Torvald: lobos na vila!");
         v->calm_t = 3.0f;
         return 1;
     }
@@ -3643,15 +3675,21 @@ static void bandits_init(void)
 {
     SkinLook l;
     l.under = col(150, 136, 110);
-    l.skin = skin_vals[1]; l.hair = hcol_vals[3]; l.armor = pal_bandit_a;
-    bandit_var[0] = skin_variant(&skin_hero_m, &l, (1u << HP_HEAD) | (1u << 3) | (1u << 4) | (1u << HP_LASHES));
+    l.skin = skin_vals[1]; l.armor = pal_bandit_a;
+    look_cabeca(&l, 0, CB_CURTO, 3, BA_BIFURCADA, 2, 1);
+    bandit_var[0] = skin_variant(&skin_hero_m, &l, (1u << HP_HEAD) | (1u << HP_LASHES));
     variant_wear(bandit_var[0], 0, OUTFIT_WOOL);
-    l.skin = skin_vals[0]; l.hair = hcol_vals[2]; l.armor = pal_bandit_b;
-    bandit_var[1] = skin_variant(&skin_hero_m, &l, (1u << HP_HEAD) | (1u << 1) | (1u << 4) | (1u << HP_LASHES));
+    variant_cabeca(bandit_var[0], 0, CB_CURTO, BA_BIFURCADA, 1);
+    l.skin = skin_vals[0]; l.armor = pal_bandit_b;
+    look_cabeca(&l, 0, CB_LONGO, 7, BA_CHEIA, 1, 1);
+    bandit_var[1] = skin_variant(&skin_hero_m, &l, (1u << HP_HEAD) | (1u << HP_LASHES));
     variant_wear(bandit_var[1], 0, OUTFIT_WOOL);
-    l.skin = skin_vals[2]; l.hair = hcol_vals[3]; l.armor = pal_bandit_c;
-    bandit_var[2] = skin_variant(&skin_hero_f, &l, (1u << HP_HEAD) | (1u << 1) | (1u << HP_LASHES));
+    variant_cabeca(bandit_var[1], 0, CB_LONGO, BA_CHEIA, 1);
+    l.skin = skin_vals[2]; l.armor = pal_bandit_c;
+    look_cabeca(&l, 1, CF_LONGO, 3, 0, 2, 1);
+    bandit_var[2] = skin_variant(&skin_hero_f, &l, (1u << HP_HEAD) | (1u << HP_LASHES));
     variant_wear(bandit_var[2], 1, OUTFIT_WOOL);
+    variant_cabeca(bandit_var[2], 1, CF_LONGO, 0, 1);
 }
 
 /* malhas de uma aparencia pela distancia de quem a usa. A versao de perto so aparece a menos de 7,5 m da camera: montada a
@@ -3693,6 +3731,7 @@ static void deads_init(void)
     static const Col *const pals[3] = { pal_dead_a, pal_dead_b, pal_dead_c };
     SkinLook l;
     int k;
+    look_cabeca(&l, 0, CARECA, 4, 0, 5, 0);
     l.under = col(150, 136, 110);
     l.skin = col(1.0f, 1.0f, 1.0f);
     for (k = 0; k < 3; k++) {
@@ -3702,9 +3741,11 @@ static void deads_init(void)
     }
     skin_boss = skin_hero_m;
     skin_boss.clips = skin_draugr.clips; skin_boss.anchors = skin_draugr.anchors; skin_boss.lower = skin_draugr.lower;
-    l.skin = col(0.50f, 0.58f, 0.56f); l.hair = col(196, 202, 198); l.armor = pal_boss;
-    dead_var[3] = skin_variant(&skin_boss, &l, (1u << HP_HEAD) | (1u << 1) | (1u << 4) | (1u << HP_LASHES));
+    look_cabeca(&l, 0, CB_LONGO, 4, BA_LONGA, 5, 0);
+    l.skin = col(0.64f, 0.82f, 0.87f); l.hair = col(196, 202, 198); l.armor = pal_boss;
+    dead_var[3] = skin_variant(&skin_boss, &l, (1u << HP_HEAD) | (1u << HP_LASHES));
     variant_wear(dead_var[3], 0, OUTFIT_STEEL);
+    variant_cabeca(dead_var[3], 0, CB_LONGO, BA_LONGA, 0);
 }
 /* aparencia do inimigo i (morto-vivo) */
 static int dead_look(int i) { return en[i].boss ? 3 : i % 3; }
@@ -3950,32 +3991,32 @@ enum { W_POT, W_MPOT, W_SPOT, W_ITEM, W_MEAD, W_STEW, W_ROOM, W_ARROWS };
 typedef struct { const char *name; int price, kind, arg; const char *desc; } Ware;
 
 static const Ware wares_store[] = {
-    { "POÇÃO DE CURA", 25, W_POT, 0, "RESTAURA 50 DE VIDA (DIRECIONAL CIMA)" },
-    { "POÇÃO DE MAGIA", 30, W_MPOT, 0, "RESTAURA 50 DE MAGIA (DIRECIONAL BAIXO)" },
-    { "POÇÃO DE VIGOR", 20, W_SPOT, 0, "RESTAURA 80 DE VIGOR (DIRECIONAL ESQUERDA)" },
-    { "FEIXE DE 10 FLECHAS", 15, W_ARROWS, 10, "PONTAS DE FERRO E PENAS DE GANSO" },
-    { "CAMISA DE LINHO", 70, W_ITEM, IT_LINEN, "LINHO CRU E BRAÇADEIRAS DE COURO. DEFESA +16" },
-    { "CAMISA DE CAÇADOR", 150, W_ITEM, IT_HUNTER, "LINHO VERDE, BOLSA A TIRACOLO E BOTAS ALTAS. DEFESA +22" },
-    { "TÚNICA DE LÃ", 260, W_ITEM, IT_WOOL, "LÃ GROSSA, GORRO E CALÇA REMENDADA. DEFESA +28" },
-    { "CAPUZ DE COURO", 45, W_ITEM, IT_HOOD, "MANTO CURTO COM FIVELAS, PARA QUALQUER TRAJE. DEFESA +4" },
+    { "POÇÃO DE CURA", 25, W_POT, 0, "Restaura 50 de vida" },
+    { "POÇÃO DE MAGIA", 30, W_MPOT, 0, "Restaura 50 de magia" },
+    { "POÇÃO DE VIGOR", 20, W_SPOT, 0, "Restaura 80 de vigor" },
+    { "FEIXE DE 10 FLECHAS", 15, W_ARROWS, 10, "Pontas de ferro e penas de ganso" },
+    { "CAMISA DE LINHO", 70, W_ITEM, IT_LINEN, "Linho cru e braçadeiras de couro. Defesa +16" },
+    { "CAMISA DE CAÇADOR", 150, W_ITEM, IT_HUNTER, "Linho verde, bolsa a tiracolo e botas altas. Defesa +22" },
+    { "TÚNICA DE LÃ", 260, W_ITEM, IT_WOOL, "Lã grossa, gorro e calça remendada. Defesa +28" },
+    { "CAPUZ DE COURO", 45, W_ITEM, IT_HOOD, "Manto curto com fivelas, para qualquer traje. Defesa +4" },
 #if CAPES
-    { "CAPA AZUL", 90, W_ITEM, IT_CAPE_BLUE, "TINGIDA COM ANIL DO SUL. DEFESA +2" },
+    { "CAPA AZUL", 90, W_ITEM, IT_CAPE_BLUE, "Tingida com anil do sul. Defesa +2" },
 #endif
 };
 static const Ware wares_smith[] = {
-    { "ESPADA LONGA DE AÇO", 240, W_ITEM, IT_SWORD_STEEL, "LÂMINA LONGA E AFIADA. DANO x1,3" },
-    { "MACHADO DE GUERRA", 170, W_ITEM, IT_AXE, "MAIS DANO, UM POUCO MAIS LENTO. DANO x1,45" },
-    { "MAÇA DE FERRO", 160, W_ITEM, IT_MACE, "PESADA E LENTA. DANO x1,6" },
-    { "ESCUDO DE FERRO", 140, W_ITEM, IT_SHIELD_IRON, "COM O BRASÃO DE PEDRAFRIA. DEFESA +20" },
-    { "ARCO LONGO", 150, W_ITEM, IT_BOW_LONG, "TEIXO DO NORTE. DANO x1,45, PUXADA MAIS LENTA" },
-    { "ARMADURA DE COURO", 220, W_ITEM, IT_LEATHER, "OMBREIRA EM TRÊS CAMADAS E SAIOTE DE TIRAS. DEFESA +32" },
-    { "COTA DE MALHA", 380, W_ITEM, IT_IRON, "ANÉIS DE FERRO E OMBREIRAS DE COURO. DEFESA +42" },
-    { "ARMADURA DE AÇO", 640, W_ITEM, IT_STEEL, "OMBREIRAS E BRAÇAIS DE AÇO E COTA DE MALHA. DEFESA +54" },
+    { "ESPADA LONGA DE AÇO", 240, W_ITEM, IT_SWORD_STEEL, "Lâmina longa e afiada. Dano x1,3" },
+    { "MACHADO DE GUERRA", 170, W_ITEM, IT_AXE, "Mais dano, um pouco mais lento. Dano x1,45" },
+    { "MAÇA DE FERRO", 160, W_ITEM, IT_MACE, "Pesada e lenta. Dano x1,6" },
+    { "ESCUDO DE FERRO", 140, W_ITEM, IT_SHIELD_IRON, "Com o brasão de Pedrafria. Defesa +20" },
+    { "ARCO LONGO", 150, W_ITEM, IT_BOW_LONG, "Teixo do norte. Dano x1,45, puxada mais lenta" },
+    { "ARMADURA DE COURO", 220, W_ITEM, IT_LEATHER, "Ombreira em três camadas e saiote de tiras. Defesa +32" },
+    { "COTA DE MALHA", 380, W_ITEM, IT_IRON, "Anéis de ferro e ombreiras de couro. Defesa +42" },
+    { "ARMADURA DE AÇO", 640, W_ITEM, IT_STEEL, "Ombreiras e braçais de aço e cota de malha. Defesa +54" },
 };
 static const Ware wares_tavern[] = {
-    { "CANECA DE HIDROMEL", 6, W_MEAD, 0, "DOCE E FORTE. VIGOR CHEIO" },
-    { "ENSOPADO DE CERVO", 12, W_STEW, 0, "QUENTE E SABOROSO. +50 DE VIDA" },
-    { "QUARTO PARA DESCANSAR", 25, W_ROOM, 0, "UMA NOITE DE SONO: VIDA, MAGIA E VIGOR CHEIOS" },
+    { "CANECA DE HIDROMEL", 6, W_MEAD, 0, "Doce e forte. Vigor cheio" },
+    { "ENSOPADO DE CERVO", 12, W_STEW, 0, "Quente e saboroso. +50 de vida" },
+    { "QUARTO PARA DESCANSAR", 25, W_ROOM, 0, "Uma noite de sono: vida, magia e vigor cheios" },
 };
 
 static int shop_kind, shop_row;
@@ -4014,23 +4055,23 @@ static void open_shop(int kind)
 
 static void shop_buy(const Ware *w)
 {
-    if (w->kind == W_ITEM && owned[w->arg]) { shop_say("VOCÊ JÁ TEM ESTE ITEM"); return; }
-    if (pl.gold < w->price) { shop_say("OURO INSUFICIENTE"); return; }
+    if (w->kind == W_ITEM && owned[w->arg]) { shop_say("Você já tem este item"); return; }
+    if (pl.gold < w->price) { shop_say("Ouro insuficiente"); return; }
     pl.gold -= w->price;
     switch (w->kind) {
-    case W_POT: pl.potions++; shop_say("+1 POÇÃO DE CURA"); break;
-    case W_MPOT: pl.mpots++; shop_say("+1 POÇÃO DE MAGIA"); break;
-    case W_SPOT: pl.spots++; shop_say("+1 POÇÃO DE VIGOR"); break;
-    case W_ARROWS: pl.arrows += w->arg; shop_say("+10 FLECHAS"); break;
+    case W_POT: pl.potions++; shop_say("+1 poção de cura"); break;
+    case W_MPOT: pl.mpots++; shop_say("+1 poção de magia"); break;
+    case W_SPOT: pl.spots++; shop_say("+1 poção de vigor"); break;
+    case W_ARROWS: pl.arrows += w->arg; shop_say("+10 flechas"); break;
     case W_ITEM:
         owned[w->arg] = 1;
-        shop_say("COMPRADO! EQUIPE NO INVENTÁRIO (BOLA)");
+        shop_say("Comprado! Equipe no menu de equipamentos");
         break;
-    case W_MEAD: pl.sp = pl.maxsp; shop_say("SAÚDE! VIGOR CHEIO"); break;
-    case W_STEW: pl.hp = pl.hp + 50.0f > pl.maxhp ? pl.maxhp : pl.hp + 50.0f; shop_say("+50 DE VIDA"); break;
+    case W_MEAD: pl.sp = pl.maxsp; shop_say("Saúde! Vigor cheio"); break;
+    case W_STEW: pl.hp = pl.hp + 50.0f > pl.maxhp ? pl.maxhp : pl.hp + 50.0f; shop_say("+50 de vida"); break;
     default:
         pl.hp = pl.maxhp; pl.mp = pl.maxmp; pl.sp = pl.maxsp;
-        shop_say("VOCÊ DESCANSA. VIDA, MAGIA E VIGOR CHEIOS");
+        shop_say("Você descansa. Vida, magia e vigor cheios");
         break;
     }
 }
@@ -4046,51 +4087,6 @@ static void update_shop(const Input *in, unsigned pressed, float dt)
     if (up) shop_row = (shop_row + n - 1) % n;
     if (pressed & BTN_CROSS) shop_buy(&w[shop_row]);
     if (pressed & (BTN_CIRCLE | BTN_START | BTN_TRIANGLE)) { state = ST_PLAY; dlg_who = -1; }
-}
-
-static void draw_shop(void)
-{
-    float W = (float)plat_width(), H = (float)plat_height();
-    int n, i;
-    const Ware *w = shop_wares(&n);
-    float x, y, top, pw = 0.0f, ph = 92.0f + 30.0f * (float)n;
-    char buf[80];
-    /* caixa no canto inferior direito, larga so o necessario (o rosto do vendedor fica livre a esquerda) */
-    for (i = 0; i < n; i++) {
-        float ww = (float)font_width(w[i].name, 2) + 96.0f;
-        if (ww > pw) pw = ww;
-    }
-    if ((float)font_width(shop_title(), 2) + 30.0f > pw) pw = (float)font_width(shop_title(), 2) + 30.0f;
-    if ((float)font_width(w[shop_row].desc, 1) + 34.0f > pw) pw = (float)font_width(w[shop_row].desc, 1) + 34.0f;
-    if (pw < 300.0f) pw = 300.0f;
-    if (pw > W * 0.62f) pw = W * 0.62f;
-    x = W - pw - 20.0f;
-    y = H - 50.0f - ph + 50.0f;
-    top = y - 50.0f;
-    panel(x, top, pw, ph, 22, 20, 18);
-    font_draw(x + 14, y - 40, 2, shop_title(), 245, 214, 120);
-    sprintf(buf, "OURO: %d", pl.gold);
-    font_draw(x + 14, y - 14, 2, buf, 240, 226, 190);
-    y += 22;
-    for (i = 0; i < n; i++) {
-        int sel = i == shop_row, have = w[i].kind == W_ITEM && owned[w[i].arg];
-        float ry = y + (float)i * 30;
-        unsigned char g = (unsigned char)(have ? 120 : (sel ? 214 : 204));
-        if (sel) plat_rect(x + 6, ry - 6, pw - 12, 28, 58, 48, 30);
-        font_draw(x + 16, ry, 2, w[i].name, have ? 120 : (sel ? 250 : 210), g, have ? 110 : (sel ? 120 : 194));
-        if (have) sprintf(buf, "JÁ TEM");
-        else sprintf(buf, "%d", w[i].price);
-        font_draw(x + pw - 16 - (float)font_width(buf, 2), ry, 2, buf, pl.gold >= w[i].price || have ? 240 : 200,
-                  pl.gold >= w[i].price || have ? 210 : 90, pl.gold >= w[i].price || have ? 120 : 80);
-    }
-    y += 30 * (float)n + 4;
-    font_draw(x + 16, y, 1, w[shop_row].desc, 200, 196, 186);
-    if (shop_msg_t > 0.0f) {   /* aviso logo acima da caixa */
-        float mw = (float)font_width(shop_msg, 2) + 24.0f;
-        plat_rect(x + pw - mw, top - 36, mw, 28, 22, 20, 18);
-        font_draw(x + pw - mw + 12, top - 30, 2, shop_msg, 250, 230, 150);
-    }
-    font_draw_centered(W * 0.5f, H - 30, 1, "CIMA/BAIXO: ESCOLHER   X: COMPRAR   BOLA: SAIR", 220, 216, 206, 1);
 }
 
 /* direcao de (ax, az) ate (bx, bz) por extenso ("ao norte", "a sudoeste"...); o norte e -z */
@@ -4110,54 +4106,54 @@ static void talk_quest(int q, Villager *v, int k)
     world_quest_site(q, &sx, &sz);
     switch (q * 4 + sq_state[q]) {
     case SQ_MACHADO * 4 + 0:
-        dlg_lines[0] = "Sou Erik, lenhador de Freixal. Ontem\nos lobos me cercaram na mata.";
-        sprintf(l1, "Na fuga deixei cair o machado do meu\navô. Ficou na mata, %s daqui.", dir_words(v->x, v->z, sx, sz));
+        dlg_lines[0] = "Sou Erik, lenhador de Freixal. Ontem os lobos me cercaram na mata.";
+        sprintf(l1, "Na fuga deixei cair o machado do meu avô. Ficou na mata, %s daqui.", dir_words(v->x, v->z, sx, sz));
         dlg_lines[1] = l1;
-        dlg_lines[2] = "Traga-o de volta e eu pago bem.\nEle vale mais que qualquer ouro.";
+        dlg_lines[2] = "Traga-o de volta e eu pago bem. Ele vale mais que qualquer ouro.";
         dlg_n = 3; dialog_start(40 + q); return;
     case SQ_MACHADO * 4 + 1:
-        sprintf(l0, "O machado do meu avô... Procure na\nmata, %s da vila.", dir_words(v->x, v->z, sx, sz));
+        sprintf(l0, "O machado do meu avô... Procure na mata, %s da vila.", dir_words(v->x, v->z, sx, sz));
         dlg_lines[0] = l0; dlg_n = 1; break;
     case SQ_MACHADO * 4 + 2:
-        dlg_lines[0] = "É ele! O machado do meu avô!\nObrigado, de verdade.";
-        dlg_lines[1] = "Tome estas moedas e duas poções.\nA mata não perdoa quem anda sem.";
+        dlg_lines[0] = "É ele! O machado do meu avô! Obrigado, de verdade.";
+        dlg_lines[1] = "Tome estas moedas e duas poções. A mata não perdoa quem anda sem.";
         dlg_n = 2; dialog_start(50 + q); return;
     case SQ_MACHADO * 4 + 3:
-        dlg_lines[0] = k % 2 ? "Com o machado do avô a lenha rende\no dobro. Freixal agradece."
-                             : "Se passar pela mata, cuidado com os\nlobos. Eles andam em bando."; dlg_n = 1; break;
+        dlg_lines[0] = k % 2 ? "Com o machado do avô a lenha rende o dobro. Freixal agradece."
+                             : "Se passar pela mata, cuidado com os lobos. Eles andam em bando."; dlg_n = 1; break;
     case SQ_LOBOS * 4 + 0:
-        dlg_lines[0] = "Sou Leif, pastor de Ventoalto. Uma\nmatilha fez toca perto do pasto.";
-        dlg_lines[1] = "Já perdi cinco ovelhas, e sozinho\nnão enfrento quatro lobos.";
-        sprintf(l1, "A toca fica entre as pedras, %s\nda vila. Acabe com eles, por favor.", dir_words(v->x, v->z, sx, sz));
+        dlg_lines[0] = "Sou Leif, pastor de Ventoalto. Uma matilha fez toca perto do pasto.";
+        dlg_lines[1] = "Já perdi cinco ovelhas, e sozinho não enfrento quatro lobos.";
+        sprintf(l1, "A toca fica entre as pedras, %s da vila. Acabe com eles, por favor.", dir_words(v->x, v->z, sx, sz));
         dlg_lines[2] = l1;
         dlg_n = 3; dialog_start(40 + q); return;
     case SQ_LOBOS * 4 + 1:
-        sprintf(l0, "Ainda ouço a matilha à noite.\nFaltam %d lobos, %s da vila.", sq_need[q] - sq_count[q],
+        sprintf(l0, "Ainda ouço a matilha à noite. Faltam %d lobos, %s da vila.", sq_need[q] - sq_count[q],
                 dir_words(v->x, v->z, sx, sz));
         dlg_lines[0] = l0; dlg_n = 1; break;
     case SQ_LOBOS * 4 + 2:
-        dlg_lines[0] = "A matilha se foi! Minhas ovelhas\nvão dormir em paz.";
-        dlg_lines[1] = "Pegue isto. Ventoalto não esquece\nquem nos ajuda.";
+        dlg_lines[0] = "A matilha se foi! Minhas ovelhas vão dormir em paz.";
+        dlg_lines[1] = "Pegue isto. Ventoalto não esquece quem nos ajuda.";
         dlg_n = 2; dialog_start(50 + q); return;
     case SQ_LOBOS * 4 + 3:
-        dlg_lines[0] = k % 2 ? "O vento aqui em cima é frio, mas o\npasto é o melhor do norte."
-                             : "Desde que você limpou a toca, não\nsumiu mais nenhuma ovelha."; dlg_n = 1; break;
+        dlg_lines[0] = k % 2 ? "O vento aqui em cima é frio, mas o pasto é o melhor do norte."
+                             : "Desde que você limpou a toca, não sumiu mais nenhuma ovelha."; dlg_n = 1; break;
     case SQ_TUMULO * 4 + 0:
-        dlg_lines[0] = "Sou Yrsa, a curandeira. Algo acordou\nno túmulo antigo da vila.";
-        dlg_lines[1] = "Três mortos saem das covas quando\nalguém chega perto. Ervas não servem\ncontra eles.";
-        sprintf(l1, "O túmulo fica %s daqui. Destrua\nos mortos e eu lhe dou meus remédios.", dir_words(v->x, v->z, sx, sz));
+        dlg_lines[0] = "Sou Yrsa, a curandeira. Algo acordou no túmulo antigo da vila.";
+        dlg_lines[1] = "Três mortos saem das covas quando alguém chega perto. Ervas não servem contra eles.";
+        sprintf(l1, "O túmulo fica %s daqui. Destrua os mortos e eu lhe dou meus remédios.", dir_words(v->x, v->z, sx, sz));
         dlg_lines[2] = l1;
         dlg_n = 3; dialog_start(40 + q); return;
     case SQ_TUMULO * 4 + 1:
-        sprintf(l0, "Ainda há mortos nas covas do túmulo.\nFaltam %d. Vá %s.", sq_need[q] - sq_count[q], dir_words(v->x, v->z, sx, sz));
+        sprintf(l0, "Ainda há mortos nas covas do túmulo. Faltam %d. Vá %s.", sq_need[q] - sq_count[q], dir_words(v->x, v->z, sx, sz));
         dlg_lines[0] = l0; dlg_n = 1; break;
     case SQ_TUMULO * 4 + 2:
-        dlg_lines[0] = "Sinto que os mortos descansam de\nnovo. Obrigada, viajante.";
-        dlg_lines[1] = "Leve estas poções, feitas com as\nervas que só nascem na névoa.";
+        dlg_lines[0] = "Sinto que os mortos descansam de novo. Obrigada, viajante.";
+        dlg_lines[1] = "Leve estas poções, feitas com as ervas que só nascem na névoa.";
         dlg_n = 2; dialog_start(50 + q); return;
     default:
-        dlg_lines[0] = k % 2 ? "Se precisar de cura, já sabe onde\nme encontrar."
-                             : "A névoa de Brumafunda guarda muitos\nsegredos. Os mortos, também."; dlg_n = 1; break;
+        dlg_lines[0] = k % 2 ? "Se precisar de cura, já sabe onde me encontrar."
+                             : "A névoa de Brumafunda guarda muitos segredos. Os mortos, também."; dlg_n = 1; break;
     }
     dialog_start(0);
 }
@@ -4173,62 +4169,62 @@ static void talk_villager(int i)
     k = v->talks - 1;
     switch (i) {
     case 7:   /* Freya */
-        if (sq_state[SQ_MACHADO] == 1) dlg_lines[0] = "Erik ainda procura o machado? Ele\ncorreu tanto que nem viu onde caiu.";
-        else dlg_lines[0] = k % 2 ? "Freixal fica na beira da maior mata\ndo norte. Não ande nela à noite."
-                                  : "Bjorn de Pedrafria mandava caçadores\npara cá. Hoje só vêm os lobos.";
+        if (sq_state[SQ_MACHADO] == 1) dlg_lines[0] = "Erik ainda procura o machado? Ele correu tanto que nem viu onde caiu.";
+        else dlg_lines[0] = k % 2 ? "Freixal fica na beira da maior mata do norte. Não ande nela à noite."
+                                  : "Bjorn de Pedrafria mandava caçadores para cá. Hoje só vêm os lobos.";
         dlg_n = 1;
         break;
     case 9:   /* Sigrid */
-        if (sq_state[SQ_LOBOS] == 1) dlg_lines[0] = "Leif não dorme desde que a matilha\napareceu. Ajude-o, viajante.";
-        else dlg_lines[0] = k % 2 ? "Teço a lã de Ventoalto para as vilas\ndo vale. Pedrafria compra quase tudo."
-                                  : "Dizem que em Brumafunda a névoa\nnunca sobe. Eu não moraria lá.";
+        if (sq_state[SQ_LOBOS] == 1) dlg_lines[0] = "Leif não dorme desde que a matilha apareceu. Ajude-o, viajante.";
+        else dlg_lines[0] = k % 2 ? "Teço a lã de Ventoalto para as vilas do vale. Pedrafria compra quase tudo."
+                                  : "Dizem que em Brumafunda a névoa nunca sobe. Eu não moraria lá.";
         dlg_n = 1;
         break;
     case 10:  /* Ragnar */
-        if (sq_state[SQ_TUMULO] == 3) dlg_lines[0] = "Os mortos voltaram a dormir. Até a\nnévoa parece mais leve hoje.";
-        else dlg_lines[0] = k % 2 ? "Sou o coveiro de Brumafunda. Há\nséculos enterramos os mortos no túmulo."
-                                  : "Ultimamente a terra do túmulo anda\nremexida... não gosto nada disso.";
+        if (sq_state[SQ_TUMULO] == 3) dlg_lines[0] = "Os mortos voltaram a dormir. Até a névoa parece mais leve hoje.";
+        else dlg_lines[0] = k % 2 ? "Sou o coveiro de Brumafunda. Há séculos enterramos os mortos no túmulo."
+                                  : "Ultimamente a terra do túmulo anda remexida... não gosto nada disso.";
         dlg_n = 1;
         break;
     case 0:   /* Ulf */
-        if (quest >= 4) dlg_lines[0] = "Dizem que você derrubou o Senhor\nDraugr! Minha forja é sua.";
-        else if (quest == 3) dlg_lines[0] = "Vai ao cemitério? O Senhor Draugr\nderruba um homem com dois golpes.\nVá de escudo e com o cinto cheio de poções.";
-        else dlg_lines[0] = k % 2 ? "Ferro de Pedrafria, temperado na neve.\nNão há lâmina melhor no norte."
-                                  : "O aço não mente, viajante.\nVeja o que tenho na forja.";
+        if (quest >= 4) dlg_lines[0] = "Dizem que você derrubou o Senhor Draugr! Minha forja é sua.";
+        else if (quest == 3) dlg_lines[0] = "Vai ao cemitério? O Senhor Draugr derruba um homem com dois golpes. Vá de escudo e com o cinto cheio de poções.";
+        else dlg_lines[0] = k % 2 ? "Ferro de Pedrafria, temperado na neve. Não há lâmina melhor no norte."
+                                  : "O aço não mente, viajante. Veja o que tenho na forja.";
         dlg_n = 1;
         break;
     case 1:   /* Ingrid */
-        dlg_lines[0] = k % 2 ? "Uma poção na hora certa salva vidas.\nLeve algumas antes de sair da vila."
-                             : (CAPES ? "Bem-vindo ao armazém de Pedrafria!\nPoções, capas e o que mais precisar."
-                                      : "Bem-vindo ao armazém de Pedrafria!\nPoções, roupas e o que mais precisar.");
+        dlg_lines[0] = k % 2 ? "Uma poção na hora certa salva vidas. Leve algumas antes de sair da vila."
+                             : (CAPES ? "Bem-vindo ao armazém de Pedrafria! Poções, capas e o que mais precisar."
+                                      : "Bem-vindo ao armazém de Pedrafria! Poções, roupas e o que mais precisar.");
         dlg_n = 1;
         break;
     case 2:   /* Helga */
-        dlg_lines[0] = "Bem-vindo à Taverna do Javali Dourado!\nHidromel, ensopado e cama quente.";
+        dlg_lines[0] = "Bem-vindo à Taverna do Javali Dourado! Hidromel, ensopado e cama quente.";
         if (k % 3 == 1 && !chests[1].opened)
-            dlg_lines[1] = "Ouvi de um caçador que há um baú\nescondido perto do lago, a sudeste.";
-        else if (k % 3 == 2) dlg_lines[1] = "Bjorn bebe aqui toda noite. Diz que\njá viu um draugr de perto... duvido!";
-        else dlg_lines[1] = quest >= 5 ? "Hoje a bebida é por conta da casa\npara quem salvou a vila! Quase..."
-                                       : "Dizem que os mortos andam em Valdrun.\nTome um hidromel antes de ir.";
+            dlg_lines[1] = "Ouvi de um caçador que há um baú escondido perto do lago, a sudeste.";
+        else if (k % 3 == 2) dlg_lines[1] = "Bjorn bebe aqui toda noite. Diz que já viu um draugr de perto... duvido!";
+        else dlg_lines[1] = quest >= 5 ? "Hoje a bebida é por conta da casa para quem salvou a vila! Quase..."
+                                       : "Dizem que os mortos andam em Valdrun. Tome um hidromel antes de ir.";
         dlg_n = 2;
         break;
     case 3:   /* Sven */
-        if (quest < 2) dlg_lines[0] = "Os lobos levaram duas ovelhas minhas.\nSe Bjorn pediu ajuda, é sério.";
-        else dlg_lines[0] = k % 2 ? "Esta terra é dura, mas é nossa.\nA cevada foi boa este ano."
-                                  : "Desde que você caçou aqueles lobos,\nminhas ovelhas dormem em paz.";
+        if (quest < 2) dlg_lines[0] = "Os lobos levaram duas ovelhas minhas. Se Bjorn pediu ajuda, é sério.";
+        else dlg_lines[0] = k % 2 ? "Esta terra é dura, mas é nossa. A cevada foi boa este ano."
+                                  : "Desde que você caçou aqueles lobos, minhas ovelhas dormem em paz.";
         dlg_n = 1;
         break;
     case 4:   /* Astrid */
         if (quest >= 3 && quest < 5)
-            dlg_lines[0] = "Minha avó dizia que o amuleto de\nValdrun mantinha os mortos dormindo.";
-        else dlg_lines[0] = k % 2 ? "Já provou o ensopado da Helga?\nÉ o melhor de todo o norte."
-                                  : "Bjorn é o mais velho da vila. Ele\nlembra até dos tempos de Valdrun.";
+            dlg_lines[0] = "Minha avó dizia que o amuleto de Valdrun mantinha os mortos dormindo.";
+        else dlg_lines[0] = k % 2 ? "Já provou o ensopado da Helga? É o melhor de todo o norte."
+                                  : "Bjorn é o mais velho da vila. Ele lembra até dos tempos de Valdrun.";
         dlg_n = 1;
         break;
     default:  /* Torvald */
-        if (quest >= 5) dlg_lines[0] = "Os mortos voltaram a dormir.\nPedrafria lhe deve muito.";
-        else dlg_lines[0] = k % 2 ? "Se ouvir uivos à noite, tranque a\nporta. Os lobos estão mais ousados."
-                                  : "Fique atento, viajante. Eu vigio a\nestrada e a mata.";
+        if (quest >= 5) dlg_lines[0] = "Os mortos voltaram a dormir. Pedrafria lhe deve muito.";
+        else dlg_lines[0] = k % 2 ? "Se ouvir uivos à noite, tranque a porta. Os lobos estão mais ousados."
+                                  : "Fique atento, viajante. Eu vigio a estrada e a mata.";
         dlg_n = 1;
         break;
     }
@@ -4376,103 +4372,7 @@ static void animate(float dt)
     }
 }
 
-/* ---------- tela de criacao de personagem ---------- */
-static void update_create(const Input *in, unsigned pressed, float dt)
-{
-    int up = (pressed & BTN_UP) || (in->ly < -0.6f && prev_ly >= -0.6f);
-    int down = (pressed & BTN_DOWN) || (in->ly > 0.6f && prev_ly <= 0.6f);
-    int left = (pressed & BTN_LEFT) || (in->lx < -0.6f && prev_lx >= -0.6f);
-    int right = (pressed & BTN_RIGHT) || (in->lx > 0.6f && prev_lx <= 0.6f);
-    int d = right ? 1 : (left ? -1 : 0);
-    prev_lx = in->lx; prev_ly = in->ly;
-
-    if (down) { create_row = (create_row + 1) % 6; if (create_row == 4 && hero_sex) create_row = 5; }
-    if (up) { create_row = (create_row + 5) % 6; if (create_row == 4 && hero_sex) create_row = 3; }
-    if (d) {
-        switch (create_row) {
-        case 0: hero_sex ^= 1; break;
-        case 1: hero_hair = (hero_hair + 4 + d) % 4; break;
-        case 2: hero_hcol = (hero_hcol + 6 + d) % 6; break;
-        case 3: hero_skin = (hero_skin + 4 + d) % 4; break;
-        case 4: hero_beard ^= 1; break;
-        default: break;
-        }
-    }
-    /* girar a previa: analogico direito ou L2/R2; sozinho gira devagar */
-    if (fabsf(in->rx) > 0.1f || (in->buttons & (BTN_L2 | BTN_R2))) {
-        preview_yaw += in->rx * 2.5f * dt;
-        if (in->buttons & BTN_L2) preview_yaw -= 2.0f * dt;
-        if (in->buttons & BTN_R2) preview_yaw += 2.0f * dt;
-    }
-    skin_play(&pl_sa, CLIP_IDLE, 0, 1.0f);
-    preview_zoom = clampf(preview_zoom + in->ry * 2.0f * dt, 1.8f, 2.9f);
-    pl.yaw = preview_yaw;
-
-    if ((pressed & BTN_START) || ((pressed & BTN_CROSS) && create_row == 5)) {
-        state = ST_PLAY;
-        pl.yaw = 0.0f;
-        cam_yaw = 0.0f;
-        cam_pitch = 0.2f;
-        notice_show("PEDRAFRIA");
-        cur_place = 0;
-    }
-}
-
-static float eq_saved_yaw;
-
-static int eq_list(int cat, int *out)
-{
-    int i, n = 0;
-    for (i = 0; i < N_ITEMS; i++) if (owned[i] && items[i].cat == cat) out[n++] = i;
-    return n;
-}
-
-static int eq_back = ST_PAUSE;      /* para onde volta ao fechar o inventario */
-
-static void open_equip(void)
-{
-    eq_back = state;
-    state = ST_EQUIP;
-    eq_row = 0;
-    eq_saved_yaw = pl.yaw;
-    preview_yaw = cam_yaw + PI_F;          /* heroi de frente para a camera */
-}
-
-static void update_equip(const Input *in, unsigned pressed, float dt)
-{
-    int list[N_ITEMS], n;
-    int up = (pressed & BTN_UP) || (in->ly < -0.6f && prev_ly >= -0.6f);
-    int down = (pressed & BTN_DOWN) || (in->ly > 0.6f && prev_ly <= 0.6f);
-    int left = (pressed & (BTN_LEFT | BTN_L1)) || (in->lx < -0.6f && prev_lx >= -0.6f);
-    int right = (pressed & (BTN_RIGHT | BTN_R1)) || (in->lx > 0.6f && prev_lx <= 0.6f);
-    prev_lx = in->lx; prev_ly = in->ly;
-
-    if (left) { eq_cat = (eq_cat + EQ_NCAT - 1) % EQ_NCAT; if (eq_cat == EQ_CAPE && !CAPES) eq_cat--; eq_row = 0; }
-    if (right) { eq_cat = (eq_cat + 1) % EQ_NCAT; if (eq_cat == EQ_CAPE && !CAPES) eq_cat++; eq_row = 0; }
-    n = eq_list(eq_cat, list);
-    if (n) {
-        if (down) eq_row = (eq_row + 1) % n;
-        if (up) eq_row = (eq_row + n - 1) % n;
-        if (eq_row >= n) eq_row = 0;
-        if (pressed & BTN_CROSS) {
-            int it = list[eq_row];
-            if (equipped[eq_cat] == it) equipped[eq_cat] = -1;     /* tirar */
-            else equip_item(it);                                    /* equipar */
-        }
-    }
-    if (fabsf(in->rx) > 0.1f || (in->buttons & (BTN_L2 | BTN_R2))) {
-        preview_yaw += in->rx * 2.5f * dt;
-        if (in->buttons & BTN_L2) preview_yaw -= 2.0f * dt;
-        if (in->buttons & BTN_R2) preview_yaw += 2.0f * dt;
-    }
-    skin_play(&pl_sa, CLIP_IDLE, 0, 1.0f);
-    preview_zoom = clampf(preview_zoom + in->ry * 2.0f * dt, 1.8f, 2.9f);
-    pl.yaw = preview_yaw;
-    if (pressed & (BTN_CIRCLE | BTN_START | BTN_TRIANGLE)) {
-        pl.yaw = eq_saved_yaw;
-        state = (pressed & BTN_START) ? ST_PLAY : eq_back;
-    }
-}
+#include "telas.h"      /* HUD, menus e telas */
 
 void game_update(const Input *in, float dt)
 {
@@ -4481,7 +4381,8 @@ void game_update(const Input *in, float dt)
     unsigned pressed = in->buttons & ~prev_buttons;
     int i;
     prev_buttons = in->buttons;
-    gtime += dt;
+    tela_dt = dt;
+    if (state != ST_PAUSE && state != ST_EQUIP) gtime += dt;      /* na pausa o dia tambem para */
     if (dt > 0.0f) fps_avg = fps_avg * 0.93f + 0.07f * (1.0f / dt);
     if (slow_t > 0.0f) {                              /* camera lenta curta (aparar, esquiva perfeita) */
         slow_t -= dt;
@@ -4518,8 +4419,7 @@ void game_update(const Input *in, float dt)
     }
 #endif
     plat_where_game = "ANIMACAO";
-    animate(dt);
-    update_cloth(dt);
+    if (state != ST_PAUSE) { animate(dt); update_cloth(dt); }     /* pausa: a cena fica parada atras do menu */
     {   /* musica: chefe > combate (fica 5 s depois da luta) > vila > exploracao */
         static float combat_hold;
         int boss = 0, fight = 0, m;
@@ -4547,11 +4447,14 @@ void game_update(const Input *in, float dt)
     switch (state) {
     case ST_TITLE:
         cam_yaw = wrap_angle(cam_yaw + 0.12f * dt);
-        if ((pressed & BTN_CROSS) && save_exists) {
+        if (save_exists) { if (seta(in, pressed, 0)) titulo_row ^= 1; }
+        else titulo_row = 1;
+        if ((pressed & BTN_CROSS) && titulo_row == 0) {
             if (game_load()) return;
         } else if (pressed & (BTN_START | BTN_CROSS)) {
             state = ST_CREATE;
             create_row = 0;
+            preview_yaw = PI_F - 0.18f;
         }
         update_projectiles(dt);
         return;
@@ -4562,13 +4465,7 @@ void game_update(const Input *in, float dt)
         update_equip(in, pressed, dt);
         return;
     case ST_PAUSE:
-        if (pressed & (BTN_START | BTN_CIRCLE)) state = ST_PLAY;
-        if (pressed & BTN_CROSS) { open_equip(); return; }
-        if (pressed & BTN_TRIANGLE) show_perf ^= 1;
-        if (pressed & BTN_L1) filtro = (filtro + 3) % 4;
-        if (pressed & BTN_R1) filtro = (filtro + 1) % 4;
-        if ((pressed & BTN_SQUARE) && vu1_ready()) vu1_set_enabled(!vu1_enabled());
-        if (pressed & BTN_R2) game_save();
+        update_pause(in, pressed, dt);
         return;
     case ST_DIALOG:
         if (pressed & (BTN_CROSS | BTN_CIRCLE)) {
@@ -4598,7 +4495,7 @@ void game_update(const Input *in, float dt)
                 if (en[i].alive) en[i].hp = en[i].maxhp;
             }
             state = ST_PLAY;
-            msg_push("VOCÊ DESPERTA NA VILA");
+            msg_push("Você desperta na vila");
         }
         return;
     case ST_END:
@@ -4607,7 +4504,7 @@ void game_update(const Input *in, float dt)
     default: break;
     }
 
-    if (pressed & BTN_START) { state = ST_PAUSE; return; }
+    if (pressed & BTN_START) { open_pause(); return; }
 
 #ifdef HOST_BUILD
     extern int host_frame;
@@ -4875,12 +4772,24 @@ static void hero_outfit_sync(void)
     }
 }
 
+/* cabelo e barba escolhidos entram nas partes do modelo */
+static void hero_cabeca_sync(void)
+{
+    static int cur = -1;
+    int c = hero_cabelo(), b = hero_sex ? 0 : hero_beard, k = (hero_sex * 100 + c + 1) * 100 + b;
+    if (k == cur) return;
+    cur = k;
+    if (c >= 0) skin_set_part(hero_model(), HP_HAIR, &cabelo_malha[hero_sex][c][0], &cabelo_malha[hero_sex][c][1]);
+    if (b && barba_malha[b][0].ntris) skin_set_part(hero_model(), HP_BEARD, &barba_malha[b][0], &barba_malha[b][1]);
+}
+
 static void draw_player(void)
 {
     V3 o = v3(pl.x, pl.y, pl.z);
     SkinLook look;
     int lit;
     hero_outfit_sync();
+    hero_cabeca_sync();
     hero_vu_trim();
     look = hero_look();
     lit = r_firelight_begin(v3(o.x, o.y + 1.0f, o.z), 0.5f);       /* perto do fogo: luz quente */
@@ -5096,385 +5005,6 @@ static void draw_effects(void)
     }
 }
 
-/* ------------------------------------------------------------------ */
-/* HUD                                                                 */
-/* ------------------------------------------------------------------ */
-
-static void panel(float x, float y, float w, float h, unsigned char r, unsigned char g, unsigned char b)
-{
-    plat_rect(x - 2, y - 2, w + 4, h + 4, 120, 104, 72);
-    plat_rect(x, y, w, h, r, g, b);
-}
-
-static void bar(float x, float y, float w, float v, float maxv, unsigned char r, unsigned char g, unsigned char b)
-{
-    float f = maxv > 0 ? clampf(v / maxv, 0.0f, 1.0f) : 0.0f;
-    plat_rect(x - 2, y - 2, w + 4, 14, 20, 18, 16);
-    plat_rect(x, y, w, 10, 50, 46, 42);
-    if (f > 0.0f) {
-        plat_rect(x + w * (1.0f - f) * 0.5f, y, w * f, 10, r, g, b);
-        plat_rect(x + w * (1.0f - f) * 0.5f, y, w * f, 3, (unsigned char)(r / 2 + 127), (unsigned char)(g / 2 + 127), (unsigned char)(b / 2 + 127));
-    }
-}
-
-static float compass_x(float wx, float wz, float cx, float half)
-{
-    float a = atan2f(wx - pl.x, wz - pl.z);
-    float d = wrap_angle(a - cam_yaw);
-    if (fabsf(d) > 1.45f) return -1.0f;
-    return cx - d / 1.5f * half;
-}
-
-static void draw_compass(float W)
-{
-    float cx = W * 0.5f, half = 160.0f, y = 16.0f, ox, oz;
-    static const char *names[4] = { "N", "L", "S", "O" };
-    static const float ang[4] = { PI_F, PI_F * 0.5f, 0.0f, -PI_F * 0.5f };
-    int i;
-    plat_rect(cx - half - 2, y - 2, half * 2 + 4, 26, 110, 98, 70);
-    plat_rect(cx - half, y, half * 2, 22, 18, 17, 16);
-    for (i = 0; i < 8; i++) {
-        float a = (float)i * PI_F * 0.25f;
-        float d = wrap_angle(a - cam_yaw);
-        float x = cx - d / 1.5f * half;
-        if (fabsf(d) > 1.45f) continue;
-        if (i % 2 == 0) {
-            int k, idx = 0;
-            for (k = 0; k < 4; k++) if (fabsf(wrap_angle(ang[k] - a)) < 0.01f) idx = k;
-            if (idx == 0) font_draw(x - 5, y - 4, 2, names[idx], 255, 120, 90);
-            else font_draw(x - 5, y - 4, 2, names[idx], 230, 230, 220);
-        } else plat_rect(x - 1, y + 7, 2, 8, 140, 130, 110);
-    }
-    /* inimigos em alerta */
-    for (i = 0; i < n_en; i++) {
-        float x;
-        if (!en[i].alive || !en[i].aggro) continue;
-        if (dist2d(pl.x, pl.z, en[i].x, en[i].z) > 30.0f) continue;
-        x = compass_x(en[i].x, en[i].z, cx, half);
-        if (x >= 0) plat_rect(x - 3, y + 8, 6, 6, 220, 40, 40);
-    }
-    /* missoes das vilas (azul) */
-    for (i = 0; i < N_SQ; i++) {
-        float qx, qz, x;
-        if (!sq_target(i, &qx, &qz)) continue;
-        x = compass_x(qx, qz, cx, half);
-        if (x < 0) continue;
-        plat_rect(x - 3, y + 4, 6, 14, 16, 26, 44);
-        plat_rect(x - 2, y + 5, 4, 12, 120, 190, 255);
-    }
-    /* objetivo */
-    if (objective_pos(&ox, &oz)) {
-        float x = compass_x(ox, oz, cx, half);
-        if (x >= 0) {
-            plat_rect(x - 4, y + 2, 8, 18, 40, 30, 10);
-            plat_rect(x - 3, y + 3, 6, 16, 240, 200, 70);
-        }
-    }
-}
-
-static void draw_create(void)
-{
-    float W = (float)plat_width(), H = (float)plat_height();
-    static const char *labels[6] = { "SEXO", "CABELO", "COR DO CABELO", "PELE", "BARBA", "COMEÇAR" };
-    char val[48];
-    float x = 24, y = 96;
-    int r;
-    font_draw_centered(W * 0.5f, 18, 3, "CRIE SEU PERSONAGEM", 245, 214, 120, 1);
-    panel(x, y - 16, 372, 252, 22, 20, 18);
-    for (r = 0; r < 6; r++) {
-        int sel = r == create_row, dim = (r == 4 && hero_sex);
-        unsigned char c1 = dim ? 90 : (sel ? 250 : 206), c2 = dim ? 86 : (sel ? 214 : 200), c3 = dim ? 80 : (sel ? 120 : 190);
-        float ry = y + (float)r * 38;
-        val[0] = 0;
-        switch (r) {
-        case 0: sprintf(val, "%s", hero_sex ? "FEMININO" : "MASCULINO"); break;
-        case 1: sprintf(val, "%s", hair_names[hero_sex][hero_hair]); break;
-        case 2: sprintf(val, "%s", hcol_names[hero_hcol]); break;
-        case 3: sprintf(val, "%s", skin_names[hero_skin]); break;
-        case 4: sprintf(val, "%s", hero_sex ? "-" : (hero_beard ? "SIM" : "NÃO")); break;
-        default: break;
-        }
-        if (sel) plat_rect(x + 6, ry - 6, 360, 32, 58, 48, 30);
-        font_draw(x + 16, ry, 2, labels[r], c1, c2, c3);
-        if (val[0]) {
-            char buf[64];
-            sprintf(buf, sel && !dim ? "< %s >" : "  %s", val);
-            font_draw(x + 186, ry, 2, buf, c1, c2, c3);
-        }
-    }
-    font_draw_centered(W * 0.5f, H - 46, 2, "DIRECIONAL: ESCOLHER E MUDAR   X: COMEÇAR", 220, 216, 206, 1);
-    font_draw_centered(W * 0.5f, H - 24, 1, "ANALÓGICO DIREITO OU L2/R2: GIRAR", 200, 196, 186, 1);
-}
-
-static void draw_equip(void)
-{
-    float W = (float)plat_width(), H = (float)plat_height();
-    int list[N_ITEMS], n, i, c;
-    float x = 24, y = 100, tx, rh;
-    char buf[80];
-    font_draw_centered(W * 0.5f, 14, 3, "EQUIPAMENTOS", 245, 214, 120, 1);
-    /* abas */
-    tx = 24;
-    for (c = 0; c < EQ_NCAT; c++) {
-        float w = (float)font_width(eq_cat_names[c], 2) + 20;
-        if (c == EQ_CAPE && !CAPES) continue;
-        if (c == eq_cat) plat_rect(tx, 52, w, 28, 92, 70, 34);
-        else plat_rect(tx, 52, w, 28, 30, 27, 24);
-        font_draw(tx + 10, 58, 2, eq_cat_names[c], c == eq_cat ? 252 : 180, c == eq_cat ? 220 : 174, c == eq_cat ? 130 : 160);
-        tx += w + 6;
-    }
-    n = eq_list(eq_cat, list);
-    rh = n > 6 ? 20.0f : n > 5 ? 24.0f : 30.0f;      /* lista comprida: linhas mais juntas, para caber na tela */
-    panel(x, y - 8, 380, (int)(34 + rh * (float)(n > 0 ? n : 1)), 22, 20, 18);
-    if (!n) font_draw(x + 14, y + 4, 2, "NADA AINDA", 150, 146, 138);
-    if (n) plat_rect(x + 6, y + 4 + (float)eq_row * rh + (rh < 25.0f ? 3 : -6), 368, rh < 25.0f ? rh : 28, 58, 48, 30);   /* antes dos nomes */
-    for (i = 0; i < n; i++) {
-        const Item *t = &items[list[i]];
-        int sel = i == eq_row, on = equipped[eq_cat] == list[i];
-        float ry = y + 4 + (float)i * rh;
-        if (on) plat_rect(x + 12, ry + (rh < 25.0f ? 9 : 2), 8, 8, 120, 210, 110);
-        font_draw(x + 28, ry, 2, t->name, sel ? 250 : 210, sel ? 214 : 204, sel ? 120 : 194);
-    }
-    /* detalhes do item escolhido */
-    y = y + 40 + rh * (float)(n > 0 ? n : 1);
-    if (n) {
-        const Item *t = &items[list[eq_row]];
-        panel(x, y, 380, 82, 22, 20, 18);
-        font_draw(x + 14, y + 10, 1, t->desc, 200, 196, 186);
-        if (t->cat == EQ_WEAPON) sprintf(buf, "DANO %d   VELOCIDADE %d%%", (int)((14.0f + (float)pl.level * 3.0f) * t->dmg + 0.5f),
-                                         (int)(t->speed * 100.0f + 0.5f));
-        else if (t->cat == EQ_BOW) sprintf(buf, "DANO ATÉ %d   PUXADA %d%%   FLECHAS %d",
-                                           (int)((14.0f + (float)pl.level * 3.0f) * t->dmg + 0.5f), (int)(t->speed * 100.0f + 0.5f),
-                                           pl.arrows);
-        else sprintf(buf, "DEFESA +%d", t->def);
-        font_draw(x + 14, y + 30, 2, buf, 240, 226, 190);
-        font_draw(x + 14, y + 58, 1, equipped[eq_cat] == list[eq_row] ? "X: TIRAR" : "X: EQUIPAR", 120, 210, 110);
-    }
-    sprintf(buf, "DEFESA TOTAL %d   DANO %d", armor_def(), (int)((14.0f + (float)pl.level * 3.0f) * weapon_dmg() + 0.5f));
-    font_draw(x + 4, (n ? y + 96 : y + 4), 2, buf, 240, 226, 190);
-    font_draw_centered(W * 0.5f, H - 46, 1, "L1/R1 OU DIRECIONAL: CATEGORIA E ITEM   X: EQUIPAR / TIRAR   BOLA: VOLTAR", 220, 216, 206, 1);
-    font_draw_centered(W * 0.5f, H - 28, 1, "ANALÓGICO DIREITO OU L2/R2: GIRAR", 200, 196, 186, 1);
-}
-
-static void draw_lock_hud(void)
-{
-    float W = (float)plat_width(), H = (float)plat_height(), sx, sy;
-    int i;
-    /* barra do chefe, como nos jogos da From */
-    for (i = 0; i < n_en; i++) {
-        const Enemy *e = &en[i];
-        if (!e->boss || !e->alive || !e->aggro) continue;
-        if (dist2d(pl.x, pl.z, e->x, e->z) > 30.0f) continue;
-        font_draw(W * 0.5f - 200, H - 104, 2, "SENHOR DRAUGR", 236, 226, 196);
-        plat_rect(W * 0.5f - 202, H - 84, 404, 12, 20, 18, 16);
-        plat_rect(W * 0.5f - 200, H - 82, 400.0f * clampf(e->hp / e->maxhp, 0, 1), 8, 170, 30, 26);
-    }
-    if (lock_t < 0) {
-        if (cam_mode == 0) {
-            plat_rect(W * 0.5f - 6, H * 0.5f - 1, 4, 2, 230, 230, 225);
-            plat_rect(W * 0.5f + 2, H * 0.5f - 1, 4, 2, 230, 230, 225);
-            plat_rect(W * 0.5f - 1, H * 0.5f - 6, 2, 4, 230, 230, 225);
-            plat_rect(W * 0.5f - 1, H * 0.5f + 2, 2, 4, 230, 230, 225);
-        }
-        return;
-    }
-    {
-        const Enemy *e = &en[lock_t];
-        V3 p = v3(e->x, e->y + target_height(e), e->z);
-        if (r_project(p, &sx, &sy)) {
-            plat_rect(sx - 6, sy - 6, 12, 12, 20, 20, 20);
-            plat_rect(sx - 4, sy - 4, 8, 8, 250, 250, 245);
-            plat_rect(sx - 2, sy - 2, 4, 4, 210, 40, 36);
-        }
-        if (!e->boss) {
-            char nm[32];
-            sprintf(nm, "%s  NV %d", kinds[e->type].name, e->lvl);
-            font_draw_centered(W * 0.5f, 70, 1, nm, 236, 226, 196, 1);
-            plat_rect(W * 0.5f - 61, 82, 122, 8, 20, 18, 16);
-            plat_rect(W * 0.5f - 60, 83, 120.0f * clampf(e->hp / e->maxhp, 0, 1), 6, 180, 34, 30);
-        }
-    }
-}
-
-static void draw_hud(void)
-{
-    float W = (float)plat_width(), H = (float)plat_height();
-    char buf[64];
-    int i, c;
-    float y;
-
-    draw_compass(W);
-    {   /* objetivo: mostra 4 s quando muda, depois esconde */
-        static int oq = -1, ow = -1; static float ot = 0.0f;
-        if (quest != oq || wolves_killed != ow) { oq = quest; ow = wolves_killed; ot = gtime; }
-        if (gtime - ot < 4.0f) font_draw_centered(W * 0.5f, 46, 2, objective(), 236, 226, 196, 1);
-    }
-
-    bar(40, H - 36, 150, pl.mp, pl.maxmp, 60, 110, 235);
-    bar(W * 0.5f - 85, H - 36, 170, pl.hp, pl.maxhp, 205, 40, 40);
-    bar(W - 190, H - 36, 150, pl.sp, pl.maxsp, 70, 185, 80);
-
-    {   /* pocoes: cura (cima), magia (baixo), vigor (esquerda) */
-        float px = 40;
-        sprintf(buf, "CURA %d ", pl.potions);
-        font_draw_shadow(px, H - 66, 1, buf, 240, 140, 140); px += (float)font_width(buf, 1) + 6;
-        sprintf(buf, "MAGIA %d ", pl.mpots);
-        font_draw_shadow(px, H - 66, 1, buf, 140, 170, 250); px += (float)font_width(buf, 1) + 6;
-        sprintf(buf, "VIGOR %d", pl.spots);
-        font_draw_shadow(px, H - 66, 1, buf, 140, 220, 140); px += (float)font_width(buf, 1) + 12;
-        if (equipped[EQ_BOW] >= 0) {
-            sprintf(buf, "%s FLECHAS %d", pl.bow_mode ? "[ARCO]" : "", pl.arrows);
-            font_draw_shadow(px, H - 66, 1, buf, pl.bow_mode ? 250 : 200, pl.bow_mode ? 226 : 196, pl.bow_mode ? 150 : 180);
-        }
-    }
-    if (pl.aim_t > 0.0f && state == ST_PLAY) {   /* mira do arco: fecha conforme a corda e puxada */
-        float k = clampf((pl.aim_t - 0.2f) / 0.7f, 0.0f, 1.0f), g = 3.0f + 9.0f * (1.0f - k), cx = W * 0.5f, cy = H * 0.5f;
-        unsigned char r_ = k >= 1.0f ? 255 : 235, g_ = k >= 1.0f ? 220 : 235, b_ = k >= 1.0f ? 120 : 230;
-        plat_rect(cx - g - 7.0f, cy - 1.0f, 7.0f, 2.0f, r_, g_, b_);
-        plat_rect(cx + g, cy - 1.0f, 7.0f, 2.0f, r_, g_, b_);
-        plat_rect(cx - 1.0f, cy - g - 7.0f, 2.0f, 7.0f, r_, g_, b_);
-        plat_rect(cx - 1.0f, cy + g, 2.0f, 7.0f, r_, g_, b_);
-    }
-    sprintf(buf, "NÍVEL %d", pl.level);
-    font_draw_shadow(W - 190, H - 66, 2, buf, 230, 220, 190);
-    sprintf(buf, "OURO %d", pl.gold);
-    font_draw_shadow(W - 190, H - 84, 1, buf, 240, 210, 110);
-
-    y = 82;
-    for (i = 0; i < MAX_MSG; i++) {
-        if (msg_t[i] <= 0.0f) continue;
-        font_draw_shadow(24, y, 2, msgs[i], 235, 235, 225);
-        y += 26;
-    }
-
-    if (notice_t > 0.0f)
-        font_draw_centered(W * 0.5f, H * 0.32f, 3, notice, 245, 215, 120, 1);
-
-    c = near_chest();
-    if (near_npc()) font_draw_centered(W * 0.5f, H * 0.62f, 2, "[X] FALAR COM BJORN", 255, 255, 255, 1);
-    else if (near_villager() >= 0) {
-        const Villager *v = &vil[near_villager()];
-        sprintf(buf, "[X] FALAR COM %s (%s)", v->name, v->role);
-        font_draw_centered(W * 0.5f, H * 0.62f, 2, buf, 255, 255, 255, 1);
-    } else if (c >= 0) font_draw_centered(W * 0.5f, H * 0.62f, 2, "[X] ABRIR BAÚ", 255, 255, 255, 1);
-    else if (near_axe()) font_draw_centered(W * 0.5f, H * 0.62f, 2, "[X] PEGAR O MACHADO DE ERIK", 255, 255, 255, 1);
-
-    /* placas da estrada: o nome aparece na tabua quando o jogador chega perto */
-    for (i = 0; i < world_sign_count(); i++) {
-        V3 p;
-        const char *t = world_sign_label(i, &p);
-        float d = dist2d(pl.x, pl.z, p.x, p.z), sx, sy;
-        if (d > 10.0f || !r_sphere_visible(p, 0.4f) || !r_project(p, &sx, &sy)) continue;
-        font_draw_centered(sx, sy - (d < 5.0f ? 10.0f : 5.0f), d < 5.0f ? 2 : 1, t, 250, 232, 176, 1);
-    }
-
-}
-
-static void draw_dialog(void)
-{
-    float W = (float)plat_width(), H = (float)plat_height();
-    panel(30, H - 150, W - 60, 122, 22, 20, 18);
-    font_draw(48, H - 140, 2, dlg_who >= 0 ? vil[dlg_who].name : "BJORN", 240, 200, 90);
-    font_draw(48, H - 110, 2, dlg_lines[dlg_i], 238, 236, 228);
-    font_draw(W - 210, H - 52, 2, "[X] CONTINUAR", 150, 146, 136);
-}
-
-static void draw_pause(void)
-{
-    float W = (float)plat_width(), H = (float)plat_height();
-    char buf[80];
-    float x = 60, y = 44;
-    plat_rect(0, 0, W, H, 16, 15, 14);
-    font_draw_centered(W * 0.5f, 18, 3, "PAUSA", 240, 205, 110, 0);
-    { static const char *fn[4] = {"NENHUM","SCANLINES","CRT SUAVE","QUENTE"};
-      char fb[64]; sprintf(fb, "FILTRO (L1/R1): %s", fn[filtro]);
-      font_draw_centered(W * 0.5f, H - 28, 2, fb, 240, 220, 160, 0); }
-    {
-        int hh, mm;
-        clock_hm(&hh, &mm);
-        sprintf(buf, "HORA %02d:%02d  %s", hh, mm, night_k() > 0.6f ? "NOITE" :
-                dusk() > 0.4f ? (cosf(gtime * 0.01f) > 0.0f ? "AMANHECER" : "ENTARDECER") : "DIA");
-        font_draw(x, y + 6, 1, buf, 200, 196, 186);
-    }
-    sprintf(buf, "NÍVEL %d   XP %d/%d   OURO %d", pl.level, pl.xp, pl.level * 60, pl.gold);
-    font_draw(x, y + 30, 2, buf, 230, 226, 214);
-    sprintf(buf, "VIDA %d/%d  MAGIA %d/%d  VIGOR %d/%d",
-            (int)pl.hp, (int)pl.maxhp, (int)pl.mp, (int)pl.maxmp, (int)pl.sp, (int)pl.maxsp);
-    font_draw(x, y + 56, 2, buf, 230, 226, 214);
-    sprintf(buf, "POÇÕES: CURA %d  MAGIA %d  VIGOR %d%s", pl.potions, pl.mpots, pl.spots,
-            has_amulet ? "   AMULETO" : "");
-    font_draw(x, y + 82, 2, buf, 230, 226, 214);
-    {   /* diario da missao: passos feitos (apagados) e o atual */
-        static const char *steps[6] = { "FALE COM BJORN NA VILA", "CACE OS LOBOS", "VOLTE E FALE COM BJORN",
-                                         "ACABE COM OS MORTOS DE VALDRUN", "PEGUE O AMULETO NO BAÚ", "LEVE O AMULETO A BJORN" };
-        int cur = quest == 0 ? 0 : quest == 1 ? 1 : quest == 2 ? 2 : quest == 3 ? (boss_dead ? 4 : 3) : quest == 4 ? 5 : 6;
-        int k;
-        float yy = y + 120;
-        font_draw(x, yy, 2, quest == 0 ? "MISSÃO: CHEGADA A PEDRAFRIA" : "MISSÃO: O AMULETO DE VALDRUN", 240, 200, 90);
-        yy += 28;
-        for (k = 0; k <= cur && k < 6; k++, yy += 22) {
-            if (k < cur) {
-                sprintf(buf, "OK  %s", steps[k]);
-                font_draw(x + 12, yy, 2, buf, 120, 118, 110);
-            } else {
-                sprintf(buf, "> %s", objective());
-                font_draw(x + 12, yy, 2, buf, 250, 246, 236);
-            }
-        }
-        if (cur >= 6) font_draw(x + 12, yy, 2, "MISSÃO CONCLUÍDA", 160, 220, 140);
-    }
-    {   /* missoes das vilas */
-        float qx = W - 236, qy = y + 120;
-        int q, any = 0;
-        font_draw(qx, qy, 1, "MISSÕES DAS VILAS", 150, 200, 250);
-        qy += 18;
-        for (q = 0; q < N_SQ; q++) {
-            if (!sq_state[q]) continue;
-            any = 1;
-            if (sq_state[q] == 3) {
-                sprintf(buf, "OK  %s", sq_title[q]);
-                font_draw(qx, qy, 1, buf, 120, 118, 110);
-                qy += 16;
-            } else {
-                font_draw(qx, qy, 1, sq_title[q], 230, 226, 214);
-                sprintf(buf, "> %s", sq_objective(q));
-                font_draw(qx + 8, qy + 13, 1, buf, 250, 246, 236);
-                qy += 32;
-            }
-        }
-        if (!any) {
-            font_draw(qx, qy, 1, "FALE COM OS MORADORES DE", 200, 196, 186);
-            font_draw(qx, qy + 13, 1, "FREIXAL, VENTOALTO E BRUMAFUNDA", 200, 196, 186);
-        }
-    }
-    {
-        static const char *c1[8] = { "QUADRADO: SACAR / GUARDAR ARMA", "ANALÓGICO DIR.: CÂMERA", "R1: ATACAR (SEGURE: FORTE)",
-                                     "L1: DEFENDER (NA HORA: APARAR)", "L1 + R1: EMPURRAR", "X: ESQUIVAR / FALAR / ABRIR",
-                                     "L2: BOLA DE FOGO", "R2 (SEGURE): CORRER" };
-        static const char *c2[8] = { "TRIÂNGULO: PULAR", "BOLA: INVENTÁRIO", "CIMA: POÇÃO DE CURA",
-                                     "BAIXO: MAGIA   ESQUERDA: VIGOR", "DIREITA: ESPADA / ARCO",
-                                     "ARCO: SEGURE R1 E SOLTE", "R3: TRAVAR MIRA   L3: CÂMERA", "START: VOLTAR AO JOGO" };
-        int k;
-        font_draw(x, H - 170, 2, "CONTROLES", 240, 200, 90);
-        for (k = 0; k < 8; k++) {
-            font_draw(x, H - 146 + k * 14, 1, c1[k], 200, 196, 186);
-            font_draw(W * 0.5f + 10, H - 146 + k * 14, 1, c2[k], 200, 196, 186);
-        }
-    }
-    {
-        const char *t = show_perf ? "TRIÂNGULO: ESCONDER FPS" : "TRIÂNGULO: MOSTRAR FPS";
-        font_draw(W - (float)font_width(t, 1) - 12, 22, 1, t, 240, 200, 90);
-        t = "X: EQUIPAMENTOS";
-        font_draw(W - (float)font_width(t, 2) - 12, 56, 2, t, 250, 220, 120);
-        t = "R2: SALVAR JOGO";
-        font_draw(W - (float)font_width(t, 2) - 12, 80, 2, t, 250, 220, 120);
-        if (vu1_ready()) {
-            t = vu1_enabled() ? "QUADRADO: DESENHO PELA VU1 (LIGADO)" : "QUADRADO: DESENHO PELA VU1 (DESLIGADO)";
-            font_draw(W - (float)font_width(t, 1) - 12, 36, 1, t, 240, 200, 90);
-        }
-    }
-}
-
 /* fogueiras acesas perto: luzes quentes que tremem com a chama (mais fortes quanto mais escuro) */
 static void fire_lights(void)
 {
@@ -5513,10 +5043,15 @@ void game_render(void)
     Col sky = colmix(col(6, 10, 30), col(84, 122, 178), dia);
     fog = colmix(fog, col(214, 150, 110), ent * 0.3f);      /* entardecer */
     sky = colmix(sky, col(150, 110, 130), ent * 0.28f);
-    float W = (float)plat_width(), H = (float)plat_height();
     V3 target;
+    int previa = state == ST_CREATE || state == ST_EQUIP;      /* so o heroi, na frente do fundo do menu */
+    static int st_ant = -1;
 
-    if (state == ST_CREATE || state == ST_EQUIP) plat_begin(0, 0, 0); else plat_begin((unsigned char)fog.r, (unsigned char)fog.g, (unsigned char)fog.b);
+    if (state != st_ant) { st_ant = state; tela_t = 0.0f; }    /* tela nova: aparece suave */
+    tela_t += tela_dt;
+    if (state == ST_PAUSE) g_dt = 0.0f;                        /* camera e efeitos parados */
+    skin_heads_near(previa || state == ST_DIALOG || state == ST_SHOP || dlg_blend > 0.0f);      /* rosto de perto: a imagem inteira */
+    if (previa) plat_begin(12, 16, 24); else plat_begin((unsigned char)fog.r, (unsigned char)fog.g, (unsigned char)fog.b);
 #ifdef LDN_TITLE_EE
     {   /* teste: tela de titulo sem a VU1; liga ao sair dela */
         static int was_title = 1;
@@ -5526,29 +5061,24 @@ void game_render(void)
     }
 #endif
 
-    if (state == ST_PAUSE) {
-        draw_pause();
-        plat_end();
-        return;
-    }
-
     if (state == ST_TITLE) {
         target = v3(VILLAGE_X, 7.0f, VILLAGE_Z);
         cam.pitch = 0.28f;
         cam.yaw = cam_yaw;
         cam.pos = v3(target.x - sinf(cam.yaw) * cosf(cam.pitch) * 22.0f, target.y + sinf(cam.pitch) * 22.0f,
                      target.z - cosf(cam.yaw) * cosf(cam.pitch) * 22.0f);
-    } else if (state == ST_CREATE || state == ST_EQUIP) {
-        /* previa: heroi a direita da tela; no equipamento a camera segue a direcao em que se jogava */
-        float y = state == ST_EQUIP ? cam_yaw : 0.0f;
-        float fx = sinf(y), fz = cosf(y), rx = cosf(y), rz = -sinf(y);
+    } else if (previa) {
+        /* heroi a direita da tela; no equipamento a camera segue a direcao em que se jogava. Na criacao ela chega perto do rosto quando se
+           escolhe cabelo, pele ou barba */
+        float y = state == ST_EQUIP ? cam_yaw : 0.0f, k = state == ST_CREATE ? suave(cria_k) : 0.0f;
+        float fx = sinf(y), fz = cosf(y), rx = cosf(y), rz = -sinf(y), d = lerpf(2.50f, 0.82f, k), lado = d * lerpf(0.232f, 0.258f, k);
         cam.yaw = y;
-        cam.pitch = 0.06f;
-        cam.pos = v3(pl.x + rx * 1.0f - fx * preview_zoom, pl.y + 1.2f, pl.z + rz * 1.0f - fz * preview_zoom);
+        cam.pitch = lerpf(0.045f, 0.02f, k);
+        cam.pos = v3(pl.x + rx * lado - fx * d, pl.y + lerpf(0.90f, hero_sex ? 1.535f : 1.590f, k), pl.z + rz * lado - fz * d);
 #ifdef HOST_BUILD
-        if (getenv("EQZOOM") && state == ST_EQUIP) {   /* teste: close no tronco */
+        if (getenv("EQZOOM") && state == ST_EQUIP) {   /* teste: close no tronco (EQALT: altura) */
             float zd = (float)atof(getenv("EQZOOM"));
-            cam.pos = v3(pl.x - fx * zd, pl.y + 1.05f, pl.z - fz * zd);
+            cam.pos = v3(pl.x - fx * zd, pl.y + (getenv("EQALT") ? (float)atof(getenv("EQALT")) : 1.05f), pl.z - fz * zd);
         }
 #endif
     } else {
@@ -5670,7 +5200,7 @@ void game_render(void)
         aim_cam_f = v3(sinf(cam.yaw) * cosf(cam.pitch), -sinf(cam.pitch), cosf(cam.yaw) * cosf(cam.pitch));
     }
 
-    if (dlg_blend > 0.0f && state != ST_TITLE && state != ST_CREATE && state != ST_EQUIP && state != ST_PAUSE) {
+    if (dlg_blend > 0.0f && state != ST_TITLE && !previa) {
         /* close no rosto, levemente de lado, como em Oblivion/Fallout */
         float k = dlg_blend * dlg_blend * (3.0f - 2.0f * dlg_blend);
         float syaw = dlg_who >= 0 ? vil[dlg_who].yaw : npc_yaw;
@@ -5706,7 +5236,10 @@ void game_render(void)
             static int nq;
             int k;
             if (++nq == atoi(getenv("VILPOS")))
+            {
                 for (k = 0; k < n_vil; k++) printf("%s %.2f %.2f giro %.2f\n", vil[k].name, vil[k].x, vil[k].z, vil[k].yaw);
+                for (k = 0; k < n_en; k++) if (en[k].type == EN_BANDIT || en[k].boss) printf("inimigo %d tipo %d cara %d %.2f %.2f\n", k, en[k].type, en[k].look, en[k].x, en[k].z);
+            }
         }
         cs = getenv("CAMVIL");     /* i,distancia,altura,giro,inclinacao: de frente para o morador i (-1 = Bjorn, -2 = heroi, 100 + k = bandido k, 200 + k = draugr k) */
         if (cs) {
@@ -5728,9 +5261,10 @@ void game_render(void)
     }
 #endif
     PROF_MARK(6);                       /* logica (game_update ate aqui) */
-    if (state == ST_CREATE || state == ST_EQUIP) { sky = col(0,0,0); fog = col(0,0,0); }
+    if (previa) { sky = col(0,0,0); fog = col(0,0,0); fundo_menu(0.666f, 0.845f, state == ST_EQUIP ? 0.17f : 0.17f * (1.0f - suave(cria_k))); }
+    if (previa) r_menu_sun(-0.50f, 0.62f, 0.66f);      /* luz de retrato: da frente, um pouco de lado */
     r_begin(&cam, sky, fog);
-    if (state == ST_CREATE || state == ST_EQUIP) { r_set_night(col(0, 0, 0), 0.0f); r_set_lights(0, 0, 0); }
+    if (previa) { r_set_night(col(0, 0, 0), 0.0f); r_set_lights(0, 0, 0); }
     else {   /* noite: tudo puxado para um azul escuro; no entardecer, um pouco de laranja */
         float nk = night_k() * 0.64f, dk = ent * 0.16f;
         if (nk >= dk) r_set_night(colmix(col(10, 14, 34), col(110, 70, 50), ent), nk);
@@ -5738,24 +5272,24 @@ void game_render(void)
         w_window_light = clampf(night_k() * 1.6f + ent * 0.5f - 0.1f, 0.0f, 1.0f);      /* janelas e lampioes acendem */
         fire_lights();
     }
-    if (state != ST_CREATE && state != ST_EQUIP) r_sky();
-    if (state != ST_CREATE && state != ST_EQUIP) world_draw_skyline();
-    if (state != ST_CREATE && state != ST_EQUIP) r_clouds(gtime);
+    if (!previa) r_sky();
+    if (!previa) world_draw_skyline();
+    if (!previa) r_clouds(gtime);
     PROF_MARK(0);
     plat_where_game = "DESENHO DO TERRENO";
-    if (state != ST_CREATE && state != ST_EQUIP) world_draw_terrain();
+    if (!previa) world_draw_terrain();
     PROF_MARK(1);
     plat_where_game = "DESENHO DOS OBJETOS";
-    if (state != ST_CREATE && state != ST_EQUIP) world_draw_objects();
+    if (!previa) world_draw_objects();
     plat_where_game = "DESENHO DAS ARVORES";
-    if (state != ST_CREATE && state != ST_EQUIP) world_draw_plants();
+    if (!previa) world_draw_plants();
     plat_where_game = "DESENHO DA AGUA";
-    if (state != ST_CREATE && state != ST_EQUIP) world_draw_water_fx(gtime);
+    if (!previa) world_draw_water_fx(gtime);
     plat_where_game = "DESENHO DOS TUFOS E PEDRAS";
-    if (state != ST_CREATE && state != ST_EQUIP) world_draw_clutter();
+    if (!previa) world_draw_clutter();
     plat_where_game = "DESENHO DOS BAUS";
-    if (state != ST_CREATE && state != ST_EQUIP) draw_chests();
-    if (state != ST_CREATE && state != ST_EQUIP && sq_state[SQ_MACHADO] == 1) {
+    if (!previa) draw_chests();
+    if (!previa && sq_state[SQ_MACHADO] == 1) {
         float sx, sz, yy;
         world_quest_site(SQ_MACHADO, &sx, &sz);
         if (dist2d(pl.x, pl.z, sx, sz) < 45.0f) {
@@ -5770,87 +5304,68 @@ void game_render(void)
     PROF_MARK(2);
     skin_stat_reset();
     plat_where_game = "DESENHO DOS MORADORES";
-    if (state != ST_CREATE && state != ST_EQUIP) draw_villagers();
+    if (!previa) draw_villagers();
     PROF_MARK(8);                       /* moradores */
     plat_where_game = "DESENHO DOS INIMIGOS";
-    if (state != ST_CREATE && state != ST_EQUIP) { draw_enemies(); draw_arrows(); }
+    if (!previa) { draw_enemies(); draw_arrows(); }
     PROF_MARK(9);                       /* NPC e inimigos */
     plat_where_game = "DESENHO DO HEROI";
     if (state != ST_TITLE && dlg_blend < 0.6f) draw_player();
+    skin_heads_flush();
     if (state == ST_PLAY) draw_combat_fx();
-    if (state == ST_CREATE) draw_create();
-#ifdef HOST_BUILD
-    if (state == ST_EQUIP && !getenv("EQZOOM")) draw_equip();
-#else
-    if (state == ST_EQUIP) draw_equip();
-#endif
-    if (state != ST_CREATE && state != ST_EQUIP) draw_shadows();
+    if (!previa) draw_shadows();
     PROF_MARK(7);                       /* heroi (e telas de criacao/equipamento) */
     plat_where_game = "DESENHO DOS EFEITOS";
-    if (state != ST_CREATE && state != ST_EQUIP) draw_effects();
+    if (!previa) draw_effects();
 
-    switch (state) {
-    case ST_TITLE:
-        font_draw_centered(W * 0.5f + 3, H * 0.2f + 3, 5, "LENDAS DO NORTE", 30, 24, 16, 0);
-        font_draw_centered(W * 0.5f, H * 0.2f, 5, "LENDAS DO NORTE", 245, 214, 120, 0);
-        font_draw_centered(W * 0.5f, H * 0.2f + 70, 2, "UMA AVENTURA PARA PLAYSTATION 2", 235, 235, 230, 1);
-        if (save_exists) {
-            font_draw_centered(W * 0.5f, H * 0.68f, 2, "X: CONTINUAR (MEMORY CARD)", 255, 255, 255, 1);
-            font_draw_centered(W * 0.5f, H * 0.68f + 30, 2, "START: NOVO JOGO", 220, 216, 200, 1);
-        } else if (((int)(gtime * 2.0f)) % 2 == 0)
-            font_draw_centered(W * 0.5f, H * 0.72f, 2, "PRESSIONE START", 255, 255, 255, 1);
-        break;
-    case ST_PLAY:
 #ifdef HOST_BUILD
-        if (getenv("NOHUD")) break;
+    if (!getenv("NOHUD"))
 #endif
-        draw_hud(); draw_lock_hud(); break;
+    switch (state) {
+    case ST_TITLE: draw_title(); break;
+    case ST_PLAY: draw_hud(); break;
+    case ST_CREATE: draw_create(); break;
+    case ST_EQUIP: draw_equip(); break;
+    case ST_PAUSE: draw_pause(); break;
     case ST_DIALOG: draw_dialog(); break;
     case ST_SHOP: draw_shop(); break;
-    case ST_DEAD:
-        if (dead_el < 1.3f) break;
-        plat_rect(0, H * 0.13f, W, 110, 20, 8, 8);
-        font_draw_centered(W * 0.5f, H * 0.13f + 18, 4, "VOCÊ MORREU", 220, 50, 40, 0);
-        font_draw_centered(W * 0.5f, H * 0.13f + 74, 2, "[X] DESPERTAR NA VILA", 230, 220, 210, 0);
-        break;
-    case ST_END:
-        panel(60, H * 0.25f, W - 120, 200, 22, 20, 18);
-        font_draw_centered(W * 0.5f, H * 0.25f + 20, 3, "MISSÃO CONCLUÍDA", 245, 210, 110, 0);
-        font_draw_centered(W * 0.5f, H * 0.25f + 70, 2,
-                           "PEDRAFRIA ESTÁ A SALVO.\nOBRIGADO POR JOGAR ESTA DEMO!", 235, 232, 222, 0);
-        font_draw_centered(W * 0.5f, H * 0.25f + 160, 2, "[X] CONTINUAR EXPLORANDO", 160, 156, 146, 0);
-        break;
+    case ST_DEAD: draw_dead(); break;
+    case ST_END: draw_end(); break;
     default: break;
     }
 
     PROF_MARK(4);
-    if (show_perf) {
-        char pb[96];
+    if (show_perf) {     /* embaixo da barra do chefe, a direita */
+        char pb[112];
+        const Cor am = cor(255, 246, 150, 255);
         /* EE = calculo do quadro; GS = espera pelo desenho do quadro anterior (VU1 + GS) */
-        sprintf(pb, "%d FPS  EE %d MS  GS %d MS  %d+%d TRI%s  %.1fMB", (int)(fps_avg + 0.5f),
+        sprintf(pb, "%d FPS   EE %d ms   GS %d ms   %d+%d tri%s   %.1f MB", (int)(fps_avg + 0.5f),
                 (int)(plat_work_ms() + 0.5f), (int)(plat_wait_ms() + 0.5f), r_tri_count, vu1_tri_count(),
-                vu1_active() ? " VU1" : "", plat_free_mb());
-        font_draw(W - (float)font_width(pb, 1) - 10, 46, 1, pb, 255, 255, 120);
+                vu1_active() ? "" : " sem VU1", plat_free_mb());
+        ui_texto(1240, 196, 20, pb, am, 2, 0.0f);
 #ifndef HOST_BUILD
         /* onde vai o tempo do EE: logica, terreno, cenario, personagens, efeitos+HUD */
         {   /* arvores: em 3D + de longe (impostores) e ate onde vai o 3D */
             int am_, as_; float ad_;
             world_plants_stats(&am_, &as_, &ad_);
-            sprintf(pb, "LOG %.1f  TER %.1f  CEN %.1f  PER %.1f  HUD %.1f  ARV %d+%d %dM%s", prof_ms[5], prof_ms[0],
+            sprintf(pb, "LOG %.1f  TER %.1f  CEN %.1f  PER %.1f  HUD %.1f  ARV %d+%d %dm%s", prof_ms[5], prof_ms[0],
                     prof_ms[1], prof_ms[6] + prof_ms[7] + prof_ms[8], prof_ms[3], am_, as_, (int)ad_,
                     plat_tex_ok() ? "" : "  SEM VRAM");
         }
-        font_draw(W - (float)font_width(pb, 1) - 10, 60, 1, pb, 255, 255, 120);
+        ui_texto(1240, 220, 20, pb, am, 2, 0.0f);
         /* personagens: moradores, NPC+inimigos, heroi; fila do GS; partes desenhadas pelo EE e malhas da VU1 */
         sprintf(pb, "MOR %.1f  OUT %.1f  JOG %.1f  FILA %.1f  EE %d/%d P%d  VU %d F%d", prof_ms[7], prof_ms[8], prof_ms[6],
                 plat_queue_ms(), skin_stat_ee(), skin_stat_full(), skin_stat_part(), vu1_mesh_count(), vu1_fail_count);
-        font_draw(W - (float)font_width(pb, 1) - 10, 74, 1, pb, 255, 255, 120);
+        ui_texto(1240, 244, 20, pb, am, 2, 0.0f);
 #endif
         audio_debug(pb, sizeof(pb));      /* musica tocando, memoria dela e vezes que faltou dado do disco */
         { int n_ = (int)strlen(pb); snprintf(pb + n_, sizeof(pb) - n_, "  VU REINICIOU %d GS %d", vu1_hang_count, plat_gpu_resets); }
-        font_draw(W - (float)font_width(pb, 1) - 10, 88, 1, pb, 255, 255, 120);
+        ui_texto(1240, 268, 20, pb, am, 2, 0.0f);
     }
-    if (filtro == 1 || filtro == 2) { float yy; for (yy = 0; yy < H; yy += filtro == 1 ? 3 : 4) plat_rect(0, yy, W, 1, 0, 0, 0); }
+    if (filtro == 1 || filtro == 2) {     /* linhas da TV: escurecem uma linha a cada 3 ou 4 */
+        float yy, passo_ = filtro == 1 ? 6.0f : 8.0f;
+        for (yy = 0; yy < 896.0f; yy += passo_) ui_topo(0, yy, 1280, 2, cor(0, 0, 0, filtro == 1 ? 150 : 84));
+    } else if (filtro == 3) ui_topo(0, 0, 1280, 896, cor(255, 150, 60, 22));
     plat_end();
 }
 

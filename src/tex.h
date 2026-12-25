@@ -21,10 +21,12 @@ enum {
     TX_OUTFIT,   /* roupa que o heroi esta usando: 256x256 trocada na hora (plat_tex_set), sem mipmap */
     TX_NPC,      /* roupa do morador ou bandido sendo desenhado: 256x256 com mipmaps (plat_outfit_npc) */
     TX_NPCFAR,   /* a mesma vaga vista a partir do nivel de 128x128 (quem esta longe) */
+    TX_HEAD,     /* a mesma vaga com a imagem de uma cabeca (cabeca.h): rosto, olhos e cabelo; so muda o ajuste do mipmap */
+    TX_HEADFAR,  /* cabeca a partir do nivel de 128x128: o normal durante o jogo (so 22 KB por envio) */
     TX_COUNT
 };
 /* vagas de roupa: usam o laco de skinning com textura da VU1 */
-#define TX_IS_FIT(t) ((t) == TX_OUTFIT || (t) == TX_NPC || (t) == TX_NPCFAR)
+#define TX_IS_FIT(t) ((t) >= TX_OUTFIT && (t) <= TX_HEADFAR)
 
 typedef struct {
     int w, h;

@@ -44,6 +44,8 @@ void vu1_set_ambient_tint(float r, float g, float b, float amt);   /* noite (0 =
 extern int vu1_fail_count;            /* malhas que nao couberam na memoria (medidor) */             /* devolve o indice da malha, ou -1 */
 /* troca a cor de um vertice ja gravado (aparencia do heroi) */
 void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b);
+/* lotes com a textura da cabeca passam a usar tex (TX_HEAD ou TX_HEADFAR) */
+void vu1_mesh_head_tex(int mesh, int tex);
 /* luz das fogueiras nos vertices com textura de uma malha estatica (posicoes no mundo): soma uma luz pontual
    (L = x, y, z, raio, r, g, b) com queda suave e meia-Lambert. A VU soma isso depois da tinta da noite; aqui a soma e
    limitada para a cor final nao passar de 255. vu1_mesh_lamps poe so a luz dos lampioes, com forca k (0 = nada) e glass nos vidros */
@@ -72,6 +74,10 @@ void vu1_set_camera(const float view[12], float fx, float fy, float cx, float cy
                     const float light_view[3]);
 /* geometria estatica (terreno, cenario) ja iluminada: matriz = camera */
 void vu1_draw_static(int mesh);
+/* matrizes do ultimo vu1_begin_skinned (valem ate o fim do quadro) e a volta a elas, para desenhar mais tarde outra parte do mesmo
+   personagem sem refazer a pose (as cabecas, ver skin.c) */
+const float *vu1_skin_block(int *qw);
+void vu1_skin_again(const float *blk, int qw);
 /* personagem: matrizes osso->camera (3x4 por linha) */
 void vu1_begin_skinned(const float (*bone_view)[12], int nbones, float kd,
                        float tint_r, float tint_g, float tint_b, float tint_amt);

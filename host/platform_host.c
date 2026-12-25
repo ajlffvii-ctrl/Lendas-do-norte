@@ -8,9 +8,15 @@
 #include <time.h>
 #include "../src/platform.h"
 #include "../src/tex.h"
+#include "../src/ui_data.h"
 
-#define W 640
-#define H 448
+/* -DHOST_W=1280 -DHOST_H=896: o mesmo jogo no dobro do tamanho (para ver os menus de perto) */
+#ifndef HOST_W
+#define HOST_W 640
+#define HOST_H 448
+#endif
+#define W HOST_W
+#define H HOST_H
 
 static unsigned char fb[H][W][3];
 static float zb[H][W];
@@ -284,11 +290,110 @@ static void tspr_flush(void)
     ntspr = 0;
 }
 
+/* desenho 2D (HUD e menus): como no PS2, no fim do quadro e em quatro grupos */
+#define MAX_UI 1700
+typedef struct { UiV v[4]; unsigned char cam, ret; } UiQ;
+static UiQ uiq[MAX_UI];
+static int nui;
+int host_ui_max;
+
+void plat_ui_quad(int camada, const UiV *v)
+{
+    if (nui >= MAX_UI) return;
+    memcpy(uiq[nui].v, v, sizeof(uiq[0].v)); uiq[nui].cam = (unsigned char)camada; uiq[nui++].ret = 0;
+}
+void plat_ui_rect(int camada, const UiV *a, const UiV *b)
+{
+    UiV v[4];
+    if (nui >= MAX_UI) return;
+    v[0] = v[1] = v[2] = v[3] = *a;
+    v[1].x = v[3].x = b->x; v[1].u = v[3].u = b->u; v[2].y = v[3].y = b->y; v[2].v = v[3].v = b->v;
+    plat_ui_quad(camada, v);
+}
+
+/* ponto do atlas (com filtro bilinear) -> cor e opacidade, 128 = neutro */
+static void ui_ponto(int cam, float u, float v, float o[4])
+{
+    float fu = u - 0.5f, fv = v - 0.5f, ax, ay;
+    int x0 = (int)floorf(fu), y0 = (int)floorf(fv), i, k, let = cam >= UI_LETRA;
+    int aw = let ? UI_LW : UI_IW, ah = let ? UI_LH : UI_IH;
+    ax = fu - (float)x0; ay = fv - (float)y0;
+    o[0] = o[1] = o[2] = o[3] = 0.0f;
+    for (i = 0; i < 4; i++) {
+        int x = x0 + (i & 1), y = y0 + (i >> 1), c;
+        float w = ((i & 1) ? ax : 1.0f - ax) * ((i >> 1) ? ay : 1.0f - ay);
+        unsigned p;
+        x = x < 0 ? 0 : x >= aw ? aw - 1 : x; y = y < 0 ? 0 : y >= ah ? ah - 1 : y;
+        if (let) { c = ui_letras_img[(y * aw + x) >> 1]; c = (x & 1) ? c >> 4 : c & 15; p = ui_letras_pal[(cam == UI_MASC ? 16 : 0) + c]; }
+        else { c = ui_icones_img[y * aw + x]; c = (c & ~0x18) | ((c & 0x08) << 1) | ((c & 0x10) >> 1); p = ui_icones_pal[(cam == UI_CINZA ? 256 : 0) + c]; }
+        for (k = 0; k < 4; k++) o[k] += w * (float)((p >> (8 * k)) & 255);
+    }
+}
+
+static void ui_tri(int cam, const UiV *a, const UiV *b, const UiV *c)
+{
+    float area = edge(a->x, a->y, b->x, b->y, c->x, c->y);
+    int minx, maxx, miny, maxy, x, y, k;
+    if (fabsf(area) < 1e-6f) return;
+    if (area < 0.0f) { const UiV *t = b; b = c; c = t; area = -area; }
+    minx = (int)floorf(fminf(a->x, fminf(b->x, c->x))); maxx = (int)fmaxf(a->x, fmaxf(b->x, c->x)) + 1;
+    miny = (int)floorf(fminf(a->y, fminf(b->y, c->y))); maxy = (int)fmaxf(a->y, fmaxf(b->y, c->y)) + 1;
+    if (minx < 0) minx = 0;
+    if (miny < 0) miny = 0;
+    if (maxx > W) maxx = W;
+    if (maxy > H) maxy = H;
+    for (y = miny; y < maxy; y++)
+        for (x = minx; x < maxx; x++) {
+            /* cada ponto cai num triangulo so: a borda de cima e a da esquerda contam (como no GS) */
+            const UiV *V[3];
+            float px = (float)x + 0.5f, py = (float)y + 0.5f, w[3], col[4], t[4], al;
+            int in = 1;
+            V[0] = a; V[1] = b; V[2] = c;
+            for (k = 0; k < 3 && in; k++) {
+                const UiV *p = V[(k + 1) % 3], *q = V[(k + 2) % 3];
+                float dx = q->x - p->x, dy = q->y - p->y;
+                w[k] = edge(p->x, p->y, q->x, q->y, px, py);
+                if (w[k] < 0.0f || (w[k] == 0.0f && !(dy < 0.0f || (dy == 0.0f && dx > 0.0f)))) in = 0;
+            }
+            if (!in) continue;
+            for (k = 0; k < 3; k++) w[k] /= area;
+            col[0] = w[0] * a->r + w[1] * b->r + w[2] * c->r; col[1] = w[0] * a->g + w[1] * b->g + w[2] * c->g;
+            col[2] = w[0] * a->b + w[1] * b->b + w[2] * c->b; col[3] = w[0] * a->a + w[1] * b->a + w[2] * c->a;
+            if (cam != UI_FORMA && cam != UI_TOPO) {
+                ui_ponto(cam, w[0] * a->u + w[1] * b->u + w[2] * c->u, w[0] * a->v + w[1] * b->v + w[2] * c->v, t);
+                for (k = 0; k < 4; k++) col[k] = col[k] * t[k] / 128.0f;
+            }
+            al = col[3] / 128.0f; if (al > 1.0f) al = 1.0f;
+            for (k = 0; k < 3; k++) {
+                float o = (float)fb[y][x][k];
+                o += ((col[k] > 255.0f ? 255.0f : col[k]) - o) * al;
+                fb[y][x][k] = (unsigned char)(o + 0.5f);
+            }
+        }
+}
+
+static void ui_flush(void)
+{
+    static const unsigned char grupo[6] = { 0, 1, 1, 2, 2, 3 };
+    int g, i;
+    if (nui > host_ui_max) host_ui_max = nui;
+    if (nodraw < 0) nodraw = getenv("NODRAW") != 0;
+    for (g = 0; g < 4 && !nodraw; g++)
+        for (i = 0; i < nui; i++) {
+            const UiQ *q = &uiq[i];
+            if (grupo[q->cam] != g) continue;
+            ui_tri(q->cam, &q->v[0], &q->v[1], &q->v[2]);
+            ui_tri(q->cam, &q->v[1], &q->v[3], &q->v[2]);
+        }
+    nui = 0;
+}
+
 void plat_end(void)
 {
     int i;
     tspr_flush();
     fx_flush();
+    ui_flush();
     for (i = 0; i < nsnaps; i++)
         if (snaps[i] == host_frame) {
             char path[256];
@@ -327,11 +432,12 @@ void plat_outfit_npc(const void *image, int far_)
 /* nivel do mipmap pela distancia, como o GS (LOD = log2(z) + log2(densidade / foco)), para as roupas de morador */
 static const TexImage *npc_level(int tex, float q)
 {
-    int k = (int)floorf(log2f(0.25f / (q > 1e-6f ? q : 1e-6f) * 150.0f / 457.0f / ((float)W / 640.0f)) + 0.5f);
-    if (k < (tex == TX_NPCFAR)) k = tex == TX_NPCFAR;
+    int cab = tex == TX_HEAD || tex == TX_HEADFAR, far_ = tex == TX_NPCFAR || tex == TX_HEADFAR;
+    int k = (int)floorf(log2f(0.25f / (q > 1e-6f ? q : 1e-6f) * (cab ? 487.0f : 150.0f) / 457.0f / ((float)W / 640.0f)) + 0.5f);
+    if (k < far_) k = far_;
     return &npc_lv[k > 3 ? 3 : k];
 }
-static const TexImage *tex_get(int tex) { return tex == TX_OUTFIT ? tex_outfit : tex == TX_NPC || tex == TX_NPCFAR ? &npc_lv[0] : &tex_images[tex]; }
+static const TexImage *tex_get(int tex) { return tex == TX_OUTFIT ? tex_outfit : tex >= TX_NPC && tex <= TX_HEADFAR ? &npc_lv[0] : &tex_images[tex]; }
 int plat_tex_ok(void) { return 1; }
 unsigned long long plat_tex0(int tex) { return (tex > 0 && tex < TX_COUNT && (tex != TX_OUTFIT || tex_outfit)) ? 1ull : 0ull; }
 int plat_tex_queue(int tex) { return plat_tex0(tex) != 0; }
@@ -367,7 +473,7 @@ void plat_tri_tex(const SV *a, const SV *b, const SV *c, int tex)
     host_tris++;
     if (nodraw) return;
     t = tex_get(tex);
-    if (tex == TX_NPC || tex == TX_NPCFAR) t = npc_level(tex, (a->q + b->q + c->q) / 3.0f);
+    if (tex >= TX_NPC && tex <= TX_HEADFAR) t = npc_level(tex, (a->q + b->q + c->q) / 3.0f);
     if (!t || !t->w) { plat_tri(a, b, c); return; }
     area = edge(a->x, a->y, b->x, b->y, c->x, c->y);
     if (area == 0.0f) return;
