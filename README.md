@@ -466,7 +466,8 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
   gráfico é reiniciado (contado no HUD como `GS`) em vez de congelar o jogo; se ainda assim o jogo parar, um vigia
   mostra uma tela com a etapa, os registradores do DMA/VIF/GIF/GS e o PC do EE (endereços do `lendas.elf`)
 - `host/`: versão de teste para PC, que gera capturas de tela. `ROBO=1 SCRIPT=host/roteiro_missao.txt host/lendas_host` joga a
-  missão inteira sozinho (no fim deve mostrar `st=5 q=5 boss=1 amu=1`)
+  missão inteira sozinho (no fim deve mostrar `st=5 q=5 boss=1 amu=1`); `ROBO=7160` com `host/roteiro_cemiterio.txt` mata lobos
+  pelo mapa e depois fica parado no cemitério, para conferir que os mortos continuam atacando (a vida tem de cair)
 
 ## Equipamentos
 

@@ -1237,11 +1237,36 @@ static float stk_x, stk_z, stk_len;       /* analogico esquerdo no mundo */
 static float hit_poise = 12.0f;
 static int hit_fl, hit_side = 1;
 
+/* larga o golpe que estava dando */
+static void enemy_drop(Enemy *e)
+{
+    e->atk = e->atk_next = 0; e->atk_anim = 0.0f; e->pending = 0; e->aim_t = 0.0f; e->hop_t = 0.0f; e->glint = 0.0f;
+}
+
+/* renasceu ou saiu da terra: nada do que fazia quando morreu pode voltar com ele */
+static void enemy_fresh(Enemy *e)
+{
+    enemy_drop(e);
+    e->alive = 1; e->hp = e->maxhp; e->aggro = 0; e->foe = 0; e->dead_t = e->alert = e->hurt = e->shot_t = e->move = 0.0f;
+    e->leap = e->slam = e->far_t = 0.0f; e->golpes = e->stag = e->rage = e->flinch_n = 0;
+    e->stun_t = e->stop_t = e->open_t = e->poise = e->vx = e->vz = e->orbit = e->orbit_t = e->flinch_cd = e->flinch_tm =
+        e->stuck = e->side_t = 0.0f;
+    e->atk_cd = 0.8f;
+}
+
+/* esta no meio de um golpe contra o jogador? So conta quem esta na luta: um lobo que morreu no meio do bote e renasceu do
+   outro lado do mapa ja segurou para sempre a vez dos outros, e ninguem mais atacava */
+static int enemy_striking(const Enemy *e)
+{
+    return e->alive && e->aggro && !e->foe && !e->boss && (e->atk || (kinds[e->type].beast && e->atk_anim > 0.0f)) &&
+           dist2d(pl.x, pl.z, e->x, e->z) < 14.0f;
+}
+
 /* inimigo sem acao por um tempo; de frente para quem bateu (os clipes andam para tras) */
 static void enemy_stun(Enemy *e, int clip, float secs, float spd)
 {
     float a = wrap_angle(atan2f(pl.x - e->x, pl.z - e->z) - e->yaw);
-    e->atk = e->atk_next = 0; e->atk_anim = 0.0f; e->pending = 0; e->aim_t = 0.0f; e->hop_t = 0.0f; e->glint = 0.0f;
+    enemy_drop(e);
     e->stun_clip = clip; e->stun_t = secs;
     if (!dmg_by_guard) e->yaw = wrap_angle(e->yaw + clampf(a, -1.4f, 1.4f));
     skin_play(&e->sa, clip, 1, spd);
@@ -1324,7 +1349,8 @@ static void enemy_damage(Enemy *e, float dmg, float kx, float kz)
 
     e->alive = 0;
     e->slam = 0.0f;
-    e->atk = 0; e->stun_t = e->hop_t = e->open_t = e->glint = 0.0f; e->poise = 0.0f;
+    enemy_drop(e);
+    e->stun_t = e->open_t = 0.0f; e->poise = 0.0f;
     skin_play(&e->sa, CLIP_DEATH, 1, 1.0f);
     e->dead_t = 0.0f;
     if (e->fl & EF_CEM) {
@@ -2420,12 +2446,8 @@ static void leap_start(Enemy *e, float x, float z);
 static void rise_start(Enemy *e, float k)
 {
     if (e->boss) e->maxhp = BOSS_HP * (1.0f + 0.1f * (float)(pl.level - 1));
-    e->alive = 1; e->dead_t = 0.0f; e->hp = e->maxhp; e->aggro = 0; e->alert = 0.0f; e->hurt = 0.0f;
-    e->atk_cd = 0.8f; e->atk_anim = 0.0f; e->pending = 0; e->foe = 0; e->move = 0.0f;
+    enemy_fresh(e);
     e->rise = RISE_T / k; e->rise_k = k;
-    e->leap = e->slam = e->far_t = 0.0f; e->golpes = e->stag = e->rage = 0;
-    e->atk = e->atk_next = e->flinch_n = 0;
-    e->stun_t = e->stop_t = e->open_t = e->hop_t = e->poise = e->vx = e->vz = e->glint = e->flinch_cd = 0.0f;
     e->yaw = atan2f(pl.x - e->x, pl.z - e->z);
     e->y = world_height(e->x, e->z);
     skin_play(&e->sa, CLIP_RISE, 1, k);
@@ -2821,7 +2843,7 @@ static void update_enemies(float dt)
     }
 #endif
     for (i = 0; i < n_en; i++)                 /* quantos estao batendo no jogador agora */
-        if (en[i].alive && !en[i].foe && !en[i].boss && (en[i].atk || (kinds[en[i].type].beast && en[i].atk_anim > 0.0f))) atacando++;
+        if (enemy_striking(&en[i])) atacando++;
     for (i = 0; i < n_en; i++) {
         Enemy *e = &en[i];
         float dx, dz, d, spd, range, aggro_r, dmg, cd, edt = dt;
@@ -2842,7 +2864,7 @@ static void update_enemies(float dt)
             e->home_t -= dt;
             if (e->home_t <= 0.0f && !e->qtag && dist2d(pl.x, pl.z, e->homex, e->homez) > 80.0f) {
                 e->x = e->homex; e->z = e->homez; e->y = world_height(e->x, e->z);
-                e->hp = e->maxhp; e->alive = 1; e->aggro = 0; e->dead_t = 0.0f; e->alert = 0.0f;
+                enemy_fresh(e);
                 skin_play(&e->sa, CLIP_IDLE, 1, 1.0f);
             }
             continue;
@@ -2858,7 +2880,8 @@ static void update_enemies(float dt)
             if (!e->boss && !e->qtag && e->dead_t > (e->type == EN_DRAUGR ? 4.0f - 3.0f * noite : 4.0f)) {
                 float x = 85.0f + rnd() * 854.0f, z = 85.0f + rnd() * 854.0f;   /* longe da cordilheira */
                 if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) > 35.0f && dist2d(x, z, pl.x, pl.z) > 60.0f && dist2d(x, z, CEM_X, CEM_Z) > 40.0f) {
-                    e->x = x; e->z = z; e->hp = e->maxhp; e->alive = 1; e->aggro = 0; e->dead_t = 0.0f;
+                    e->x = x; e->z = z;
+                    enemy_fresh(e);
                     skin_play(&e->sa, CLIP_IDLE, 1, 1.0f);
                 }
             } }
@@ -2926,7 +2949,7 @@ static void update_enemies(float dt)
         if (e->shot_t > 0.0f) e->shot_t -= dt;
 
         e->move = 0.0f;
-        livre = atacando < 2;
+        livre = e->boss || atacando < 2;
         if (!e->aggro || state != ST_PLAY) e->atk = e->atk_next = 0;
         if (e->stun_t > 0.0f) {            /* levou: o corpo anda com o clipe */
             float rx, rz, sc = e->boss ? 1.3f : 1.0f;
@@ -2960,7 +2983,7 @@ static void update_enemies(float dt)
             j = e->atk != 0 || e->atk_anim > 0.0f;
             if (kinds[e->type].beast) beast_fight(e, d, dx, dz, cd, spd, range, livre, dt);
             else enemy_fight(e, i, d, dx, dz, dmg, cd, spd, livre, edt, dt);
-            if (!j && !e->foe && !e->boss && (e->atk || e->atk_anim > 0.0f)) atacando++;
+            if (!j && enemy_striking(e)) atacando++;
         } else {
             /* vagar perto de casa */
             e->wander_t -= dt;
@@ -4587,7 +4610,9 @@ void game_update(const Input *in, float dt)
     if (pressed & BTN_START) { state = ST_PAUSE; return; }
 
 #ifdef HOST_BUILD
-    if (getenv("ROBO")) {      /* teste (host/roteiro_missao.txt): nao morre e golpeia sempre o inimigo mais perto */
+    extern int host_frame;
+    if (getenv("ROBO") && (atoi(getenv("ROBO")) < 2 || host_frame < atoi(getenv("ROBO")))) {
+        /* teste (host/roteiro_missao.txt): nao morre e golpeia sempre o inimigo mais perto; ROBO=n para no quadro n */
         float d, bd = 5.0f;
         pl.hp = pl.maxhp;
         for (i = 0; i < n_en; i++)
