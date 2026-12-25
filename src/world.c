@@ -2801,10 +2801,11 @@ float world_cam_lamps(int i, V3 p, V3 dir, float dist)
     for (k = 0; k < 4 && prop_lamps[o->model][k][1] >= 0.0f; k++) {
         const float *l = prop_lamps[o->model][k];
         V3 e = v3sub(obj_point(o, l[0], l[1], l[2]), p);
-        float t = v3dot(e, dir), d2 = v3dot(e, e) - t * t, r2 = LAMP_CAM_R * LAMP_CAM_R - d2;
+        float t = v3dot(e, dir), d2 = v3dot(e, e) - t * t, r2 = LAMP_CAM_R * LAMP_CAM_R - d2, r;
         if (t < 0.0f || r2 <= 0.0f) continue;
-        t -= sqrtf(r2);
-        if (t < dist) dist = t > 0.7f ? t : 0.7f;
+        r = sqrtf(r2);
+        if (dist > t + r && d2 > 0.09f) continue;              /* ela ja fica bem atras dele, e ele nao tapa o heroi */
+        if (t - r < dist) dist = t - r > 0.7f ? t - r : 0.7f;
     }
     return dist;
 }
