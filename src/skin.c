@@ -1209,10 +1209,16 @@ int skin_variant_level(int vi) { return !skin_variant_ready(vi) ? 0 : (variants[
 const SkinModel *skin_variant_model(int v) { return variants[v].m; }
 static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale,
                         Col tint, float amt, unsigned parts, const SkinLook *look, const Variant *var);
-void skin_draw_variant_hide(int v, const SkinAnim *a, V3 pos, float yaw, float scale, unsigned hide)
+void skin_draw_variant_hide_tint(int v, const SkinAnim *a, V3 pos, float yaw, float scale, unsigned hide,
+                                 Col tint, float amt)
 {
     const Variant *var = &variants[v];
-    draw_common(var->m, a, pos, yaw, scale, col(0, 0, 0), 0.0f, var->parts & ~hide, &var->look, var);
+    draw_common(var->m, a, pos, yaw, scale, tint, amt, var->parts & ~hide, &var->look, var);
+}
+
+void skin_draw_variant_hide(int v, const SkinAnim *a, V3 pos, float yaw, float scale, unsigned hide)
+{
+    skin_draw_variant_hide_tint(v, a, pos, yaw, scale, hide, col(0, 0, 0), 0.0f);
 }
 
 /* mandibula: osso dela = cabeca * giro em torno do eixo x na articulacao (abre o queixo para baixo) */
@@ -1349,10 +1355,15 @@ void skin_draw(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float s
     draw_common(m, a, pos, yaw, scale, tint, amt, parts, look, 0);
 }
 
-void skin_draw_variant(int v, const SkinAnim *a, V3 pos, float yaw, float scale)
+void skin_draw_variant_tint(int v, const SkinAnim *a, V3 pos, float yaw, float scale, Col tint, float amt)
 {
     const Variant *var = &variants[v];
-    draw_common(var->m, a, pos, yaw, scale, col(0, 0, 0), 0.0f, var->parts, &var->look, var);
+    draw_common(var->m, a, pos, yaw, scale, tint, amt, var->parts, &var->look, var);
+}
+
+void skin_draw_variant(int v, const SkinAnim *a, V3 pos, float yaw, float scale)
+{
+    skin_draw_variant_tint(v, a, pos, yaw, scale, col(0, 0, 0), 0.0f);
 }
 
 

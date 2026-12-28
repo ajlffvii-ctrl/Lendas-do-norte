@@ -209,6 +209,10 @@ int  skin_variant_ready(int v);
 void skin_draw_variant(int v, const SkinAnim *a, V3 pos, float yaw, float scale);
 /* como skin_draw_variant, sem as partes em hide (ex.: palpebras fora da piscada) */
 void skin_draw_variant_hide(int v, const SkinAnim *a, V3 pos, float yaw, float scale, unsigned hide);
+/* como skin_draw_variant, misturando tint com quantidade amt (ex.: corpo morto dissolvendo na neblina) */
+void skin_draw_variant_tint(int v, const SkinAnim *a, V3 pos, float yaw, float scale, Col tint, float amt);
+void skin_draw_variant_hide_tint(int v, const SkinAnim *a, V3 pos, float yaw, float scale, unsigned hide,
+                                 Col tint, float amt);
 void skin_anchors(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale, V3 out[ANC_COUNT]);
 /* osso no mundo (ultimo pose desse modelo): um ponto p da pose de ligacao preso ao osso vai para
    o->t + o->c[0]*p.x + o->c[1]*p.y + o->c[2]*p.z (render.h: m_pt). Para armas desenhadas a parte (arco, adaga) */

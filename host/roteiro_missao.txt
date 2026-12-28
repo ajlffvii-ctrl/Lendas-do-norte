@@ -5,6 +5,7 @@
 20 none 0 0 0 0
 2 START 0 0 0 0
 20 none 0 0 0 0
+2 CROSS 0 0 0 0
 @tp 487.0 519.3 0.00
 10 none 0 0 0 0
 2 SQUARE 0 0 0 0

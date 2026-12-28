@@ -274,6 +274,7 @@ static void hud_mira(void)
     ui_losango(sx, sy, 4, UC_BRANCO);
 }
 
+static float hud_alfa = 1.0f;   /* < 1 so no fim da cutscene, o HUD entrando suave */
 static void hud_avisos(void)
 {
     float y = 214;
@@ -289,7 +290,7 @@ static void hud_avisos(void)
         const char *p = strstr(notice, ": "), *t = p ? p + 2 : notice;
         float a = suave((3.0f - notice_t) / 0.4f) * suave(notice_t / 0.6f), c = 46.0f, w = ui_largura(c, t, 0.16f);
         if (w > 1040.0f) { c *= 1040.0f / w; w = 1040.0f; }
-        ui_modo(a, 0, 0);
+        ui_modo(a * hud_alfa, 0, 0);
         if (p) {
             char b[64];
             int n = (int)(p - notice);
@@ -300,7 +301,7 @@ static void hud_avisos(void)
         ui_texto(640, 286, c, t, UC_TINTA, 1, 0.16f);
         ui_fio(640 - 210, 326, 420, cor_a(UC_TINTA, 0.8f), 0.4f, 0.6f);
         ui_losango(640, 326, 6, UC_TINTA);
-        ui_modo(1, 0, 0);
+        ui_modo(hud_alfa, 0, 0);
     }
 }
 
@@ -313,11 +314,12 @@ static void hud_acao(const char *s)
     ui_texto(640 - w * 0.5f + 42, 562, 27, s, UC_TINTA, 0, 0.06f);
 }
 
-static void draw_hud(void)
+static void draw_hud(float alfa)
 {
     char buf[64];
     int i, c = near_chest();
-    ui_modo(1, 0, 0);
+    hud_alfa = alfa;
+    ui_modo(alfa, 0, 0);
     ui_leque(0, 896, 520, 330, 270, 360, cor(0, 0, 0, 112));
     hud_bussola();
     hud_atalhos(158, 744, 0);
@@ -333,9 +335,9 @@ static void draw_hud(void)
         if (quest != oq || wolves_killed != ow) { oq = quest; ow = wolves_killed; ot = gtime; }
         t = gtime - ot;
         if (t >= 0.0f && t < 4.5f && fant[1] >= 1.0f) {
-            ui_modo(suave(t / 0.4f) * suave((4.5f - t) / 0.6f), 0, 0);
+            ui_modo(alfa * suave(t / 0.4f) * suave((4.5f - t) / 0.6f), 0, 0);
             ui_texto(640, 116, 25, objective(), UC_TINTA, 1, 0.10f);
-            ui_modo(1, 0, 0);
+            ui_modo(alfa, 0, 0);
         }
     }
     if (near_npc()) hud_acao("FALAR COM BJORN");
@@ -343,7 +345,7 @@ static void draw_hud(void)
         const Villager *v = &vil[near_villager()];
         sprintf(buf, "FALAR COM %s, %s", v->name, v->role);
         hud_acao(buf);
-    } else if (c >= 0) hud_acao("ABRIR BAÚ");
+    } else if (c >= 0 || near_camp_chest() >= 0) hud_acao("ABRIR BAÚ");
     else if (near_axe()) hud_acao("PEGAR O MACHADO DE ERIK");
     for (i = 0; i < world_sign_count(); i++) {           /* placas da estrada: o nome aparece na tabua de perto */
         V3 p;
@@ -803,12 +805,7 @@ static void update_create(const Input *in, unsigned pressed, float dt)
     gira_heroi(in, dt);
     cria_k = clampf(cria_k + (create_row >= CR_CABELO && create_row <= CR_OLHOS ? dt : -dt) / 0.55f, 0.0f, 1.0f);
     if ((pressed & BTN_START) || ((pressed & BTN_CROSS) && create_row == CR_COMECAR)) {
-        state = ST_PLAY;
-        pl.yaw = 0.0f;
-        cam_yaw = 0.0f;
-        cam_pitch = 0.2f;
-        notice_show("PEDRAFRIA");
-        cur_place = 0;
+        cutscene_start();
     } else if (pressed & BTN_CROSS) create_row += create_row == CR_CABELO && hero_sex ? 2 : 1;
 }
 
@@ -989,4 +986,21 @@ static void draw_end(void)
     ui_texto(640, 498, 29, "Obrigado por jogar esta demo!", UC_TINTA, 1, 0.03f);
     ui_ajuda(640.0f - 164.0f, 560, 0, p);
     ui_modo(1, 0, 0);
+}
+/* cutscene de chegada: faixas de cinema e aviso para pular (sem dialogos).
+   No plano final as faixas se recolhem e o HUD entra suave, para a passagem
+   ao jogo ser continua, sem corte, com a camera ja no ombro do heroi. */
+static void draw_cut(void)
+{
+    float k = suave((cut_t - 15.0f) / 2.5f);            /* faixas recolhendo */
+    float h = 72.0f * (1.0f - k);
+    ui_modo(1, 0, 0);
+    if (h > 0.5f) {
+        ui_ret(0, 0, 1280, h, cor(0, 0, 0, 255));
+        ui_ret(0, 896.0f - h, 1280, h, cor(0, 0, 0, 255));
+    }
+    if (cut_t < 16.0f)
+        ui_texto(1240, 862, 22, "START: PULAR",
+                 cor_a(cor(220, 214, 196, 200), 1.0f - suave((cut_t - 15.0f) / 1.0f)), 2, 0.10f);
+    if (cut_t >= 16.8f) draw_hud(suave((cut_t - 16.8f) / 1.2f));
 }
