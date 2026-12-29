@@ -1,537 +1,99 @@
-# Lendas do Norte
-
-RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos de mundo aberto.
-
-## Conteúdo da demo
-
-- Mapa aberto de 1 x 1 km: vila de Pedrafria e mais três vilas, florestas densas (cerca de 10 mil árvores e 19 mil arbustos), lago, estradas de terra com sulcos de carroça e o cemitério de Valdrun, cercado por uma cordilheira nevada
-- Câmera em terceira pessoa e combate com golpes próprios para espada, machado, maça e punhos, arco e flecha, defesa, aparar, empurrão,
-  esquiva e bola de fogo, além de corrida, pulo e poções
-- Vida, magia e vigor, com subida de nível pela experiência
-- Lobos (com matilhas nas matas fechadas), ursos, bandidos com adagas e arcos, mortos-vivos que saem da terra (mais numerosos e perigosos à noite) e o chefe Senhor Draugr
-- Missão completa com o NPC Bjorn, bússola com marcador de objetivo e inimigos, baú escondido
-- Criação de personagem: 12 cabelos para cada sexo, 9 barbas, 8 cores de cabelo, 6 tons de pele e 6 cores de olhos
-- Roupas de tecido para o herói, os moradores e os bandidos: moldes costurados e simulados sobre o corpo, com textura própria
-  (as capas estão desligadas por enquanto; `-DLDN_CAPES` liga)
-- Três armaduras (couro, cota de malha e aço) e um capuz de couro que serve com qualquer traje; os mortos-vivos têm roupa própria
-- Câmera colada no ombro estilo Skyrim (L3 alterna) e trava de mira estilo Dark Souls, com barra de vida do chefe
-- Tela limpa: bússola, atalhos do direcional e três barras finas; menus de pausa, equipamentos, lojas e criação no mesmo estilo
-- Textos em português com acentos
-
-## Controles
-
-| Botão | Ação |
-|---|---|
-| Analógico esquerdo | Andar |
-| Analógico direito | Câmera |
-| Quadrado | Sacar / guardar a arma escolhida: a espada (na bainha) com o escudo, ou o arco (nas costas). Com a arma guardada o herói anda e corre normalmente. R1 ou L1 com a arma guardada também sacam |
-| R1 | Toque: golpes leves em sequência de três (não gastam vigor). Segure: golpe forte da arma (25 de vigor). Correndo: ataque com salto (14 de vigor). Logo depois de uma esquiva ou de aparar: estocada. Com o arco: segure para puxar a corda e solte para atirar |
-| L1 (segurar) | Defender de frente, gastando vigor: com o escudo, com a arma atravessada (deixa passar um pouco) ou com os braços. Sem vigor, a defesa cede |
-| L1 (na hora da pancada) | Aparar: a arma do inimigo volta e ele fica de guarda aberta, levando 60% a mais de dano |
-| L1 + R1 | Empurrar com o escudo, ou com um chute se não houver escudo (12 de vigor): desequilibra o inimigo |
-| L2 | Bola de fogo (20 de magia) |
-| R2 (segurar) | Correr |
-| Direcional | Quatro atalhos, mostrados no canto da tela. No começo: cima = cura (+50 vida), baixo = magia (+50 magia), esquerda = vigor (+80 vigor), direita = escolhe entre espada e arco (com a arma na mão, ele guarda uma e saca a outra). Nos equipamentos, Quadrado + uma direção põe ali o item escolhido (poção, arma, escudo, arco ou traje) |
-| X | Esquivar (18 de vigor): rola na direção do analógico; com alvo travado, salta para os lados ou para trás; parado, salta para trás. Perto de alguém ou de um baú, fora de luta: falar, abrir, continuar o diálogo |
-| Triângulo | Pular |
-| Bola | Equipamentos |
-| L3 | Câmera colada no ombro / afastada |
-| R3 (ou Select) | Travar mira no inimigo (o herói anda em guarda, de frente para ele: de lado e para trás); analógico direito troca de alvo |
-| Start | Pausa: situação do herói, equipamentos, missões, controles, opções e salvar o jogo |
-
-## Como compilar (sem PC)
-
-1. Crie um repositório no GitHub e envie todos estes arquivos, incluindo a pasta `.github`.
-2. O GitHub Actions compila sozinho a cada envio. Para rodar manualmente, use **Actions → Compilar para PS2 → Run workflow**.
-3. Ao terminar, baixe o artefato **LendasDoNorte-PS2**. O zip tem só a `LendasDoNorte.iso`, que abre no PS2 pelo OPL e nos
-   emuladores PCSX2, AetherSX2 e NetherSX2. As versões de teste só saem quando marcadas em **Run workflow**, num zip separado.
-
-## Compilar localmente
-
-Com o PS2SDK e o gsKit instalados (ou a imagem Docker `ps2dev/ps2dev`): `make`
-
-## Personagens
-
-Corpos humanos realistas do **Universal Base Characters** e animações da **Universal Animation Library**,
-ambos de [Quaternius](https://quaternius.com), licença CC0 (domínio público). O cenário e as armas são gerados por código.
-
-**Roupas**: três conjuntos (camisa de caçador, camisa de linho e túnica de lã com gorro), cada um no corpo masculino e no
-feminino, feitos por `tools/build_clothes.py` como roupa de verdade:
-
-- moldes 2D (frente, costas, mangas, pernas) costurados em volta do corpo e **simulados** (`tools/simroupa.py`,
-  `tools/geolib.c`): o pano cai, embola em cima do cinto, franze no punho e na boca da bota;
-- cinto, fivela, bolsa, braçadeiras, gola, cordões e gorro montados por cima do pano simulado (`tools/pecas.py`); as **botas**
-  são do **Modular Character Outfits - Fantasy** de [Quaternius](https://quaternius.com/packs/modularcharacteroutfitsfantasy.html)
-  (CC0), repintadas;
-- textura de 256x256 por roupa (`tools/assar.py`, `tools/materiais.py`): trama do tecido, costuras, pespontos, couro gasto e a
-  sombra das dobras tirada da malha de alta resolução;
-- três malhas com a mesma tabela de vértices: herói (~3.900 triângulos), morador de perto (~2.200) e morador de longe
-  (~750, a partir de 7,5 m). As duas leves saem da do herói por `tools/refaz_niveis.py` (`tools/niveis.c`): cada triângulo é tirado na
-  ordem que menos muda a aparência em seis poses do corpo, sem esticar a textura; a roupa é desenhada de vários lados, comparada com a do
-  herói, e onde ficou diferente a redução é refeita;
-- cotovelos e joelhos têm um osso de junta que gira metade da dobra (`pose_joints` em `src/skin.c`), para a manga folgada
-  não murchar quando o braço cruza;
-- `tools/patch_pulsos.py` acerta o encontro da mão com a manga: a pele entra 6 cm na manga (nada de borda aparecendo quando o pulso dobra), a
-  ponta da manga não segue os dedos, e a manga que embolou na simulação é esticada de novo.
-
-Os moradores e os bandidos usam essas mesmas roupas com **tintas por parte** (camisa, calça, couro, botas, gorro): a cor
-multiplica a textura, então cada um tem a sua sem gastar mais memória. No PS2 o herói tem a textura dele fixa na memória de
-vídeo e os outros dividem uma vaga só, trocada no meio do quadro pelo VIF1 (cada textura já fica guardada como pacote pronto
-do GS; quem usa a mesma roupa é desenhado em seguida). As roupas de viajante do começo do jogo são a túnica de lã tingida de
-verde, sem gorro.
-
-O aceno de cumprimento é montado por código em cima do `Idle_Loop` e a conversa usa o `Idle_Talking_Loop` da Universal
-Animation Library.
-
-As **espadas** (ferro e aço longa), o **machado**, a **maça** e os **escudos** (madeira e ferro) são modelados por código em
-`tools/build_armas.py`, com 280 a 550 triângulos cada um e sem furos. A espada na bainha tem só o punho: a lâmina não aparece.
-
-As **armaduras** seguem o mesmo caminho das roupas (camisa simulada por baixo, peças por cima, tudo assado numa textura de
-256x256) e são modeladas por código em `tools/armaduras.py`, a partir de imagens de referência; nenhuma malha ou textura
-delas vem de terceiros:
-
-- **Armadura de couro**: peitoral de um ombro só, placa e correia com fivela no peito, ombreira em três camadas, cinturão em
-  ponta, saiote de tiras com abas laterais e painel da frente, malha de anéis por baixo e braçadeiras; tachas e fivelas são
-  malha de verdade. O saiote nasce por dentro do cinturão e cada lado acompanha a sua coxa;
-- **Cota de malha**: anéis desenhados na textura (acompanham o caimento do pano), ombreiras de couro presas por correia, gola e
-  cinto, com camisa grossa por baixo;
-- **Armadura de aço**: cota escura com barra de couro, ombreiras e braçais de aço, luvas, gola alta, correia no peito, faixa
-  azul e bolsa no cinto;
-- **Capuz de couro**: peça à parte (`FITM_HOOD` em `src/outfit.h`) que vale para todos os trajes: o manto curto cai por cima
-  da roupa que estiver embaixo (`cai_por_cima`), e o gorro da túnica e a gola virada do caçador saem quando ele é posto.
-
-Tiras e peças curvas são planificadas (ARAP) antes de receber a textura, para o couro e os pespontos não esticarem. Peças
-iguais dos dois lados usam a mesma parte da textura (só a do lado esquerdo é pintada). Torvald, o guarda, usa a cota de malha.
-
-Os **mortos-vivos** têm corpo e roupa feitos no mesmo caminho (`add_zumbi`): camisa de botão com mangas dobradas, suspensórios,
-calça de cintura alta com a barra virada, pés descalços, cruz no pescoço, pele doente e cabelo ralo, em três tintas. O **Senhor
-Draugr** veste a armadura de aço escurecida, com faixa vermelha, cabelo e barba brancos. As malhas antigas deles saíram dos
-dados com `tools/patch_draugr.py`.
-
-**Memória**: a versão de perto (a pesada) das malhas de moradores, bandidos e mortos-vivos só existe a menos de 26 m do herói
-e é solta a 40 m; de longe fica só a leve (`skin_variant_stream` em `src/skin.c`). Toda malha da VU1 é guardada em blocos de
-até 32 KB ligados em corrente (`SEG_QW` em `src/vu1.c`) e montada em duas passadas, sem cópia intermediária: a roupa do herói
-tem ~1 MB e, com a memória picotada, às vezes não havia um pedaço livre desse tamanho; aí o EE desenhava o herói sozinho
-(26 ms) e o jogo caía para 20 FPS. Se mesmo assim faltar memória, a malha é tentada de novo a cada 128 quadros, e o chão de
-longe é o primeiro a ceder o lugar. O terreno que aparece na tela fica todo pronto para a VU1 (até 68 m; com a memória
-apertada esse raio encolhe aos poucos, até 30 m), e só os lotes que encostam na câmera passam pelo EE, que recorta. As filas
-de desenho do gsKit têm 384 KB cada: o padrão dele (1 MB, e mais uma fila que o jogo não usa) tirava 1,5 MB, e aí o chão de
-longe não cabia, era redesenhado pelo EE em todo quadro (13 a 34 ms) e o jogo caía para 20 FPS. Os pedaços pesados do chão
-(praças e bifurcação) são montados em dois quadros, para nenhum passar do tempo.
-
-**Quadro inteiro**: a tela só troca depois que a VU1 terminou e o GS avisou (FINISH) que desenhou tudo, e no vsync seguinte
-(`flip_screen` e `queue_wait` em `src/platform_ps2.c`). Antes, quando um quadro passava um pouco do tempo, ela trocava com o
-desenho pela metade e o herói, os moradores e o capim, que são os últimos, piscavam.
-
-**Medidor de desempenho**: `EE a/b P` diz quantas partes de personagem o EE está desenhando no lugar da VU1, e o `F` ao lado de
-`VU` conta as malhas que não couberam na memória. O normal é `F0`, `JOG` perto de 1 ms e `TER` de 2 a 7 ms.
-
-**Metal com reflexo**: lâminas, aros e rebites usam uma textura de reflexo (matcap) gerada por
-`tools/make_textures.py` (céu claro, horizonte, chão quente e brilhos). A VU1 tem um laço próprio para isso
-(lote `y = 2` em `src/vu1_draw.vsm`): faz o skinning e a luz como o laço comum e tira s,t da normal já girada
-para a câmera, com a neblina feita pelo GS. O laço foi conferido no simulador da VU
-(`python3 tools/vu_check_reflexo.py src/vu1_draw.vsm`).
-
-**Efeitos** (fogo, fumaça, faíscas, brilho e sangue): texturas do **Particle Pack** de
-[Kenney](https://kenney.nl) (CC0), juntas num atlas de 128x128 com transparência (`assets/fx/`). As partículas
-são desenhadas pelo GS como sprites no fim do quadro, por cima da cena da VU1 (mistura normal para fumaça e
-sangue, aditiva para fogo e faíscas).
-
-## Cenário
-
-**Árvores, pedras, toco e arbustos** vêm do **low poly nature pack** de
-[flo-bit](https://github.com/flo-bit/low-poly-asset-packs), licença CC0 — obrigado! Cada modelo tem uma versão
-perto e uma longe, feitas por `tools/build_trees.py` (redução QEM, cor já iluminada por face e coordenadas de
-textura): `python3 tools/build_trees.py PASTA/nature-pack/obj src` e depois
-`python3 tools/build_textures.py`, que redesenha os impostores.
-
-**Florestas densas sem pesar:** as árvores e os arbustos não são objetos comuns (72 bytes cada), e sim registros
-de 10 bytes numa grade de 16 m (cerca de 300 KB para 30 mil plantas), gerados na carga em manchas grandes de floresta
-com borda recortada. Perto da câmera cada um é o modelo 3D (versão perto até 10 m, longe até onde der); mais longe vira
-um **impostor**: um sprite do GS com a própria árvore vista de lado, desenhada na hora de compilar por
-`tools/build_textures.py` a partir dos modelos e texturas do jogo (atlas `treeimp` 128 x 128, 4 quadros), com recorte
-pelo alfa, neblina e Z gravado. Um sprite custa 2 vértices em vez de ~220 triângulos. A distância do 3D se ajusta
-sozinha (mata fechada: menos árvores em 3D; campo aberto: mais), e o HUD de desempenho mostra `ARV 3D+impostores` e
-essa distância. A sombra das copas no chão é carimbada por árvore na carga, e os troncos colidem pela mesma grade.
-
-As copas são só de árvores de copa (os pinheiros saíram). As copas dos carvalhos e os arbustos são **planos com
-textura recortada** (cachos de folhas, folhas miúdas com frutinhas, desenhados por `tools/make_textures.py`, com alfa): o GS descarta os pixels transparentes pelo
-teste de alfa, então não precisa ordenar nada. Cada cacho fica no meio de um pedaço igual da copa, para nenhum galho
-ficar sem folha, e a copa original do pacote fica por dentro, afundada, mais escura e com as mesmas folhas, dando
-volume. Na versão longe o tronco e a copa são reduzidos separados, senão os galhos sumiam e a copa ficava solta no ar.
-Perto da câmera o chão ganha **tufos de capim (baixo e alto), flores do campo, pedrinhas e, na floresta,
-samambaias** (uma malha de 2 x 2 m
-por célula de grama, inclinada no plano do terreno e desenhada só até 16 m). As pedras têm musgo nas faces de cima. As bordas da terra batida e dos
-caminhos são irregulares, com manchas de cascalho e grama pisada.
-
-Os troncos dos carvalhos são afinados abaixo da copa e cada modelo tem uma cor de casca. Nas encostas íngremes a
-textura do chão é projetada de lado (sem esticar a pedra). O céu tem uma **camada de nuvens** (textura que repete sem
-emenda, feita por FFT) misturada ao fundo e andando com o vento; some perto do horizonte. Os personagens têm
-**sombra macia no chão** (o disco do atlas de partículas numa grade que segue o terreno, escurecendo a cena depois
-da VU1). As janelas têm vidraça em quatro quadros com cruz de madeira, e a bainha da espada é de couro afunilada,
-com bocal, cinta e ponteira de metal. Folhas e capim que encostam na câmera somem em vez de ir para o EE.
-
-O chão tem sombra assada nas cores (debaixo das copas, dos arbustos e rente às casas). As encostas de pedra têm
-faixas castanhas, fendas escuras e musgo embaixo; a neve só assenta onde a encosta é mais suave. O lago tem cor pela
-profundidade (raso esverdeado, fundo azul escuro) e vai pela VU1, um pedaço por trecho de terreno. Os lobos também
-vão pela VU1: cada peça do modelo feito por código vira um osso e o EE só calcula as matrizes.
-
-**Rostos, cabelos e barbas** (`src/cabeca_data.c`, feito por `tools/build_cabecas.py`): a cabeça vem do corpo de Quaternius com as
-coordenadas de textura originais, reduzida sem abrir as emendas (`tools/cabeca_malha.py`), e cada sexo tem uma imagem de 256x256 com
-o rosto, os olhos e os fios de cabelo:
-
-- **pele** (`tools/cabeca_pele.py`): sombra suave calculada por raios em volta dos olhos, do nariz, da boca e das orelhas
-  (`tools/raios.c`), faces e nariz mais corados, olheiras, sardas e poros. A imagem é neutra: o jogo multiplica pelo tom de pele, pela cor
-  do cabelo e pela cor dos olhos em cada vértice, então duas imagens servem para o herói, os moradores, os bandidos e o Senhor Draugr;
-- **pescoço e colo**: uma pele só com o rosto, recortada do corpo original e pintada na mesma imagem, que desce por baixo de todas as golas.
-  `tools/corta_pescocos.py` tira o pescoço que cada roupa trazia, afasta o pano onde a pele encostaria nele (conferido em 40 poses do jogo,
-  `tools/poses_gola.npz`), fecha as frestas entre a gola e a camisa e faz a parte de trás das golas altas andar com o pescoço;
-  `tools/corta_cabecas.py` costura o corpo sem roupa na beirada do colo e arruma as dobras da pele atrás dos braços. O pescoço da mulher
-  se inclina 10 graus a mais para a frente, acompanhando o peito (`PESCOCO_F` em `tools/clipc.py`, `neck_lean` em `src/skin.c`);
-- **raiz do cabelo e da barba**: cada vértice guarda quanto o couro cabeludo e o queixo escurecem com a cor do cabelo. É o que faz a cabeça
-  raspada e a barba por fazer, e esconde a pele entre as mechas;
-- **cabelos e barbas** (`tools/cabelos.py`): montados por código com mechas que seguem a forma da cabeça e caem por cima dos ombros, tranças de
-  três pernas, coques e rabos. LONGO, REPARTIDO e COQUES são os do pacote de Quaternius (CC0) com os fios novos na textura. Debaixo do gorro
-  aparecem só as pontas compridas; debaixo do capuz, um cabelo rente. A barba acompanha a mandíbula na fala;
-- **no PS2** as cabeças de perto são desenhadas juntas no fim dos personagens (`skin_heads_flush` em `src/skin.c`): as duas imagens passam uma
-  vez por quadro pela vaga das roupas dos moradores, só o nível de 128x128 (22 KB cada) durante o jogo e a imagem inteira nas conversas, lojas,
-  equipamentos e criação. De longe a cor vai nos vértices, sem imagem;
-- todos piscam: as pálpebras são calotas na cor da pele em volta do olho, com os cílios, desenhadas só durante a piscada (0,13 s a cada 2,5 a 6 s).
-
-As animações de gente ficam em `src/clip_data.c` (gerado por `tools/build_combat.py`): só o giro de 22 ossos em quatérnios de 16
-bits e a posição do quadril, com um quadro onde faz falta (juntos nos golpes rápidos, longe nas pausas; o erro fica abaixo de uns
-poucos milímetros). As posições saem da cadeia de ossos na hora, então o mesmo golpe serve para homem, mulher, bandidos e
-mortos-vivos, e os dedos vêm de umas poucas poses de mão. Todas as animações, já com as de combate e as do arco, ocupam 508 KB; antes, sem elas,
-eram 2,6 MB.
-
-**Casas e taverna** são construções próprias, modeladas por código em `tools/build_casas.py` (as malhas não vêm de pacotes;
-a madeira e a pedra usam as texturas do kit de Quaternius): casa de toras, casa de tábuas, casa de pedra e a taverna de dois pisos, com alicerce, degraus, portas entalhadas,
-janelas com venezianas, tábuas entalhadas nos oitões, cabeças de dragão ou de cavalo na cumeeira, chaminé, lenha
-empilhada e lampiões. O telhado é de **tabuinhas de madeira** em fileiras. A luz do dia e as sombras dos cantos são assadas na
-cor dos vértices. O poço, a banca, a forja, a mesa e os caixotes ainda usam peças do **Medieval Village MegaKit** de
-[Quaternius](https://quaternius.com) (CC0; cópia só com glTF em
-[J-Ponzo/gltf-medieval-village-megakit](https://github.com/J-Ponzo/gltf-medieval-village-megakit)).
-
-- Tudo sai de `python3 tools/build_props.py PASTA/glTF`, em duas versões: perto (1.600 a 2.600 triângulos nas casas, 4.500 na
-  taverna) e longe (150 a 370). `tools/cor_longe.py` desenha as duas por quatro lados e acerta a cor da versão de longe, para a troca não
-  aparecer. As faces que ninguém vê são jogadas fora.
-- As versões de perto só existem na memória quando o herói está chegando (`prop_stream` em `src/world.c`).
-- **Luz dos lampiões e das janelas**: cada vértice das casas e do chão guarda quanto recebe dos lampiões por perto; à noite essa
-  luz é somada em 16 passos, conforme escurece, e os vidros das janelas acendem.
-- **Quadriláteros na VU1**: paredes, tábuas e tabuinhas são quase todas de quatro lados. O microprograma ganhou um laço que
-  desenha cada uma como uma tira de 4 vértices (lote tipo 4 em `src/vu1_draw.vsm`, gerado por `tools/vu_gen.py` e conferido por
-  `tools/vu_check_quads.py`): 52 ciclos por triângulo em vez de 80 e um terço a menos de memória. Por isso as casas novas têm
-  muito mais detalhe e a vila continua com quase o mesmo tempo de desenho de antes.
-
-**Estradas** (`src/road.c`): o traçado são curvas suaves (Catmull-Rom) entre as vilas. O leito de terra batida, os dois sulcos de
-carroça e as beiras irregulares com cascalho são faixas recortadas nos próprios triângulos do terreno, com textura própria
-(`tex_estrada` em `tools/make_textures.py`), e vão na mesma malha da VU1 do pedaço de chão. O relevo é alisado debaixo da
-estrada. As praças das quatro vilas são calçadas com pedras em círculos, e as entradas têm lampiões e cercas. Onde duas estradas
-se encontram, ou uma estrada entra na praça, a terra batida é desenhada como uma área só (`chunk_roads` em `src/world.c`): vale
-a borda mais próxima, com o canto arredondado, e a beira com capim e pedrinhas dá a volta no contorno sem atravessar o caminho.
-O desvio do cemitério sai da estrada de Ventoalto em curva, com os sulcos se separando aos poucos.
-
-**Texturas**: fotos do [ambientCG](https://ambientcg.com) (CC0: grama Grass007, terra Ground015, rocha Rock026,
-neve Snow013, areia Ground025, casca Bark001/Bark002, tábuas Planks004/Planks023B), texturas do kit de
-Quaternius (madeira, pedra, tijolo, reboco) e outras procedurais (folhas, água, tabuinhas e entalhes, estrada e calçamento,
-lápides e runas). Os originais reduzidos ficam
-em `assets/textures/`; `python3 tools/build_textures.py` gera `src/tex_data.c` em 8 bits com paleta
-(24 texturas em 384 KB de VRAM, fora os mipmaps).
-
-Para refazer os modelos: ajuste os caminhos no topo de `tools/human.py` e rode
-`python3 tools/build_humans.py src`, que regenera `src/skin_data*.c`. Para refazer as animações: `python3 tools/build_combat.py`
-(só precisa do que está no repositório). Os clipes que vieram antes do combate novo (andar, correr, conversar, arco, sair da
-terra...) ficam em `tools/clips_src.npz`, extraídos do que `build_humans.py`, `build_ual2.py`, `build_bow.py` e `build_rise.py`
-geraram. A ordem completa, quando a malha das roupas muda: `build_clothes.py`, `refaz_niveis.py`, `patch_pulsos.py`, `build_combat.py`, `poses_do_jogo.py` (fotografa
-as poses do próprio jogo para os passos seguintes), `build_cabecas.py`, `corta_pescocos.py`, `corta_cabecas.py` e `build_armas.py` (com `mede`, ele diz quanto o escudo pode encostar em cada roupa). O arco, a
-flecha e a aljava são de `build_arco.py`.
-
-Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
-
-| Personagem | Perto (corpo + cabelo) | Longe |
-|---|---|---|
-| Herói / heroína | ~3900 da roupa + 1270 da cabeça + 180 a 1010 de cabelo e barba | a mesma roupa + 360 + 70 a 220 |
-| Moradores e bandidos | ~2200 + 1270 + 180 a 1010 | ~750 + 360 + 70 a 220 |
-| Morto-vivo | ~2330 | ~790 |
-| Senhor Draugr | ~2990 + cabeça | ~1000 + cabeça |
-
-## Vila de Pedrafria
-
-- **Moradores com rotina e falas**: Ulf (ferreiro, martela na bigorna), Ingrid (armazém, atrás da banca),
-  Helga (taverna, anda entre a porta, as mesas e os barris), Sven (pastor) e Astrid (moradora), que se
-  encontram no poço, acenam um para o outro e conversam com gestos, e Torvald (guarda), que faz a ronda e
-  **defende a vila**: quando um lobo chega perto, ele saca espada e escudo, corre até o lobo e ataca, e
-  depois guarda as armas e volta à ronda. As falas mudam com a missão e a cada conversa; o morador acena
-  quando o jogador chega, vira para ele, conversa com gestos e a câmera faz o close no rosto.
-- **Lojas** (X para falar, depois CIMA/BAIXO e X para comprar, BOLA para sair):
-  - Armazém da Ingrid: poções de cura, magia e vigor, flechas, as roupas (camisa de linho, camisa de caçador e túnica de lã)
-    e o capuz de couro.
-  - Ferraria do Ulf: espada longa de aço, machado, maça, escudo de ferro, arco longo e as três armaduras (couro, cota de malha e aço).
-  - Taverna do Javali Dourado: hidromel (vigor), ensopado (vida) e quarto para descansar (tudo cheio).
-- Construções novas: taverna (casa comprida com duas chaminés, mesas e barris), ferraria com forja ao ar
-  livre (lareira com brasas e fogo, coifa, bigorna e suporte de armas), banca do armazém com toldo e
-  frascos, placas penduradas com o símbolo de cada loja e poço novo de pedra com água.
-- Os moradores usam o rosto do herói ou da heroína, com cabelos, barbas, olhos e tons de pele próprios, e as roupas de tecido, cada um com as suas cores; as malhas ficam
-  prontas na VU1 (`skin_variant` em `src/skin.c`) e quem usa a mesma peça com a mesma cor divide a malha.
-- Lojas: a câmera recua com suavidade e deixa o vendedor à esquerda; a lista fica no canto inferior direito.
-- Forja com chamas, brasas e fumaça; chaminés soltando fumaça; faíscas na bigorna do Ulf, no escudo
-  e nos golpes nos draugr; sangue nos lobos e no jogador; bola de fogo com rastro e explosão.
-
-## Vilas novas: Freixal, Ventoalto e Brumafunda
-
-O mapa de 1 km tem mais três vilas, ligadas a Pedrafria por trilhas, cada uma com **placas de estrada** (poste de
-madeira com tábuas apontando para onde a trilha leva; o nome aparece na tábua quando o herói chega perto) e com o
-**nome na tela** ao entrar. Cada vila tem dois moradores com rotina pela praça (poço, fogueira, lenha, casas) e falas
-próprias, e **uma missão**:
-
-- **Freixal** (noroeste, vila de lenhadores na beira da mata): Erik perdeu o machado do avô fugindo dos lobos. O
-  machado fica no chão da mata (brilha de leve); X pega, e Erik paga na volta.
-- **Ventoalto** (nordeste, vila de pastores): Leif pede para acabar com a matilha de 4 lobos que fez toca entre as pedras
-  perto do pasto.
-- **Brumafunda** (sudoeste, vila da névoa): Yrsa, a curandeira, pede para destruir os 3 mortos que acordaram no túmulo
-  antigo (seis covas em volta de uma pedra com runas); eles saem da terra quando o herói chega perto.
-
-Os inimigos das missões aparecem quando o morador pede ajuda e não renascem. A bússola marca as missões das vilas em
-**azul** (o lugar, o inimigo mais perto ou quem pediu, na hora de entregar), e a pausa tem a lista **Missões das vilas**.
-As falas dizem para que lado ir ("ao norte", "a sudoeste"...), calculado pelo lugar escolhido na carga.
-
-As malhas dos moradores (cada um com cores próprias) só existem perto do herói: são montadas uma por quadro quando ele
-chega a 64 m e soltas a 85 m. Antes só cabiam 8 aparências e os moradores novos ficavam invisíveis.
-
-## Dia e noite
-
-Um dia inteiro dura cerca de 10,5 minutos (o jogo começa às 6h). O céu e a neblina mudam com a hora, com um
-entardecer e um amanhecer alaranjados; à noite tudo fica azul-escuro: o terreno, as casas e as árvores da VU1
-recebem a "tinta" da noite pelas constantes do microprograma (a mesma conta da tinta dos inimigos irritados; o
-laço com textura, que desenha o chão, a grama, as casas e as pedras, também faz essa conta: antes ele pulava essa parte
-e no PS2 o chão ficava verde-claro de noite), e o que o EE desenha recebe a mesma conta na hora de projetar (menos o que brilha: brasas e
-fogo). As nuvens escurecem, as sombras ficam fracas, aparecem estrelas (sprites atrás de tudo) e as
-fogueiras iluminam em volta. As fogueiras dos acampamentos de bandidos só ficam acesas à noite (de dia ficam a
-lenha e a cinza fria, sem fumaça nem luz).
-
-**Luz das fogueiras**: à noite cada fogo aceso perto do herói (fogueiras, forja) vira uma luz quente que treme com a
-chama (raio de 7 m; 10 m nas fogueiras grandes). O chão em volta recebe a luz por vértice, mais forte perto do fogo e
-virada para ele (meia-Lambert com a normal de cada triângulo): na VU1 a luz fica no 2º qword dos vértices com textura
-(que não era usado) e o microprograma a soma depois da tinta da noite, para ela não ser apagada; o EE limita a soma
-para a cor não passar de 255. Personagens (herói, moradores, inimigos), casas, a forja, caixas e árvores perto do
-fogo recebem uma luz só, no meio deles: menos "noite" e um tom laranja. Não há mais disco de brilho em volta da
-chama: só a chama, as faíscas, a fumaça e a luz que ela joga em volta. A pausa mostra a hora
-e o jogo salvo guarda a hora.
-
-## Fim do mapa: cordilheira nevada
-
-O mapa não dá mais a volta (antes, ao passar da borda, o herói aparecia do outro lado). Agora uma cordilheira cerca
-o mundo inteiro: nos últimos 75 m o chão sobe até 35-60 m de altura, com pedra e neve no alto, e a encosta fica
-íngreme demais para subir, então o herói (e os bichos) param no pé da montanha. Os inimigos nascem só do lado de
-dentro (de 85 m a 939 m).
-
-- **Altura em 1 byte**: até 10 m de altura a precisão é a mesma de antes (1/16 m); acima disso (só as montanhas da
-  borda) o passo cresce até ~1,2 m, por uma tabela de 256 valores. O mapa de alturas continua com 263 KB.
-- **Cordilheira ao longe**: o terreno de verdade só é desenhado até ~50 m, então as montanhas cortadas apareciam
-  como blocos retos contra o céu. Um anel de 256 paredes na crista das montanhas, sem limite de distância, fecha o
-  horizonte: perto tem a cor exata da neblina (casa com o terreno), longe fica azulado com o topo claro, e de
-  qualquer ponto do mapa dá para ver a serra em volta. São no máximo 512 triângulos, e só os que ficam na frente da câmera são desenhados.
-
-## Combate
-
-Cada arma tem a própria sequência de três golpes e um golpe forte, com passos, giro do quadril e do tronco, volta do golpe e recuperação:
-
-- **Espadas**: corte na diagonal, revés subindo e corte por cima da cabeça. Forte: arma o corpo atrás e varre a frente inteira.
-- **Machado**: mais lento, a lâmina vem atrás e morde. Forte: salta e racha, derrubando quem estiver embaixo.
-- **Maça**: arcos largos, com o peso puxando o corpo. Forte: um moinho ao lado do corpo e uma pancada no chão.
-- **Punhos**: jab, direto e gancho. Forte: gancho de baixo com o corpo inteiro.
-- **Todas**: ataque correndo, estocada depois da esquiva e empurrão com o escudo ou com o pé.
-
-Como funciona (`src/game.c`, com os tempos em `src/combat_data.h`):
-
-- O golpe leve começa na hora em que R1 é apertado. Segurando, o corpo espera armado e vira golpe forte. Outro toque no meio emenda na hora certa.
-- O corpo vira para o alvo enquanto arma o golpe, e o passo cresce ou encolhe para a arma chegar nele. Com o analógico para o lado ou para
-  trás dá para golpear andando.
-- Cada inimigo é atingido quando a lâmina passa por ele, uma vez por golpe. Na pancada, a arma prende por um instante (0,05 a 0,1 s), e a
-  lâmina deixa um rastro leve no ar.
-- **Equilíbrio**: pancadas leves interrompem quem ainda está armando o golpe; muitas seguidas, golpes fortes e empurrões fazem cambalear;
-  os golpes fortes do machado e da maça derrubam. Depois de três sustos seguidos o inimigo aguenta e responde.
-- **Aparar**: L1 apertado até 0,24 s antes da pancada (e solto um pouco antes, para não valer apertar sem parar).
-- **Esquiva**: o corpo passa pelos golpes durante o salto ou o rolamento. Na hora exata é **perfeita**: o tempo desacelera, o vigor volta um pouco
-  e o próximo golpe sai 50% mais forte. Ela corta o começo e a volta dos golpes, nunca o meio.
-- **Inimigos**: bandidos têm guarda de adagas, corte, corte duplo e bote, rodeiam o herói e saltam para trás; os mortos-vivos batem com a garra
-  direita, emendam a esquerda ou descem os dois braços; lobos dão o bote e se afastam em curva. Só dois batem ao mesmo tempo, e um
-  brilho curto na mão avisa quando o golpe vai sair. O golpe pesado do Senhor Draugr derruba o herói.
-- Em luta a câmera do ombro recua para o corpo inteiro aparecer, e nos avanços ela alcança o herói um instante depois. Se um inimigo de pé
-  fica entre ela e o herói, ela sobe e olha por cima dele; quando o herói é derrubado, ela recua e desce para mostrar o corpo no chão.
-
-As animações foram feitas para o jogo por `tools/build_combat.py`: `tools/rig.py` é o boneco (quadril, tronco, pés plantados no chão, mãos por
-IK, direção da lâmina e do escudo), `tools/golpe.py` transforma as poses em movimento (o quadril puxa o tronco, que puxa a mão, que puxa a lâmina;
-os passos; o fio alinhado com o corte) e `tools/clipc.py` compacta. O rolamento e a queda vêm da **Universal Animation Library** 1 e 2 de
-[Quaternius](https://quaternius.com) (CC0), com o rolamento mais baixo e rápido que o original. As armas foram viradas na mão por
-`tools/turn_weapons.py`, para o fio ficar na direção dos nós dos dedos, como se segura uma espada de verdade.
-
-## Inimigos novos e níveis por região
-
-- **Ursos** (8, cada um numa toca na mata fechada, longe das vilas): grandes, lentos para virar e de golpe pesado.
-  O urso é o lobo do pacote de Quaternius (CC0) remodelado por `tools/build_bear.py`: mesmo esqueleto e mesmas
-  animações, com a cauda encolhida, focinho curto, orelhas redondas, tronco largo com corcova, patas grossas e
-  pelagem marrom, desenhado 1,4x maior.
-- **Bandidos** (3 acampamentos com fogueira, caixotes e barril, a uns 45 m das estradas entre as vilas; 3 bandidos em
-  cada): usam o corpo e as animações do herói, com três aparências. Gritam ao ver o herói, deixam ouro e às vezes uma
-  poção. Todos vestem **túnicas de lã com gorro** em cores escuras.
-  - **Duas adagas** (túnica marrom) e **uma adaga** (a bandida de túnica cor de ferrugem): mais rápidos para correr e golpear,
-    com golpes mais fracos.
-  - **Arqueiro** (túnica verde escura, aljava no quadril): vê o herói de mais longe (22 m), saca o arco, mantém distância (de 9 a
-    20 m, recuando de costas se o herói chega perto), para, puxa a corda e atira; a flecha erra mais de longe e o
-    escudo segura de frente. Se o herói chegar a 4,5 m, guarda o arco nas costas e luta de adaga. Morto, deixa de 3 a
-    6 flechas.
-- **Mais lobos nas matas fechadas**: 7 matilhas de 3 ou 4 lobos nas manchas de mata mais densa (longe das vilas,
-  tocas, acampamentos e do cemitério). Mortos, voltam para a mata depois de 2,5 minutos, se o herói estiver longe.
-- **Draugr à noite**: de noite todos os draugr (menos o chefe) batem até 50% mais forte, andam 35% mais rápido,
-  veem o herói de mais longe e ficam com os olhos brilhando em azul. Além disso, até 6 draugr extras saem da terra a
-  22-36 m do herói (quase sempre na frente da câmera; nunca dentro das vilas nem do cemitério, que tem os seus). Ao amanhecer os que
-  sobraram queimam e voltam para a terra. Os draugr mortos também voltam mais depressa à noite.
-- Ursos, bandidos e as matilhas da mata voltam para casa depois de 2,5 minutos mortos, se o herói estiver longe.
-- **Níveis por região**: perto de Pedrafria (até 170 m) os inimigos são nível 1; no meio do mapa, nível 2; nos
-  cantos, nível 3 (+40% de vida e +30% de dano por nível, e mais ouro e XP). A trava de mira mostra o nível.
-- Os números de cada tipo (vida, corrida, alcance, dano, recarga...) ficam numa tabela só em `game.c` (`kinds`).
-
-## Cemitério de Valdrun e o Senhor Draugr
-
-A nordeste de Pedrafria (pelo portão leste, seguindo a placa) fica o cemitério, no lugar das antigas ruínas: muro de pedra, portal
-de madeira com grade de ferro, lápides, cruzes, pedras com runas, árvores secas, velas acesas à noite, névoa rasteira e, no
-fundo, o túmulo do chefe. Tudo é modelado por código em `tools/build_cemiterio.py`.
-
-- **Os mortos saem das covas**: quando o herói chega perto, a terra se abre, aparece uma mão, depois a cabeça, e o morto se
-  arrasta para fora e fica de pé (2,3 s). São 8, até 3 ao mesmo tempo de dia e 4 à noite. Enquanto saem já podem ser atingidos,
-  mas não morrem. Alguns deixam uma poção.
-- **O chefe só acorda depois que todos os outros do cemitério caem**: a tampa de pedra do túmulo se arrasta, ele sobe da fossa e
-  salta para a frente do portal.
-- **Senhor Draugr**: 780 de vida (+10% por nível do herói; antes 160) e 45 de dano por golpe (+5% por nível; antes 18). A cada
-  três ataques ergue os braços e bate no chão, com 55% a mais de dano numa área de 3 m: dá para escapar rolando, correndo ou pulando, e quem é atingido cai no chão. Se o
-  herói foge ou atira de longe, ele salta em cima. Só cambaleia três vezes, e com metade da vida se enfurece: olhos vermelhos,
-  mais rápido e mais forte. Deixa 150 de ouro e 3 poções, e o baú do amuleto fica ao lado do túmulo.
-- Quem foge (ou cai) deixa os que sobraram voltarem para a terra, e o chefe recupera a vida; os já derrotados continuam contando.
-  Depois de 4 minutos longe, as covas se enchem de novo (o chefe derrotado não volta).
-- As animações de sair da terra e do golpe pesado foram feitas para o jogo por `tools/build_rise.py` (poses com IK sobre o repouso
-  de cada modelo). As mesmas valem para os mortos da noite e os da missão de Yrsa.
-- Os inimigos agora contornam lápides, pedras e cercas em vez de ficar presos nelas.
-
-## Arco e flecha
-
-O herói começa com o **arco de caça** e 20 flechas (aljava no quadril direito, arco atravessado nas costas).
-
-- **Direcional direita** escolhe entre espada e arco. **Quadrado** saca o arco das costas (e guarda); com uma arma na mão, trocar guarda
-  uma e já saca a outra.
-- Com o arco na mão e **sem perigo por perto**, o herói parado descansa: peso numa perna, a mão direita na cintura, o arco em pé ao lado do corpo,
-  respirando e olhando em volta. Com um inimigo atento a menos de 26 m (ou logo depois de sacar, atirar ou levar uma pancada) ele fica **em
-  guarda**: de lado, joelhos soltos, o arco na frente e a mão direita livre perto da aljava. **Anda, corre e dispara** com o arco abaixado ao
-  lado do corpo, pronto para erguer.
-- **Segure R1** para puxar a corda (com o arco guardado, R1 saca primeiro): o herói gira o tronco de lado, estende o braço do arco e puxa a
-  corda até o queixo, a câmera chega mais perto do ombro e aparece uma mira que fecha conforme a corda é puxada. **Solte R1** para atirar
-  (precisa puxar pelo menos 0,3 s; puxada cheia em ~0,9 s dá mais dano e uma flecha mais rápida). Dá para andar devagar mirando.
-- A flecha vai para onde o centro da tela aponta (primeiro inimigo ou chão no raio da câmera, até 70 m), com
-  gravidade leve e compensada na saída, então acerta a mira. Com a mira travada (R3) ela vai no alvo.
-- **Ataque furtivo**: flecha em inimigo que ainda não viu o herói dá dano dobrado. Inimigo atingido de longe
-  persegue mesmo fora do alcance normal de visão.
-- As flechas fincam no chão e nas árvores; passar por cima de uma flecha sua pega de volta.
-- **Flechas** no Armazém da Ingrid (feixe de 10 por 15 de ouro) e na aljava dos arqueiros. O **arco longo** (Ferraria
-  do Ulf, 150 de ouro) tem mais dano (x1,45) e flecha mais rápida, mas puxa mais devagar.
-- **Arco, flechas e aljava** (`tools/build_arco.py`, `src/arco_data.c`) são partes do modelo, desenhadas pela VU1 junto com o corpo. O jogo
-  escreve a cada quadro onde estão a empunhadura, os dois braços do arco, a corda, a flecha e a aljava (`arco_pose` em `src/game.c`), nos
-  ossos das pontas dos dedos, que nenhuma malha usa. O comprimento da corda não muda, então os braços do arco vergam quando ela é puxada. A
-  aljava é de couro costurado, com boca enrolada, duas cintas com rebites e ponteira de bronze; mostra até 9 flechas, conforme quantas restam,
-  e se afasta da coxa quando a perna abre.
-- **As mãos seguram o arco de verdade** (`tools/maos.py`): os dedos da esquerda dão a volta na empunhadura, que fica na palma, e os da direita
-  prendem a corda em gancho e abrem no tiro. Parado ou andando, o arco fica um pouco virado na mão, com a corda por fora do braço.
-- **O escudo nas costas** tem um osso só dele: com o arco guardado entre os dois ele fica afastado; quando o arco sai, encosta na roupa (quanto,
-  em cada uma, está medido em `tools/build_armas.py`) e abre espaço de novo antes de o arco voltar (`escudo_pose` em `src/game.c`).
-- As animações foram feitas para o jogo, sem material de terceiros (o pacote de arqueiro de Kevin Iglesias, que não é CC0, serviu só de
-  referência visual para as fases do movimento):
-  - **puxar** (0,8 s: a mão busca a flecha na aljava, ergue o arco, encaixa a flecha e puxa a corda até o canto da boca enquanto o tronco termina
-    de virar de lado), **mirar** e **soltar** vêm de `tools/build_bow.py`;
-  - **sacar** e **guardar** (a mão esquerda vai às costas e volta com o arco, sem parar as pernas de quem está andando), **parado em guarda**, **parado descansando**,
-    **andar**, **correr** e **disparar** com o arco são de `tools/build_combat.py`. Andar, correr e disparar usam as pernas da Universal Animation Library,
-    com o tronco e o braço do arco próprios, e o passo não pula quando se saca ou guarda no meio da corrida.
-  - Os mesmos clipes servem para o herói, a heroína e os bandidos arqueiros, que sacam o arco quando veem o herói.
-
-## Jogo salvo (Memory Card)
-
-Na pausa, **SALVAR JOGO** grava no Memory Card do slot 1 (pasta `LENDASDONORTE`, cerca de 40 KB). No navegador do PS2 o jogo
-salvo aparece com o título "LENDAS DO NORTE / PROGRESSO" e um ícone 3D do escudo do herói (`icon.sys` e `lendas.ico`,
-gerados por `tools/build_icon.py`). Na tela de título, se houver jogo salvo, aparecem **CONTINUAR** e **NOVO JOGO**.
-Ficam guardados: posição, vida/magia/vigor, nível, ouro, poções, aparência do herói, equipamentos, a missão de
-Bjorn, os baús abertos, as missões das vilas (os inimigos que faltavam voltam ao lugar), a hora do dia, o arco, as
-flechas e o modo (espada ou arco). O arquivo tem conferência (soma) e versão: um jogo salvo danificado é recusado com
-aviso. Jogos salvos de versões antigas continuam abrindo (os atalhos do direcional começam no padrão). Um jogo salvo antes do arco (versão 1) ganha o arco de caça com 20 flechas; as
-armaduras de jogos salvos antigos voltam ao inventário, agora com os modelos novos, e um jogo salvo de antes do capuz abre sem ele. Usa os módulos `MCMAN`/`MCSERV` da ROM
-do console; no simulador de PC vira o arquivo `lendas_save.bin` (ou o de `SAVEFILE`).
-
-## Som
-
-Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](https://opengameart.org) — obrigado aos autores!
-
-- **Músicas**: *Medieval: Harvest Season* (vila), *Medieval: Exploration* (fora da vila) e *Medieval: Battle* (combate),
-  de **RandomMind**; *The Boss Approaches* (versão sem guitarras, chefes), de **Umplix**. Tocam em streaming do disco
-  (`SOM/*.PCM`, 22050 Hz estéreo) com troca suave entre faixas: chefe > combate (segue 5 s depois da luta) > vila
-  (até 90 m de uma vila) > exploração.
-- **Efeitos** (`SOM/SONS.PAK`, ADPCM do SPU2): passos *Fantozzi's Footsteps* (qubodup), espada e escudo
-  *20 Sword Sound Effects* e *10 Impact/Shield Blocks* (StarNinjas), golpes *37 hits/punches* (qubodup), voz do herói
-  *Voice Clip Pack - Male Adventurer RPG* (wolfwoot) e da heroína *Female RPG Voice Starter Pack* (cicifyre),
-  lobos *Dog Snarl Grunt Grumble* (qubodup) e *Wolf Monster Sound* (CaveboyTup), mortos-vivos *Zombie moans*
-  (Darsycho) e *Zombie Pain* (Vinrax). A terra se abrindo, a tampa de pedra, o impacto no chão e o rugido do chefe foram feitos
-  por `tools/build_sounds.py` (os três primeiros por síntese, o rugido a partir do gemido CC0).
-- No PS2 o som usa o **audsrv** do PS2SDK (módulo embutido no ELF), tudo na linha principal do jogo: a cada
-  quadro a música é misturada de um buffer de ~1 s por faixa e entregue ao audsrv só no espaço livre dele, e o disco é
-  lido em segundo plano (`sceCdRead` sem esperar, 32 KB por vez), então o jogo nunca para esperando o disco.
-  Se algo falhar (módulo, disco), o jogo segue mudo. `tools/build_sounds.py` refaz `SONS.PAK`, `src/sons.h` e as
-  músicas em `assets/som/musica/` (o CI converte para PCM com ffmpeg).
-
-## Estrutura
-
-- `src/render.c`: pipeline 3D no EE (transformação, recorte, luz, neblina)
-- `src/world.c`: terreno procedural, cenário e colisão
-- `src/road.c`: traçado das estradas
-- `src/prop_data.c`, `src/tree_data.c`, `src/tex_data.c`: modelos e texturas (gerados por `tools/`)
-- `src/clip_data.c`, `src/combat_data.h`: animações e tempos dos golpes (gerados por `tools/build_combat.py`)
-- `src/game.c`: jogador, inimigos e missão
-- `src/telas.h`: HUD, pausa, equipamentos, criação de personagem, conversas, lojas e telas (incluído por `game.c`)
-- `src/ui.c`, `src/ui_data.c`: desenho 2D (letras, ícones, barras, linhas) e os atlas gerados por `tools/build_ui.py`
-- `src/cabeca_data.c`: rostos, pescoços, cabelos e barbas (gerado por `tools/build_cabecas.py`)
-- `src/armas_data.c`, `src/arco_data.c`: armas, escudos, arcos, flecha e aljava (gerados por `tools/build_armas.py` e `tools/build_arco.py`)
-- `src/cloth.c`: tecido simulado (Verlet) para capas e para a aba de pano da armadura
-- `src/skin.c`: animação por esqueleto (skinning) com transição suave entre animações
-- `src/skin_data*.c`: modelos convertidos (gerados)
-- `src/outfit_data.c`, `src/outfit_data_f.c`, `src/outfit_data_z.c`: roupas, armaduras, capuz e mortos-vivos, malhas e
-  texturas (gerado por `tools/build_clothes.py`)
-- `src/platform_ps2.c`: vídeo (gsKit) e controle (libpad). A tela troca a cada 2 vsyncs (30 FPS fixos; compile com
-  `-DLDN_60FPS` para soltar). Toda espera pelo GS/VU1/DMA tem limite de 0,5 s: se o vídeo travar, o caminho
-  gráfico é reiniciado (contado no HUD como `GS`) em vez de congelar o jogo; se ainda assim o jogo parar, um vigia
-  mostra uma tela com a etapa, os registradores do DMA/VIF/GIF/GS e o PC do EE (endereços do `lendas.elf`)
-- `host/`: versão de teste para PC, que gera capturas de tela. `ROBO=1 SCRIPT=host/roteiro_missao.txt host/lendas_host` joga a
-  missão inteira sozinho (no fim deve mostrar `st=5 q=5 boss=1 amu=1`); `ROBO=7160` com `host/roteiro_cemiterio.txt` mata lobos
-  pelo mapa e depois fica parado no cemitério, para conferir que os mortos continuam atacando (a vida tem de cair)
-
-## Telas
-
-O HUD, a pausa, os equipamentos, as lojas, as conversas e a criação de personagem usam o mesmo estilo: letras finas, linhas claras e losangos sobre
-um escurecido leve.
-
-- **Durante o jogo**: a bússola em cima com a missão, os quatro atalhos do direcional com ícone e quantidade, e as barras de vida, vigor e magia. O
-  chefe tem a barra grande embaixo da bússola; os outros inimigos mostram uma barrinha só quando travados ou feridos há pouco.
-- **Letras**: [Jost](https://github.com/indestructible-type/Jost), de Owen Earl (indestructible type), licença SIL Open Font License 1.1
-  (`assets/ui/Jost-OFL.txt`). `tools/build_ui.py` desenha três tamanhos num atlas de 4 bits, com o espaço entre pares de letras. Os ícones são os
-  modelos do próprio jogo fotografados em 48x48 (`assets/ui/icones/`; os das armas e escudos por `tools/icones_armas.py`).
-- **No PS2** (`ui_flush` em `src/platform_ps2.c`): tudo é medido em 1280x896 e desenhado no fim do quadro, em quatro grupos (formas, ícones, letras e o que
-  vai por cima). Os dois atlas entram na vaga das roupas dos moradores só nessa hora, então não ocupam memória de vídeo a mais. As linhas
-  horizontais ficam entre duas linhas da TV, para não tremerem no vídeo entrelaçado.
-
-## Equipamentos
-
-**Bola** (ou EQUIPAMENTOS na pausa) abre a tela. L1/R1 ou o direcional para os lados trocam a aba: **trajes** (com o capuz), **armas** (com os arcos),
-**escudos** e **poções**. O direcional para cima e para baixo escolhe, **X** veste, tira ou bebe (e escolhe qual arma usar, entre a espada e o arco equipados),
-**Quadrado + uma direção** põe o item naquele atalho do direcional, e o analógico direito gira o personagem. Embaixo da lista aparece o que muda com o item (defesa, dano, velocidade).
-
-- Trajes, capuz e escudos somam **defesa**, que reduz o dano recebido: viajante 12, camisa de linho 16, camisa de caçador 22, túnica de lã 28, armadura de couro 32, cota de malha 42, armadura de aço 54, capuz de couro +4.
-- Cada arma tem **dano** e **velocidade** próprios (o machado e a maça batem mais forte, mas são mais lentos).
-- Cada arco tem **dano** e **puxada** (velocidade de puxar a corda); a tela mostra também as flechas.
-- Começa com roupas de viajante, espada de ferro, escudo de madeira e arco de caça. Os outros itens vêm das lojas, das recompensas de Bjorn (a armadura de couro com o capuz na primeira missão e a de aço na última, ou ouro se você já tiver comprado), dos baús e do Senhor Draugr.
-
-- **Reflexo no lago:** o céu e as nuvens (que andam com o vento) se refletem na água, mais forte quanto mais de lado se olha (efeito Fresnel) com um leve tremor de ondinhas. A camada é desenhada depois da VU1, testando a profundidade sem gravar.
-- **Boca que mexe ao falar:** moradores e o Bjorn têm mandíbula: o lábio de baixo, o queixo e a barba descem de verdade a cada sílaba (abertura variada, pausas entre palavras, movimento suave), mostrando o interior da boca com dentes e língua. A mandíbula reaproveita o osso da ponta do pé esquerdo (`ball_leaf_l`, que nas animações anda colado no `ball_l`); `tools/patch_jaw.py` aplica isso nos `skin_data*.c` já gerados, e `tools/patch_cabelo.py` levanta os cabelos que deixavam a pele aparecer em manchas. O Bjorn também pisca.
+name: Compilar para PS2
+
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      testes:
+        description: "Gerar também as versões de teste (VU1 desligada, sem som, moradores sem textura)"
+        type: boolean
+        default: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    container: ps2dev/ps2dev:latest
+    steps:
+      - name: Instalar ferramentas
+        run: apk add --no-cache build-base git xorriso ffmpeg
+
+      - uses: actions/checkout@v4
+
+      - name: Compilar o jogo e montar a ISO
+        env:
+          TESTES: ${{ inputs.testes }}
+        run: |
+          # som: musicas em PCM cru (22050 Hz, 16 bits, estereo) para o streaming e o pacote de efeitos
+          mkdir -p som
+          for f in assets/som/musica/*.ogg; do
+            n=$(basename "$f" .ogg | tr a-z A-Z)
+            ffmpeg -v error -y -i "$f" -f s16le -acodec pcm_s16le -ac 2 -ar 22050 "som/$n.PCM"
+          done
+          cp assets/som/SONS.PAK som/
+          ls -l som
+          iso() {
+            rm -rf iso_root && mkdir -p iso_root
+            cp lendas.elf iso_root/SLUS_209.99
+            cp -r som iso_root/SOM
+            printf 'BOOT2 = cdrom0:\\SLUS_209.99;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n' > iso_root/SYSTEM.CNF
+            xorriso -as mkisofs -o "$1" -V LENDAS_DO_NORTE -sysid PLAYSTATION -l iso_root
+          }
+          variant() {   # nome, flags, microprograma
+            make clean >/dev/null
+            make VARIANT_FLAGS="$2" VSM="$3"
+            iso "testes/Teste_$1.iso"
+          }
+          make
+          mips64r5900el-ps2-elf-size lendas.elf || true
+          iso LendasDoNorte.iso
+          # versoes de teste: so quando marcadas em Run workflow
+          if [ "$TESTES" = "true" ]; then
+            mkdir -p testes
+            variant F_vu_desligada "-DLDN_VUOFF" src/vu1_draw.vsm
+            variant G_sem_som "-DLDN_NOSOM" src/vu1_draw.vsm
+            variant H_moradores_sem_textura "-DLDN_NPCCOR" src/vu1_draw.vsm
+          fi
+
+      # o zip do jogo leva so a ISO, para o download ficar pequeno
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LendasDoNorte-PS2
+          path: LendasDoNorte.iso
+          compression-level: 9
+          if-no-files-found: error
+
+      - if: ${{ inputs.testes }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: LendasDoNorte-testes
+          path: testes/*.iso
+
+      # publica a ISO em Releases, para ficar facil de encontrar e baixar
+      - name: Preparar notas do release
+        if: github.ref == 'refs/heads/main'
+        run: |
+          {
+            echo "ISO do **Lendas do Norte** para PlayStation 2, compilada automaticamente a partir do codigo mais recente."
+            echo
+            echo "## O que mudou"
+            git log -1 --pretty=%B
+            echo
+            echo "---"
+            echo "Commit: $GITHUB_SHA"
+            echo "Compilacao numero $GITHUB_RUN_NUMBER"
+          } > release-notes.md
+          echo "TAG=build-$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          echo "TITULO=Lendas do Norte - compilacao $GITHUB_RUN_NUMBER ($(TZ=UTC+3 date +%Y-%m-%d))" >> "$GITHUB_ENV"
+
+      - name: Publicar release com a ISO
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: ${{ env.TITULO }}
+          body_path: release-notes.md
+          files: LendasDoNorte.iso
+          fail_on_unmatched_files: true
+          make_latest: "true"
