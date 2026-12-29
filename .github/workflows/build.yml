@@ -12,6 +12,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     container: ps2dev/ps2dev:latest
     steps:
       - name: Instalar ferramentas
@@ -67,3 +69,31 @@ jobs:
         with:
           name: LendasDoNorte-testes
           path: testes/*.iso
+
+      # publica a ISO em Releases, para ficar facil de encontrar e baixar
+      - name: Preparar notas do release
+        if: github.ref == 'refs/heads/main'
+        run: |
+          {
+            echo "ISO do **Lendas do Norte** para PlayStation 2, compilada automaticamente a partir do codigo mais recente."
+            echo
+            echo "## O que mudou"
+            git log -1 --pretty=%B
+            echo
+            echo "---"
+            echo "Commit: $GITHUB_SHA"
+            echo "Compilacao numero $GITHUB_RUN_NUMBER"
+          } > release-notes.md
+          echo "TAG=build-$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          echo "TITULO=Lendas do Norte - compilacao $GITHUB_RUN_NUMBER ($(TZ=UTC+3 date +%Y-%m-%d))" >> "$GITHUB_ENV"
+
+      - name: Publicar release com a ISO
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: ${{ env.TITULO }}
+          body_path: release-notes.md
+          files: LendasDoNorte.iso
+          fail_on_unmatched_files: true
+          make_latest: "true"
