@@ -8,6 +8,7 @@
 #include <time.h>
 #include "../src/platform.h"
 #include "../src/tex.h"
+#include "../src/chama_data.h"
 #include "../src/ui_data.h"
 
 /* -DHOST_W=1280 -DHOST_H=896: o mesmo jogo no dobro do tamanho (para ver os menus de perto) */
@@ -201,11 +202,65 @@ static int spr_cmp(const void *pa, const void *pb)
     return a->q < b->q ? -1 : a->q > b->q ? 1 : 0;
 }
 
+/* chamas: como no PS2, somadas a cena com teste de profundidade */
+typedef struct { float x, y, hw, hh, q; int tile, flip, a; } Flm;
+static Flm flm[24];
+static int nflm;
+static const unsigned char *flm_img[4];
+void plat_flame_img(const unsigned char *const quadros[4]) { memcpy(flm_img, quadros, sizeof(flm_img)); }
+void plat_flame(float sx, float sy, float hw, float hh, float q, int tile, int flip, int a)
+{
+    Flm f;
+    if (nflm >= 24 || hh < 1.0f || a <= 0) return;
+    f.x = sx; f.y = sy; f.hw = hw; f.hh = hh; f.q = q; f.tile = tile & 3; f.flip = flip; f.a = a > 128 ? 128 : a;
+    flm[nflm++] = f;
+}
+static void flm_flush(void)
+{
+    int i, x, y, k;
+    float cor[256][3];
+    for (i = 0; i < 256; i++) {
+        unsigned int c = chama_pal[(i & ~0x18) | ((i & 0x08) << 1) | ((i & 0x10) >> 1)];
+        cor[i][0] = (float)(c & 255); cor[i][1] = (float)(c >> 8 & 255); cor[i][2] = (float)(c >> 16 & 255);
+    }
+    for (i = 0; i < nflm; i++) {
+        const Flm *f = &flm[i];
+        int x0 = (int)(f->x - f->hw), x1 = (int)(f->x + f->hw) + 1, y0 = (int)(f->y - f->hh), y1 = (int)(f->y + f->hh) + 1;
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 > W) x1 = W;
+        if (y1 > H) y1 = H;
+        for (y = y0; y < y1; y++)
+            for (x = x0; x < x1; x++) {
+                float fu = ((float)x + 0.5f - (f->x - f->hw)) / (2.0f * f->hw) * 63.0f, fv = ((float)y + 0.5f - (f->y - f->hh)) / (2.0f * f->hh) * 127.0f;
+                int ua, va;
+                float au, av;
+                const unsigned char *p;
+                if (f->q < zb[y][x]) continue;
+                if (f->flip) fu = 63.0f - fu;
+                if (fu < 0.0f) fu = 0.0f;
+                if (fv < 0.0f) fv = 0.0f;
+                ua = (int)fu; va = (int)fv;
+                if (ua > 62) ua = 62;
+                if (va > 126) va = 126;
+                au = fu - (float)ua; av = fv - (float)va;
+                p = flm_img[f->tile] + va * 64 + ua;
+                for (k = 0; k < 3; k++) {
+                    float c = (cor[p[0]][k] * (1.0f - au) + cor[p[1]][k] * au) * (1.0f - av) + (cor[p[64]][k] * (1.0f - au) + cor[p[65]][k] * au) * av;
+                    c = (float)fb[y][x][k] + c * (float)f->a / 128.0f;
+                    fb[y][x][k] = (unsigned char)(c > 255.0f ? 255.0f : c);
+                }
+            }
+    }
+    nflm = 0;
+}
+
 static void fx_flush(void)
 {
     const TexImage *t = &tex_images[TX_FX];
     int i, x, y;
-    if (nodraw > 0) { nspr = 0; return; }
+    if (nodraw > 0) { nspr = nflm = 0; return; }
+    flm_flush();
     qsort(spr, (size_t)nspr, sizeof(Spr), spr_cmp);
     for (i = 0; i < nspr; i++) {
         const Spr *s = &spr[i];
@@ -436,12 +491,12 @@ void plat_outfit_npc(const void *image, int far_)
 /* nivel do mipmap pela distancia, como o GS (LOD = log2(z) + log2(densidade / foco)), para as roupas de morador */
 static const TexImage *npc_level(int tex, float q)
 {
-    int cab = tex == TX_HEAD || tex == TX_HEADFAR, far_ = tex == TX_NPCFAR || tex == TX_HEADFAR;
-    int k = (int)floorf(log2f(0.25f / (q > 1e-6f ? q : 1e-6f) * (cab ? 487.0f : 150.0f) / 457.0f / ((float)W / 640.0f)) + 0.5f);
+    int cab = tex >= TX_HEAD, far_ = tex == TX_NPCFAR || tex == TX_HEADFAR || tex == TX_HAIRFAR;
+    int k = (int)floorf(log2f(0.25f / (q > 1e-6f ? q : 1e-6f) * (TX_IS_HAIR(tex) ? 408.0f : cab ? 487.0f : 150.0f) / 457.0f / ((float)W / 640.0f)) + 0.5f);
     if (k < far_) k = far_;
     return &npc_lv[k > 3 ? 3 : k];
 }
-static const TexImage *tex_get(int tex) { return tex == TX_OUTFIT ? tex_outfit : tex >= TX_NPC && tex <= TX_HEADFAR ? &npc_lv[0] : &tex_images[tex]; }
+static const TexImage *tex_get(int tex) { return tex == TX_OUTFIT ? tex_outfit : tex >= TX_NPC && tex <= TX_HAIRFAR ? &npc_lv[0] : &tex_images[tex]; }
 int plat_tex_ok(void) { return 1; }
 unsigned long long plat_tex0(int tex) { return (tex > 0 && tex < TX_COUNT && (tex != TX_OUTFIT || tex_outfit)) ? 1ull : 0ull; }
 int plat_tex_queue(int tex) { return plat_tex0(tex) != 0; }
@@ -471,13 +526,13 @@ void plat_tri_tex(const SV *a, const SV *b, const SV *c, int tex)
 {
     const TexImage *t;
     float area;
-    int minx, maxx, miny, maxy, x, y;
+    int minx, maxx, miny, maxy, x, y, fios = TX_IS_HAIR(tex);
     if (tex <= 0 || tex >= TX_COUNT) { plat_tri(a, b, c); return; }
     if (nodraw < 0) nodraw = getenv("NODRAW") != 0;
     host_tris++;
     if (nodraw) return;
     t = tex_get(tex);
-    if (tex >= TX_NPC && tex <= TX_HEADFAR) t = npc_level(tex, (a->q + b->q + c->q) / 3.0f);
+    if (tex >= TX_NPC && tex <= TX_HAIRFAR) t = npc_level(tex, (a->q + b->q + c->q) / 3.0f);
     if (!t || !t->w) { plat_tri(a, b, c); return; }
     area = edge(a->x, a->y, b->x, b->y, c->x, c->y);
     if (area == 0.0f) return;
@@ -493,7 +548,7 @@ void plat_tri_tex(const SV *a, const SV *b, const SV *c, int tex)
             float w0 = edge(b->x, b->y, c->x, c->y, px, py) / area;
             float w1 = edge(c->x, c->y, a->x, a->y, px, py) / area;
             float w2 = 1.0f - w0 - w1;
-            float q, iq, u, v, f, tc[3], col[3];
+            float q, iq, u, v, f, tc[3], col[3], al;
             int k;
             if (w0 < 0 || w1 < 0 || w2 < 0) continue;
             q = w0 * a->q + w1 * b->q + w2 * c->q;
@@ -502,18 +557,21 @@ void plat_tri_tex(const SV *a, const SV *b, const SV *c, int tex)
             u = (w0 * a->u * a->q + w1 * b->u * b->q + w2 * c->u * c->q) * iq;
             v = (w0 * a->v * a->q + w1 * b->v * b->q + w2 * c->v * c->q) * iq;
             f = (w0 * a->f + w1 * b->f + w2 * c->f) / 255.0f;
-            if (tex_sample(t, u, v, tc) < 16.0f) continue;     /* teste de alfa do GS (recorte) */
-            zb[y][x] = q;
+            al = tex_sample(t, u, v, tc);
+            if (fios) { if (al < 1.0f) continue; if (al >= 80.0f) zb[y][x] = q; al = al > 128.0f ? 1.0f : al / 128.0f; }      /* cabelo: plat_hair_state */
+            else { if (al < 16.0f) continue; zb[y][x] = q; al = 1.0f; }     /* teste de alfa do GS (recorte) */
             col[0] = (w0 * a->r + w1 * b->r + w2 * c->r) * tc[0] / 128.0f;
             col[1] = (w0 * a->g + w1 * b->g + w2 * c->g) * tc[1] / 128.0f;
             col[2] = (w0 * a->b + w1 * b->b + w2 * c->b) * tc[2] / 128.0f;
             for (k = 0; k < 3; k++) {
                 float o = col[k] > 255.0f ? 255.0f : col[k];
                 o = o * f + hfog[k] * (1.0f - f);
+                if (al < 1.0f) o = (float)fb[y][x][k] + (o - (float)fb[y][x][k]) * al;
                 fb[y][x][k] = (unsigned char)(o > 255.0f ? 255.0f : o);
             }
         }
 }
+void plat_hair_state(int on) { (void)on; }
 
 float plat_queue_ms(void) { return 0.0f; }
 

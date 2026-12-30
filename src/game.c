@@ -19,6 +19,7 @@
 #include "cloth.h"
 #include "vu1.h"
 #include "combat_data.h"
+#include "chama_data.h"
 #ifdef HOST_BUILD
 #include <time.h>
 double prof_acc[10]; static double prof_t;
@@ -219,7 +220,7 @@ enum { BA_NADA, BA_CHEIA, BA_FAZER, BA_CURTA, BA_CAVANHAQUE, BA_BIGODE, BA_LONGA
 #define N_SKIN 6
 #define N_IRIS 6
 static const Col hcol_vals[N_HCOL] = {   /* castanho, loiro, ruivo, preto, grisalho, branco, castanho claro, ruivo escuro */
-    { 112, 72, 40 }, { 206, 166, 92 }, { 168, 72, 32 }, { 42, 36, 32 }, { 150, 146, 140 }, { 236, 234, 228 }, { 152, 108, 62 }, { 118, 46, 26 }
+    { 108, 72, 46 }, { 206, 168, 106 }, { 160, 78, 44 }, { 46, 40, 37 }, { 150, 147, 142 }, { 228, 225, 218 }, { 154, 112, 72 }, { 120, 54, 34 }
 };
 static const unsigned char hcol_ordem[N_HCOL] = { 3, 0, 6, 1, 2, 7, 4, 5 };
 #define PELE(r, g, b) { (r) / 170.0f, (g) / 118.0f, (b) / 82.0f }        /* a cor de base da pele nas malhas e (170, 118, 82) */
@@ -411,11 +412,11 @@ static int armed(void) { return pl.drawn || bow_hand(); }
 static int hero_hood(void) { return equipped[EQ_HOOD] == IT_HOOD && equipped[EQ_ARMOR] >= 0; }
 
 /* cabelo que aparece (-1 = nenhum: raspado, careca ou escondido). Debaixo do gorro da tunica de la so sobra o que passa dele: os
-   compridos viram o longo solto */
+   compridos aparecem soltos */
 static int cabelo_visto(int sexo, int estilo, int gorro)
 {
-    static const signed char deb[2][N_CABELO] = { { 0, -1, -1, -1, -1, -1, 0, -1, -1, 0, 0, 0 }, { 0, 0, -1, -1, 0, 0, 0, 0, 0, -1, 0, -1 } };
-    if (gorro) estilo = deb[sexo][estilo];
+    static const unsigned char comprido[2][N_CABELO] = { { 1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 1 }, { 1, 1, 0, 0, 1, 1, 1, 1, 1, 0, 1, 0 } };
+    if (gorro) return comprido[sexo][estilo] ? N_CABELO + 1 : -1;
     return estilo >= 0 && cabelo_malha[sexo][estilo][0].ntris ? estilo : -1;
 }
 static int hero_gorro(void) { return equipped[EQ_ARMOR] == IT_WOOL && !hero_hood(); }
@@ -752,6 +753,9 @@ static void add_enemy(int type, float x, float z, int boss)
 {
     Enemy *e;
     if (n_en >= MAX_EN) return;
+#ifdef HOST_BUILD
+    if (getenv("SEMINIM")) return;      /* fotos no simulador, sem inimigos */
+#endif
     e = &en[n_en++];
     if (type == EN_BEAR || type == EN_BANDIT || add_quiet) {    /* sem mexer na sequencia do RNG do jogo */
         memset(e, 0, sizeof(*e));
@@ -3234,23 +3238,22 @@ static void update_projectiles(float dt)
         }
     }
     {
-        /* fogueiras e chamines perto do jogador soltam chamas, faiscas e fumaca */
+        /* fogueiras e chamines perto do jogador soltam faiscas e fumaca (as chamas: draw_flames) */
         static float acc_f[8], acc_s[8], acc_c[16];
         V3 fp[8], cp[16];
-        float fs[8];
-        int nf = world_fires(pl.x, pl.z, 55.0f, fp, fs, 8), nc = world_chimneys(pl.x, pl.z, 70.0f, cp, 16);
+        int fk[8], nf = world_fires(pl.x, pl.z, 55.0f, fp, fk, 8), nc = world_chimneys(pl.x, pl.z, 70.0f, cp, 16);
         for (k = 0; k < nf; k++) {
-            float s = fs[k] >= 0.99f ? 1.0f : 0.55f;
-            acc_f[k] += dt * 30.0f * s;
-            acc_s[k] += dt * (s > 0.9f ? 2.2f : 1.2f);
-            while (acc_f[k] >= 1.0f) {
+            float s = fk[k] ? 1.0f : 0.5f;
+            acc_f[k] += dt * (fk[k] ? 5.5f : 1.5f);
+            acc_s[k] += dt * (fk[k] ? 2.0f : 1.2f);
+            while (acc_f[k] >= 1.0f) {                    /* fagulhas: sobem dancando e apagam */
+                Particle *q;
                 acc_f[k] -= 1.0f;
-                fx_flame(v3(fp[k].x, fp[k].y + (s > 0.9f ? 0.12f : 0.02f), fp[k].z), s);
-                if (fxr() < 0.08f)
-                    fx(v3(fp[k].x + rsym(0.2f), fp[k].y + 0.2f, fp[k].z + rsym(0.2f)), v3(rsym(0.4f), 1.5f + fxr(), rsym(0.4f)),
-                       0.8f + fxr() * 0.6f, 0.03f, 0.0f, -0.2f, col(255, 200, 100), col(255, 80, 20), FX_GLOW, 1, 128);
+                q = fx(v3(fp[k].x + rsym(0.16f * s), fp[k].y + (0.15f + fxr() * 0.45f) * s, fp[k].z + rsym(0.16f * s)), v3(rsym(0.35f), 0.7f + fxr() * 0.9f, rsym(0.35f)),
+                       0.9f + fxr() * 1.1f, 0.013f + fxr() * 0.014f, -0.006f, -0.35f, col(255, 190, 90), col(255, 70, 16), FX_GLOW, 1, 128);
+                q->kind = 2;
             }
-            while (acc_s[k] >= 1.0f) { acc_s[k] -= 1.0f; fx_smoke(v3(fp[k].x, fp[k].y + 0.9f * s, fp[k].z), s, 64); }
+            while (acc_s[k] >= 1.0f) { acc_s[k] -= 1.0f; fx_smoke(v3(fp[k].x, fp[k].y + 0.95f * s, fp[k].z), s, fk[k] ? 46 : 60); }
         }
         for (k = 0; k < nc; k++) {
             acc_c[k] += dt * 1.1f;
@@ -3263,6 +3266,7 @@ static void update_projectiles(float dt)
         p->life -= dt;
         p->v.y -= p->grav * dt;
         if (p->drag > 0.0f) p->v = v3scale(p->v, 1.0f / (1.0f + p->drag * dt));
+        if (p->kind == 2) { p->v.x += rsym(5.0f) * dt; p->v.z += rsym(5.0f) * dt; }
         p->p = v3add(p->p, v3scale(p->v, dt));
         p->size += p->grow * dt;
         if (p->size < 0.01f) p->life = 0.0f;
@@ -3586,7 +3590,7 @@ static void villagers_init(void)
     v->stops[5] = mk_stop(wp(VILLAGE_X + 12.5f, VILLAGE_Z - 9.0f), 0.0f, CLIP_RIDLE, FACE_KEEP);
     v->nstops = 6;
 
-    {   /* vilas novas: dois moradores em cada, com rotina pela praca (poco, fogueira, lenha, casas) */
+    {   /* vilas novas: dois moradores em cada, com rotina pela praca (poco, lenha, casas) */
         static const struct {
             const char *name, *role; int vila, female, hair, hcol, beard, skin, outfit;
             float st[3][4];      /* x, z (em relacao ao centro), espera (s), animacao (0 parado, 1 bracos cruzados, 2 conversa) */
@@ -3594,19 +3598,19 @@ static void villagers_init(void)
         } nv[6] = {
             { "ERIK", "LENHADOR", 1, 0, CB_PARATRAS, 0, BA_CHEIA, 1, OUTFIT_HUNTER,
               { { -2.0f, 3.6f, 8.0f, 1 }, { 1.8f, 4.6f, 6.0f, 0 }, { -3.6f, -1.2f, 0.0f, 0 } },
-              { { -3.0f, 2.0f }, { 3.0f, 3.0f }, { 0, 0 } } },
+              { { -3.0f, 2.0f }, { 0, 0 }, { 0, 0 } } },
             { "FREYA", "CAÇADORA", 1, 1, CF_GUERREIRA, 2, 0, 0, OUTFIT_HUNTER,
               { { 2.6f, -2.4f, 7.0f, 1 }, { -1.8f, -2.8f, 5.0f, 2 }, { 3.6f, 1.0f, 0.0f, 0 } },
               { { 4.0f, -2.0f }, { 0, 0 }, { 0, 0 } } },
             { "LEIF", "PASTOR", 2, 0, CB_LONGO, 1, BA_BIGODE, 0, OUTFIT_WOOL,
               { { 3.4f, 0.8f, 7.0f, 1 }, { -2.4f, 3.0f, 5.0f, 0 }, { -3.2f, -2.6f, 0.0f, 0 } },
-              { { 6.0f, 0.8f }, { 3.0f, 3.0f }, { 0, 0 } } },
+              { { 6.0f, 0.8f }, { 0, 0 }, { 0, 0 } } },
             { "SIGRID", "TECELÃ", 2, 1, CF_TRANCA_LADO, 4, 0, 1, OUTFIT_LINEN,
               { { -2.2f, -3.0f, 8.0f, 2 }, { 1.8f, 4.4f, 6.0f, 0 }, { 3.2f, -3.4f, 0.0f, 0 } },
-              { { 0, 0 }, { 3.0f, 3.0f }, { 0, 0 } } },
+              { { 0, 0 }, { 0, 0 }, { 0, 0 } } },
             { "RAGNAR", "COVEIRO", 3, 0, CARECA, 4, BA_LONGA, 2, OUTFIT_WOOL,
               { { -3.0f, -2.4f, 6.0f, 1 }, { 2.2f, -3.2f, 0.0f, 0 }, { 1.6f, 4.6f, 7.0f, 0 } },
-              { { -6.0f, -4.0f }, { 0, 0 }, { 3.0f, 3.0f } } },
+              { { -6.0f, -4.0f }, { 0, 0 }, { 0, 0 } } },
             { "YRSA", "CURANDEIRA", 3, 1, CF_SOLTO, 3, 0, 3, OUTFIT_LINEN,
               { { -1.6f, 3.4f, 8.0f, 0 }, { 3.6f, 0.6f, 5.0f, 1 }, { -3.4f, 0.2f, 0.0f, 0 } },
               { { 0, 0 }, { 4.0f, -2.0f }, { 0, 0 } } },
@@ -3877,7 +3881,7 @@ static int deads_stream(int can_build)
     return built;
 }
 
-/* malhas das aparencias dos moradores: montadas perto do jogador (um nivel por quadro), soltas longe.
+/* malhas das aparencias dos moradores: montadas perto do jogador (um pedaco por quadro), soltas longe.
    Assim cabem os moradores de todas as vilas sem gastar memoria com quem esta longe */
 static void villagers_stream(void)
 {
@@ -4538,6 +4542,9 @@ static void cutscene_end(int natural)
 static void cutscene_start(void)
 {
     float dx, dz;
+#ifdef HOST_BUILD
+    if (getenv("SEMCUT")) { cutscene_end(0); return; }     /* testes: direto para o jogo */
+#endif
     cut_t = 0.0f;
     road_at(0, 45.0f, &pl.x, &pl.z, &dx, &dz);
     pl.y = world_height(pl.x, pl.z);
@@ -5235,6 +5242,47 @@ static void sprite_at(V3 p, float size, int cell, Col c, int a, int add)
                 (unsigned char)clampf(c.b, 0, 255), (unsigned char)(a > 128 ? 128 : a), add);
 }
 
+/* chamas das fogueiras e da forja: duas camadas da mesma animacao (chama_data.h), em tempos diferentes e uma espelhada. Cada camada
+   mistura o quadro da vez com o seguinte, para o movimento sair liso a 30 FPS */
+static void draw_flames(void)
+{
+    /* cada linha: camada, espelhada, deslocamento (lado, altura da base, para a camera), meia largura e meia altura em metros, forca */
+    static const float jeito[4][4][8] = {
+        { { 0, 0, -0.13f, 0.02f, 0.02f, 0.20f, 0.31f, 0.95f }, { 1, 1, 0.13f, 0.02f, 0.04f, 0.19f, 0.28f, 0.9f }, { 0, 1, 0.01f, 0.01f, 0.10f, 0.17f, 0.21f, 0.7f }, { 0 } },   /* forja */
+        { { 0, 0, 0.0f, 0.07f, 0.05f, 0.40f, 0.76f, 1.0f }, { 1, 1, 0.05f, 0.14f, 0.20f, 0.33f, 0.62f, 0.95f }, { 1, 0, -0.14f, 0.05f, 0.26f, 0.22f, 0.36f, 0.75f }, { 0, 1, 0.15f, 0.05f, 0.24f, 0.20f, 0.33f, 0.7f } },
+        { { 0, 0, 0.0f, 0.06f, 0.0f, 0.44f, 0.70f, 1.0f }, { 1, 1, 0.07f, 0.06f, 0.10f, 0.36f, 0.56f, 0.95f }, { 1, 0, -0.18f, 0.05f, 0.18f, 0.24f, 0.35f, 0.8f }, { 0, 1, 0.19f, 0.05f, 0.16f, 0.23f, 0.32f, 0.75f } },
+        { { 0, 0, -0.05f, 0.07f, 0.05f, 0.36f, 0.42f, 1.0f }, { 1, 1, 0.09f, 0.10f, 0.14f, 0.32f, 0.38f, 0.95f }, { 1, 0, -0.19f, 0.06f, 0.22f, 0.21f, 0.44f, 0.85f }, { 0, 1, 0.20f, 0.06f, 0.20f, 0.20f, 0.41f, 0.85f } },
+    };
+    static const float vel[2] = { 21.0f, 16.5f };              /* quadros por segundo de cada camada */
+    const unsigned char *img[4];
+    float mix[2];
+    V3 fp[8], cp = r_cam_pos();
+    int fk[8], n = world_fires(cp.x, cp.z, 55.0f, fp, fk, 8), i, k, m;
+    if (!n) return;
+    for (k = 0; k < 2; k++) {
+        float t = fmodf(gtime * vel[k] + 7.0f * (float)k, (float)CHAMA_N);
+        int a = (int)t % CHAMA_N;
+        mix[k] = t - floorf(t);
+        img[k * 2] = chama_img[a]; img[k * 2 + 1] = chama_img[(a + 1) % CHAMA_N];
+    }
+    plat_flame_img(img);
+    for (i = 0; i < n; i++) {
+        float dx = cp.x - fp[i].x, dz = cp.z - fp[i].z, d = sqrtf(dx * dx + dz * dz) + 1e-3f, pulso = 1.0f + 0.05f * sinf(gtime * 5.3f + fp[i].x) + 0.03f * sinf(gtime * 8.9f);
+        dx /= d; dz /= d;
+        for (m = 0; m < 4; m++) {
+            const float *j = jeito[fk[i]][m];
+            float sx, sy, hw, hh, q, f, hm = j[6] * pulso;
+            int c = (int)j[0], e = ((int)j[1]) ^ (i & 1);
+            if (j[7] <= 0.0f) continue;
+            /* o lado e o da tela: a chama fica sempre de frente */
+            if (!r_billboard(v3(fp[i].x + dz * j[2] + dx * j[4], fp[i].y + j[3] + hm, fp[i].z - dx * j[2] + dz * j[4]), j[5], hm, &sx, &sy, &hw, &hh, &q, &f)) continue;
+            f = 100.0f * j[7] * (1.0f - f);
+            plat_flame(sx, sy, hw, hh, q, c * 2, e, (int)(f * (1.0f - mix[c])));
+            plat_flame(sx, sy, hw, hh, q, c * 2 + 1, e, (int)(f * mix[c]));
+        }
+    }
+}
+
 static void draw_effects(void)
 {
     int i;
@@ -5287,11 +5335,11 @@ static void draw_effects(void)
 static void fire_lights(void)
 {
     V3 fp[8];
-    float fs[8], L[14][7], k = clampf(night_k() * 1.25f + dusk() * 0.25f, 0.0f, 1.0f);
-    int n = world_fires(pl.x, pl.z, 50.0f, fp, fs, 8), i, m = 0;
+    float L[14][7], k = clampf(night_k() * 1.25f + dusk() * 0.25f, 0.0f, 1.0f);
+    int fk[8], n = world_fires(pl.x, pl.z, 50.0f, fp, fk, 8), i, m = 0;
     if (k > 0.02f)
         for (i = 0; i < n; i++) {
-            int big = fs[i] >= 0.99f;
+            int big = fk[i] > 0;
             float fl = 0.86f + 0.14f * sinf(gtime * 11.0f + (float)i) * sinf(gtime * 7.3f + (float)i * 1.7f);
             float I = k * fl * (big ? 1.0f : 0.85f);
             L[m][0] = fp[i].x; L[m][1] = fp[i].y + (big ? 0.7f : 0.45f); L[m][2] = fp[i].z;
@@ -5329,6 +5377,13 @@ void game_render(void)
     tela_t += tela_dt;
     if (state == ST_PAUSE) g_dt = 0.0f;                        /* camera e efeitos parados */
     skin_heads_near(previa || state == ST_DIALOG || state == ST_SHOP || dlg_blend > 0.0f);      /* rosto de perto: a imagem inteira */
+    {   /* brisa que mexe os cabelos: rajadas lentas, mudando de lado; nos menus, so um ventinho */
+        static float t;
+        float q, r, dt = previa ? tela_dt : g_dt;
+        t += dt;
+        q = (previa ? 0.25f : 0.9f) * (1.0f + 0.6f * sinf(t * 0.83f) + 0.4f * sinf(t * 2.1f + 1.0f)), r = 0.9f * sinf(t * 0.21f) + 0.7f;
+        skin_hair_air(dt, v3(q * sinf(r), 0.12f * q * sinf(t * 1.7f), q * cosf(r)));
+    }
     if (previa) plat_begin(12, 16, 24); else plat_begin((unsigned char)fog.r, (unsigned char)fog.g, (unsigned char)fog.b);
 #ifdef LDN_TITLE_EE
     {   /* teste: tela de titulo sem a VU1; liga ao sair dela */
@@ -5554,6 +5609,18 @@ void game_render(void)
                 for (k = 0; k < n_en; k++) if (en[k].type == EN_BANDIT || en[k].boss) printf("inimigo %d tipo %d cara %d %.2f %.2f\n", k, en[k].type, en[k].look, en[k].x, en[k].z);
             }
         }
+        cs = getenv("CAMFOGO");    /* k,distancia,altura,giro,altura da mira: fogueira k (na ordem de w_objs), de qualquer lado */
+        if (cs) {
+            float v[5] = { 0, 3.0f, 1.4f, 0.0f, 0.3f };
+            int k, w;
+            sscanf(cs, "%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4]);
+            for (k = 0, w = (int)v[0]; k < w_nobjs; k++) if (w_objs[k].type == OB_FIRE && w_objs[k].s >= 0.99f && w-- == 0) break;
+            if (k < w_nobjs) {
+                const Obj *o = &w_objs[k];
+                cam.pos = v3(o->x - sinf(v[3]) * v[1], o->y + v[2], o->z - cosf(v[3]) * v[1]);
+                cam.yaw = v[3]; cam.pitch = atan2f(v[2] - v[4], v[1]);
+            }
+        }
         cs = getenv("CAMVIL");     /* i,distancia,altura,giro,inclinacao: de frente para o morador i (-1 = Bjorn, -2 = heroi, 100 + k = bandido k, 200 + k = draugr k) */
         if (cs) {
             float v[5] = { 0, 2.6f, 1.1f, 0.0f, 0.05f }, x = npc_x, y, z = npc_z, a = npc_yaw;
@@ -5629,7 +5696,7 @@ void game_render(void)
     if (!previa) draw_shadows();
     PROF_MARK(7);                       /* heroi (e telas de criacao/equipamento) */
     plat_where_game = "DESENHO DOS EFEITOS";
-    if (!previa) draw_effects();
+    if (!previa) { draw_flames(); draw_effects(); }
 
 #ifdef HOST_BUILD
     if (!getenv("NOHUD"))

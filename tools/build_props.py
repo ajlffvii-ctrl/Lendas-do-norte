@@ -266,11 +266,6 @@ def forge(kit, near=True):
     for x0, z0, x1, z1 in ring:
         box(m, x0, x1, 0.8, 0.9, z0, z1, "krock", faces=("+x", "-x", "+z", "-z", "+y"), uvs=0.4)
     m.quad((-0.6, 0.78, 0.4), (0.6, 0.78, 0.4), (0.6, 0.78, -0.4), (-0.6, 0.78, -0.4), (0, 0), (1, 0), (1, 1), (0, 1), "coal")
-    if near:
-        for i in range(5):
-            x, z = -0.4 + 0.2 * i, 0.15 * ((i * 7) % 3 - 1)
-            m.quad((x - 0.08, 0.8, z + 0.08), (x + 0.08, 0.8, z + 0.08), (x + 0.08, 0.8, z - 0.08), (x - 0.08, 0.8, z - 0.08),
-                   (0, 0), (1, 0), (1, 1), (0, 1), "ember")
     # coifa e chamine
     hood = [(-0.75, -0.55, 0.75, 0.0)]
     for x0, z0, x1, z1 in hood:
@@ -335,7 +330,11 @@ def barrel(kit, near=True):
     n = 10 if near else 7
     cyl(m, 0.0, 0.45, 0.34, 0.4, n, "kwood", strip=LIGHT)
     cyl(m, 0.45, 0.9, 0.4, 0.34, n, "kwood", strip=LIGHT)
-    disc(m, 0.9, 0.34, n, "kwood", uvs=0.9)
+    for i in range(4):                      # tampa de quatro tabuas, um palmo abaixo da borda (a folha tem faixas: cada tabua fica dentro da clara)
+        z0, z1 = -0.34 + 0.17 * i, -0.34 + 0.17 * (i + 1)
+        w0, w1 = (np.sqrt(max(0.0, 0.337 ** 2 - z * z)) for z in (z0, z1))
+        v0 = 0.02 + 0.07 * ((i * 5) % 4)
+        m.quad([-w0, 0.872, z0], [-w1, 0.872, z1], [w1, 0.872, z1], [w0, 0.872, z0], (0.0, v0), (0.0, v0 + 0.065), (0.31, v0 + 0.065), (0.31, v0), "kwood", 0.86 if i % 2 else 0.95)
     if near:
         for y in (0.12, 0.45, 0.78):
             r = 0.36 if y != 0.45 else 0.415
@@ -370,7 +369,7 @@ def pack(d, key):
         f = d[k]
         for t, face in zip(d[k + "_t"], f):
             u = face[:, 6:8] - np.floor(face[:, 6:8].min(0) + 1e-6)      # a textura repete: numeros pequenos
-            if t in (0, 128):
+            if t in (0, 128, 192):
                 u = np.full(u.shape, 0.9375)
                 t += liso
             pos.append(face[:, :3]); uv.append(u); col.append(np.c_[face[:, 3:6], face[:, 8] * 255.0]); tex.append(int(t))
@@ -395,6 +394,8 @@ def main():
     lista = bc.modelos(kit)
     import build_cemiterio
     lista += build_cemiterio.modelos()
+    import build_fogueira
+    lista += build_fogueira.modelos()
     # a ordem tem de ser a do enum de src/props.h
     h = open(os.path.join(ROOT, "src", "props.h")).read()
     enum = [e.strip()[3:] for e in re.sub(r"/\*.*?\*/", "", h[h.index("enum {") + 6:h.index("PM_COUNT")], flags=re.S).split(",") if e.strip()]

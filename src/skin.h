@@ -29,6 +29,7 @@ typedef struct {
     const unsigned short *uv;    /* nverts*2 u,v / 32768 na textura da roupa (triangulos com flag 64). Nestas malhas reg
                                     e a regiao que SkinLook.armor tinge (ver outfit.h) e mod nao existe */
     const unsigned char *pelo;   /* nverts: quanto a cor do cabelo tinge a pele aqui: 4 bits de cima = couro cabeludo, de baixo = barba */
+    const struct PeloRig_ *rig;  /* cabelo ou barba de perto: ossos proprios, que balancam (pelo.h), e a folha dos fios como imagem */
 } SkinMesh;
 
 /* Clipe de animacao. Dois formatos:
@@ -199,7 +200,9 @@ void skin_variant_wear(int v, int part, const SkinMesh *near_, const SkinMesh *f
 void skin_variant_part(int v, int part, const SkinMesh *near_, const SkinMesh *far_);
 /* cabecas: 1 = alguem com o rosto perto da camera (conversa, loja, menus com o heroi): imagem inteira. Vale para o quadro todo */
 void skin_heads_near(int on);
-/* desenha as cabecas com textura que ficaram esperando: chamar depois de todos os personagens do quadro */
+/* ar do quadro para os cabelos compridos: tempo passado (0 = parado) e vento (m/s). Chamar uma vez por quadro, antes de desenhar */
+void skin_hair_air(float dt, V3 vento);
+/* desenha as cabecas com textura e os cabelos que ficaram esperando: chamar depois de todos os personagens do quadro */
 void skin_heads_flush(void);
 const void *skin_variant_tex(int v);         /* para desenhar em sequencia quem usa a mesma textura */
 const SkinModel *skin_variant_model(int v);

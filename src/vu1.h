@@ -76,6 +76,7 @@ void vu1_set_camera(const float view[12], float fx, float fy, float cx, float cy
 void vu1_draw_static(int mesh);
 /* matrizes do ultimo vu1_begin_skinned (valem ate o fim do quadro) e a volta a elas, para desenhar mais tarde outra parte do mesmo
    personagem sem refazer a pose (as cabecas, ver skin.c) */
+const float *vu1_skin_prepare(const float (*bone_view)[12], int nbones, float kd, float tint_r, float tint_g, float tint_b, float tint_amt, int *qw);
 const float *vu1_skin_block(int *qw);
 void vu1_skin_again(const float *blk, int qw);
 /* personagem: matrizes osso->camera (3x4 por linha) */

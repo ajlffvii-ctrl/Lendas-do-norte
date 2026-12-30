@@ -11,6 +11,7 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 - Lobos (com matilhas nas matas fechadas), ursos, bandidos com adagas e arcos, mortos-vivos que saem da terra (mais numerosos e perigosos à noite) e o chefe Senhor Draugr
 - Missão completa com o NPC Bjorn, bússola com marcador de objetivo e inimigos, baú escondido
 - Criação de personagem: 12 cabelos para cada sexo, 9 barbas, 8 cores de cabelo, 6 tons de pele e 6 cores de olhos
+- Cabelos soltos, tranças, rabos e barbas compridas que balançam com o corpo e com a brisa
 - Roupas de tecido para o herói, os moradores e os bandidos: moldes costurados e simulados sobre o corpo, com textura própria
   (as capas estão desligadas por enquanto; `-DLDN_CAPES` liga)
 - Três armaduras (couro, cota de malha e aço) e um capuz de couro que serve com qualquer traje; os mortos-vivos têm roupa própria
@@ -132,7 +133,7 @@ desenho pela metade e o herói, os moradores e o capim, que são os últimos, pi
 para a câmera, com a neblina feita pelo GS. O laço foi conferido no simulador da VU
 (`python3 tools/vu_check_reflexo.py src/vu1_draw.vsm`).
 
-**Efeitos** (fogo, fumaça, faíscas, brilho e sangue): texturas do **Particle Pack** de
+**Efeitos** (bola de fogo, fumaça, faíscas, brilho e sangue): texturas do **Particle Pack** de
 [Kenney](https://kenney.nl) (CC0), juntas num atlas de 128x128 com transparência (`assets/fx/`). As partículas
 são desenhadas pelo GS como sprites no fim do quadro, por cima da cena da VU1 (mistura normal para fumaça e
 sangue, aditiva para fogo e faíscas).
@@ -176,9 +177,9 @@ faixas castanhas, fendas escuras e musgo embaixo; a neve só assenta onde a enco
 profundidade (raso esverdeado, fundo azul escuro) e vai pela VU1, um pedaço por trecho de terreno. Os lobos também
 vão pela VU1: cada peça do modelo feito por código vira um osso e o EE só calcula as matrizes.
 
-**Rostos, cabelos e barbas** (`src/cabeca_data.c`, feito por `tools/build_cabecas.py`): a cabeça vem do corpo de Quaternius com as
-coordenadas de textura originais, reduzida sem abrir as emendas (`tools/cabeca_malha.py`), e cada sexo tem uma imagem de 256x256 com
-o rosto, os olhos e os fios de cabelo:
+**Rostos, cabelos e barbas** (`src/cabeca_data.c` e `src/cabelo_data.c`, feitos por `tools/build_cabecas.py`): a cabeça vem do corpo de
+Quaternius com as coordenadas de textura originais, reduzida sem abrir as emendas (`tools/cabeca_malha.py`), e cada sexo tem uma imagem de
+256x256 com o rosto e os olhos. Os cabelos e as barbas são próprios do jogo e dividem uma terceira imagem, a folha dos fios:
 
 - **pele** (`tools/cabeca_pele.py`): sombra suave calculada por raios em volta dos olhos, do nariz, da boca e das orelhas
   (`tools/raios.c`), faces e nariz mais corados, olheiras, sardas e poros. A imagem é neutra: o jogo multiplica pelo tom de pele, pela cor
@@ -190,12 +191,19 @@ o rosto, os olhos e os fios de cabelo:
   se inclina 10 graus a mais para a frente, acompanhando o peito (`PESCOCO_F` em `tools/clipc.py`, `neck_lean` em `src/skin.c`);
 - **raiz do cabelo e da barba**: cada vértice guarda quanto o couro cabeludo e o queixo escurecem com a cor do cabelo. É o que faz a cabeça
   raspada e a barba por fazer, e esconde a pele entre as mechas;
-- **cabelos e barbas** (`tools/cabelos.py`): montados por código com mechas que seguem a forma da cabeça e caem por cima dos ombros, tranças de
-  três pernas, coques e rabos. LONGO, REPARTIDO e COQUES são os do pacote de Quaternius (CC0) com os fios novos na textura. Debaixo do gorro
-  aparecem só as pontas compridas; debaixo do capuz, um cabelo rente. A barba acompanha a mandíbula na fala;
+- **fios** (`tools/cabelo_fios.py`): uma folha de 256x256 com transparência, pintada fio por fio (sombra, corpo e brilho): lençol da raiz à ponta,
+  mechas com as pontas recortadas, fios avulsos, trança, barba, bigode, couro e metal das amarras. Os tons são cinza e a cor do cabelo vem do
+  vértice, então a mesma folha serve para todo mundo;
+- **cabelos e barbas** (`tools/cabelos.py`): montados por código com lençóis e mechas em camadas que seguem a forma da cabeça e caem por cima
+  dos ombros, tranças de três pernas, coques e rabos. Debaixo do gorro aparecem só as pontas compridas; debaixo do capuz, um cabelo rente. A
+  barba acompanha a mandíbula na fala;
+- **balanço** (`src/pelo.h`, conta em `src/skin.c`): o que cai solto fica preso a cadeias de nós (até 36 por penteado). Cada nó tem uma mola para o
+  lugar dele no penteado, sente a inclinação da cabeça, o giro do corpo, as arrancadas e a brisa, guarda o comprimento e não atravessa o
+  peito, as costas nem o chão. Só quem está a menos de 7,5 m balança, no máximo 16 cabeleiras e barbas de uma vez; de longe o cabelo vai duro,
+  sem imagem e com poucos triângulos;
 - **no PS2** as cabeças de perto são desenhadas juntas no fim dos personagens (`skin_heads_flush` em `src/skin.c`): as duas imagens passam uma
   vez por quadro pela vaga das roupas dos moradores, só o nível de 128x128 (22 KB cada) durante o jogo e a imagem inteira nas conversas, lojas,
-  equipamentos e criação. De longe a cor vai nos vértices, sem imagem;
+  equipamentos e criação. Depois delas vem a folha dos fios, na mesma vaga, e os cabelos e barbas são misturados por cima da cena. De longe a cor vai nos vértices, sem imagem;
 - todos piscam: as pálpebras são calotas na cor da pele em volta do olho, com os cílios, desenhadas só durante a piscada (0,13 s a cada 2,5 a 6 s).
 
 As animações de gente ficam em `src/clip_data.c` (gerado por `tools/build_combat.py`): só o giro de 22 ossos em quatérnios de 16
@@ -243,15 +251,15 @@ Para refazer os modelos: ajuste os caminhos no topo de `tools/human.py` e rode
 (só precisa do que está no repositório). Os clipes que vieram antes do combate novo (andar, correr, conversar, arco, sair da
 terra...) ficam em `tools/clips_src.npz`, extraídos do que `build_humans.py`, `build_ual2.py`, `build_bow.py` e `build_rise.py`
 geraram. A ordem completa, quando a malha das roupas muda: `build_clothes.py`, `refaz_niveis.py`, `patch_pulsos.py`, `build_combat.py`, `poses_do_jogo.py` (fotografa
-as poses do próprio jogo para os passos seguintes), `build_cabecas.py`, `corta_pescocos.py`, `corta_cabecas.py` e `build_armas.py` (com `mede`, ele diz quanto o escudo pode encostar em cada roupa). O arco, a
+as poses do próprio jogo para os passos seguintes), `build_cabecas.py`, `corta_pescocos.py`, `patch_capuz.py`, `corta_cabecas.py` e `build_armas.py` (com `mede`, ele diz quanto o escudo pode encostar em cada roupa). O arco, a
 flecha e a aljava são de `build_arco.py`.
 
 Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
 
 | Personagem | Perto (corpo + cabelo) | Longe |
 |---|---|---|
-| Herói / heroína | ~3900 da roupa + 1270 da cabeça + 180 a 1010 de cabelo e barba | a mesma roupa + 360 + 70 a 220 |
-| Moradores e bandidos | ~2200 + 1270 + 180 a 1010 | ~750 + 360 + 70 a 220 |
+| Herói / heroína | ~3900 da roupa + 1270 da cabeça + 560 a 1440 de cabelo e 90 a 660 de barba | a mesma roupa + 360 + 90 a 490 e 20 a 140 |
+| Moradores e bandidos | ~2200 + 1270 + o mesmo de cabelo e barba | ~750 + 360 + o mesmo de cabelo e barba |
 | Morto-vivo | ~2330 | ~790 |
 | Senhor Draugr | ~2990 + cabeça | ~1000 + cabeça |
 
@@ -281,7 +289,7 @@ Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
 
 O mapa de 1 km tem mais três vilas, ligadas a Pedrafria por trilhas, cada uma com **placas de estrada** (poste de
 madeira com tábuas apontando para onde a trilha leva; o nome aparece na tábua quando o herói chega perto) e com o
-**nome na tela** ao entrar. Cada vila tem dois moradores com rotina pela praça (poço, fogueira, lenha, casas) e falas
+**nome na tela** ao entrar. Cada vila tem dois moradores com rotina pela praça (poço, lenha, casas) e falas
 próprias, e **uma missão**:
 
 - **Freixal** (noroeste, vila de lenhadores na beira da mata): Erik perdeu o machado do avô fugindo dos lobos. O
@@ -295,7 +303,7 @@ Os inimigos das missões aparecem quando o morador pede ajuda e não renascem. A
 **azul** (o lugar, o inimigo mais perto ou quem pediu, na hora de entregar), e a pausa tem a lista **Missões das vilas**.
 As falas dizem para que lado ir ("ao norte", "a sudoeste"...), calculado pelo lugar escolhido na carga.
 
-As malhas dos moradores (cada um com cores próprias) só existem perto do herói: são montadas uma por quadro quando ele
+As malhas dos moradores (cada um com cores próprias) só existem perto do herói: são montadas aos poucos (no máximo uns 2.600 triângulos por quadro) quando ele
 chega a 64 m e soltas a 85 m. Antes só cabiam 8 aparências e os moradores novos ficavam invisíveis.
 
 ## Dia e noite
@@ -306,11 +314,16 @@ recebem a "tinta" da noite pelas constantes do microprograma (a mesma conta da t
 laço com textura, que desenha o chão, a grama, as casas e as pedras, também faz essa conta: antes ele pulava essa parte
 e no PS2 o chão ficava verde-claro de noite), e o que o EE desenha recebe a mesma conta na hora de projetar (menos o que brilha: brasas e
 fogo). As nuvens escurecem, as sombras ficam fracas, aparecem estrelas (sprites atrás de tudo) e as
-fogueiras iluminam em volta. As fogueiras dos acampamentos de bandidos só ficam acesas à noite (de dia ficam a
-lenha e a cinza fria, sem fumaça nem luz).
+fogueiras iluminam em volta.
+
+**Fogueiras**: só os acampamentos de bandidos têm fogueira (as praças das vilas não têm mais; em Pedrafria continua a forja do Ulf), e elas só ficam
+acesas à noite; de dia ficam a lenha e a cinza fria, sem fumaça nem luz. Cada acampamento tem um modelo (`tools/build_fogueira.py`): lenha
+em pé, lenha em estrela ou caldeirão no tripé, com roda de pedras chamuscadas, casca que vira carvão perto do fogo e brasas que acendem com a
+chama, numa clareira de terra pisada. As chamas (`tools/build_chama.py`, `src/chama_data.c`) são 16 quadros de um fogo simulado, que se repetem sem
+emenda; cada fogo junta três ou quatro camadas deles em tempos diferentes (`draw_flames` em `src/game.c`).
 
 **Luz das fogueiras**: à noite cada fogo aceso perto do herói (fogueiras, forja) vira uma luz quente que treme com a
-chama (raio de 7 m; 10 m nas fogueiras grandes). O chão em volta recebe a luz por vértice, mais forte perto do fogo e
+chama (raio de 10 m; 7 m na forja). O chão em volta recebe a luz por vértice, mais forte perto do fogo e
 virada para ele (meia-Lambert com a normal de cada triângulo): na VU1 a luz fica no 2º qword dos vértices com textura
 (que não era usado) e o microprograma a soma depois da tinta da noite, para ela não ser apagada; o EE limita a soma
 para a cor não passar de 255. Personagens (herói, moradores, inimigos), casas, a forja, caixas e árvores perto do
@@ -372,7 +385,7 @@ os passos; o fio alinhado com o corte) e `tools/clipc.py` compacta. O rolamento 
   O urso é o lobo do pacote de Quaternius (CC0) remodelado por `tools/build_bear.py`: mesmo esqueleto e mesmas
   animações, com a cauda encolhida, focinho curto, orelhas redondas, tronco largo com corcova, patas grossas e
   pelagem marrom, desenhado 1,4x maior.
-- **Bandidos** (3 acampamentos com fogueira, caixotes e barril, a uns 45 m das estradas entre as vilas; 3 bandidos em
+- **Bandidos** (3 acampamentos, cada um com a sua fogueira, baú, caixotes e barril, a uns 45 m das estradas entre as vilas; 3 bandidos em
   cada): usam o corpo e as animações do herói, com três aparências. Gritam ao ver o herói, deixam ouro e às vezes uma
   poção. Todos vestem **túnicas de lã com gorro** em cores escuras.
   - **Duas adagas** (túnica marrom) e **uma adaga** (a bandida de túnica cor de ferrugem): mais rápidos para correr e golpear,
@@ -493,7 +506,9 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
 - `src/game.c`: jogador, inimigos e missão
 - `src/telas.h`: HUD, pausa, equipamentos, criação de personagem, conversas, lojas e telas (incluído por `game.c`)
 - `src/ui.c`, `src/ui_data.c`: desenho 2D (letras, ícones, barras, linhas) e os atlas gerados por `tools/build_ui.py`
-- `src/cabeca_data.c`: rostos, pescoços, cabelos e barbas (gerado por `tools/build_cabecas.py`)
+- `src/cabeca_data.c`: rostos e pescoços; `src/cabelo_data.c`: cabelos, barbas e a folha dos fios (gerados por `tools/build_cabecas.py`)
+- `src/pelo.h`: cadeias que fazem o cabelo e a barba balançar
+- `src/chama_data.c`: quadros das chamas (gerado por `tools/build_chama.py`)
 - `src/armas_data.c`, `src/arco_data.c`: armas, escudos, arcos, flecha e aljava (gerados por `tools/build_armas.py` e `tools/build_arco.py`)
 - `src/cloth.c`: tecido simulado (Verlet) para capas e para a aba de pano da armadura
 - `src/skin.c`: animação por esqueleto (skinning) com transição suave entre animações
@@ -506,7 +521,9 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
   mostra uma tela com a etapa, os registradores do DMA/VIF/GIF/GS e o PC do EE (endereços do `lendas.elf`)
 - `host/`: versão de teste para PC, que gera capturas de tela. `ROBO=1 SCRIPT=host/roteiro_missao.txt host/lendas_host` joga a
   missão inteira sozinho (no fim deve mostrar `st=5 q=5 boss=1 amu=1`); `ROBO=7160` com `host/roteiro_cemiterio.txt` mata lobos
-  pelo mapa e depois fica parado no cemitério, para conferir que os mortos continuam atacando (a vida tem de cair)
+  pelo mapa e depois fica parado no cemitério, para conferir que os mortos continuam atacando (a vida tem de cair). Para fotos: `SEMCUT=1` pula a cena da chegada, `SEMINIM=1` tira os inimigos,
+  `HORA=22` escolhe a hora, `CAMVIL` e `CAMFOGO` põem a câmera num personagem ou numa fogueira, `FOGUEIRA=0` a `2` escolhe o modelo e
+  `PELOFIXO=1` desliga o balanço do cabelo
 
 ## Telas
 

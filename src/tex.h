@@ -23,10 +23,13 @@ enum {
     TX_NPCFAR,   /* a mesma vaga vista a partir do nivel de 128x128 (quem esta longe) */
     TX_HEAD,     /* a mesma vaga com a imagem de uma cabeca (cabeca.h): rosto, olhos e cabelo; so muda o ajuste do mipmap */
     TX_HEADFAR,  /* cabeca a partir do nivel de 128x128: o normal durante o jogo (so 22 KB por envio) */
+    TX_HAIR,     /* a mesma vaga com a folha dos fios (cabelos e barbas): usa o alfa, com as pontas misturadas ao fundo (plat_hair_state) */
+    TX_HAIRFAR,  /* a folha dos fios a partir do nivel de 128x128 */
     TX_COUNT
 };
 /* vagas de roupa: usam o laco de skinning com textura da VU1 */
-#define TX_IS_FIT(t) ((t) >= TX_OUTFIT && (t) <= TX_HEADFAR)
+#define TX_IS_FIT(t) ((t) >= TX_OUTFIT && (t) <= TX_HAIRFAR)
+#define TX_IS_HAIR(t) ((t) == TX_HAIR || (t) == TX_HAIRFAR)
 
 typedef struct {
     int w, h;

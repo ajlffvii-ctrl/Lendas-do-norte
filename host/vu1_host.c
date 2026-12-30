@@ -68,3 +68,5 @@ int vu1_hang_count;
 void vu1_mesh_head_tex(int mesh, int tex) { (void)mesh; (void)tex; }
 const float *vu1_skin_block(int *qw) { *qw = 0; return 0; }
 void vu1_skin_again(const float *blk, int qw) { (void)blk; (void)qw; }
+const float *vu1_skin_prepare(const float (*bone_view)[12], int nbones, float kd, float tint_r, float tint_g, float tint_b, float tint_amt, int *qw)
+{ (void)bone_view; (void)nbones; (void)kd; (void)tint_r; (void)tint_g; (void)tint_b; (void)tint_amt; *qw = 0; return 0; }

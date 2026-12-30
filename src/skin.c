@@ -490,6 +490,7 @@ static V3 xform(int b, const float *p)
 }
 
 static float bv[MAX_BONES][12];      /* osso -> camera */
+static float (*bvu)[12] = bv;        /* ossos da malha que esta sendo desenhada: os do corpo ou os do cabelo (pelo_ossos) */
 static float vfog[MAX_VERTS];
 #define MAX_ANC 2048
 static float anc_p[MAX_ANC][3], anc_n[MAX_ANC][3];
@@ -544,6 +545,8 @@ static int fit_tex = TX_OUTFIT;
 static int head_tex = TX_HEADFAR;
 void skin_heads_near(int on) { head_tex = on ? TX_HEAD : TX_HEADFAR; }
 static const TexImage *head_img(const SkinModel *m) { return &cabeca_tex[m == &skin_hero_f]; }
+/* imagem dos triangulos marcados com 128: a da cabeca ou, nas malhas com rig, a folha dos fios */
+static int cab_tex(const SkinMesh *s) { return !s->rig ? head_tex : head_tex == TX_HEAD ? TX_HAIR : TX_HAIRFAR; }
 
 /* cor de um canto do triangulo i (vertice v): por vertice (roupas com a sombra ja pintada) ou a do triangulo */
 static Col corner_color(const SkinMesh *s, int i, int v, const SkinLook *look)
@@ -602,7 +605,7 @@ static void pose_anchors(const SkinMesh *s)
 
 static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, const SkinLook *look)
 {
-    int i;
+    int i, ctex = cab_tex(s);
     V3 L = r_sun_view();
     Col fog = r_fog_color();
     float inv_n = 1.0f / (127.0f * nscale);
@@ -635,14 +638,14 @@ static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, cons
     for (i = 0; i < s->nverts; i++) {
         const float *p = s->pos + i * 3;
         int b0 = s->wb[i * 2], b1 = s->wb[i * 2 + 1];
-        const float *M = bv[b0];
+        const float *M = bvu[b0];
         float x = M[0] * p[0] + M[1] * p[1] + M[2] * p[2] + M[3];
         float y = M[4] * p[0] + M[5] * p[1] + M[6] * p[2] + M[7];
         float z = M[8] * p[0] + M[9] * p[1] + M[10] * p[2] + M[11];
         float nx = (float)s->nrm[i * 3], ny = (float)s->nrm[i * 3 + 1], nz = (float)s->nrm[i * 3 + 2], d;
         VV *v = &vview[i];
         if (b1 != b0 && s->ww[i] < 253) {
-            const float *N = bv[b1];
+            const float *N = bvu[b1];
             float w0 = (float)s->ww[i] * (1.0f / 255.0f), w1 = 1.0f - w0;
             x = x * w0 + (N[0] * p[0] + N[1] * p[1] + N[2] * p[2] + N[3]) * w1;
             y = y * w0 + (N[4] * p[0] + N[5] * p[1] + N[6] * p[2] + N[7]) * w1;
@@ -705,7 +708,7 @@ static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, cons
             }
         }
         if (s->uv && fit_tint(s, i, look).r < 0.0f) continue;      /* peca que esta aparencia nao usa */
-        if ((fl & 128) && s->uv && plat_tex_queue(head_tex)) {
+        if ((fl & 128) && s->uv && plat_tex_queue(ctex)) {
             /* cabeca: a cor (pele, cabelo, iris) por vertice vezes a imagem */
             const unsigned short *t0 = s->uv + i0 * 2, *t1 = s->uv + i1 * 2, *t2 = s->uv + i2 * 2;
             Col q0 = corner_color(s, i, i0, look), q1 = corner_color(s, i, i1, look), q2 = corner_color(s, i, i2, look);
@@ -714,7 +717,7 @@ static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, cons
             a0.r = q0.r; a0.g = q0.g; a0.b = q0.b; a0.u = t0[0] * (1.0f / 32768.0f); a0.v = t0[1] * (1.0f / 32768.0f);
             a1.r = q1.r; a1.g = q1.g; a1.b = q1.b; a1.u = t1[0] * (1.0f / 32768.0f); a1.v = t1[1] * (1.0f / 32768.0f);
             a2.r = q2.r; a2.g = q2.g; a2.b = q2.b; a2.u = t2[0] * (1.0f / 32768.0f); a2.v = t2[1] * (1.0f / 32768.0f);
-            r_tri_view_tex(&a0, &a1, &a2, head_tex);
+            r_tri_view_tex(&a0, &a1, &a2, ctex);
             continue;
         }
         if ((fl & 64) && s->uv && plat_tex_queue(fit_tex)) {
@@ -798,12 +801,12 @@ static Col vert_color(const SkinMesh *s, int i, int v, const SkinLook *look)
 /* monta a malha da parte na VU1 em duas passadas (sem buffer do tamanho dela): a textura de cada triangulo, depois os vertices */
 static int build_vu_mesh(const SkinMesh *s, const SkinLook *look)
 {
-    int i, k, tex_ok = s->uv && plat_tex0(fit_tex), cab_ok = s->uv && plat_tex0(head_tex);
+    int i, k, ctex = cab_tex(s), tex_ok = s->uv && plat_tex0(fit_tex), cab_ok = s->uv && plat_tex0(ctex);
     if (!vu1_mesh_begin2(s->ntris)) return -1;
     for (i = 0; i < s->ntris; i++) {
         int fl = s->flags[i], kind = 0;
         if (s->uv && fit_tint(s, i, look).r < 0.0f) continue;
-        if (fl & 128) kind = cab_ok ? vu1_tex_fit(head_tex) : 0;
+        if (fl & 128) kind = cab_ok ? vu1_tex_fit(ctex) : 0;
         else if ((fl & 64) && tex_ok) kind = vu1_tex_fit(fit_tex);
 #ifndef LDN_NOMETAL
         else if (fl & 32) kind = vu1_tex_metal(TX_METAL);
@@ -835,7 +838,7 @@ static int build_vu_mesh(const SkinMesh *s, const SkinLook *look)
             if ((fl & 128) && cab_ok) {   /* cabeca: cor por vertice vezes a imagem */
                 vu1_mesh_vertex_skin_tex(p[0], p[1], p[2], (float)s->ww[v] / 255.0f, n.x, n.y, n.z, amb,
                                          c.r, c.g, c.b, s->wb[v * 2], s->wb[v * 2 + 1],
-                                         s->uv[v * 2] * (1.0f / 32768.0f), s->uv[v * 2 + 1] * (1.0f / 32768.0f), head_tex);
+                                         s->uv[v * 2] * (1.0f / 32768.0f), s->uv[v * 2 + 1] * (1.0f / 32768.0f), ctex);
                 continue;
             }
             if ((fl & 64) && tex_ok) {   /* roupa com textura propria */
@@ -1075,6 +1078,7 @@ typedef struct {
     const void *fitt;            /* imagem dela */
     short vu[32][2];
     int built;                   /* bit 0: malhas de perto prontas; bit 1: as de longe */
+    int feitas;                  /* a versao de perto vem em mais de um quadro: partes ja montadas (0 = nenhuma em andamento) */
     int miss;                    /* faltou memoria para alguma: tenta de novo de tempos em tempos */
 } Variant;
 static Variant variants[MAX_VARIANTS];
@@ -1092,7 +1096,7 @@ int skin_variant(const SkinModel *m, const SkinLook *look, unsigned parts)
     v->look = *look;
     if (look->armor) { memcpy(v->pal, look->armor, sizeof(v->pal)); v->look.armor = v->pal; }
     v->parts = parts;
-    v->built = 0;
+    v->built = v->feitas = 0;
     v->fit = -1;
     memset(v->own, 0, sizeof(v->own));
     for (k = 0; k < 32; k++) v->vu[k][0] = v->vu[k][1] = -1;
@@ -1153,7 +1157,7 @@ static int variant_shared(const Variant *v, int id)
     return 0;
 }
 
-/* malhas da aparencia: want = 0 solta tudo, 1 so a versao de longe, 2 a de longe e a de perto. Monta um nivel por chamada
+/* malhas da aparencia: want = 0 solta tudo, 1 so a versao de longe, 2 a de longe e a de perto. Monta a de longe ou um pedaco da de perto por chamada
    (devolve 1 se montou agora) e solta o que passou do pedido */
 static int variant_build_part(Variant *v, int k, int l)
 {
@@ -1170,6 +1174,7 @@ static int variant_build_part(Variant *v, int k, int l)
     return id;
 }
 
+#define MONTA_TRIS 2600        /* triangulos por quadro: roupa num, cabeca, cabelo e barba nos seguintes (tudo junto passava de 4500) */
 int skin_variant_stream(int vi, int want)
 {
     Variant *v;
@@ -1177,7 +1182,7 @@ int skin_variant_stream(int vi, int want)
     if (vi < 0 || vi >= nvariants) return 0;
     v = &variants[vi];
     for (l = 0; l < 2; l++) {
-        if (!(v->built & ~need & (1 << l))) continue;
+        if (!((v->built | (v->feitas != 0)) & ~need & (1 << l))) continue;
         for (k = 0; k < 32; k++) {
             int id = v->vu[k][l];
             v->vu[k][l] = -1;
@@ -1185,10 +1190,18 @@ int skin_variant_stream(int vi, int want)
             if (id >= 0 && id != v->vu[k][1 - l] && !variant_shared(v, id)) vu1_mesh_free(id);
         }
         v->built &= ~(1 << l);
+        if (!l) v->feitas = 0;
     }
     for (l = 1; l >= 0; l--) {
+        int tris = 0, n;
         if (!(need & (1 << l)) || (v->built & (1 << l))) continue;
-        for (k = 0; k < v->m->nparts && k < 32; k++) v->vu[k][l] = (short)variant_build_part(v, k, l);
+        for (k = l ? 0 : v->feitas; k < v->m->nparts && k < 32; k++) {
+            n = v->parts & (1u << k) ? var_mesh(v, k, l)->ntris : 0;
+            if (!l && tris && tris + n > MONTA_TRIS) { v->feitas = k; return 1; }
+            v->vu[k][l] = (short)variant_build_part(v, k, l);
+            tris += n;
+        }
+        if (!l) v->feitas = 0;
         v->built |= 1 << l;
         return 1;
     }
@@ -1243,6 +1256,10 @@ static void apply_jaw(const SkinModel *m, float open)
 static struct { const TexImage *img; const float *blk; int qw, n, id[8]; } cabs[24];
 static int ncabs;
 
+/* cabelos e barbas de perto: depois das cabecas, todos com a mesma imagem e misturados com o que ja esta na tela */
+static struct { const float *blk; int qw, id; } fios[32];
+static int nfios;
+
 void skin_heads_flush(void)
 {
     int i, k, v;
@@ -1254,6 +1271,17 @@ void skin_heads_flush(void)
             for (k = 0; k < cabs[i].n; k++) { vu1_mesh_head_tex(cabs[i].id[k], head_tex); vu1_draw_skinned(cabs[i].id[k]); }
         }
     ncabs = 0;
+    if (nfios) {
+        plat_outfit_npc(&cabelo_tex, head_tex == TX_HEADFAR);
+        plat_hair_state(1);
+        for (i = 0; i < nfios; i++) {
+            vu1_skin_again(fios[i].blk, fios[i].qw);
+            vu1_mesh_head_tex(fios[i].id, head_tex == TX_HEADFAR ? TX_HAIRFAR : TX_HAIR);
+            vu1_draw_skinned(fios[i].id);
+        }
+        plat_hair_state(0);
+        nfios = 0;
+    }
 }
 
 static void heads_add(const TexImage *img, const int *id, unsigned parts)
@@ -1267,6 +1295,190 @@ static void heads_add(const TexImage *img, const int *id, unsigned parts)
     for (k = 0; k < 32; k++)
         if ((parts & (1u << k)) && cabs[ncabs].n < 8) cabs[ncabs].id[cabs[ncabs].n++] = id[k];
     ncabs++;
+}
+
+/* ---------- cabelos que balancam (pelo.h) ---------- */
+
+typedef struct { const SkinAnim *a; const PeloRig *r; int fid; V3 pos, vm; V3 x[PELO_MAXN], v[PELO_MAXN], t[PELO_MAXN]; } PeloEstado;
+static PeloEstado pelos[16];         /* quem apareceu por ultimo; um personagem novo toma o lugar do que nao aparece ha mais tempo */
+static float hv[PELO_OSSO + PELO_MAXT][12];
+static float pelo_dt;
+static V3 pelo_ar;
+static int pelo_fid;
+
+void skin_hair_air(float dt, V3 vento) { pelo_dt = dt > 0.05f ? 0.05f : dt; pelo_ar = vento; pelo_fid++; }
+
+static V3 v3lerp(V3 a, V3 b, float f) { return v3(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, a.z + (b.z - a.z) * f); }
+static V3 m34pt(const float *M, const float *p)
+{
+    return v3(M[0] * p[0] + M[1] * p[1] + M[2] * p[2] + M[3], M[4] * p[0] + M[5] * p[1] + M[6] * p[2] + M[7], M[8] * p[0] + M[9] * p[1] + M[10] * p[2] + M[11]);
+}
+static V3 m34dir(const float *M, const float *p)
+{
+    return v3(M[0] * p[0] + M[1] * p[1] + M[2] * p[2], M[4] * p[0] + M[5] * p[1] + M[6] * p[2], M[8] * p[0] + M[9] * p[1] + M[10] * p[2]);
+}
+
+/* leva os nos de um cabelo ate o quadro de agora. A: cabeca, mandibula e peito no mundo; alvo: o lugar de cada no no penteado.
+   A conta e feita no afastamento u de cada no em relacao ao alvo: o cabelo acompanha a cabeca e so uma parte do movimento (PELO_INERCIA:
+   virar, abaixar, parar de repente) vira balanco; o andar constante conta como vento de frente. Assim ele nao voa com o sobe e desce
+   da corrida */
+#define PELO_INERCIA 0.30f
+static void pelo_anda(PeloEstado *e, const PeloRig *r, float (*A)[12], const V3 *alvo, V3 pos, float scale, float dt)
+{
+    static V3 u[PELO_MAXN], pn[PELO_MAXN], ac[PELO_MAXN];
+    static float pd[PELO_MAXN], len[PELO_MAXN];
+    float s2 = 1.0f / (scale * scale), is = 9.8f / scale, h = dt * 0.5f, chao = pos.y + 0.03f, f = dt * 6.0f;
+    V3 anda, corpo;
+    int c, i, s;
+    e->vm = v3lerp(e->vm, v3scale(v3sub(pos, e->pos), 1.0f / dt), f > 1.0f ? 1.0f : f);      /* velocidade do corpo, sem os solavancos */
+    corpo = v3sub(pos, e->pos);
+    anda = v3scale(v3sub(corpo, v3scale(e->vm, dt)), 0.12f);      /* arrancar, parar e mudar de rumo: pesa menos do que girar a cabeca */
+    for (c = 0; c < r->nc; c++) {
+        const PeloCadeia *q = &r->c[c];
+        const float *H = A[q->osso], *T = A[2];
+        V3 ar = v3scale(v3sub(pelo_ar, e->vm), q->vento * 0.62f);
+        e->x[q->ini] = alvo[q->ini];
+        for (i = q->ini + 1; i < q->ini + q->nn; i++) {
+            const PeloNo *k = &r->no[i];
+            const float *M = A[r->pb[i]];
+            float w = (float)r->pw[i] * (1.0f / 255.0f), v = 1.0f - w, l;
+            V3 d = v3sub(v3sub(alvo[i], e->t[i]), corpo);
+            l = v3dot(d, d);
+            if (l > 0.0144f) d = v3scale(d, 0.12f / sqrtf(l));
+            u[i] = v3sub(v3sub(v3sub(e->x[i], e->t[i]), v3scale(d, PELO_INERCIA)), anda);
+            pn[i] = m34dir(M, k->n);                          /* plano e comprimento deste quadro */
+            pd[i] = pn[i].x * M[3] + pn[i].y * M[7] + pn[i].z * M[11] + k->d * scale * scale;
+            len[i] = v3len(v3sub(alvo[i], alvo[i - 1]));
+            /* da gravidade so entra o que a inclinacao da cabeca mudou (parado e em pe, o penteado fica como foi feito) */
+            ac[i] = v3(ar.x + (H[1] * v + T[1] * w) * is, ar.y + (H[5] * v + T[5] * w) * is - 9.8f, ar.z + (H[9] * v + T[9] * w) * is);
+        }
+    }
+    for (s = 0; s < 2; s++)
+        for (c = 0; c < r->nc; c++) {
+            const PeloCadeia *q = &r->c[c];
+            V3 pai = alvo[q->ini];
+            float comp = 0.0f;
+            for (i = q->ini + 1; i < q->ini + q->nn; i++) {
+                const PeloNo *k = &r->no[i];
+                float am = 1.0f / (1.0f + k->c * h), l, d;
+                V3 v = e->v[i], x;
+                comp += len[i];
+                v.x = (v.x + (ac[i].x - u[i].x * k->k) * h) * am;
+                v.y = (v.y + (ac[i].y - u[i].y * k->k) * h) * am;
+                v.z = (v.z + (ac[i].z - u[i].z * k->k) * h) * am;
+                l = v3dot(v, v);
+                if (l > 6.25f) v = v3scale(v, 2.5f / sqrtf(l));
+                u[i] = v3add(u[i], v3scale(v, h));
+                l = v3dot(u[i], u[i]); d = comp * 0.75f;                 /* nunca se afasta demais do penteado */
+                if (l > d * d) u[i] = v3scale(u[i], d / sqrtf(l));
+                /* o comprimento e o corpo corrigem o lugar e tiram a velocidade que ia contra eles, sem dar impulso */
+                x = v3sub(v3add(alvo[i], u[i]), pai);
+                l = sqrtf(v3dot(x, x));
+                x = v3scale(x, l > 1e-5f ? 1.0f / l : 0.0f);
+                v = v3sub(v, v3scale(x, v3dot(v, x)));
+                x = v3add(pai, v3scale(x, len[i]));
+                d = pd[i] - v3dot(pn[i], x);
+                if (d > 0.0f) {
+                    x = v3add(x, v3scale(pn[i], d * s2));
+                    d = v3dot(v, pn[i]);
+                    if (d < 0.0f) v = v3sub(v, v3scale(pn[i], d * s2));
+                }
+                if (x.y < chao) x.y = chao;                   /* caido no chao */
+                e->v[i] = v;
+                u[i] = v3sub(x, alvo[i]);
+                e->x[i] = pai = x;
+            }
+        }
+}
+
+/* ossos do cabelo para a camera em hv; devolve quantos. W: personagem -> mundo; V: mundo -> camera */
+static int pelo_ossos(const PeloRig *r, const SkinModel *m, const SkinAnim *a, const float *V, const float *W, V3 pos, float scale)
+{
+    static V3 alvo[PELO_MAXN];
+    float A[3][12];
+    PeloEstado *e = 0;
+    const V3 *x = alvo;
+    int i, j, c, mand = m->jaw ? (int)m->jaw[3] : 6, velho = 0;
+    memcpy(hv[0], bv[6], sizeof(hv[0])); memcpy(hv[1], bv[mand], sizeof(hv[0]));
+    memcpy(hv[2], bv[4], sizeof(hv[0])); memcpy(hv[3], bv[5], sizeof(hv[0]));
+    if (!r->nc || r->nn > PELO_MAXN || r->nt > PELO_MAXT) return PELO_OSSO;
+    mul34(A[0], W, bm[6]); mul34(A[1], W, bm[mand]); mul34(A[2], W, bm[4]);
+    /* lugar de cada no no penteado: a raiz presa a cabeca e, dali em diante, cada trecho com a direcao entre a da cabeca e a do peito.
+       O comprimento nao muda: com o tronco inclinado o cabelo se deita nas costas em vez de se amontoar na nuca */
+    for (c = 0; c < r->nc; c++) {
+        const float *H = A[r->c[c].osso];
+        int ini = r->c[c].ini;
+        alvo[ini] = m34pt(H, r->no[ini].p);
+        for (i = ini + 1; i < ini + r->c[c].nn; i++) {
+            const float *p = r->no[i].p, *o = r->no[i - 1].p;
+            float d[3];
+            V3 v;
+            d[0] = p[0] - o[0]; d[1] = p[1] - o[1]; d[2] = p[2] - o[2];
+            v = m34dir(H, d);
+            if (r->pw[i]) {
+                v = v3lerp(v, m34dir(A[2], d), (float)r->pw[i] * (1.0f / 255.0f));
+                v = v3scale(v, scale * sqrtf((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) / (v3dot(v, v) + 1e-9f)));
+            }
+            alvo[i] = v3add(alvo[i - 1], v);
+        }
+    }
+    for (i = 0; i < (int)(sizeof pelos / sizeof pelos[0]); i++) {
+        if (pelos[i].a == a && pelos[i].r == r) { e = &pelos[i]; break; }
+        if (pelos[i].fid < pelos[velho].fid) velho = i;
+    }
+    if (e || pelos[velho].fid != pelo_fid) {      /* sem vaga: fica no lugar do penteado */
+        int novo = !e;
+        if (novo) { e = &pelos[velho]; e->a = a; e->r = r; }
+        if (novo || pelo_fid - e->fid > 4 || v3len(v3sub(alvo[0], e->t[0])) > 0.9f) {
+            for (i = 0; i < r->nn; i++) { e->x[i] = alvo[i]; e->v[i] = v3(0, 0, 0); }
+            e->vm = v3(0, 0, 0);
+        }
+#ifdef HOST_BUILD
+        else if (getenv("PELOFIXO")) for (i = 0; i < r->nn; i++) e->x[i] = alvo[i];      /* so o penteado, sem balanco */
+#endif
+        else if (pelo_fid != e->fid && pelo_dt > 0.001f) pelo_anda(e, r, A, alvo, pos, scale, pelo_dt);
+        else if (pelo_fid != e->fid) for (i = 0; i < r->nn; i++) e->x[i] = v3add(e->x[i], v3sub(alvo[i], e->t[i]));      /* tempo parado: so acompanha */
+#ifdef HOST_BUILD
+        if (getenv("PELODBG") && r->nn == atoi(getenv("PELODBG"))) {      /* mede no simulador: cada no em relacao a raiz, no referencial do corpo */
+            float cy = W[0], sy = W[2];
+            printf("P %d vm %.2f", pelo_fid, v3len(e->vm));
+            for (i = 0; i < r->nn; i++) { V3 g = v3sub(e->x[i], e->x[0]), b = v3sub(alvo[i], alvo[0]); printf(" | %.3f %.3f %.3f ; %.3f %.3f %.3f", g.x * cy - g.z * sy, g.y, g.x * sy + g.z * cy, b.x * cy - b.z * sy, b.y, b.x * sy + b.z * cy); }
+            printf("\n");
+        }
+#endif
+        for (i = 0; i < r->nn; i++) e->t[i] = alvo[i];
+        e->pos = pos; e->fid = pelo_fid;
+        x = e->x;
+    }
+    for (c = 0; c < r->nc; c++) {
+        const PeloCadeia *q = &r->c[c];
+        const float *H = A[q->osso];
+        for (j = 0; j < q->nn - 1; j++) {
+            int n = q->ini + j;
+            const float *t = r->tr[q->trecho + j], *p = r->no[n].p;
+            float w = (float)(r->pw[n] + r->pw[n + 1]) * (1.0f / 510.0f), *M = hv[PELO_OSSO + q->trecho + j], o[3];
+            V3 d = v3norm(v3sub(x[n + 1], x[n])), s = m34dir(H, t + 3), f, dv, sv, fv;
+            int l;
+            if (w > 0.0f) s = v3lerp(s, m34dir(A[2], t + 3), w);
+            s = v3sub(s, v3scale(d, v3dot(s, d)));
+            if (v3dot(s, s) < 0.02f) { s = m34dir(H, t + 6); s = v3cross(d, s); s = v3scale(s, -1.0f); }
+            s = v3scale(v3norm(s), scale); d = v3scale(d, scale);
+            f = v3scale(v3cross(d, s), 1.0f / scale);
+            o[0] = d.x; o[1] = d.y; o[2] = d.z; dv = m34dir(V, o);
+            o[0] = s.x; o[1] = s.y; o[2] = s.z; sv = m34dir(V, o);
+            o[0] = f.x; o[1] = f.y; o[2] = f.z; fv = m34dir(V, o);
+            for (l = 0; l < 3; l++) {
+                M[l] = dv.x * t[l] + sv.x * t[3 + l] + fv.x * t[6 + l];
+                M[4 + l] = dv.y * t[l] + sv.y * t[3 + l] + fv.y * t[6 + l];
+                M[8 + l] = dv.z * t[l] + sv.z * t[3 + l] + fv.z * t[6 + l];
+            }
+            o[0] = x[n].x; o[1] = x[n].y; o[2] = x[n].z; dv = m34pt(V, o);
+            M[3] = dv.x - (M[0] * p[0] + M[1] * p[1] + M[2] * p[2]);
+            M[7] = dv.y - (M[4] * p[0] + M[5] * p[1] + M[6] * p[2]);
+            M[11] = dv.z - (M[8] * p[0] + M[9] * p[1] + M[10] * p[2]);
+        }
+    }
+    return PELO_OSSO + r->nt;
 }
 
 static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale,
@@ -1310,7 +1522,13 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
             vu1_begin_skinned((const float (*)[12])bv, m->nbones, 0.62f / scale, tint.r, tint.g, tint.b, amt);
             for (k = 0; k < m->nparts && k < 32; k++) {
                 if (id[k] < 0 || PART(k)->nanc) continue;
-                if (lod == 0 && ((HP_CABECA >> k) & 1u) && PART(k)->uv) cab |= 1u << k;      /* a cabeca vem depois da roupa, com a imagem dela */
+                if (PART(k)->rig) {                                                          /* cabelo: os ossos dele, no fim de tudo */
+                    int nb = pelo_ossos(PART(k)->rig, m, a, V, W, pos, scale);
+                    if (nfios == (int)(sizeof fios / sizeof fios[0])) skin_heads_flush();
+                    fios[nfios].blk = vu1_skin_prepare((const float (*)[12])hv, nb, 0.62f / scale, tint.r, tint.g, tint.b, amt, &fios[nfios].qw);
+                    fios[nfios].id = id[k];
+                    if (fios[nfios].blk) nfios++;
+                } else if (lod == 0 && ((HP_CABECA >> k) & 1u) && PART(k)->uv) cab |= 1u << k;      /* a cabeca vem depois da roupa, com a imagem dela */
                 else vu1_draw_skinned(id[k]);
             }
             if (cab) heads_add(head_img(m), id, cab);
@@ -1329,7 +1547,8 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
             if ((parts & (1u << k)) && (k >= 32 || id[k] < 0)) {
                 st_ee++;
                 st_part = k;
-                draw_mesh(PART(k), scale, tint, amt, look);
+                /* cabelo sem lugar na VU1: o EE nao tem a folha dos fios, entao vai a versao de longe, que dispensa a imagem */
+                draw_mesh(!PART(k)->rig ? PART(k) : var ? var_mesh(var, k, 1) : m->parts[k].lod[1], scale, tint, amt, look);
             }
         fit_tex = TX_OUTFIT;
         return;
@@ -1344,7 +1563,17 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
     if (lod == 0 && (parts & HP_CABECA)) plat_outfit_npc(head_img(m), head_tex == TX_HEADFAR);
 #endif
     for (k = 0; k < m->nparts && k < 32; k++)
-        if ((parts & HP_CABECA) & (1u << k)) draw_mesh(PART(k), scale, tint, amt, look);
+        if (((parts & HP_CABECA) & (1u << k)) && !PART(k)->rig) draw_mesh(PART(k), scale, tint, amt, look);
+    for (k = 0; k < m->nparts && k < 32; k++)
+        if ((parts & (1u << k)) && PART(k)->rig) {
+#ifdef HOST_BUILD
+            plat_outfit_npc(&cabelo_tex, head_tex == TX_HEADFAR);
+#endif
+            pelo_ossos(PART(k)->rig, m, a, V, W, pos, scale);
+            bvu = hv;
+            draw_mesh(PART(k), scale, tint, amt, look);
+            bvu = bv;
+        }
     fit_tex = TX_OUTFIT;
 #undef PART
 }

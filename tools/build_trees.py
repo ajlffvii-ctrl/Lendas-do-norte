@@ -328,7 +328,8 @@ def clutter_patch(variant, seed):
         a0 = rng.uniform(0, np.pi)
         for a in (a0, a0 + np.pi / 2):
             d = np.array([np.cos(a), 0.0, np.sin(a)])
-            _quad(out, tex, np.array([x, h / 2 - 0.03, z]), d * w / 2, np.array([0, h / 2, 0]), [0, 1, 1, 0],
+            # o alto da folha fica um ponto para dentro: na borda o filtro misturava o pe do capim (a textura repete) e saia um risco
+            _quad(out, tex, np.array([x, h / 2 - 0.03, z]), d * w / 2, np.array([0, h / 2, 0]), [0, 1, 1, 0.017],
                   [np.clip(c, 0, 255) for c in cols], TX_FLOWERS if fl else TX_TUFT)
     for k in range(npb):
         x, z = spot()

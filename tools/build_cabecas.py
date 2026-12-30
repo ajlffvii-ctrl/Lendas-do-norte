@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Cabecas, cabelos e barbas do heroi, dos moradores e dos bandidos -> src/cabeca_data.c e src/cabeca.h.
+"""Cabecas, cabelos e barbas do heroi, dos moradores e dos bandidos -> src/cabeca_data.c, src/cabelo_data.c e src/cabeca.h.
 
 Rosto: corpo de Quaternius (Universal Base Characters, CC0) com a UV original, reduzido sem abrir as emendas (cabeca_malha.py) e pintado em
-cabeca_pele.py. Cabelos e barbas: os de Quaternius com textura de fios e os novos, feitos em cabelos.py.
+cabeca_pele.py. Cabelos e barbas: feitos em cabelos.py, com a folha de fios de cabelo_fios.py.
 A pele e normalizada: o jogo multiplica a textura pelo tom de pele, o cabelo pela cor do cabelo e a iris pela cor dos olhos.
 
 Uso: python3 tools/build_cabecas.py"""
@@ -251,12 +251,13 @@ class Pessoa:
 
 
 def de_longe(p, m):
-    """versao sem textura: a cor da textura passa para os vertices"""
-    import cv2
-    if not hasattr(p, "_borr"):
-        p._borr = cv2.GaussianBlur(p.tex.astype(np.float32), (0, 0), 5.0)
+    """versao sem textura: o tom da folha dos fios passa para os vertices"""
+    import cabelo_fios as fi
+    if not hasattr(de_longe, "borr"):
+        import cv2
+        C, A = fi.pinta(ESTILO); f = lambda x: cv2.GaussianBlur(x.astype(np.float32), (0, 0), 5.0); de_longe.borr = f(C * A) / np.maximum(f(A), 1e-3)
     q = np.clip((m.UV * cm.AT).astype(int), 0, cm.AT - 1)
-    return Malha(m.P, m.N, m.B, m.W, np.clip(m.C * p._borr[q[:, 1], q[:, 0]] / 128.0, 0, 255), np.zeros((len(m.P), 2)), m.L, m.T, m.F & ~F_CAB)
+    return Malha(m.P, m.N, m.B, m.W, np.clip(m.C * de_longe.borr[q[:, 1], q[:, 0]][:, None] / 128.0, 0, 255), np.zeros((len(m.P), 2)), m.L, m.T, m.F & ~F_CAB)
 
 
 # ---------------------------------------------------------------- saida em C
@@ -266,8 +267,8 @@ def carr(nome, tipo, v, por=24, fmt="%d", alinha=False):
                                                     ",\n".join(",".join(v[i:i + por]) for i in range(0, len(v), por)))
 
 
-def malha_c(out, nome, m):
-    """devolve o inicializador de SkinMesh"""
+def malha_c(out, nome, m, rig="0"):
+    """devolve o inicializador de SkinMesh. rig: so cabelos e barbas de perto (src/pelo.h)"""
     if m is None or not len(m.T):
         return "{ 0 }"
     n = nome; w = np.clip(np.round(m.W[:, 0] * 255), 0, 255).astype(int); raiz = bool((m.L > 0).any()); uv = bool((m.F & F_CAB).any())
@@ -279,14 +280,37 @@ def malha_c(out, nome, m):
         out.append(carr(n + "_uv", "unsigned short", np.clip(np.round(m.UV * 32768), 0, 32768).astype(int), 24))
     if raiz:
         out.append(carr(n + "_raiz", "unsigned char", m.L, 32))
-    return "{ %d, %d, %s_pos, %s_nrm, %s_wb, %s_ww, %s_tri, 0, %s_flg, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, %s_vcol, %s, %s }" % (
-        (len(m.P), len(m.T)) + (n,) * 7 + (n + "_uv" if uv else "0", n + "_raiz" if raiz else "0"))
+    return "{ %d, %d, %s_pos, %s_nrm, %s_wb, %s_ww, %s_tri, 0, %s_flg, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, %s_vcol, %s, %s, %s }" % (
+        (len(m.P), len(m.T)) + (n,) * 7 + (n + "_uv" if uv else "0", n + "_raiz" if raiz else "0", rig))
 
 
-def bloco_gs(idx, pal, img):
-    """mesmo formato das roupas (build_clothes.bloco_gs): imagem, mipmaps e paleta com lugar para as tags do GS"""
-    m = assar.mips(img, pal); k = np.arange(256); c = np.zeros((256, 4), np.uint8)
-    c[(k & ~0x18) | ((k & 0x08) << 1) | ((k & 0x10) >> 1)] = np.c_[pal.astype(np.uint8), np.full(256, 0x80, np.uint8)]
+def rig_c(out, nome, p, m, teto=-0.075):
+    """cadeias de nos de um cabelo ou barba (src/pelo.h): posicao, plano que o no nao atravessa (corpo ou cabeca), mola e amortecimento de
+    cada no, e a direcao de cada trecho na pose de ligacao"""
+    if not m.cad:
+        return "&pelo_parado"
+    cr = p.cr; kd, V, N = cr.corpo(teto); no, tr, pb, pw, ca = [], [], [], [], []; lf = lambda v: "{ " + ", ".join("%.5ff" % x for x in v) + " }"
+    for c in m.cad:
+        L = np.r_[0, np.cumsum(np.linalg.norm(np.diff(c.Q, axis=0), axis=1))]; ini, t0 = len(no), len(tr); lado = []
+        for i, q in enumerate(c.Q):
+            v = q - cr.c; r = np.linalg.norm(v); n = v / r; osso = 0; f = r - cr.raio(n) if n[1] > -0.80 else 9.0; S = q - n * f; teto_ = 0.020
+            if q[1] < cr.ey - 0.105:                                            # do queixo para baixo: o corpo
+                d, k = kd.query(q, k=4); w = 1 / (d + 1e-3); w /= w.sum(); S = (V[k] * w[:, None]).sum(0); n = (N[k] * w[:, None]).sum(0); n /= np.linalg.norm(n); osso = 2; f = (q - S) @ n; teto_ = 0.055
+            d = n @ S + (min(f * 0.88, teto_) if f > 0 else f - 0.002); k = c.forca * 9.8 / max(L[i], 0.05)
+            no.append("{ %s, %s, %.5ff, %.2ff, %.2ff }" % (lf(q), lf(n), d, k, 3 * c.amort * np.sqrt(k))); pb.append(osso); pw.append(int(round(c.peito[i] * 255))); lado.append(n)
+        for i in range(c.n):
+            d = c.Q[i + 1] - c.Q[i]; d /= np.linalg.norm(d); e = np.cross(lado[i + 1], d); e = e / np.linalg.norm(e) if np.linalg.norm(e) > 0.1 else np.cross(d, [0, 0, 1.0]); e /= np.linalg.norm(e); tr.append((*d, *e, *np.cross(d, e)))
+        ca.append("{ %d, %d, %d, %d, %.2ff }" % (ini, c.n + 1, t0, c.osso, c.vento))
+    out.append("static const PeloNo %s_no[%d] = {\n%s\n};" % (nome, len(no), ",\n".join(no))); out.append("static const float %s_tr[%d][9] = {\n%s\n};" % (nome, len(tr), ",\n".join(lf(x) for x in tr)))
+    out.append(carr(nome + "_pb", "unsigned char", pb)); out.append(carr(nome + "_pw", "unsigned char", pw)); out.append("static const PeloCadeia %s_ca[%d] = { %s };" % (nome, len(ca), ", ".join(ca)))
+    out.append("static const PeloRig %s = { %d, %d, %d, %s_ca, %s_no, %s_tr, %s_pb, %s_pw };" % (nome, len(ca), len(no), len(tr), nome, nome, nome, nome, nome)); rig_c.maior = max(getattr(rig_c, "maior", 0), len(no)); rig_c.trechos = max(getattr(rig_c, "trechos", 0), len(tr))
+    return "&" + nome
+
+
+def bloco_gs(idx, pal, img, m=None):
+    """mesmo formato das roupas (build_clothes.bloco_gs): imagem, mipmaps e paleta com lugar para as tags do GS. m: mipmaps prontos (paleta RGBA)"""
+    k = np.arange(256); c = np.zeros((256, 4), np.uint8); p4 = pal.astype(np.uint8) if m is not None else np.c_[pal.astype(np.uint8), np.full(256, 0x80, np.uint8)]
+    m = assar.mips(img, pal) if m is None else m; c[(k & ~0x18) | ((k & 0x08) << 1) | ((k & 0x10) >> 1)] = p4
     z = np.zeros(CAB, np.uint8)
     return np.concatenate([z, idx.ravel(), z, m[0].ravel(), z, m[1].ravel(), z, m[2].ravel(), z, c.ravel(), np.zeros(32, np.uint8)])
 
@@ -300,15 +324,27 @@ def textura_c(out, nome, tex):
     return "{ 256, 256, %s_gs + %d, %s_pal, { %s_gs + %d, %s_gs + %d, %s_gs + %d }, 560.0f, %s_gs }" % (nome, CAB, nome, nome, o1, nome, o2, nome, o3, nome)
 
 
+ESTILO = "fino"                                      # jeito de pintar os fios (cabelo_fios.ESTILOS)
+
+
+def folha_c(out, nome):
+    """a folha dos fios, com o alfa na paleta"""
+    import cabelo_fios as fi
+    pal, idx = fi.paleta(fi.niveis(*fi.pinta(ESTILO))); gs = bloco_gs(idx[0], pal, None, idx[1:]); v = pal[:, 0] | pal[:, 1] << 8 | pal[:, 2] << 16 | pal[:, 3] << 24
+    out.append(carr(nome + "_pal", "unsigned int", v, 8, "0x%08x")); out.append(carr(nome + "_gs", "unsigned char", gs, 64, alinha=True).replace("static const unsigned char", "static unsigned char", 1))
+    o1 = CAB + 65536 + CAB; o2 = o1 + 16384 + CAB; o3 = o2 + 4096 + CAB
+    return "{ 256, 256, %s_gs + %d, %s_pal, { %s_gs + %d, %s_gs + %d, %s_gs + %d }, 520.0f, %s_gs }" % (nome, CAB, nome, nome, o1, nome, o2, nome, o3, nome)
+
+
 def penteado(p, i, fn, longe=False):
     import cabelos as cb
-    m = cb.Monta(p.cr, 7 + i, longe); fn(m); m = m.malha()
+    q = cb.Monta(p.cr, 7 + i, longe); fn(q); m = q.malha()
     return de_longe(p, m) if longe else m
 
 
 def barba(p, i, fn, longe=False):
     import cabelos as cb
-    m = cb.Monta(p.cr, 3 + i, longe, p.qx); fn(m, p.qx); m = m.malha("barba", p.qx)
+    q = cb.Monta(p.cr, 3 + i, longe, p.qx); fn(q, p.qx); m = q.malha("barba", p.qx)
     return de_longe(p, m) if longe else m
 
 
@@ -320,9 +356,48 @@ def pessoas():
     return out
 
 
-def main():
+def cabelos(ps):
+    """src/cabelo_data.c: folha dos fios, cabelos e barbas"""
     import cabelos as cb
-    ps = pessoas(); out, cab, cil, pal, boc, tex, cabelo = [], [], [], [], [], [], []; soma = 0
+    out, cabelo = [], []; soma = 0
+
+    def poe(nome, p, m, longe=False, teto=-0.075):
+        nonlocal soma
+        n, t = len(m.P), len(m.T); soma += n * (12 + 3 + 2 + 1 + 3 + (0 if longe else 4)) + t * 7
+        return malha_c(out, nome, m, "0" if longe else rig_c(out, nome + "_rig", p, m, teto))
+    for p, x in zip(ps, "mf"):
+        L = []
+        for i, (nome, fn, couro) in enumerate(cb.CABELOS[p.fem]):
+            if fn is None:
+                L.append("{ { 0 }, { 0 } }"); continue
+            a, b = penteado(p, i, fn), penteado(p, i, fn, True); L.append("{ %s,\n      %s }" % (poe("pelo_%s%d_0" % (x, i), p, a), poe("pelo_%s%d_1" % (x, i), p, b, True)))
+            print("%s %-20s %4d %4d  cadeias %d, trechos %d" % (x, nome, len(a.T), len(b.T), len(a.cad), sum(c.n for c in a.cad)))
+        a, b = penteado(p, 99, cb.preso), penteado(p, 99, cb.preso, True); L.append("{ %s,\n      %s }" % (poe("pelo_%s_capuz_0" % x, p, a), poe("pelo_%s_capuz_1" % x, p, b, True)))
+        a, b = penteado(p, 98, cb.sob_gorro), penteado(p, 98, cb.sob_gorro, True); L.append("{ %s,\n      %s }" % (poe("pelo_%s_gorro_0" % x, p, a), poe("pelo_%s_gorro_1" % x, p, b, True)))
+        cabelo.append("{\n    " + ",\n    ".join(L) + " }")
+    p = ps[0]; L = ["{ { 0 }, { 0 } }"]
+    for i, (nome, fn, tinta) in enumerate(cb.BARBAS):
+        if fn is None:
+            L.append("{ { 0 }, { 0 } }"); continue
+        a, b = barba(p, i, fn), barba(p, i, fn, True); L.append("{ %s,\n      %s }" % (poe("barba_%d_0" % i, p, a, False, cb.PEITO), poe("barba_%d_1" % i, p, b, True))); print("b %-20s %4d %4d  cadeias %d, trechos %d" % (nome, len(a.T), len(b.T), len(a.cad), sum(c.n for c in a.cad)))
+    f = lambda v: "{ " + ", ".join("%.2ff" % x for x in v) + " }"
+    q = lambda v: "{ " + ", ".join('"%s"' % x for x in v) + " }"
+    tex = folha_c(out, "fios")
+    with open(os.path.join(RAIZ, "src/cabelo_data.c"), "w") as g:
+        g.write("/* Gerado por tools/build_cabecas.py - nao editar.\n   Cabelos e barbas (malhas de tools/cabelos.py, folha dos fios de tools/cabelo_fios.py), feitos para o jogo. */\n#include \"cabeca.h\"\n\n")
+        g.write("static const PeloRig pelo_parado = { 0, 0, 0, 0, 0, 0, 0, 0 };\n" + "\n".join(out) + "\n\n")
+        g.write("const SkinMesh cabelo_malha[2][N_CABELO + 2][2] = {\n    %s };\n" % ",\n    ".join(cabelo))
+        g.write("const SkinMesh barba_malha[N_BARBA][2] = {\n    %s };\n" % ",\n    ".join(L))
+        g.write("const float cabelo_couro[2][N_CABELO] = { %s };\n" % ",\n    ".join(f([c for _, _, c in cb.CABELOS[k]]) for k in (0, 1)))
+        g.write("const float barba_tinta[N_BARBA] = %s;\n" % f([0.0] + [c for _, _, c in cb.BARBAS]))
+        g.write("const char *const cabelo_nome[2][N_CABELO] = { %s };\n" % ",\n    ".join(q([n for n, _, _ in cb.CABELOS[k]]) for k in (0, 1)))
+        g.write("const char *const barba_nome[N_BARBA] = %s;\n" % q(["SEM BARBA"] + [n for n, _, _ in cb.BARBAS]))
+        g.write("const TexImage cabelo_tex =\n    %s;\n" % tex)
+    print("cabelos: %d KB; maior rig: %d nos, %d trechos" % (soma // 1024, rig_c.maior, rig_c.trechos)); return len(cb.CABELOS[0]), len(cb.BARBAS) + 1
+
+
+def main(ps=None):
+    ps = ps or pessoas(); out, cab, cil, pal, boc, tex = [], [], [], [], [], []; soma = 0; nc, nb = cabelos(ps)
 
     def poe(nome, m):
         nonlocal soma
@@ -331,52 +406,33 @@ def main():
     for p, x in zip(ps, "mf"):
         cab.append("{ %s,\n      %s }" % (poe("cab_%s0" % x, p.m0), poe("cab_%s1" % x, p.m1)))
         cil.append(poe("cil_" + x, p.cilios())); pal.append(poe("pal_" + x, p.palpebras())); boc.append(poe("boca_" + x, p.simples(["mouth"]))); tex.append(textura_c(out, "tex_" + x, p.tex))
-        L = []
-        for i, (nome, fn, couro) in enumerate(cb.CABELOS[p.fem]):
-            if fn is None:
-                L.append("{ { 0 }, { 0 } }"); continue
-            a, b = penteado(p, i, fn), penteado(p, i, fn, True); L.append("{ %s,\n      %s }" % (poe("pelo_%s%d_0" % (x, i), a), poe("pelo_%s%d_1" % (x, i), b)))
-            print("%s %-20s %4d %4d" % (x, nome, len(a.T), len(b.T)))
-        a, b = penteado(p, 99, cb.preso), penteado(p, 99, cb.preso, True); L.append("{ %s,\n      %s }" % (poe("pelo_%s_capuz_0" % x, a), poe("pelo_%s_capuz_1" % x, b)))
-        cabelo.append("{\n    " + ",\n    ".join(L) + " }")
-    p = ps[0]; L = ["{ { 0 }, { 0 } }"]
-    for i, (nome, fn, tinta) in enumerate(cb.BARBAS):
-        if fn is None:
-            L.append("{ { 0 }, { 0 } }"); continue
-        a, b = barba(p, i, fn), barba(p, i, fn, True); L.append("{ %s,\n      %s }" % (poe("barba_%d_0" % i, a), poe("barba_%d_1" % i, b))); print("b %-20s %4d %4d" % (nome, len(a.T), len(b.T)))
-    nc, nb = len(cb.CABELOS[0]), len(cb.BARBAS) + 1
-    f = lambda v: "{ " + ", ".join("%.2ff" % x for x in v) + " }"
-    q = lambda v: "{ " + ", ".join('"%s"' % x for x in v) + " }"
     with open(os.path.join(RAIZ, "src/cabeca_data.c"), "w") as g:
-        g.write("/* Gerado por tools/build_cabecas.py - nao editar.\n   Rostos e parte dos cabelos: Quaternius (CC0), com texturas e penteados feitos para o jogo. */\n#include \"cabeca.h\"\n\n")
+        g.write("/* Gerado por tools/build_cabecas.py - nao editar.\n   Rostos: Quaternius (CC0), com texturas feitas para o jogo. */\n#include \"cabeca.h\"\n\n")
         g.write("\n".join(out) + "\n\n")
         g.write("const SkinMesh cabeca_malha[2][2] = {\n    %s };\n" % ",\n    ".join(cab))
         for n, v in (("cilios", cil), ("palpebras", pal), ("boca", boc)):
             g.write("const SkinMesh cabeca_%s[2] = {\n    %s };\n" % (n, ",\n    ".join(v)))
-        g.write("const SkinMesh cabelo_malha[2][N_CABELO + 1][2] = {\n    %s };\n" % ",\n    ".join(cabelo))
-        g.write("const SkinMesh barba_malha[N_BARBA][2] = {\n    %s };\n" % ",\n    ".join(L))
-        g.write("const float cabelo_couro[2][N_CABELO] = { %s };\n" % ",\n    ".join(f([c for _, _, c in cb.CABELOS[k]]) for k in (0, 1)))
-        g.write("const float barba_tinta[N_BARBA] = %s;\n" % f([0.0] + [c for _, _, c in cb.BARBAS]))
-        g.write("const char *const cabelo_nome[2][N_CABELO] = { %s };\n" % ",\n    ".join(q([n for n, _, _ in cb.CABELOS[k]]) for k in (0, 1)))
-        g.write("const char *const barba_nome[N_BARBA] = %s;\n" % q(["SEM BARBA"] + [n for n, _, _ in cb.BARBAS]))
         g.write("const TexImage cabeca_tex[2] = {\n    %s };\n" % ",\n    ".join(tex))
     with open(os.path.join(RAIZ, "src/cabeca.h"), "w") as g:
         g.write("""/* Cabecas, cabelos e barbas (gerado por tools/build_cabecas.py - nao editar).
-   A imagem de cada cabeca (256x256) tem o rosto, os olhos e os fios de cabelo; pele, cabelo e iris saem neutros e o jogo tinge por
-   vertice com SkinLook (skin.c). As malhas de longe nao usam a imagem. ntris 0 = estilo sem malha (careca, raspado, por fazer) */
+   A imagem de cada cabeca (256x256) tem o rosto e os olhos; a dos cabelos e das barbas e uma so para todos (cabelo_tex: fios com alfa).
+   Pele, cabelo e iris saem neutros e o jogo tinge por vertice com SkinLook (skin.c). As malhas de longe nao usam as imagens.
+   ntris 0 = estilo sem malha (careca, raspado, por fazer) */
 #ifndef CABECA_H
 #define CABECA_H
 
 #include "skin.h"
+#include "pelo.h"
 #include "tex.h"
 
 #define N_CABELO %d
 #define N_BARBA %d
 
 extern const TexImage cabeca_tex[2];                          /* homem, mulher */
+extern const TexImage cabelo_tex;                             /* folha dos fios */
 extern const SkinMesh cabeca_malha[2][2];                     /* [homem, mulher][perto, longe] */
 extern const SkinMesh cabeca_cilios[2], cabeca_palpebras[2], cabeca_boca[2];
-extern const SkinMesh cabelo_malha[2][N_CABELO + 1][2], barba_malha[N_BARBA][2];      /* cabelo_malha[][N_CABELO]: rente, debaixo do capuz */
+extern const SkinMesh cabelo_malha[2][N_CABELO + 2][2], barba_malha[N_BARBA][2];      /* cabelo_malha[][N_CABELO]: rente, debaixo do capuz; [N_CABELO + 1]: comprido, debaixo do gorro */
 extern const float cabelo_couro[2][N_CABELO], barba_tinta[N_BARBA];      /* SkinLook.couro e .barba de cada estilo */
 extern const char *const cabelo_nome[2][N_CABELO], *const barba_nome[N_BARBA];
 

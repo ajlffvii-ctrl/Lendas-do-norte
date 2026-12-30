@@ -652,7 +652,7 @@ def tufts(m, pts, size=(0.28, 0.42), mat="tuft", tint=(1, 1, 1), yaw=None, droop
         k = np.asarray(tint) * m.r.uniform(0.85, 1.15)
         u = V(0, s, 0)
         lo, hi = k * 0.62, k * 1.05
-        m.quad(p - d, p + d, p + d + u, p - d + u, (0, 1), (1, 1), (1, 0), (0, 0), mat, (lo, lo, hi, hi), nrm=[V(0, 1, 0)] * 4)
+        m.quad(p - d, p + d, p + d + u, p - d + u, (0, 1), (1, 1), (1, .017), (0, .017), mat, (lo, lo, hi, hi), nrm=[V(0, 1, 0)] * 4)
 
 
 # ---------------- luz ----------------
@@ -759,7 +759,7 @@ def bake(m, ground=0.0, rays=160, warm=True):
     c = np.clip(c, 0, 255)
     # luz dos lampioes e janelas (so aparece a noite): 0..1 por vertice
     nl = np.zeros(len(Q))
-    src = [(V(l), None, 5.2, 1.0) for l in m.lamps] + [(c0 + o0 * 0.45, o0, 2.6, 0.55 * min(1.4, a0 / 0.5)) for c0, o0, a0 in m.wins]
+    src = [(V(l), None, 5.2, 1.0) for l in m.lamps if not hasattr(m, "fogo")] + [(c0 + o0 * 0.45, o0, 2.6, 0.55 * min(1.4, a0 / 0.5)) for c0, o0, a0 in m.wins]
     for l, o0, R, I in src:
         d3 = l - Q
         dd = np.linalg.norm(d3, axis=1)
@@ -772,6 +772,17 @@ def bake(m, ground=0.0, rays=160, warm=True):
             fr = (tri < 0) | (tt > dd[i] - (0.22 if o0 is None else 0.05))
             face = np.einsum("ij,ij->i", FN[i], D[i]) > -0.05
             nl[i] += w[i] * fr * np.where(face, 1.0, 0.0)
+    for c0, alto, R, I in getattr(m, "fogo", []):          # chama de fogueira: luz comprida, de sombra macia
+        for k in range(10):
+            a = k * 2.399963; rr = .09 * np.sqrt((k + .5) / 10)
+            d3 = c0 + V(rr * np.cos(a), alto * (k + .5) / 10, rr * np.sin(a)) - Q
+            dd = np.linalg.norm(d3, axis=1); D = d3 / np.maximum(dd, 1e-6)[:, None]
+            w = np.maximum(0, 1 - dd / R) ** 1.5 * np.clip((np.einsum("ij,ij->i", NN, D) + .25) / 1.25, 0, 1) * (np.einsum("ij,ij->i", FN, D) > -.05) * I / 10
+            i = np.nonzero(w > .0004)[0]
+            tri, tt, _ = bvh.rays(Q[i] + FN[i] * .012, D[i], 1e-3, 30.0)
+            nl[i] += w[i] * ((tri < 0) | (tt > dd[i] - .03))
+    if getattr(m, "rebote", 0):                            # e a que volta do chao iluminado em volta
+        nl += m.rebote * (.45 + .55 * near) * (1 - .35 * np.maximum(0, NN[:, 1])) / (1 + (np.hypot(Q[:, 0], Q[:, 2]) ** 2 + .4 * Q[:, 1] ** 2) / 1.6)
     nl = (np.bincount(solda, nl) / ns)[solda]
     m.nl = np.clip(nl, 0, 1).reshape(n, 3)
     if m.nl.max(initial=0) < 0.02:
@@ -899,6 +910,10 @@ def finish(m, name, ground=0.0, cull=True):
         g = np.array([[[*q, *((b[0] if b else VIDRO) * (0.75 + 0.5 * (k % 2 == 0))), 0, 0, f] for k, (q, f) in enumerate(zip(p, c))] for p, c, *b in m.glow])
         out["quads"] = np.concatenate([out["quads"], g])
         out["quads_t"] = np.r_[out["quads_t"], np.full(len(g), 128)].astype(int)
+    if getattr(m, "brasa", None):     # brasas das fogueiras (build_fogueira.py): carvao de dia, laranja a noite. Marca 192
+        g = np.array([[[*q, *(b[k] if isinstance(b, list) else b), 0, 0, f] for k, (q, f) in enumerate(zip(p, c))] for p, c, b in m.brasa])
+        out["quads"] = np.concatenate([out["quads"], g])
+        out["quads_t"] = np.r_[out["quads_t"], np.full(len(g), 192)].astype(int)
     out.update(chim=m.chim, lamps=m.lamps)
     nt = 2 * len(out["quads"]) + len(out["tris"])
     print("%-14s %5d triangulos (%d escondidos fora)" % (name, nt, n0 - nt))
@@ -1618,6 +1633,8 @@ def well_extra(m):
 
 
 def forge_extra(m):
+    from build_fogueira import brasas_forja
+    brasas_forja(m)
     # telheiro de uma agua: as fileiras sobem para o fundo
     prof = lambda t: (1.62 - 2.66 * t, 2.49 + 0.95 * t)
     ln = np.hypot(2.66, 0.95)
@@ -1655,8 +1672,9 @@ def poco(kit, near=True):
 
 
 def forja(kit, near=True):
+    from build_fogueira import brasas_forja
     if not near:
-        return from_kit(bp.forge, kit, False)
+        return from_kit(bp.forge, kit, False, lambda m: brasas_forja(m, False))
 
     def alto(kit, near):                              # postes de tras mais altos: telheiro mais inclinado
         o = sem_telhado(bp.forge, 2.2)(kit, near)

@@ -80,7 +80,7 @@ int   world_plant_count(void);
 void  world_plants_stats(int *models, int *sprites, float *model_d);
 int   world_trees_near(float x, float z, float rad, float (*out)[4], int max);
 
-int  world_fires(float px, float pz, float range, V3 *pos, float *size, int max);
+int  world_fires(float px, float pz, float range, V3 *pos, int *kind, int max);   /* kind: 0 forja; fogueira 1 cabana, 2 estrela, 3 caldeirao */
 void world_set_campfires(int lit);   /* fogueiras dos acampamentos: acesas so a noite */
 int  world_wolf_spots(float (*pts)[2], int max);   /* matilhas extras na mata fechada */
 int  world_chimneys(float px, float pz, float range, V3 *pos, int max);

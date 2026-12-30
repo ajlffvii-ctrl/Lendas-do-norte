@@ -18,6 +18,7 @@
 #include "vu1.h"
 #include "tex.h"
 #include "ui_data.h"
+#include "chama_data.h"
 
 static GSGLOBAL *gs;
 static char pad_buf[256] __attribute__((aligned(64)));
@@ -579,6 +580,25 @@ void plat_outfit_npc(const void *image, int far_)
     if (vu1_stream(t->gs + off * 16, FIT_GS_QW - off)) { npc_img = t; npc_near = !far_; }
 }
 
+/* teste de alfa dos cabelos: do meio para cima grava imagem e profundidade; abaixo disso so a imagem (AFAIL = FB_ONLY). Depois volta ao
+   teste do resto da cena */
+void plat_hair_state(int on)
+{
+    static u64 pk[2][6] __attribute__((aligned(16)));
+    u64 *p = pk[on != 0];
+    if (!vu1_active()) return;
+    if (!p[0]) {
+        p[1] = 0x0Eull;
+        p[2] = on ? GS_SETREG_TEST(1, 5, 0x50, 1, 0, 0, 1, 2)
+                  : GS_SETREG_TEST(gs->Test->ATE, gs->Test->ATST, gs->Test->AREF, gs->Test->AFAIL, gs->Test->DATE, gs->Test->DATM, gs->Test->ZTE, gs->Test->ZTST);
+        p[3] = GS_TEST_1;
+        p[4] = GS_SETREG_ALPHA(0, 1, 0, 1, 0);                  /* (Cs - Cd) * As + Cd */
+        p[5] = GS_ALPHA_1;
+        p[0] = 2ull | (1ull << 15) | (1ull << 60);              /* 2 registradores A+D, fim do pacote */
+    }
+    vu1_stream(p, 3);
+}
+
 int plat_tex_queue(int tex) { return tex > 0 && tex < TX_NPC && tex0v[tex] != 0; }
 
 int plat_tex_init(void)
@@ -673,6 +693,11 @@ int plat_tex_init(void)
         tex1v[TX_HEAD] = GS_SETREG_TEX1(0, 3, 1, 4, 0, 0, lod_k(560.0f, -0.2f));
         tex0v[TX_HEADFAR] = tex0v[TX_NPCFAR]; mipv[TX_HEADFAR] = mipv[TX_NPCFAR];
         tex1v[TX_HEADFAR] = GS_SETREG_TEX1(0, 2, 1, 4, 0, 0, lod_k(280.0f, -0.2f));
+        /* fios: TCC = 1 (alfa da textura) */
+        tex0v[TX_HAIR] = tex0v[TX_NPC] | ((u64)1 << 34); mipv[TX_HAIR] = mipv[TX_NPC];
+        tex1v[TX_HAIR] = GS_SETREG_TEX1(0, 3, 1, 4, 0, 0, lod_k(520.0f, -0.35f));
+        tex0v[TX_HAIRFAR] = tex0v[TX_NPCFAR] | ((u64)1 << 34); mipv[TX_HAIRFAR] = mipv[TX_NPCFAR];
+        tex1v[TX_HAIRFAR] = GS_SETREG_TEX1(0, 2, 1, 4, 0, 0, lod_k(260.0f, -0.35f));
         }
         npc_on = 1;            /* (LDN_NPCCOR: versao de teste com moradores so de cor, sem trocar textura no meio do quadro) */
 #endif
@@ -869,6 +894,70 @@ static void fx_flush(void)
     }
     ad_close(p0, p, nq);
     nspr = 0;
+    cur_tex = -1;
+}
+
+/* chamas: os quadros da vez (4 de 64 x 128, lado a lado) vao, na propria fila, para a vaga das roupas dos moradores (como os atlas do
+   HUD) e sao somados a cena */
+#define MAX_FLM 24
+typedef struct { short x0, y0, x1, y1; int z; unsigned char tile, flip, a; } Flm;
+static Flm flm[MAX_FLM];
+static int nflm;
+static const unsigned char *flm_img[4];
+void plat_flame_img(const unsigned char *const quadros[4]) { memcpy(flm_img, quadros, sizeof(flm_img)); }
+void plat_flame(float sx, float sy, float hw, float hh, float q, int tile, int flip, int a)
+{
+    Flm *f;
+    if (nflm >= MAX_FLM || hh < 1.0f || a <= 0 || sx + hw < 0.0f || sx - hw > (float)gs->Width || sy + hh < 0.0f || sy - hh > (float)gs->Height) return;
+    f = &flm[nflm++];
+    f->x0 = (short)clampi((int)((sx - hw) * 16.0f), -8000, 18000); f->x1 = (short)clampi((int)((sx + hw) * 16.0f), -8000, 18000);
+    f->y0 = (short)clampi((int)((sy - hh) * 16.0f), -8000, 15000); f->y1 = (short)clampi((int)((sy + hh) * 16.0f), -8000, 15000);
+    f->z = zq(q); f->tile = (unsigned char)(tile & 3); f->flip = (unsigned char)flip; f->a = (unsigned char)(a > 128 ? 128 : a);
+}
+static void flm_flush(void)
+{
+    static unsigned char folha[256 * CHAMA_H] __attribute__((aligned(64)));
+    u32 pal = ui_vram + 10 * 8192;
+    u64 *p, *p0;
+    int i, k, nq;
+    if (!nflm) return;
+    if (!ui_vram || !flm_img[0] || !queue_room()) { nflm = 0; return; }
+    for (i = 0; i < CHAMA_H; i++) for (k = 0; k < 4; k++) memcpy(folha + i * 256 + k * CHAMA_W, flm_img[k] + i * CHAMA_W, CHAMA_W);
+    FlushCache(0);
+    gsKit_texture_send_inline(gs, (u32 *)folha, 256, CHAMA_H, ui_vram, GS_PSM_T8, 4, GS_CLUT_TEXTURE);
+    gsKit_texture_send_inline(gs, (u32 *)chama_pal, 16, 16, pal, GS_PSM_CT32, 1, GS_CLUT_PALLETE);
+    npc_img = 0;                                   /* a roupa que estava na vaga saiu */
+    nq = 6 + 5 * nflm;
+    p = p0 = gsKit_heap_alloc(gs, nq, nq * 16, GIF_AD);
+    if (p0 == gs->CurQueue->last_tag) { *p++ = GIF_TAG_AD(nq); *p++ = GIF_AD; }
+    *p++ = GS_SETREG_ZBUF(gs->ZBuffer / 8192, gs->PSMZ, 1);       /* testa a profundidade, nao grava */
+    *p++ = GS_ZBUF_1;
+    *p++ = GS_SETREG_TEX0(ui_vram / 256, 4, GS_PSM_T8, 8, 7, 1, 0, pal / 256, GS_PSM_CT32, 0, 0, GS_CLUT_STOREMODE_LOAD);
+    *p++ = GS_TEX0_1;
+    *p++ = GS_SETREG_TEX1(1, 0, 1, 1, 0, 0, 0);                    /* bilinear, sem mipmap */
+    *p++ = GS_TEX1_1;
+    *p++ = GS_SETREG_CLAMP(GS_CMODE_CLAMP, GS_CMODE_CLAMP, 0, 0, 0, 0);
+    *p++ = GS_CLAMP_1;
+    *p++ = GS_SETREG_ALPHA(0, 2, 0, 1, 0);                         /* Cs * As + Cd */
+    *p++ = GS_ALPHA_1;
+    *p++ = GS_SETREG_PRIM(GS_PRIM_PRIM_SPRITE, 0, 1, 0, 1, 0, 1, 0, 0);
+    *p++ = GS_PRIM;
+    for (i = 0; i < nflm; i++) {
+        const Flm *f = &flm[i];
+        int u0 = f->tile * CHAMA_W * 16 + 8, u1 = u0 + (CHAMA_W - 1) * 16;
+        *p++ = GS_SETREG_RGBAQ(0x80, 0x80, 0x80, f->a, 0) | (fbits(1.0f) << 32);
+        *p++ = GS_RGBAQ;
+        *p++ = GS_SETREG_UV(f->flip ? u1 : u0, 8);
+        *p++ = GS_UV;
+        *p++ = GS_SETREG_XYZ2(f->x0 + gs->OffsetX, f->y0 + gs->OffsetY, f->z);
+        *p++ = GS_XYZ2;
+        *p++ = GS_SETREG_UV(f->flip ? u0 : u1, CHAMA_H * 16 - 8);
+        *p++ = GS_UV;
+        *p++ = GS_SETREG_XYZ2(f->x1 + gs->OffsetX, f->y1 + gs->OffsetY, f->z);
+        *p++ = GS_XYZ2;
+    }
+    ad_close(p0, p, nq);
+    nflm = 0;
     cur_tex = -1;
 }
 
@@ -1226,6 +1315,7 @@ void plat_end(void)
     rfl_flush();
     shd_flush();
     tspr_flush();
+    flm_flush();
     fx_flush();
     fx_end();
     ui_flush();                    /* HUD e menus por cima de tudo */
@@ -1251,7 +1341,7 @@ void plat_end(void)
         flip_screen(now - t0 > 29491u ? vs_count : vs_count - 1);      /* se nao esperou, ja estava pronto antes */
     }
     flipped_early = 0;
-    if (nspr || nshd || nrfl || ntspr) { rfl_flush(); shd_flush(); tspr_flush(); fx_flush(); fx_end(); }
+    if (nspr || nshd || nrfl || ntspr || nflm) { rfl_flush(); shd_flush(); tspr_flush(); flm_flush(); fx_flush(); fx_end(); }
     ui_flush();
     queue_exec();                  /* fundo, triangulos do EE e HUD deste quadro */
     prims = 0;

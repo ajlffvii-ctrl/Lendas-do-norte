@@ -38,6 +38,9 @@ void plat_tex_set(int tex, const void *image);   /* image = const TexImage * */
 /* roupa de morador: a imagem que os lotes TX_NPC (perto) ou TX_NPCFAR (longe) desenhados daqui em diante vao usar.
    No PS2 ela vai para a memoria de video no meio do quadro, na ordem do desenho (nada se ja estiver la) */
 void plat_outfit_npc(const void *image, int far_);
+/* antes (1) e depois (0) das malhas de cabelo e barba da VU1: com 1, o ponto quase transparente mistura com o que ja esta na tela e nao
+   grava a profundidade, entao as pontas dos fios saem macias */
+void plat_hair_state(int on);
 /* a textura serve para triangulos montados pelo EE? (as de morador so valem dentro do pacote da VU1) */
 int plat_tex_queue(int tex);
 /* registrador TEX0 da textura para os lotes da VU1 (0 = textura indisponivel) */
@@ -64,6 +67,10 @@ void plat_refl_tri(const SV *a, const SV *b, const SV *c, int tex);
 void plat_shadow_tri(const SV *a, const SV *b, const SV *c, unsigned char alpha);
 void plat_sprite(float sx, float sy, float q, float half, int cell,
                  unsigned char r, unsigned char g, unsigned char b, unsigned char a, int additive);
+/* chamas: retangulos de pe somados a cena, com os quadros de chama_data.h. plat_flame_img diz os quatro quadros (tile 0 a 3) que valem
+   neste desenho; centro e meias medidas em pixels, flip = espelhada, a = 0..128. Testa a profundidade sem gravar; antes das particulas */
+void plat_flame_img(const unsigned char *const quadros[4]);
+void plat_flame(float sx, float sy, float hw, float hh, float q, int tile, int flip, int a);
 /* arvore de longe (impostor do atlas TX_TREEIMP): retangulo na tela (centro e meias medidas em pixels),
    q da profundidade, quadro 0..3, cor neutra (tex_imp_shade), neblina 0..1 e nivel de mipmap (0 ou 1).
    Grava o Z e recorta pelo alfa; desenhada no fim do quadro, antes das particulas */

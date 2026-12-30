@@ -299,7 +299,7 @@ static void tex_tags(u64 *t, int nloop, int tex, int quad)
     t[2] = r[0]; t[3] = 0x06ull;              /* TEX0_1 */
     t[4] = r[1]; t[5] = 0x14ull;              /* TEX1_1 */
     t[6] = r[2]; t[7] = 0x34ull;              /* MIPTBP1_1 */
-    t[8] = (u64)nloop | (1ull << 15) | (1ull << 46) | ((quad ? 0x3Cull : 0x3Bull) << 47) | (3ull << 60);
+    t[8] = (u64)nloop | (1ull << 15) | (1ull << 46) | ((quad ? 0x3Cull : TX_IS_HAIR(tex) ? 0x7Bull : 0x3Bull) << 47) | (3ull << 60);    /* 0x40: mistura (fios) */
     t[9] = 0x412ull;
 }
 #endif
@@ -555,7 +555,7 @@ void vu1_mesh_head_tex(int mesh, int tex)
     for (b = 0; b < m->nb; b++) {
         int t = m->bdata[b * 4 + 2];
         float *blk;
-        if ((t != TX_HEAD && t != TX_HEADFAR) || t == tex) continue;
+        if (t == tex || (TX_IS_HAIR(tex) ? !TX_IS_HAIR(t) : t != TX_HEAD && t != TX_HEADFAR)) continue;
         blk = m->data + m->bdata[b * 4] * 4;
         tex_tags((u64 *)(blk + 4), m->bdata[b * 4 + 3] * 3, tex, 0);
         m->bdata[b * 4 + 2] = tex;
@@ -579,7 +579,8 @@ static float amb_tint[4];
    cor do vidro): escreve lamp * k na luz somada, no lugar do que houver la. k = 0 apaga tudo (e tira a das fogueiras) */
 void vu1_mesh_lamps(int mesh, float k, float glass)
 {
-    static const float cor[2][3] = { { 0.92f, 0.57f, 0.265f }, { 1.0f, 0.76f, 0.38f } };
+    /* recebida do lampiao, vidro aceso, brasa (PROP_LUZ de props.h) */
+    static const float cor[3][3] = { { 0.92f, 0.57f, 0.265f }, { 1.0f, 0.76f, 0.38f }, { 1.0f, 0.40f, 0.09f } };
     VuMesh *m;
     int b;
     float ia = 1.0f - amb_tint[3];
@@ -593,8 +594,9 @@ void vu1_mesh_lamps(int mesh, float k, float glass)
         if (hdr[1] != 1 && hdr[1] != 4) continue;   /* so lotes de cenario (o 2o qword dos outros e a normal) */
         v = blk + TEX_HQ * 4;
         for (i = 0; i < hdr[0]; i++, v += 16) {
-            float w = v[7] * (v[7] < 0.0f ? glass : k);
-            const float *f = cor[w < 0.0f];
+            int brasa = v[7] < -999.0f;
+            float w = (brasa ? v[7] + 1000.0f : v[7]) * (v[7] < 0.0f ? glass : k);
+            const float *f = cor[brasa ? 2 : w < 0.0f];
             if (w == 0.0f) { v[4] = v[5] = v[6] = 0.0f; continue; }
             if (w < 0.0f) w = -w;
             for (c = 0; c < 3; c++) {
@@ -831,17 +833,15 @@ void vu1_draw_static(int mesh)
 static const float *skin_blk;            /* matrizes do personagem atual, na memoria do quadro */
 static int skin_qw;
 
-void vu1_begin_skinned(const float (*bone_view)[12], int nbones, float kd,
-                       float tint_r, float tint_g, float tint_b, float tint_amt)
+/* bloco com as constantes e as matrizes dos ossos, pronto para vu1_skin_again; NULL se nao coube */
+const float *vu1_skin_prepare(const float (*bone_view)[12], int nbones, float kd, float tint_r, float tint_g, float tint_b, float tint_amt, int *qw)
 {
     float *blk;
     int b;
-    if (!ready) return;
+    if (!ready) return 0;
     if (nbones > VU1_MAX_BONES) nbones = VU1_MAX_BONES;
-    skin_ok = 0;
-    static_set = 0;
     blk = arena_alloc(CONST_QW + 4 * nbones);
-    if (!blk) return;
+    if (!blk) return 0;
     memcpy(blk, consts, sizeof(consts));
     blk[3] = kd;
     if (amb_tint[3] > 0.0f) {   /* noite junto com a tinta do personagem (ex.: inimigo irritado) */
@@ -853,9 +853,23 @@ void vu1_begin_skinned(const float (*bone_view)[12], int nbones, float kd,
     }
     blk[32] = tint_r; blk[33] = tint_g; blk[34] = tint_b; blk[35] = tint_amt;
     for (b = 0; b < nbones; b++) put_columns(blk + (CONST_QW + 4 * b) * 4, bone_view[b]);
-    upload(blk, CONST_QW + 4 * nbones);
+    *qw = CONST_QW + 4 * nbones;
+    return blk;
+}
+
+void vu1_begin_skinned(const float (*bone_view)[12], int nbones, float kd,
+                       float tint_r, float tint_g, float tint_b, float tint_amt)
+{
+    int qw = 0;
+    const float *blk;
+    if (!ready) return;
+    skin_ok = 0;
+    static_set = 0;
+    blk = vu1_skin_prepare(bone_view, nbones, kd, tint_r, tint_g, tint_b, tint_amt, &qw);
+    if (!blk) return;
+    upload(blk, qw);
     skin_ok = 1;
-    skin_blk = blk; skin_qw = CONST_QW + 4 * nbones;
+    skin_blk = blk; skin_qw = qw;
 }
 
 const float *vu1_skin_block(int *qw)
