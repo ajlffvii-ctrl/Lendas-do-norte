@@ -30,6 +30,7 @@ typedef struct {
                                     e a regiao que SkinLook.armor tinge (ver outfit.h) e mod nao existe */
     const unsigned char *pelo;   /* nverts: quanto a cor do cabelo tinge a pele aqui: 4 bits de cima = couro cabeludo, de baixo = barba */
     const struct PeloRig_ *rig;  /* cabelo ou barba de perto: ossos proprios, que balancam (pelo.h), e a folha dos fios como imagem */
+    int rosto;                   /* acompanha os ajustes de rosto (rosto.h): 0 nao, 1 pele e olhos, 2 barba, 3 cabelo */
 } SkinMesh;
 
 /* Clipe de animacao. Dois formatos:
@@ -119,6 +120,7 @@ typedef struct SkinAnim_ {
     const struct SkinAnim_ *legs;
     float legs_w;
     float jaw;                   /* abertura da boca 0..1 (so modelos com mandibula) */
+    float corpo[3];              /* fisico: quanto engrossam bracos e pernas, a largura e a fundura do tronco (0 = o do modelo). skin_init nao mexe */
 } SkinAnim;
 
 /* aparencia escolhida pelo jogador: tom de pele (multiplicador 0..1) e cor do cabelo */
@@ -127,10 +129,16 @@ typedef struct SkinAnim_ {
 /* sem armadura (armor NULL): pele a mostra e roupa de baixo na cor under */
 /* iris: cor dos olhos (128 = neutro). couro e barba: 0..1, quanto a raiz do cabelo e da barba escurece a pele (cabeca raspada, barba por
    fazer, e por baixo do cabelo para nao aparecer pele entre as mechas) */
-typedef struct { Col skin; Col hair; const Col *armor; Col under; Col iris; float couro, barba; } SkinLook;
+/* rosto: ajustes ja preparados (rosto.h) ou NULL; rv: o ver[1..3] deles, para saber quando refazer as malhas */
+/* marca: desenhos na pele do rosto (marcas.h): idade 0 a 2, sardas 0 a 2, maquiagem (1 olhos, 2 boca, 3 os dois), cicatriz, pintura, tinta dela */
+enum { LM_IDADE, LM_SARDAS, LM_MAQUIAGEM, LM_CICATRIZ, LM_PINTURA, LM_TINTA, LM_N = 8 };
+/* semcolo: 1 = o corpo ja traz o peito e os ombros (roupa de baixo): os triangulos do colo da cabeca (regiao REG_COLO) nao aparecem */
+#define REG_COLO 15
+typedef struct { Col skin; Col hair; const Col *armor; Col under; Col iris; float couro, barba; const struct Rosto_ *rosto; int rv[3]; unsigned char marca[LM_N]; int semcolo; } SkinLook;
 
 /* partes dos modelos do heroi: 0 corpo (sem a cabeca), cabelo e barba (cabeca.h troca as malhas), depois os equipamentos */
-enum { HP_HAIR = 1, HP_BEARD, HP_LASHES = 5,                    /* HP_LASHES: cilios do olho aberto (na piscada vem os de HP_LIDS) */
+enum { HP_HAIR = 1, HP_BEARD, HP_MARCAS,                      /* HP_MARCAS: desenhos na pele do rosto (SkinLook.marca), so de perto */
+       HP_LASHES = 5,                    /* HP_LASHES: cilios do olho aberto (na piscada vem os de HP_LIDS) */
        HP_BOW, HP_QUIVER,                                      /* arco e aljava (arco.h) */
        HP_WPN_IRON, HP_WPN_STEEL, HP_WPN_AXE, HP_WPN_MACE,
        HP_SHD_WOOD, HP_SHD_IRON,
@@ -164,6 +172,9 @@ void skin_stat_reset(void);
 int skin_stat_ee(void);
 int skin_stat_full(void);
 int skin_stat_part(void);    /* indice da ultima parte desenhada pelo EE */
+
+int skin_tem_marca(const SkinLook *l);
+void skin_marcas_init(void);                 /* antes de skin_vu_prepare_lazy: poe HP_MARCAS nos herois */
 
 extern const SkinModel skin_hero_m, skin_hero_f, skin_draugr, skin_wolf;
 extern const SkinModel skin_fox, skin_deer, skin_stag, skin_husky, skin_cow, skin_bull;   /* animais (tools/build_animais.py) */

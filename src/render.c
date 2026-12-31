@@ -135,6 +135,7 @@ void r_menu_sun(float dir, float cima, float frente)
 }
 
 static int fog_zona;             /* trecho da curva da neblina que esta na VU1 */
+static int fog_reta;             /* neblina do mapa (r_lente) */
 
 void r_begin(const Camera *cam, Col sky_top, Col fog)
 {
@@ -164,6 +165,7 @@ void r_begin(const Camera *cam, Col sky_top, Col fog)
     sun_dir = v3(SOL_X, SOL_Y, SOL_Z);
     if (sun_da_tela) sun_dir = v3norm(v3sub(v3add(v3scale(cam_r, sun_tela.x), v3scale(cam_u, sun_tela.y)), v3scale(cam_f, sun_tela.z)));
     sun_da_tela = 0;
+    fog_reta = 0;
     r_tri_count = 0;
 
     if (vu1_active()) {
@@ -250,8 +252,27 @@ int r_sphere_visible(V3 c, float radius)
     return r_view_sphere_visible(v.x, v.y, v.z, radius);
 }
 
+/* mapa (carta.h): depois de r_begin, outro foco (em pontos da tela) e a neblina numa reta so, a + b * z. Valem ate o proximo r_begin */
+static float fog_ra, fog_rb;
+void r_lente(float fx, float fy, float a, float b)
+{
+    FX = fx; FY = fy;
+    GX = 900.0f / FX; GY = 800.0f / FY;
+    tanx = CX / FX * 1.08f; tany = CY / FY * 1.08f;
+    fog_reta = 1; fog_ra = a; fog_rb = b;
+    if (vu1_active()) {
+        static const float lv[3] = { 0.0f, 1.0f, 0.0f };
+        float V[12], fog3[3];
+        r_view_matrix(V);
+        fog3[0] = fog_col.r; fog3[1] = fog_col.g; fog3[2] = fog_col.b;
+        vu1_set_camera(V, FX, FY, CX, CY, R_NEAR, R_FOG_INI, R_FOG_INI + R_FOG_D, fog3, lv);
+        vu1_set_fog(a, b);
+    }
+}
+
 float r_fog_factor(float z)
 {
+    if (fog_reta) { z = fog_ra + fog_rb * z; return z < 0.0f ? 0.0f : z > 1.0f ? 1.0f : z; }
     float x = (z - R_FOG_INI) * (1.0f / R_FOG_D);
     if (x <= 0.0f) return 0.0f;
     return 1.0f - 1.0f / (1.0f + x * (1.0f + x * (0.48f + x * 0.235f)));          /* quase 1 - exp(-x), sem a conta cara */
@@ -261,6 +282,7 @@ void r_fog_at(float z)
 {
     static const float lim[] = { 0.0f, 90.0f, 170.0f, 330.0f, 640.0f, 1200.0f, 2200.0f, 4200.0f };
     int k = 0;
+    if (fog_reta) return;
     while (k < 6 && z > lim[k + 1]) k++;
     if (k == fog_zona) return;
     fog_zona = k;

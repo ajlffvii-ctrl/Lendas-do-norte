@@ -354,6 +354,7 @@ static void tspr_flush(void)
     ntspr = 0;
 }
 
+
 /* desenho 2D (HUD e menus): como no PS2, no fim do quadro e em quatro grupos */
 #define MAX_UI 1700
 typedef struct { UiV v[4]; unsigned char cam, ret; } UiQ;
@@ -440,7 +441,7 @@ static void ui_flush(void)
 {
     static const unsigned char grupo[6] = { 0, 1, 1, 2, 2, 3 };
     int g, i;
-    if (nui > host_ui_max) host_ui_max = nui;
+    if (nui > host_ui_max) { host_ui_max = nui; if (getenv("UISTAT")) fprintf(stderr, "UI %d de %d no quadro %d\n", nui, MAX_UI, host_frame); }
     if (nodraw < 0) nodraw = getenv("NODRAW") != 0;
     for (g = 0; g < 4 && !nodraw; g++)
         for (i = 0; i < nui; i++) {
@@ -497,6 +498,7 @@ void plat_outfit_npc(const void *image, int far_)
         if (k) npc_lv[k].idx = t->mip[k - 1];
     }
 }
+void plat_carta_tex(const void *image) { tex_npc = (const TexImage *)image; npc_lv[0] = *tex_npc; }
 /* nivel do mipmap pela distancia, como o GS (LOD = log2(z) + log2(densidade / foco)), para as roupas de morador */
 static const TexImage *npc_level(int tex, float q)
 {
@@ -505,7 +507,7 @@ static const TexImage *npc_level(int tex, float q)
     if (k < far_) k = far_;
     return &npc_lv[k > 3 ? 3 : k];
 }
-static const TexImage *tex_get(int tex) { return tex == TX_OUTFIT ? tex_outfit : tex >= TX_NPC && tex <= TX_HAIRFAR ? &npc_lv[0] : &tex_images[tex]; }
+static const TexImage *tex_get(int tex) { return tex == TX_OUTFIT ? tex_outfit : tex >= TX_NPC && tex <= TX_CARTA ? &npc_lv[0] : &tex_images[tex]; }
 int plat_tex_ok(void) { return 1; }
 unsigned long long plat_tex0(int tex) { return (tex > 0 && tex < TX_COUNT && (tex != TX_OUTFIT || tex_outfit)) ? 1ull : 0ull; }
 int plat_tex_queue(int tex) { return plat_tex0(tex) != 0; }

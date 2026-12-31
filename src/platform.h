@@ -38,6 +38,8 @@ void plat_tex_set(int tex, const void *image);   /* image = const TexImage * */
 /* roupa de morador: a imagem que os lotes TX_NPC (perto) ou TX_NPCFAR (longe) desenhados daqui em diante vao usar.
    No PS2 ela vai para a memoria de video no meio do quadro, na ordem do desenho (nada se ja estiver la) */
 void plat_outfit_npc(const void *image, int far_);
+/* o mesmo com um pedaco do mapa (carta_tex, carta_data.h), para as malhas TX_CARTA desenhadas daqui em diante */
+void plat_carta_tex(const void *image);
 /* antes (1) e depois (0) das malhas de cabelo e barba da VU1: com 1, o ponto quase transparente mistura com o que ja esta na tela e nao
    grava a profundidade, entao as pontas dos fios saem macias */
 void plat_hair_state(int on);

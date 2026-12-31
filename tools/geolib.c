@@ -359,6 +359,11 @@ typedef struct {
 
 static float dot3(const float *a, const float *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
+/* meia peca (a outra metade e o espelho): por particula, 1 = nao passa do plano x = lado_e, 2 = fica no plano x = 0 */
+static const unsigned char *lado_m = NULL;
+static float lado_e = 0;
+void cloth_lado(const unsigned char *m, float e) { lado_m = m; lado_e = e; }
+
 /* Roda "frames" quadros de dt com "sub" subpassos.
    corpo: bodyP tem frames+1 poses (nv x 3) seguidas; a BVH e montada da primeira.
    Tudo por ponteiros para o Python guardar o estado. */
@@ -521,6 +526,10 @@ void cloth_run(int n, float *x, float *v, const float *w,
                         for (k = 0; k < 3; k++) p[3 * i + k] -= rt[k] * q;
                     }
                 }
+            }
+            if (lado_m) for (i = 0; i < n; i++) {
+                if (lado_m[i] == 2) p[3 * i] = 0;
+                else if (lado_m[i] == 1 && p[3 * i] < lado_e) p[3 * i] = lado_e;
             }
             {
                 float dk = 1.0f - damp * h;

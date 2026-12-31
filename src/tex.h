@@ -27,6 +27,7 @@ enum {
     TX_HEADFAR,  /* cabeca a partir do nivel de 128x128: o normal durante o jogo (so 22 KB por envio) */
     TX_HAIR,     /* a mesma vaga com a folha dos fios (cabelos e barbas): usa o alfa, com as pontas misturadas ao fundo (plat_hair_state) */
     TX_HAIRFAR,  /* a folha dos fios a partir do nivel de 128x128 */
+    TX_CARTA,    /* a mesma vaga com um pedaco do mapa (plat_carta_tex), sem mipmap; malha de cenario */
     TX_COUNT
 };
 /* vagas de roupa: usam o laco de skinning com textura da VU1 */

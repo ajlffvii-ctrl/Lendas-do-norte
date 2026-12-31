@@ -150,6 +150,8 @@ def rosto(cb, mapa):
     S *= np.where(baixo[:, None], np.stack([amb ** 0.84, amb ** 0.97, amb ** 1.02], -1), np.stack([amb ** 0.72, amb ** 0.95, amb ** 1.02], -1))    # sombra da pele puxa para o vermelho
     canto = np.exp(-(((ax - ji["hw"]) / 0.0065) ** 2 + ((y - sy) / 0.0050) ** 2)) * (z > ez)      # canto da boca: menos sombra
     S += (1 - S) * (0.55 if fem else 0.35) * canto[:, None]
+    if fem:                                                                    # a covinha escura alem do canto dos labios
+        canto = np.exp(-(((ax - 0.0305) / 0.0090) ** 2 + ((y - sy + 0.0035) / 0.0075) ** 2)) * (z > ez - 0.01); S += (1 - S) * 0.78 * canto[:, None]
     # ---- zonas de cor
     nariz = np.exp(-((x / 0.017) ** 2 + ((y - sy - 0.032) / 0.013) ** 2)) * (z > ez + 0.012)
     maca = np.exp(-(((ax - 0.041) / 0.020) ** 2 + ((y - ey + 0.036) / 0.016) ** 2)) * (z > ez - 0.03)
@@ -161,7 +163,7 @@ def rosto(cb, mapa):
     olheira = np.maximum(*[np.exp(-(((x - c[0]) / 0.015) ** 2 + ((y - c[1] + 0.0165) / 0.0055) ** 2)) for c in (c0, c1)]) * (z > ez - 0.02)
     S *= 1 - olheira[:, None] * np.array([0.045, 0.075, 0.035])
     # labios
-    lx = ji["hw"] * 1.12; alt = 0.0088 if fem else 0.0066
+    lx = ji["hw"] * (1.30 if fem else 1.12); alt = 0.0088 if fem else 0.0066
     ly = (y - sy) / np.where(y > sy, alt, alt * 1.12); arco = 1 - np.clip(ax / lx, 0, 1) ** 2.2
     lab = ss(1.12, 0.80, np.abs(ly) / np.maximum(arco, 0.05)) * (ax < lx) * (z > ez)
     S = S * (1 - lab[:, None] * 0.85) + lab[:, None] * 0.85 * S.mean(1, keepdims=True) * (np.array([1.10, 0.80, 0.84]) if fem else np.array([1.04, 0.86, 0.86]))

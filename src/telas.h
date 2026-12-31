@@ -160,6 +160,7 @@ static void hud_bussola(void)
         x = compass_x(en[i].x, en[i].z);
         if (x >= 0.0f) { ui_losango(x, 82, 8.2f, cor(32, 6, 4, 255)); ui_losango(x, 82, 6.2f, cor(216, 69, 58, 255)); }
     }
+    if (destino_on && (x = compass_x(destino_x, destino_z)) >= 0.0f) marca_tri(x, 70, 8, 12, cor(214, 72, 54, 255), cor(24, 8, 6, 255));      /* a marca do mapa */
     for (i = 0; i < N_SQ; i++) {                         /* missoes das vilas */
         float qx, qz;
         if (!sq_target(i, &qx, &qz) || (x = compass_x(qx, qz)) < 0.0f) continue;
@@ -556,8 +557,14 @@ static void draw_equip(void)
 }
 
 /* ---------- pausa ---------- */
-enum { PM_CONTINUAR, PM_EQUIP, PM_MISSOES, PM_CONTROLES, PM_OPCOES, PM_SALVAR, N_PM };
-static const char *const pm_nome[N_PM] = { "CONTINUAR", "EQUIPAMENTOS", "MISSÕES", "CONTROLES", "OPÇÕES", "SALVAR JOGO" };
+enum { PM_CONTINUAR, PM_MAPA, PM_EQUIP, PM_MISSOES, PM_APARENCIA, PM_CONTROLES, PM_OPCOES, PM_SALVAR, N_PM };
+static const char *const pm_nome[N_PM] = { "CONTINUAR", "MAPA", "EQUIPAMENTOS", "MISSÕES", "APARÊNCIA", "CONTROLES", "OPÇÕES", "SALVAR JOGO" };
+#define PM_Y0 262.0f                                     /* primeira linha da lista e distancia entre elas */
+#define PM_DY 59.0f
+static void carta_abre(void);
+static void cria_abre(int pausa);
+/* pagina da direita: 0 situacao, 1 missoes, 2 controles, 3 opcoes */
+static int pm_pagina(int r) { return r == PM_MISSOES ? 1 : r == PM_CONTROLES ? 2 : r == PM_OPCOES ? 3 : 0; }
 static const char *const filtro_nome[4] = { "NENHUM", "SCANLINES", "CRT SUAVE", "QUENTE" };
 #define N_OPC (3 + (vu1_ready() != 0))
 static int pm_row, pm_dentro, op_row, salvar_em;         /* linha; dentro das opcoes; opcao; quadros ate gravar */
@@ -607,13 +614,15 @@ static void update_pause(const Input *in, unsigned pressed, float dt)
     if (v) {
         int a = pm_row;
         pm_row = (pm_row + N_PM + v) % N_PM;
-        if ((a >= PM_MISSOES && a <= PM_OPCOES) || (pm_row >= PM_MISSOES && pm_row <= PM_OPCOES)) pm_pag_t = 0.0f;      /* a pagina muda */
+        if (pm_pagina(a) != pm_pagina(pm_row)) pm_pag_t = 0.0f;
     }
     if (lado > 0 && pm_row == PM_OPCOES) { pm_dentro = 1; return; }
     if (!(pressed & BTN_CROSS)) return;
     switch (pm_row) {
     case PM_CONTINUAR: state = ST_PLAY; break;
+    case PM_MAPA: carta_abre(); break;
     case PM_EQUIP: open_equip(); break;
+    case PM_APARENCIA: cria_abre(1); break;
     case PM_OPCOES: pm_dentro = 1; break;
     case PM_SALVAR: salvar_em = 2; break;
     default: break;
@@ -708,22 +717,22 @@ static void pag_missoes(void)
 
 static void pag_controles(void)
 {
-    static const char *const t[12][2] = {
+    static const char *const t[13][2] = {
         { "R1", "Atacar; segure: golpe forte" }, { "L1", "Defender; na hora certa, apara" }, { "L1 + R1", "Empurrar" }, { "X", "Esquivar, falar, abrir" },
         { "Q", "Sacar ou guardar a espada ou o arco" }, { "T", "Pular" }, { "L2", "Bola de fogo" }, { "R2", "Correr (segure)" },
-        { "O", "Equipamentos" }, { "D", "Atalhos" }, { "R3", "Travar a mira" }, { "L3", "Aproximar a câmera" },
+        { "O", "Equipamentos" }, { "SELECT", "Mapa e viagem rápida" }, { "D", "Atalhos" }, { "R3", "Travar a mira" }, { "L3", "Aproximar a câmera" },
     };
     int i;
     ui_texto(560, 122, 32, "CONTROLES", UC_TINTA, 0, 0.07f);
     divisa(158);
-    for (i = 0; i < 12; i++) {
-        float y = 204.0f + 42.0f * (float)i;
+    for (i = 0; i < 13; i++) {
+        float y = 200.0f + 39.5f * (float)i;
         const char *p = t[i][0];
-        if (strlen(p) > 2) { float w = ui_botao("L1", 560, y); ui_texto(560 + w + 6, y, 22, "+", C_FRACA, 0, 0); ui_botao("R1", 560 + w + 26, y); }
+        if (strchr(p, '+')) { float w = ui_botao("L1", 560, y); ui_texto(560 + w + 6, y, 22, "+", C_FRACA, 0, 0); ui_botao("R1", 560 + w + 26, y); }
         else ui_botao(p, 560, y);
         ui_texto(690, y, 26, t[i][1], UC_TINTA, 0, 0.03f);
     }
-    ui_paragrafo(560, 724, 640, 24, 32, "Direcional para a direita: espada ou arco. Com o arco, segure R1 para puxar a corda e solte para atirar.", C_FRACA, 0.03f, -1);
+    ui_paragrafo(560, 730, 640, 24, 32, "Direcional para a direita: espada ou arco. Com o arco, segure R1 para puxar a corda e solte para atirar.", C_FRACA, 0.03f, -1);
 }
 
 static void pag_opcoes(void)
@@ -748,7 +757,7 @@ static void draw_pause(void)
     static const char *const pe[] = { "X", "ESCOLHER", "START", "VOLTAR AO JOGO", "T", "MOSTRAR FPS", 0 };
     static const char *const po[] = { "D", "ESCOLHER E MUDAR", "O", "VOLTAR", 0 };
     float k = suave(tela_t / 0.2f), kp;
-    int i, pag = pm_row == PM_MISSOES ? 1 : pm_row == PM_CONTROLES ? 2 : pm_row == PM_OPCOES ? 3 : 0;
+    int i, pag = pm_pagina(pm_row);
     ui_modo(k, 0, 0);
     /* o jogo fica escuro atras */
     ui_grad(0, 0, 512, 896, cor(8, 11, 16, 230), cor(8, 11, 16, 210), cor(8, 11, 16, 230), cor(8, 11, 16, 210));
@@ -757,117 +766,23 @@ static void draw_pause(void)
     ui_texto(222, 122, 34, "LENDAS", UC_TINTA, 0, 0.24f);
     ui_texto(222, 158, 25, "DO NORTE", C_FRACA, 0, 0.31f);
     pm_y = chega(pm_y, (float)pm_row, 16.0f);
-    ui_faixa(60, 261.0f + pm_y * 72.0f, 400, 58, cor_a(UC_TINTA, pm_dentro ? 0.08f : 0.17f), 0.25f, 0.30f);
-    ui_losango(96, 290.0f + pm_y * 72.0f, 8, cor_a(UC_OURO2, pm_dentro ? 0.4f : 1.0f));
+    ui_faixa(60, PM_Y0 - 26.0f + pm_y * PM_DY, 400, 52, cor_a(UC_TINTA, pm_dentro ? 0.08f : 0.17f), 0.25f, 0.30f);
+    ui_losango(96, PM_Y0 + pm_y * PM_DY, 8, cor_a(UC_OURO2, pm_dentro ? 0.4f : 1.0f));
     for (i = 0; i < N_PM; i++)
-        ui_texto(124, 290.0f + 72.0f * (float)i, i == pm_row ? 39 : 35, pm_nome[i], i == pm_row ? cor_a(UC_BRANCO, pm_dentro ? 0.7f : 1.0f) : C_FRACA, 0, 0.09f);
+        ui_texto(124, PM_Y0 + PM_DY * (float)i, i == pm_row ? 36 : 32, pm_nome[i], i == pm_row ? cor_a(UC_BRANCO, pm_dentro ? 0.7f : 1.0f) : C_FRACA, 0, 0.09f);
     ui_linha_v(500, 96, 340, cor_a(UC_TINTA, 0.0f), cor_a(UC_TINTA, 0.6f)); ui_linha_v(500, 436, 340, cor_a(UC_TINTA, 0.6f), cor_a(UC_TINTA, 0.0f));
     ui_losango(500, 436, 8, UC_TINTA);
     kp = suave(pm_pag_t / 0.18f);
     ui_modo(k * kp, (1.0f - kp) * 14.0f, 0);
     if (pag == 0) pag_situacao(); else if (pag == 1) pag_missoes(); else if (pag == 2) pag_controles(); else pag_opcoes();
     ui_modo(k, 0, 0);
-    if (salvar_em || pm_msg_t > 0.0f) ui_texto(124, 710, 25, salvar_em ? "Salvando..." : pm_msg, cor_a(UC_OURO, salvar_em ? 1.0f : clampf(pm_msg_t * 2.0f, 0.0f, 1.0f)), 0, 0.03f);
+    if (salvar_em || pm_msg_t > 0.0f) ui_texto(124, 744, 25, salvar_em ? "Salvando..." : pm_msg, cor_a(UC_OURO, salvar_em ? 1.0f : clampf(pm_msg_t * 2.0f, 0.0f, 1.0f)), 0, 0.03f);
     ui_ajuda(96, 838, 0, pm_dentro ? po : pe);
     ui_modo(1, 0, 0);
 }
 
-/* ---------- criacao do personagem ---------- */
-enum { CR_SEXO, CR_CABELO, CR_BARBA, CR_COR, CR_PELE, CR_OLHOS, CR_COMECAR, N_CR };
-static int cria_outro;                                   /* cabelo escolhido no outro sexo */
-static float cria_k, cria_y;                             /* 0 = corpo inteiro, 1 = perto do rosto; faixa da linha */
-
-/* a cor vizinha, na ordem em que aparecem na tela */
-static int cor_lugar(const unsigned char *ordem, int n, int atual)
-{
-    int i;
-    for (i = 0; i < n; i++) if (ordem[i] == atual) return i;
-    return 0;
-}
-static int cor_vizinha(const unsigned char *ordem, int n, int atual, int d) { return ordem[(cor_lugar(ordem, n, atual) + n + d) % n]; }
-
-static void update_create(const Input *in, unsigned pressed, float dt)
-{
-    int d, v = seta(in, pressed, &d);
-    if (v) {
-        create_row = (create_row + N_CR + v) % N_CR;
-        if (create_row == CR_BARBA && hero_sex) create_row += v;
-    }
-    if (d) switch (create_row) {
-    case CR_SEXO: { int outro = cria_outro; cria_outro = hero_hair; hero_hair = outro; hero_sex ^= 1; break; }      /* cada um guarda o seu cabelo */
-    case CR_CABELO: hero_hair = (hero_hair + N_CABELO + d) % N_CABELO; break;
-    case CR_BARBA: hero_beard = (hero_beard + N_BARBA + d) % N_BARBA; break;
-    case CR_COR: hero_hcol = cor_vizinha(hcol_ordem, N_HCOL, hero_hcol, d); break;
-    case CR_PELE: hero_skin = cor_vizinha(skin_ordem, N_SKIN, hero_skin, d); break;
-    case CR_OLHOS: hero_iris = (hero_iris + N_IRIS + d) % N_IRIS; break;
-    default: break;
-    }
-    gira_heroi(in, dt);
-    cria_k = clampf(cria_k + (create_row >= CR_CABELO && create_row <= CR_OLHOS ? dt : -dt) / 0.55f, 0.0f, 1.0f);
-    if ((pressed & BTN_START) || ((pressed & BTN_CROSS) && create_row == CR_COMECAR)) {
-        cutscene_start();
-    } else if (pressed & BTN_CROSS) create_row += create_row == CR_CABELO && hero_sex ? 2 : 1;
-}
-
-/* fileira de amostras de cor; a escolhida fica maior, com contorno */
-static void amostras(float x, float y, const Col *c, const unsigned char *ordem, int n, int sel, Col mul)
-{
-    int i;
-    float passo = 280.0f / (float)(n - 1);
-    if (passo > 46.0f) passo = 46.0f;
-    for (i = 0; i < n; i++) {
-        int j = ordem ? ordem[i] : i;
-        float px = x + (float)i * passo, r = j == sel ? 19.0f : 14.0f;
-        Cor k = cor((int)clampf(c[j].r * mul.r, 0, 255), (int)clampf(c[j].g * mul.g, 0, 255), (int)clampf(c[j].b * mul.b, 0, 255), 255);
-        ui_losango(px, y, r + 2.5f, cor(6, 8, 11, 255));
-        if (j == sel) ui_losango(px, y, r + 1.5f, UC_OURO2);
-        ui_losango(px, y, r - 1.5f, k);
-    }
-}
-
-static void draw_create(void)
-{
-    static const char *const nome[N_CR] = { "SEXO", "CABELO", "BARBA", "COR DO CABELO", "TOM DE PELE", "COR DOS OLHOS", "COMEÇAR A AVENTURA" };
-    static const char *const pe[] = { "D", "ESCOLHER E MUDAR", "X", "CONTINUAR", 0 };
-    static const char *const pd[] = { "R3", "GIRAR", 0 };
-    float k = suave(tela_t / 0.25f);
-    int r;
-    char b[40];
-    ui_modo(k, 0, 0);
-    emblema(110, 100, 40, UC_TINTA);
-    ui_texto(168, 86, 40, "SEU PERSONAGEM", UC_TINTA, 0, 0.12f);
-    ui_texto(168, 124, 22, "QUEM CHEGA A PEDRAFRIA?", C_FRACA, 0, 0.16f);
-    ui_linha(64, 166, 590, cor_a(UC_TINTA, 0.6f), cor_a(UC_TINTA, 0.0f));
-    cria_y = chega(cria_y, (float)create_row, 16.0f);
-    linha_sel(64, 228.0f + cria_y * 84.0f, 590, 74);
-    for (r = 0; r < N_CR; r++) {
-        float y = 228.0f + 84.0f * (float)r;
-        int sel = r == create_row, fora = r == CR_BARBA && hero_sex;
-        const char *v = 0;
-        Cor c = fora ? cor_a(UC_TINTA, 0.25f) : sel ? UC_BRANCO : C_MEIA;
-        if (r == CR_COMECAR) { ui_losango(98, y, 8, UC_OURO2); ui_texto(124, y, 30, nome[r], sel ? UC_OURO : C_MEIA, 0, 0.09f); continue; }
-        ui_texto(92, y, 23, nome[r], fora ? c : C_FRACA, 0, 0.09f);
-        if (r == CR_COR) { amostras(346, y, hcol_vals, hcol_ordem, N_HCOL, hero_hcol, col(1.15f, 1.15f, 1.15f)); continue; }
-        if (r == CR_PELE) { amostras(346, y, skin_vals, skin_ordem, N_SKIN, hero_skin, col(170.0f, 118.0f, 82.0f)); continue; }
-        if (r == CR_OLHOS) { amostras(346, y, iris_vals, 0, N_IRIS, hero_iris, col(1.2f, 1.2f, 1.2f)); continue; }
-        if (r == CR_SEXO) v = hero_sex ? "FEMININO" : "MASCULINO";
-        else if (r == CR_CABELO) v = cabelo_nome[hero_sex][hero_hair];
-        else v = hero_sex ? "–" : barba_nome[hero_beard];
-        {   /* nome comprido: letra um pouco menor para caber entre as setas */
-            float lw = ui_largura(29, v, 0.05f), s = lw > 250.0f ? 29.0f * 250.0f / lw : 29.0f;
-            ui_texto(478, y, s, v, c, 1, 0.05f);
-        }
-        if (!fora) { ui_texto(330, y, 33, "‹", sel ? UC_OURO2 : C_FRACA, 1, 0); ui_texto(626, y, 33, "›", sel ? UC_OURO2 : C_FRACA, 1, 0); }
-        if (sel && r != CR_SEXO) {
-            sprintf(b, "%d / %d", (r == CR_CABELO ? hero_hair : hero_beard) + 1, r == CR_CABELO ? N_CABELO : N_BARBA);
-            ui_texto(478, y + 25, 18, b, C_FRACA, 1, 0.06f);
-        }
-    }
-    ui_linha(64, 796, 1150, cor_a(UC_TINTA, 0.5f), cor_a(UC_TINTA, 0.0f));
-    ui_ajuda(72, 838, 0, pe);
-    ui_ajuda(1208, 838, 1, pd);
-    ui_modo(1, 0, 0);
-}
+#include "criador.h"
+#include "carta.h"
 
 /* ---------- conversa ---------- */
 static void draw_dialog(void)

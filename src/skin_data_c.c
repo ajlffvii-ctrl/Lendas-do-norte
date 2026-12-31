@@ -265,6 +265,7 @@ extern const SkinMesh hero_m_p0_l1;
 
 
 
+#ifdef CORPO_ANTIGO      /* fora do jogo; as ferramentas de roupa ainda leem (tools/pecas.py, game_mesh) */
 const float hero_f_c0_l1_pos[1053] = {
     -0.73984f, 1.41520f, -0.00815f, -0.73599f, 1.42130f, -0.07444f, -0.73162f, 1.40790f, -0.03854f, -0.72096f, 1.36530f, 0.01836f,
     -0.72024f, 1.41160f, -0.09215f, -0.70450f, 1.43110f, -0.02130f, -0.69901f, 1.40330f, -0.01268f, -0.69095f, 1.39490f, -0.00721f,
@@ -4867,6 +4868,7 @@ const unsigned char hero_f_e9_l1_flg[860] = {
 };
 
 const SkinMesh hero_f_e9_l1 = { 593, 860, hero_f_e9_l1_pos, hero_f_e9_l1_nrm, hero_f_e9_l1_wb, hero_f_e9_l1_ww, hero_f_e9_l1_tri, hero_f_e9_l1_col, hero_f_e9_l1_flg, hero_f_e9_l1_reg, hero_f_e9_l1_mod, 155, hero_f_e9_l1_apos, hero_f_e9_l1_anrm, hero_f_e9_l1_awb, hero_f_e9_l1_aww, hero_f_e9_l1_att, hero_f_e9_l1_attw, hero_f_e9_l1_aoff };
+#endif
 
 
 

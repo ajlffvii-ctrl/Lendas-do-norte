@@ -223,9 +223,11 @@ class Cabeca:
         self.olhos = bh.eyeballs(ch)              # [(centro, raio)] direita (x < 0) e esquerda
 
 
-def reduz(P, F, ilha, uv, alvo, peso, trava=None):
+def reduz(P, F, ilha, uv, alvo, peso, trava=None, parelho=None):
     """colapso de meia aresta por erro quadrico: nenhum vertice sai do lugar, entao a UV e os pesos continuam exatos.
-    Vertice de emenda so anda pela emenda; o de borda, pela borda. peso: importancia de cada vertice"""
+    Vertice de emenda so anda pela emenda; o de borda, pela borda. peso: importancia de cada vertice; parelho: onde os triangulos
+    ficam do mesmo tamanho (o editor de rosto estica essas partes)"""
+    par = np.zeros(len(P)) if parelho is None else parelho
     F = [tuple(int(x) for x in f) for f in F]; ilha = list(ilha)
     viva = [True] * len(F); nv = len(P)
     inc = [set() for _ in range(nv)]
@@ -285,7 +287,7 @@ def reduz(P, F, ilha, uv, alvo, peso, trava=None):
     def custo(u, v):
         h = np.r_[P[v], 1.0]
         d = np.linalg.norm(P[u] - P[v])
-        return float(h @ (Q[u] + Q[v] * 0.15) @ h) * peso[u] + 2e-9 * d * peso[u] + 3e-7 * d ** 3 * peso[u]
+        return float(h @ (Q[u] + Q[v] * 0.15) @ h) * peso[u] + 2e-9 * d * peso[u] + 3e-7 * d ** 3 * peso[u] + PARELHO * d ** 4 * par[u]
 
     def pode(u, v):
         if trava is not None and trava[u]:
@@ -370,7 +372,7 @@ def reduz_cabeca(cb, alvo, alvo_colo, lod):
     """primeiro o rosto e os lados (com o pescoco antigo junto, para a conta de erro); depois o pescoco e o colo, presos nos pontos da
     emenda que sobraram: o rosto nao depende do que muda dali para baixo"""
     P = cb.P; w = peso_rosto(cb, P); w = w ** 0.6 if lod else w
-    F, il = reduz(P, cb.F[cb.antiga], cb.ilha[cb.antiga], cb.uv, alvo, w)
+    F, il = reduz(P, cb.F[cb.antiga], cb.ilha[cb.antiga], cb.uv, alvo, w, None if lod else inteiro(cb, P), None if lod else zona_editor(cb, P))
     baixo = np.isin(cb.ilha, ("pescoco", "colo")); G, ig = cb.F[baixo].copy(), cb.ilha[baixo]
     cara = il != "pescoco"; F, il = F[cara], il[cara]
     # pontos da emenda que o rosto perdeu vao para o vizinho que ficou, andando pela emenda
@@ -411,6 +413,23 @@ def reduz_baixo(cb, G, ig, alvo, trava):
     d = colo_lugar(c, cb.anel, cb.fem)[1]; vale = np.where(cl == nomes.index("pescoco"), 1.0, np.clip(1.0 - (d - 0.02) / 0.06, 0.30, 1.0))
     T, k = niveis.junta(Ps, G, T, cl, uvm, alvo, np.repeat(vale[:, None], 4, 1), np.full(len(nomes), 0.02), trava)
     return np.array([[ch[v][0] for v in t] for t in T]), ig[k]
+
+
+PARELHO = 0.06
+
+
+def inteiro(cb, P):
+    """palpebras: de perto ficam com todos os pontos do modelo (o olho nao fura a palpebra)"""
+    k = np.zeros(len(P), bool)
+    for c, r in cb.olhos:
+        k |= np.linalg.norm(P - c, axis=1) < r * 1.32
+    return k
+
+
+def zona_editor(cb, P):
+    """0..1: macas, bochechas, mandibula, queixo e testa de baixo, que o editor de rosto (src/rosto.c) estica"""
+    ey, sy = cb.olhos[0][0][1], bh.jaw_info(cb.ch)["sy"]; s = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
+    return s(-0.030, 0.005, P[:, 2]) * s(ey + 0.050, ey + 0.030, P[:, 1]) * s(sy - 0.075, sy - 0.055, P[:, 1]) * s(0.080, 0.074, np.abs(P[:, 0]))
 
 
 def peso_rosto(cb, P):

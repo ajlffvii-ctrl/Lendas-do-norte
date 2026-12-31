@@ -17,6 +17,7 @@ typedef struct {
 } OutfitDef;
 
 extern const OutfitDef outfit_def[2][OUTFIT_COUNT];    /* [0 homem, 1 mulher][roupa] */
+extern const OutfitDef outfit_base[2];                 /* [0 homem, 1 mulher] roupa de baixo com o corpo a mostra (so FITM_HERO; tools/build_base.py) */
 extern const OutfitDef outfit_zombie;                  /* morto-vivo inteiro: pele, cabelo e roupa (so perto e longe) */
 extern const float outfit_joints_m[24], outfit_joints_f[24];    /* SkinModel.joints dos herois */
 
@@ -24,6 +25,8 @@ extern const float outfit_joints_m[24], outfit_joints_f[24];    /* SkinModel.joi
    r negativo tira a peca (ex.: tunica sem gorro) */
 enum { FIT_BOOTS = 1, FIT_CAP, FIT_PANTS, FIT_LEATHER, FIT_SHIRT, FIT_UNDER, FIT_METAL };
 /* nas armaduras: FIT_CAP = faixa da cintura, FIT_SHIRT = cota ou gibao, FIT_METAL = cota de aneis e chapas.
-   nos mortos-vivos: FIT_BOOTS = pele, FIT_CAP = cabelo, FIT_UNDER = cruz */
+   nos mortos-vivos: FIT_BOOTS = pele, FIT_CAP = cabelo, FIT_UNDER = cruz.
+   na roupa de baixo: FIT_BOOTS = pele (tom de pele vezes PELE_TOM), FIT_SHIRT = linho, FIT_UNDER = cordoes */
+#define PELE_TOM col(170.0f, 118.0f, 82.0f)             /* cor de vertice da pele nas cabecas */
 
 #endif

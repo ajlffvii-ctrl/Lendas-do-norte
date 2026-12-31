@@ -419,7 +419,8 @@ def desdobra(B, bN, pc, sp, lim=0.10, it=9, volta=10):
 
 # ---------------------------------------------------------------- calca
 
-def pants_piece(r, mirror=True):
+def pants_piece(r, mirror=True, junta=0.0045):
+    """junta: o que esta a menos disto do meio e soldado com o outro lado (meia peca simulada: so a costura do meio, que fica em x = 0)"""
     cl, sp = r["cl"], r["sp"]
     x = merge_seams(cl.x, cl.S)
     nm = [a[0] for a in cl.names]
@@ -460,7 +461,7 @@ def pants_piece(r, mirror=True):
             out_S.append(np.full(len(T2), -1))
     P = np.vstack(out_P); T = np.vstack(out_T)
     # solda a costura do meio
-    P[np.abs(P[:, 0]) < 0.0045, 0] = 0.0
+    P[np.abs(P[:, 0]) < junta, 0] = 0.0
     first, inv = weld(P, 1e-4)
     P2, T = P[first], inv[T]
     A = np.vstack(out_A)

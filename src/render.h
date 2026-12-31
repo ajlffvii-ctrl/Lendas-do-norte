@@ -28,6 +28,7 @@ int  r_vu_inside(const VV *v);
 /* matriz mundo -> camera (3x4 por linha), luz do sol em espaco de camera, neblina */
 void r_view_matrix(float m[12]);
 V3   r_sun_view(void);
+void r_lente(float fx, float fy, float a, float b);     /* mapa: foco em pontos da tela e neblina a + b * z, ate o proximo r_begin */
 float r_fog_factor(float z);
 void  r_fog_at(float z);         /* a VU1 e o GS fazem a neblina em linha reta: escolhe o trecho da curva para o que esta a z metros */
 int  r_sphere_in_view(V3 c, float radius);     /* como r_sphere_visible, sem limite de distancia */

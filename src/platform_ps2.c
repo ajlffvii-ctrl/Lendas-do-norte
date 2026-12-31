@@ -580,6 +580,23 @@ void plat_outfit_npc(const void *image, int far_)
     if (vu1_stream(t->gs + off * 16, FIT_GS_QW - off)) { npc_img = t; npc_near = !far_; }
 }
 
+/* mapa: imagem de 256x256 e paleta, sem mipmaps (o desenho e sempre ampliado) */
+void plat_carta_tex(const void *image)
+{
+    const TexImage *t = (const TexImage *)image;
+    if (!npc_on || !t || !t->gs || !vu1_active() || npc_img == t) return;
+    if (!*(u64 *)t->gs) {
+        u64 *p = (u64 *)(t->gs + (6 + 4096 + 6 + 64) * 16);
+        fit_tag(t->gs, 0, fit_npc, 4, GS_PSM_T8, 256, 256, 4096);
+        fit_tag(t->gs, 6 + 4096, fit_shared() + PAL_BLOCK * 256, 1, GS_PSM_CT32, 16, 16, 64);
+        p[0] = 1ull | (1ull << 15) | (1ull << 60);      /* fim do pacote (EOP) */
+        p[1] = 0x0Eull;
+        p[2] = 0;
+        p[3] = GS_TEXFLUSH;
+    }
+    if (vu1_stream(t->gs, 6 + 4096 + 6 + 64 + 2)) { npc_img = t; npc_near = 1; }
+}
+
 /* teste de alfa dos cabelos: do meio para cima grava imagem e profundidade; abaixo disso so a imagem (AFAIL = FB_ONLY). Depois volta ao
    teste do resto da cena */
 void plat_hair_state(int on)
@@ -698,6 +715,9 @@ int plat_tex_init(void)
         tex1v[TX_HAIR] = GS_SETREG_TEX1(0, 3, 1, 4, 0, 0, lod_k(520.0f, -0.35f));
         tex0v[TX_HAIRFAR] = tex0v[TX_NPCFAR] | ((u64)1 << 34); mipv[TX_HAIRFAR] = mipv[TX_NPCFAR];
         tex1v[TX_HAIRFAR] = GS_SETREG_TEX1(0, 2, 1, 4, 0, 0, lod_k(260.0f, -0.35f));
+        /* mapa: so o nivel 0, bilinear */
+        tex0v[TX_CARTA] = tex0v[TX_NPC]; mipv[TX_CARTA] = mipv[TX_NPC];
+        tex1v[TX_CARTA] = GS_SETREG_TEX1(1, 0, 1, 1, 0, 0, 0);
         }
         npc_on = 1;            /* (LDN_NPCCOR: versao de teste com moradores so de cor, sem trocar textura no meio do quadro) */
 #endif

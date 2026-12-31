@@ -109,8 +109,8 @@ def vnormals(P, T):
 
 def cloth(x, v, w, E, l0, ce, Bd, b0, cb, S, sl0, sl1, cs, bodyP, bodyT, thick, fric, rest, selfd=0.0, self_every=4,
           tgt0=None, tgt1=None, tk=None, sub=15, dt=1 / 60.0, gravity=9.8, damp=2.0, maxv=2.5, body_thick=None,
-          bodyT2=None, psel=None):
-    """x, v alterados no lugar. bodyP: (frames+1, nv, 3)."""
+          bodyT2=None, psel=None, lado=None, lado_e=0.0012):
+    """x, v alterados no lugar. bodyP: (frames+1, nv, 3). lado: meia peca, por particula (1 = x >= lado_e, 2 = x = 0)"""
     x = _f(x).copy(); v = _f(v).copy()
     w = _f(w); E = _i(E); l0 = _f(l0); ce = _f(ce); Bd = _i(Bd); b0 = _f(b0); cb = _f(cb)
     S = _i(S).reshape(-1, 2); sl0 = _f(sl0); sl1 = _f(sl1)
@@ -123,6 +123,8 @@ def cloth(x, v, w, E, l0, ce, Bd, b0, cb, S, sl0, sl1, cs, bodyP, bodyT, thick, 
     st = np.zeros(4, np.int32)
     T2 = None if bodyT2 is None else _i(bodyT2)
     ps = None if psel is None else np.ascontiguousarray(psel, np.uint8)
+    ld = None if lado is None else np.ascontiguousarray(lado, np.uint8)
+    L.cloth_lado(_p(ld), ctypes.c_float(lado_e))
     L.cloth_run(len(x), _p(x), _p(v), _p(w), len(E), _p(E), _p(l0), _p(ce), len(Bd), _p(Bd), _p(b0), _p(cb),
                 len(S), _p(S), _p(sl0), _p(sl1), ctypes.c_float(cs),
                 bodyP.shape[1], _p(bodyP), len(bodyT), _p(bodyT), _p(bt), 0 if T2 is None else len(T2), _p(T2), _p(ps),

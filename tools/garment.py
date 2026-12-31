@@ -310,8 +310,13 @@ class Cloth:
         self.x, self.v = geo.cloth(self.x, self.v, self.w, self.E, self.l0, self.ce, self.B, self.b0, self.cb,
                                    self.S, s0, s1, cs, bodyP, bodyT, thick, fric, self.rest, selfd, self_every,
                                    tgt0, tgt1, tk, sub, dt, gravity, damp, maxv, bodyT2=self.bodyT2,
-                                   psel=None if psel is None else psel > 0.5)
+                                   psel=None if psel is None else psel > 0.5, lado=self.lado())
         self.x = self.x.astype(float); self.v = self.v.astype(float)
+
+    def lado(self):
+        """meia peca: attr['meio'] = 1 nos pontos da costura do meio (ficam em x = 0); os outros nao passam para o lado de la"""
+        m = self.attr.get("meio")
+        return None if m is None else np.where(m > 0.99, 2, 1)
 
     def seam_gap(self):
         if not len(self.S):

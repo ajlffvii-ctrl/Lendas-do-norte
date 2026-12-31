@@ -2,6 +2,8 @@
 #include "skin.h"
 #include "tex.h"
 #include "cabeca.h"
+#include "rosto.h"
+#include "marcas.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include "render.h"
@@ -22,7 +24,7 @@
 typedef struct {
     const SkinModel *m; const SkinAnim *a;
     int clip, prev; float t, prev_t, blend;
-    const SkinAnim *legs; int lclip, lprev; float lt, lprev_t, lblend, lw;
+    const SkinAnim *legs; int lclip, lprev; float lt, lprev_t, lblend, lw, corpo[3];
     unsigned stamp;
     float mats[MAX_BONES][12];
 } PoseSlot;
@@ -477,6 +479,48 @@ static void pose_joints(const SkinModel *m)
     }
 }
 
+/* fisico: cada osso engrossa em volta do proprio eixo (na pose de ligacao, antes do giro), entao o corpo e todas as roupas mudam juntos e as
+   maos, os pes e as juntas ficam no lugar */
+static void osso_grosso(float *M, const float *c, const float K[6])      /* K: xx, yy, zz, xy, xz, yz a somar na identidade */
+{
+    float t0 = -(K[0] * c[0] + K[3] * c[1] + K[4] * c[2]), t1 = -(K[3] * c[0] + K[1] * c[1] + K[5] * c[2]), t2 = -(K[4] * c[0] + K[5] * c[1] + K[2] * c[2]);
+    int r;
+    for (r = 0; r < 12; r += 4) {
+        float a = M[r], b = M[r + 1], d = M[r + 2];
+        M[r + 3] += a * t0 + b * t1 + d * t2;
+        M[r] = a + a * K[0] + b * K[3] + d * K[4];
+        M[r + 1] = b + a * K[3] + b * K[1] + d * K[5];
+        M[r + 2] = d + a * K[4] + b * K[5] + d * K[2];
+    }
+}
+static void pose_corpo(const SkinModel *m, const float corpo[3])
+{
+    static const unsigned char membro[14][3] = {      /* osso, e o eixo dele: de um osso a outro */
+        { 7, 7, 8 }, { 8, 8, 9 }, { 9, 9, 10 }, { 31, 31, 32 }, { 32, 32, 33 }, { 33, 33, 34 },
+        { 55, 55, 56 }, { 56, 56, 57 }, { 60, 60, 61 }, { 61, 61, 62 }, { 14, 8, 10 }, { 38, 32, 34 }, { 18, 55, 57 }, { 42, 60, 62 } };
+    static const unsigned char tronco[5] = { 1, 2, 3, 4, 5 };
+    int i, k;
+    for (i = 0; i < 14; i++) {
+        const float *a = m->jpos + membro[i][1] * 3, *b = m->jpos + membro[i][2] * 3, *c = m->jpos + membro[i][0] * 3;
+        float x = b[0] - a[0], y = b[1] - a[1], z = b[2] - a[2], l = 1.0f / sqrtf(x * x + y * y + z * z + 1e-9f), g = corpo[0] * (i == 0 || i == 3 ? 0.6f : 1.0f), K[6];
+        if (i >= 10) {                                /* juntas do cotovelo e do joelho */
+            if (!m->joints) break;
+            for (k = 0; k < 4 && (int)m->joints[k * 6] != membro[i][0]; k++) {}
+            if (k == 4) continue;
+            c = m->joints + k * 6 + 3;
+        }
+        x *= l; y *= l; z *= l;
+        K[0] = g * (1.0f - x * x); K[1] = g * (1.0f - y * y); K[2] = g * (1.0f - z * z); K[3] = -g * x * y; K[4] = -g * x * z; K[5] = -g * y * z;
+        osso_grosso(bm[membro[i][0]], c, K);
+    }
+    for (i = 0; i < 5; i++) {
+        static const float quanto[5][2] = { { 0.9f, 0.8f }, { 1.0f, 1.0f }, { 1.0f, 0.85f }, { 1.0f, 0.5f }, { 0.5f, 0.3f } };      /* a barriga cresce mais que o peito */
+        float K[6] = { 0, 0, 0, 0, 0, 0 };
+        K[0] = corpo[1] * quanto[i][0]; K[2] = corpo[2] * quanto[i][1];
+        osso_grosso(bm[tronco[i]], m->jpos + tronco[i] * 3, K);
+    }
+}
+
 static int legs_on(const SkinModel *m, const SkinAnim *a)
 {
     return a->legs && a->legs_w > 0.001f && m->jpos;
@@ -491,7 +535,7 @@ static void pose(const SkinModel *m, const SkinAnim *a)
     for (i = 0; i < POSE_CACHE; i++) {
         sl = &pose_cache[i];
         if (sl->m == m && sl->a == a && sl->clip == a->clip && sl->prev == a->prev && sl->t == a->t &&
-            sl->prev_t == a->prev_t && sl->blend == a->blend &&
+            sl->prev_t == a->prev_t && sl->blend == a->blend && sl->corpo[0] == a->corpo[0] && sl->corpo[1] == a->corpo[1] && sl->corpo[2] == a->corpo[2] &&
             (lg ? (sl->legs == L && sl->lclip == L->clip && sl->lprev == L->prev && sl->lt == L->t &&
                    sl->lprev_t == L->prev_t && sl->lblend == L->blend && sl->lw == a->legs_w) : !sl->legs)) {
             sl->stamp = pose_clock;
@@ -508,6 +552,8 @@ static void pose(const SkinModel *m, const SkinAnim *a)
         sample(m, a->clip, a->t, ease01(a->blend));
     } else sample(m, a->clip, a->t, 1.0f);
     if (m->joints) pose_joints(m);
+    if (m->jpos && (a->corpo[0] != 0.0f || a->corpo[1] != 0.0f || a->corpo[2] != 0.0f)) pose_corpo(m, a->corpo);
+    memcpy(sl->corpo, a->corpo, sizeof sl->corpo);
     sl->m = m; sl->a = a; sl->clip = a->clip; sl->prev = a->prev; sl->t = a->t;
     sl->prev_t = a->prev_t; sl->blend = a->blend; sl->stamp = pose_clock;
     sl->legs = lg ? L : 0;
@@ -585,6 +631,7 @@ static Col mesh_color(const SkinMesh *s, int i, const SkinLook *look)
 static Col fit_tint(const SkinMesh *s, int i, const SkinLook *look)
 {
     int rg = s->reg ? s->reg[i] : 0;
+    if (rg == REG_COLO) return col(look && look->semcolo ? -1.0f : 128.0f, 128.0f, 128.0f);
     if (!rg || !look || !look->armor) return col(128.0f, 128.0f, 128.0f);
     return look->armor[rg - 1];
 }
@@ -653,9 +700,249 @@ static void pose_anchors(const SkinMesh *s)
     }
 }
 
+/* pontos e normais da malha com o rosto desta aparencia (rosto.h), ou NULL quando valem os do modelo */
+static float dyn_p[MAX_VERTS][3], dyn_n[MAX_VERTS][3];
+
+/* z da pele da frente em (x, y), so nos triangulos da lista; P = pontos da malha */
+static float pele_z(const SkinMesh *s, const float (*P)[3], const unsigned short *lista, int n, float x, float y)
+{
+    float zm = -9.0f;
+    int i;
+    for (i = 0; i < n; i++) {
+        const unsigned short *t = s->tris + lista[i] * 3;
+        const float *a = P[t[0]], *b = P[t[1]], *c = P[t[2]];
+        float d = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]), u, v, z;
+        if (d < 1e-9f) continue;                       /* de costas ou em pe */
+        u = ((x - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (y - a[1])) / d;
+        v = ((b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1])) / d;
+        if (u < -0.02f || v < -0.02f || u + v > 1.02f) continue;
+        z = a[2] + (b[2] - a[2]) * u + (c[2] - a[2]) * v;
+        if (z > zm) zm = z;
+    }
+    return zm;
+}
+/* a sobrancelha tem mais pontos que a pele embaixo dela: depois do ajuste volta a ficar na mesma altura acima da pele */
+static void assenta_sobrancelha(const SkinMesh *s, int sexo, float grossa)
+{
+    static short vs[2][64], nvs[2];
+    static float alto[2][64];
+    static unsigned short lista[256];
+    const float (*P)[3] = (const float (*)[3])s->pos;
+    int i, k, n, passo;
+    for (passo = nvs[sexo] ? 1 : 0; passo < 2; passo++) {        /* 0: mede no rosto do modelo (uma vez); 1: assenta */
+        float y0 = 9.0f, y1 = -9.0f;
+        if (passo) {                                         /* cada coluna: ponto de cima, do meio e de baixo */
+            P = (const float (*)[3])dyn_p;
+            for (i = 0; i + 2 < nvs[sexo]; i += 3) for (k = 0; k < 3; k += 2) {
+                float *a = dyn_p[vs[sexo][i + k]], *m = dyn_p[vs[sexo][i + 1]];
+                a[0] = m[0] + (a[0] - m[0]) * grossa; a[1] = m[1] + (a[1] - m[1]) * grossa;
+            }
+        } else for (i = 0; i < s->ntris; i++) if (s->flags[i] & 16) for (k = 0; k < 3; k++) {
+            int v = s->tris[i * 3 + k], j = 0;
+            while (j < nvs[sexo] && vs[sexo][j] != v) j++;
+            if (j == nvs[sexo] && j < 64) { while (j > 0 && vs[sexo][j - 1] > v) { vs[sexo][j] = vs[sexo][j - 1]; j--; } vs[sexo][j] = (short)v; nvs[sexo]++; }
+        }
+        for (i = 0; i < nvs[sexo]; i++) { float y = P[vs[sexo][i]][1]; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        for (i = n = 0; i < s->ntris && n < 256; i++) {
+            const unsigned short *t = s->tris + i * 3;
+            float a = P[t[0]][1], b = P[t[1]][1], c = P[t[2]][1];
+            if (!(s->flags[i] & 8) || s->nrm[t[0] * 3 + 2] < 0) continue;
+            if ((a < y0 && b < y0 && c < y0) || (a > y1 && b > y1 && c > y1)) continue;
+            lista[n++] = (unsigned short)i;
+        }
+        for (i = 0; i < nvs[sexo]; i++) {
+            const float *p = P[vs[sexo][i]];
+            float z = pele_z(s, P, lista, n, p[0], p[1]);
+            if (!passo) alto[sexo][i] = z > -1.0f ? p[2] - z : 0.001f;
+            else if (z > -1.0f) dyn_p[vs[sexo][i]][2] = z + alto[sexo][i];
+        }
+    }
+}
+
+static int com_rosto(const SkinMesh *s, const SkinLook *look)
+{
+    int i;
+    if (!s->rosto || !look || !look->rosto || !look->rosto->muda || s->nverts > MAX_VERTS) return 0;
+    for (i = 0; i < s->nverts; i++) {
+        float n[3];
+        n[0] = (float)s->nrm[i * 3]; n[1] = (float)s->nrm[i * 3 + 1]; n[2] = (float)s->nrm[i * 3 + 2];
+        rosto_ponto(look->rosto, s->pos + i * 3, n, dyn_p[i], dyn_n[i]);
+    }
+    if (s->rosto == ROSTO_PELE && s->pelo && s->uv) assenta_sobrancelha(s, look->rosto->sexo, look->rosto->grossa);
+    return 1;
+}
+
+/* ---------- marcas do rosto (marcas.h) ----------
+   Cada desenho pega os triangulos da pele debaixo dele, recorta no retangulo da folha e sobe um fio de cabelo. O que cai em pedaco vazio da
+   folha nao entra. Uma malha so por pessoa, com todos os desenhos dela, do mais fundo (rugas) ao de cima (pintura) */
+static const SkinMesh marca_chave[2] = { { .rosto = 1 }, { .rosto = 1 } };      /* no lugar da malha, que e montada na hora (homem, mulher) */
+typedef struct { float p[3], n[3], w, s, t; int b0, b1; } MarcaV;
+
+void skin_marcas_init(void)
+{
+    ((SkinPart *)skin_hero_m.parts)[HP_MARCAS].lod[0] = &marca_chave[0];
+    ((SkinPart *)skin_hero_f.parts)[HP_MARCAS].lod[0] = &marca_chave[1];
+}
+
+int skin_tem_marca(const SkinLook *l) { return l->marca[LM_IDADE] | l->marca[LM_SARDAS] | l->marca[LM_MAQUIAGEM] | l->marca[LM_CICATRIZ] | l->marca[LM_PINTURA]; }
+
+/* corta o poligono em k * coord >= k * lim (eixo 0: s, 1: t) */
+static int marca_corta(MarcaV *v, int n, int eixo, float k, float lim)
+{
+    MarcaV o[10];
+    int i, j, m = 0;
+    for (i = 0; i < n; i++) {
+        const MarcaV *a = &v[i], *b = &v[(i + 1) % n];
+        float da = k * ((eixo ? a->t : a->s) - lim), db = k * ((eixo ? b->t : b->s) - lim);
+        if (da >= 0.0f) o[m++] = *a;
+        if ((da >= 0.0f) != (db >= 0.0f) && m < 9) {
+            float f = da / (da - db);
+            MarcaV *q = &o[m++];
+            *q = *a;
+            for (j = 0; j < 3; j++) { q->p[j] += (b->p[j] - a->p[j]) * f; q->n[j] += (b->n[j] - a->n[j]) * f; }
+            q->s += (b->s - a->s) * f; q->t += (b->t - a->t) * f; q->w += (b->w - a->w) * f;
+        }
+        if (m >= 9) break;
+    }
+    memcpy(v, o, sizeof(MarcaV) * (size_t)m);
+    return m;
+}
+
+typedef void (*MarcaFn)(const MarcaV *a, const MarcaV *b, const MarcaV *c, Col cor);
+/* chama fn para cada triangulo; devolve quantos. fn = NULL: so conta */
+static int marcas_monta(int sexo, const SkinLook *look, MarcaFn fn)
+{
+    const SkinMesh *s = &cabeca_malha[sexo][0];
+    int ro = com_rosto(s, look), i, j, k, d, lado, tot = 0, nd = 0;
+    struct { unsigned char cel, vira, tinta; } ds[12];
+    float *ps = vnx, *pt = vny;                          /* rascunho: a malha da cabeca cabe folgada */
+#define DES(c, v, q) if (nd < 12) { ds[nd].cel = (unsigned char)(c); ds[nd].vira = (v); ds[nd].tinta = (q); nd++; }
+    for (i = 0; i < look->marca[LM_IDADE] && i < 2; i++) DES(MC_IDADE, 0, 0)
+    for (i = 0; i < look->marca[LM_SARDAS] && i < 2; i++) DES(MC_SARDAS, i, 0)
+    if (look->marca[LM_MAQUIAGEM] & 1) DES(MC_OLHOS, 0, 0)
+    if (look->marca[LM_MAQUIAGEM] & 2) DES(MC_BOCA, 0, 0)
+    if ((k = look->marca[LM_CICATRIZ]) > 0 && k < N_CICATRIZ) for (i = 0; i < marca_n[k - 1]; i++) DES(marca_ini[k - 1] + i, 0, 0)
+    if ((k = look->marca[LM_PINTURA] + N_CICATRIZ - 1) > N_CICATRIZ - 1 && k < N_CICATRIZ + N_PINTURA - 1) for (i = 0; i < marca_n[k - 1]; i++) DES(marca_ini[k - 1] + i, 0, 1)
+#undef DES
+    for (i = 0; i < s->nverts; i++) rosto_plano(sexo, s->pos + i * 3, &ps[i], &pt[i]);
+    for (d = 0; d < nd; d++) {
+        const MarcaCel *c = &marca_cel[ds[d].cel];
+        Col cor = ds[d].tinta ? tinta_cor[look->marca[LM_TINTA] % N_TINTA] : col(170.0f * look->skin.r, 118.0f * look->skin.g, 82.0f * look->skin.b);
+        for (lado = 1; lado >= (c->espelha ? -1 : 1); lado -= 2)
+            for (i = 0; i < s->ntris; i++) {
+                const unsigned short *t = s->tris + i * 3;
+                MarcaV v[10];
+                float a0 = 9.0f, a1 = -9.0f, b0 = 9.0f, b1 = -9.0f;
+                int n = 3, ok = s->flags[i] & 8, cheio = 0, nb = 0, bo[6], pe[6];
+                for (j = 0; j < 3 && ok; j++) {
+                    float x = ps[t[j]] * (float)lado, y = pt[t[j]];
+                    if (x < a0) a0 = x;
+                    if (x > a1) a1 = x;
+                    if (y < b0) b0 = y;
+                    if (y > b1) b1 = y;
+                }
+                if (!ok || a1 < c->s0 || a0 > c->s1 || b1 < c->t0 || b0 > c->t1 || a1 - a0 > 0.10f) continue;
+                for (j = 0; j < 6; j++) {                /* os dois ossos que mais mandam no triangulo (cabeca, mandibula ou pescoco) */
+                    int q = t[j >> 1], b = s->wb[q * 2 + (j & 1)], w = j & 1 ? 255 - s->ww[q] : s->ww[q];
+                    for (k = 0; k < nb && bo[k] != b; k++) {}
+                    if (k == nb) { bo[nb] = b; pe[nb++] = 0; }
+                    pe[k] += w;
+                }
+                for (k = 1; k < nb; k++) if (pe[k] > pe[0]) { j = pe[0]; pe[0] = pe[k]; pe[k] = j; j = bo[0]; bo[0] = bo[k]; bo[k] = j; }
+                for (k = 2; k < nb; k++) if (pe[k] > pe[1]) { j = pe[1]; pe[1] = pe[k]; pe[k] = j; j = bo[1]; bo[1] = bo[k]; bo[k] = j; }
+                if (nb == 1) bo[1] = bo[0];
+                for (j = 0; j < 3; j++) {
+                    int q = t[j], w0 = 0, w1 = 0;
+                    const float *p = ro ? dyn_p[q] : s->pos + q * 3;
+                    for (k = 0; k < 2; k++) {
+                        int b = s->wb[q * 2 + k], w = k ? 255 - s->ww[q] : s->ww[q];
+                        if (b == bo[0]) w0 += w; else if (b == bo[1]) w1 += w;
+                    }
+                    v[j].b0 = bo[0]; v[j].b1 = bo[1]; v[j].w = w0 + w1 ? (float)w0 / (float)(w0 + w1) : 1.0f;
+                    for (k = 0; k < 3; k++) {
+                        v[j].n[k] = ro ? dyn_n[q][k] : (float)s->nrm[q * 3 + k];
+                        v[j].p[k] = p[k] + v[j].n[k] * (0.00025f / 127.0f);
+                    }
+                    v[j].s = ps[q] * (float)lado; v[j].t = pt[q];
+                }
+                if (a0 < c->s0) n = marca_corta(v, n, 0, 1.0f, c->s0);
+                if (a1 > c->s1) n = marca_corta(v, n, 0, -1.0f, c->s1);
+                if (b0 < c->t0) n = marca_corta(v, n, 1, 1.0f, c->t0);
+                if (b1 > c->t1) n = marca_corta(v, n, 1, -1.0f, c->t1);
+                if (n < 3) continue;
+                a0 = b0 = 999.0f; a1 = b1 = -999.0f;
+                for (j = 0; j < n; j++) {                /* s, t -> pontos da folha */
+                    float x = (v[j].s - c->s0) / (c->s1 - c->s0), y = (c->t1 - v[j].t) / (c->t1 - c->t0);
+                    if (ds[d].vira) x = 1.0f - x;
+                    x = (float)c->x + x * (float)c->w; y = (float)c->y + y * (float)c->h;
+                    if (c->espelha && x < (float)c->x + 0.5f) x = (float)c->x + 0.5f;
+                    v[j].s = x * (1.0f / 256.0f); v[j].t = y * (1.0f / 256.0f);
+                    if (x < a0) a0 = x;
+                    if (x > a1) a1 = x;
+                    if (y < b0) b0 = y;
+                    if (y > b1) b1 = y;
+                }
+                for (k = (int)b0 >> 3; k <= (int)b1 >> 3 && k < 32; k++) for (j = (int)a0 >> 3; j <= (int)a1 >> 3 && j < 32; j++) cheio |= marca_ocup[k] >> j & 1;
+                if (!cheio) continue;
+                for (j = 1; j + 1 < n; j++) {
+                    tot++;
+                    if (!fn) continue;
+                    fn(&v[0], &v[j], &v[j + 1], cor);
+                }
+            }
+    }
+    return tot;
+}
+
+static void marca_vu(const MarcaV *a, const MarcaV *b, const MarcaV *c, Col k)
+{
+    const MarcaV *v[3];
+    int i, tex = head_tex == TX_HEAD ? TX_HAIR : TX_HAIRFAR;
+    v[0] = a; v[1] = b; v[2] = c;
+    for (i = 0; i < 3; i++)
+        vu1_mesh_vertex_skin_tex(v[i]->p[0], v[i]->p[1], v[i]->p[2], v[i]->w, v[i]->n[0] / 127.0f, v[i]->n[1] / 127.0f, v[i]->n[2] / 127.0f, 0.55f,
+                                 clampf(k.r, 0, 255), clampf(k.g, 0, 255), clampf(k.b, 0, 255), v[i]->b0, v[i]->b1, v[i]->s, v[i]->t, tex);
+}
+static int build_vu_marcas(int sexo, const SkinLook *look)
+{
+    int n, i, tex = head_tex == TX_HEAD ? TX_HAIR : TX_HAIRFAR;
+    if (!look || !skin_tem_marca(look) || !plat_tex0(tex) || !(n = marcas_monta(sexo, look, 0)) || !vu1_mesh_begin2(n)) return -1;
+    for (i = 0; i < n; i++) vu1_mesh_tri(vu1_tex_fit(tex));
+    if (!vu1_mesh_layout()) return -1;
+    marcas_monta(sexo, look, marca_vu);
+    return vu1_mesh_end();
+}
+
+#ifdef HOST_BUILD
+/* no simulador as marcas vao direto, como o resto do personagem */
+static float marca_ns;
+static void marca_ee(const MarcaV *a, const MarcaV *b, const MarcaV *c, Col k)
+{
+    const MarcaV *v[3];
+    VV o[3];
+    V3 L = r_sun_view();
+    int i;
+    v[0] = a; v[1] = b; v[2] = c;
+    for (i = 0; i < 3; i++) {
+        const float *M = bvu[v[i]->b0], *N = bvu[v[i]->b1], *p = v[i]->p, *n = v[i]->n;
+        float w0 = v[i]->w, w1 = 1.0f - w0, d, x = 0, y = 0, z = 0;
+        x = (M[0] * p[0] + M[1] * p[1] + M[2] * p[2] + M[3]) * w0 + (N[0] * p[0] + N[1] * p[1] + N[2] * p[2] + N[3]) * w1;
+        y = (M[4] * p[0] + M[5] * p[1] + M[6] * p[2] + M[7]) * w0 + (N[4] * p[0] + N[5] * p[1] + N[6] * p[2] + N[7]) * w1;
+        z = (M[8] * p[0] + M[9] * p[1] + M[10] * p[2] + M[11]) * w0 + (N[8] * p[0] + N[9] * p[1] + N[10] * p[2] + N[11]) * w1;
+        o[i].x = x; o[i].y = y; o[i].z = z;
+        r_vv_prep(&o[i]);
+        d = ((M[0] * n[0] + M[1] * n[1] + M[2] * n[2]) * L.x + (M[4] * n[0] + M[5] * n[1] + M[6] * n[2]) * L.y + (M[8] * n[0] + M[9] * n[1] + M[10] * n[2]) * L.z) / (127.0f * marca_ns);
+        d = 0.55f + 0.62f * (d > 0.0f ? d : 0.0f);
+        o[i].r = clampf(k.r, 0, 255) * d; o[i].g = clampf(k.g, 0, 255) * d; o[i].b = clampf(k.b, 0, 255) * d; o[i].u = v[i]->s; o[i].v = v[i]->t;
+    }
+    if (o[0].oc & o[1].oc & o[2].oc) return;
+    r_tri_view_tex(&o[0], &o[1], &o[2], head_tex == TX_HEAD ? TX_HAIR : TX_HAIRFAR);
+}
+#endif
+
 static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, const SkinLook *look)
 {
-    int i, ctex = cab_tex(s);
+    int i, ctex = cab_tex(s), ro = com_rosto(s, look);
     V3 L = r_sun_view();
     Col fog = r_fog_color();
     float inv_n = 1.0f / (127.0f * nscale);
@@ -686,7 +973,7 @@ static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, cons
         }
     } else
     for (i = 0; i < s->nverts; i++) {
-        const float *p = s->pos + i * 3;
+        const float *p = ro ? dyn_p[i] : s->pos + i * 3;
         int b0 = s->wb[i * 2], b1 = s->wb[i * 2 + 1];
         const float *M = bvu[b0];
         float x = M[0] * p[0] + M[1] * p[1] + M[2] * p[2] + M[3];
@@ -694,6 +981,7 @@ static void draw_mesh(const SkinMesh *s, float nscale, Col tint, float amt, cons
         float z = M[8] * p[0] + M[9] * p[1] + M[10] * p[2] + M[11];
         float nx = (float)s->nrm[i * 3], ny = (float)s->nrm[i * 3 + 1], nz = (float)s->nrm[i * 3 + 2], d;
         VV *v = &vview[i];
+        if (ro) { nx = dyn_n[i][0]; ny = dyn_n[i][1]; nz = dyn_n[i][2]; }
         if (b1 != b0 && s->ww[i] < 253) {
             const float *N = bvu[b1];
             float w0 = (float)s->ww[i] * (1.0f / 255.0f), w1 = 1.0f - w0;
@@ -851,7 +1139,7 @@ static Col vert_color(const SkinMesh *s, int i, int v, const SkinLook *look)
 /* monta a malha da parte na VU1 em duas passadas (sem buffer do tamanho dela): a textura de cada triangulo, depois os vertices */
 static int build_vu_mesh(const SkinMesh *s, const SkinLook *look)
 {
-    int i, k, ctex = cab_tex(s), tex_ok = s->uv && plat_tex0(fit_tex), cab_ok = s->uv && plat_tex0(ctex);
+    int i, k, ctex = cab_tex(s), tex_ok = s->uv && plat_tex0(fit_tex), cab_ok = s->uv && plat_tex0(ctex), ro;
     if (!vu1_mesh_begin2(s->ntris)) return -1;
     for (i = 0; i < s->ntris; i++) {
         int fl = s->flags[i], kind = 0;
@@ -864,6 +1152,7 @@ static int build_vu_mesh(const SkinMesh *s, const SkinLook *look)
         vu1_mesh_tri(kind);
     }
     if (!vu1_mesh_layout()) return -1;
+    ro = com_rosto(s, look);
     for (i = 0; i < s->ntris; i++) {
         int fl = s->flags[i];
         V3 fn = v3(0, 0, 0);
@@ -877,14 +1166,14 @@ static int build_vu_mesh(const SkinMesh *s, const SkinLook *look)
         }
         for (k = 0; k < 3; k++) {
             int v = s->tris[i * 3 + k];
-            const float *p = s->pos + v * 3;
+            const float *p = ro ? dyn_p[v] : s->pos + v * 3;
             V3 n = fn;
             float amb = 0.55f;
             if (s->vcol) c = vert_color(s, i, v, look);
             if ((fl & (32 | 128)) == 32 && !(fl & 4)) amb = 0.8f;   /* metal: o reflexo ja da o volume; sem breu nas costas */
             if (fl & 4) { n = v3(0, 0, 0); amb = 1.0f; }
-            else if (!(fl & 1)) n = v3((float)s->nrm[v * 3] / 127.0f, (float)s->nrm[v * 3 + 1] / 127.0f,
-                                       (float)s->nrm[v * 3 + 2] / 127.0f);
+            else if (!(fl & 1)) n = ro ? v3(dyn_n[v][0] / 127.0f, dyn_n[v][1] / 127.0f, dyn_n[v][2] / 127.0f)
+                                       : v3((float)s->nrm[v * 3] / 127.0f, (float)s->nrm[v * 3 + 1] / 127.0f, (float)s->nrm[v * 3 + 2] / 127.0f);
             if ((fl & 128) && cab_ok) {   /* cabeca: cor por vertice vezes a imagem */
                 vu1_mesh_vertex_skin_tex(p[0], p[1], p[2], (float)s->ww[v] / 255.0f, n.x, n.y, n.z, amb,
                                          c.r, c.g, c.b, s->wb[v * 2], s->wb[v * 2 + 1],
@@ -934,10 +1223,9 @@ static int build_vu_anchored(const SkinMesh *s, const SkinLook *look)
 
 static int build_any(const SkinMesh *s, const SkinLook *look)
 {
+    if (s == &marca_chave[0] || s == &marca_chave[1]) return build_vu_marcas(s == &marca_chave[1], look);
     return s->nanc ? build_vu_anchored(s, look) : build_vu_mesh(s, look);
 }
-
-static float dyn_p[MAX_VERTS][3], dyn_n[MAX_VERTS][3];
 
 static void update_anchored(const SkinMesh *s, int id, float nscale)
 {
@@ -1086,12 +1374,15 @@ void skin_set_part(const SkinModel *m, int part, const SkinMesh *l0, const SkinM
     }
 }
 
-/* o que da aparencia muda as cores desta malha: 1 pele, 2 cabelo, 4 roupa (armor e under), 8 raiz do cabelo e da barba, 16 iris */
+/* o que da aparencia muda esta malha: 1 pele, 2 cabelo, 4 roupa (armor e under), 8 raiz do cabelo e da barba, 16 iris; 32, 64 e 128: ajustes
+   de rosto na pele, na barba e no cabelo; 256: marcas; 512: colo da cabeca */
 static int mesh_uses(const SkinMesh *s)
 {
     int i, u = 0;
-    if (s->reg) u |= s->uv ? 4 : 7;
+    if (s->reg) u |= s->rosto ? 512 : s->uv ? 4 : 7;
     if (s->pelo) u |= 2 | 8;
+    if (s->rosto) u |= 16 << s->rosto;
+    if (s == &marca_chave[0] || s == &marca_chave[1]) return 1 | 32 | 256;
     for (i = 0; i < s->ntris; i++) {
         if (s->flags[i] & 16) u |= 2;
         else if (s->flags[i] & 8) u |= 1;
@@ -1112,13 +1403,22 @@ static void vu_recolor(const SkinModel *m, const SkinLook *look)
     if (a->armor != look->armor || memcmp(&a->under, &look->under, sizeof(Col))) mudou |= 4;
     if (a->couro != look->couro || a->barba != look->barba) mudou |= 8;
     if (memcmp(&a->iris, &look->iris, sizeof(Col))) mudou |= 16;
+    for (i = 0; i < 3; i++) if (a->rosto != look->rosto || a->rv[i] != look->rv[i]) mudou |= 32 << i;
+    if (memcmp(a->marca, look->marca, sizeof look->marca)) mudou |= 256;
+    if (a->semcolo != look->semcolo) mudou |= 512;
     look_last[slot] = *look;
+    if (!mudou) return;
+    if (mudou & (1 | 32 | 256))      /* as marcas sao refeitas quando forem desenhadas */
+        for (i = 0; i < nvumap; i++) if (vumap[i].s == m->parts[HP_MARCAS].lod[0] && (vumap[i].s == &marca_chave[0] || vumap[i].s == &marca_chave[1])) {
+            if (vumap[i].vu >= 0) vu1_mesh_free(vumap[i].vu);
+            vumap[i].vu = -2;
+        }
     for (k = 0; k < m->nparts; k++)
         for (l = 0; l < 2; l++) {
             const SkinMesh *s = m->parts[k].lod[l];
             int vu = vu_of(s);
             if (vu < 0 || !(mesh_uses(s) & mudou)) continue;
-            if (s->uv) {      /* lotes de textura e de cor misturados: remonta (so quando muda a aparencia) */
+            if (s->uv || (mesh_uses(s) & mudou & 224)) {      /* outra forma, ou lotes de textura e de cor misturados: remonta (so quando muda a aparencia) */
                 if (l == 1 && s == m->parts[k].lod[0]) continue;
                 vu1_mesh_free(vu);
                 for (i = 0; i < nvumap; i++) if (vumap[i].s == s) vumap[i].vu = build_any(s, look);
@@ -1212,6 +1512,8 @@ static int variant_twin(const Variant *v, int k, int l)
         const Variant *o = &variants[i];
         if (o == v || !o->built || o->vu[k][l] < 0 || var_mesh(o, k, l) != s) continue;
         if (u < 0) u = mesh_uses(s);
+        if ((u & 224) && !l && o->look.rosto != v->look.rosto) continue;      /* de longe o rosto e o do modelo, igual para todos */
+        if ((u & 256) && memcmp(o->look.marca, v->look.marca, sizeof v->look.marca)) continue;
         if ((u & 8) && (o->look.couro != v->look.couro || o->look.barba != v->look.barba)) continue;
         if ((u & 16) && memcmp(&o->look.iris, &v->look.iris, sizeof(Col))) continue;
         if ((u & 1) && memcmp(&o->look.skin, &v->look.skin, sizeof(Col))) continue;
@@ -1245,7 +1547,11 @@ static int variant_build_part(Variant *v, int k, int l)
     id = variant_twin(v, k, l);
     if (id < 0) {
         fit_tex = l ? TX_NPCFAR : TX_NPC;
-        id = build_any(var_mesh(v, k, l), &v->look);
+        {
+            SkinLook lk = v->look;
+            if (l) lk.rosto = 0;
+            id = build_any(var_mesh(v, k, l), &lk);
+        }
         fit_tex = TX_OUTFIT;
         if (id < 0) v->miss = 1;
     }
@@ -1338,6 +1644,10 @@ static int ncabs;
 static struct { const float *blk; int qw, id; } fios[32];
 static int nfios;
 
+/* marcas do rosto: depois das cabecas, com a folha delas */
+static struct { const float *blk; int qw, id; } marcs[24];
+static int nmarcs;
+
 void skin_heads_flush(void)
 {
     int i, k, v;
@@ -1349,6 +1659,17 @@ void skin_heads_flush(void)
             for (k = 0; k < cabs[i].n; k++) { vu1_mesh_head_tex(cabs[i].id[k], head_tex); vu1_draw_skinned(cabs[i].id[k]); }
         }
     ncabs = 0;
+    if (nmarcs) {
+        plat_outfit_npc(&marca_tex, head_tex == TX_HEADFAR);
+        plat_hair_state(1);
+        for (i = 0; i < nmarcs; i++) {
+            vu1_skin_again(marcs[i].blk, marcs[i].qw);
+            vu1_mesh_head_tex(marcs[i].id, head_tex == TX_HEADFAR ? TX_HAIRFAR : TX_HAIR);
+            vu1_draw_skinned(marcs[i].id);
+        }
+        plat_hair_state(0);
+        nmarcs = 0;
+    }
     if (nfios) {
         plat_outfit_npc(&cabelo_tex, head_tex == TX_HEADFAR);
         plat_hair_state(1);
@@ -1567,7 +1888,9 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
 {
     float cy = cosf(yaw), sy = sinf(yaw), V[12], W[12], C[12];
     int lod = r_view_dist(pos) > LOD_FAR * scale ? 1 : 0, k, b;
+    SkinLook lk;
     if (var && !(var->built & (1 << lod)) && var->built) lod = !lod;     /* a de perto ainda nao foi montada: usa a de longe */
+    if (var && lod && look->rosto) { lk = *look; lk.rosto = 0; look = &lk; }
 #define PART(k) (var ? var_mesh(var, k, lod) : m->parts[k].lod[lod])
     if (m->nbones > MAX_BONES) return;
     fit_tex = !var ? TX_OUTFIT : lod ? TX_NPCFAR : TX_NPC;
@@ -1617,6 +1940,10 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
                     fios[nfios].blk = vu1_skin_prepare((const float (*)[12])hv, nb, 0.62f / scale, tint.r, tint.g, tint.b, amt, &fios[nfios].qw);
                     fios[nfios].id = id[k];
                     if (fios[nfios].blk) nfios++;
+                } else if (k == HP_MARCAS) {
+                    if (nmarcs == (int)(sizeof marcs / sizeof marcs[0])) skin_heads_flush();
+                    marcs[nmarcs].blk = vu1_skin_block(&marcs[nmarcs].qw); marcs[nmarcs].id = id[k];
+                    if (marcs[nmarcs].blk) nmarcs++;
                 } else if (lod == 0 && ((HP_CABECA >> k) & 1u) && PART(k)->uv) cab |= 1u << k;      /* a cabeca vem depois da roupa, com a imagem dela */
                 else vu1_draw_skinned(id[k]);
             }
@@ -1653,6 +1980,13 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
 #endif
     for (k = 0; k < m->nparts && k < 32; k++)
         if (((parts & HP_CABECA) & (1u << k)) && !PART(k)->rig) draw_mesh(PART(k), scale, tint, amt, look);
+#ifdef HOST_BUILD
+    if (lod == 0 && (parts & (1u << HP_MARCAS)) && look && skin_tem_marca(look)) {
+        plat_outfit_npc(&marca_tex, head_tex == TX_HEADFAR);
+        marca_ns = scale;
+        marcas_monta(m == &skin_hero_f, look, marca_ee);
+    }
+#endif
     for (k = 0; k < m->nparts && k < 32; k++)
         if ((parts & (1u << k)) && PART(k)->rig) {
 #ifdef HOST_BUILD

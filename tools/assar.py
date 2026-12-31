@@ -153,8 +153,9 @@ def paint(pieces, atlas, lows, bvh, mats, light=None):
             continue
         side = getattr(pc, "side", None)
         T, A, isl = pc.T, pc.A, pc.isl
+        face = np.arange(len(T))
         if side is not None and len(pc.islands) and getattr(pc, "mirror", True):
-            T, A, isl = T[side > 0], A[side > 0], isl[side > 0]
+            T, A, isl, face = T[side > 0], A[side > 0], isl[side > 0], face[side > 0]
         V = np.c_[pc.auv * n, np.zeros(len(pc.auv))]
         idb, b1, b2, _ = geo.raster(V, A, n, n)
         m = idb >= 0
@@ -173,6 +174,8 @@ def paint(pieces, atlas, lows, bvh, mats, light=None):
         c.cur = ip(pc.cur[:, None], T)[:, 0]
         c.pan = ip(pc.pan[:, None], A)[:, 0] if hasattr(pc, "pan") else None
         c.pc = pc
+        c.face = face[t]
+        c.lig = ip(pc.ligacao, T) if getattr(pc, "ligacao", None) is not None else None      # na pose de ligacao
         lo = lows.get(pc.name)
         if lo is not None:
             LT, LA, LN = lo

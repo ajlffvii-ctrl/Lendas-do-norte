@@ -510,7 +510,7 @@ extern const SkinMesh hero_m_p0_l1;
 
 
 
-SkinPart hero_m_parts[32] = { { { &hero_m_p0_l0, &hero_m_p0_l1 } }, { { &cabelo_malha[0][0][0], &cabelo_malha[0][0][1] } }, { { &barba_malha[1][0], &barba_malha[1][1] } }, { { &hero_m_e21_l1, &hero_m_e21_l1 } }, { { &hero_m_e21_l1, &hero_m_e21_l1 } }, { { &cabeca_cilios[0], &hero_m_e21_l1 } }, { { &hero_m_e21_l0, &hero_m_e21_l1 } }, { { &hero_m_e21_l0, &hero_m_e21_l1 } }, { { &hero_m_e3, &hero_m_e3 } }, { { &hero_m_e4, &hero_m_e4 } }, { { &hero_m_e5, &hero_m_e5 } }, { { &hero_m_e6, &hero_m_e6 } }, { { &hero_m_e7, &hero_m_e7 } }, { { &hero_m_e8, &hero_m_e8 } }, { { &hero_m_e9_l0, &hero_m_e9_l1 } }, { { &hero_m_e21_l0, &hero_m_e21_l1 } }, { { &hero_m_e11, &hero_m_e11 } }, { { &hero_m_e12, &hero_m_e12 } }, { { &hero_m_e13, &hero_m_e13 } }, { { &hero_m_e14, &hero_m_e14 } }, { { &hero_m_e15, &hero_m_e15 } }, { { &hero_m_e16, &hero_m_e16 } }, { { &hero_m_e17, &hero_m_e17 } }, { { &hero_m_e18, &hero_m_e18 } }, { { &cabeca_malha[0][0], &cabeca_malha[0][1] } }, { { &hero_m_e21_l0, &hero_m_e21_l1 } }, { { &hero_m_e21_l0, &hero_m_e21_l1 } }, { { &hero_m_e21_l0, &hero_m_e21_l1 } }, { { &hero_m_e21_l0, &hero_m_e21_l1 } }, { { &hero_m_e21_l0, &hero_m_e21_l1 } }, { { &cabeca_palpebras[0], &hero_m_e21_l1 } }, { { &cabeca_boca[0], &hero_m_e21_l1 } } };
+SkinPart hero_m_parts[32] = { { { &hero_m_e21_l0, &hero_m_e21_l1 } }, { { &cabelo_malha[0][0][0], &cabelo_malha[0][0][1] } }, { { &barba_malha[1][0], &barba_malha[1][1] } }, { { &hero_m_e21_l1, &hero_m_e21_l1 } }, { { &hero_m_e21_l1, &hero_m_e21_l1 } }, { { &cabeca_cilios[0], &hero_m_e21_l1 } }, { { &hero_m_e21_l0, &hero_m_e21_l1 } }, { { &hero_m_e21_l0, &hero_m_e21_l1 } }, { { &hero_m_e3, &hero_m_e3 } }, { { &hero_m_e4, &hero_m_e4 } }, { { &hero_m_e5, &hero_m_e5 } }, { { &hero_m_e6, &hero_m_e6 } }, { { &hero_m_e7, &hero_m_e7 } }, { { &hero_m_e8, &hero_m_e8 } }, { { &hero_m_e21_l0, &hero_m_e21_l1 } }, { { &hero_m_e21_l0, &hero_m_e21_l1 } }, { { &hero_m_e11, &hero_m_e11 } }, { { &hero_m_e12, &hero_m_e12 } }, { { &hero_m_e13, &hero_m_e13 } }, { { &hero_m_e14, &hero_m_e14 } }, { { &hero_m_e15, &hero_m_e15 } }, { { &hero_m_e16, &hero_m_e16 } }, { { &hero_m_e17, &hero_m_e17 } }, { { &hero_m_e18, &hero_m_e18 } }, { { &cabeca_malha[0][0], &cabeca_malha[0][1] } }, { { &hero_m_e21_l0, &hero_m_e21_l1 } }, { { &hero_m_e21_l0, &hero_m_e21_l1 } }, { { &hero_m_e21_l0, &hero_m_e21_l1 } }, { { &hero_m_e21_l0, &hero_m_e21_l1 } }, { { &hero_m_e21_l0, &hero_m_e21_l1 } }, { { &cabeca_palpebras[0], &hero_m_e21_l1 } }, { { &cabeca_boca[0], &hero_m_e21_l1 } } };
 
 /* Superhero_Male_FullBody.gltf Swing(guard) */
 /* Superhero_Male_FullBody.gltf Walk_Loop */
@@ -562,6 +562,7 @@ const SkinModel skin_hero_m = { 65, 32, hero_m_parts, hero_m_clips, hero_m_ancho
 
 
 
+#ifdef CORPO_ANTIGO      /* fora do jogo; as ferramentas de roupa ainda leem (tools/pecas.py, game_mesh) */
 const float hero_f_c0_l0_pos[3192] = {
     -0.83440f, 1.41970f, -0.04032f, -0.83199f, 1.41640f, -0.04997f, -0.82164f, 1.41800f, -0.06233f, -0.82060f, 1.41560f, -0.07333f,
     -0.81952f, 1.42070f, -0.03780f, -0.81895f, 1.42190f, -0.04865f, -0.81655f, 1.41680f, -0.01823f, -0.81474f, 1.41020f, -0.01200f,
@@ -1847,6 +1848,7 @@ const unsigned char hero_f_c0_l0_mod[2122] = {
     100, 100, 100, 100, 100, 100, 100, 100, 100, 100,
 };
 const SkinMesh hero_f_p0_l0 = { 1064, 2122, hero_f_c0_l0_pos, hero_f_c0_l0_nrm, hero_f_c0_l0_wb, hero_f_c0_l0_ww, hero_f_c0_l0_tri, hero_f_c0_l0_col, hero_f_c0_l0_flg, hero_f_c0_l0_reg, hero_f_c0_l0_mod, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+#endif
 
 
 

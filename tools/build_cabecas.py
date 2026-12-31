@@ -20,16 +20,19 @@ import cabeca_pele as cp       # noqa: E402
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOM = np.array([170.0, 118.0, 82.0])                 # cor de vertice da pele: a mesma das maos nas malhas de roupa
 F_TWO, F_EMIS, F_SKIN, F_HAIR, F_IRIS, F_CAB = 2, 4, 8, 16, 32, 128
-FACES = (1080, 340)                                  # triangulos de pele: perto, longe
+FACES = (1460, 340)                                  # triangulos de pele: perto, longe
+PALPEBRA = 1.055                                     # raio de dentro das palpebras (1 = o do olho)
 COLO = (300, 88)                                     # pescoco e colo, ate debaixo da gola das roupas
 CAB = 96
+REG_COLO = 15
 
 
 class Malha:
     """vertices com normal, 2 ossos, cor, uv no atlas (0..1) e raiz de pelo; triangulos com flag"""
 
-    def __init__(s, P, N, B, W, C, UV, L, T, F):
+    def __init__(s, P, N, B, W, C, UV, L, T, F, R=None):
         s.P, s.N, s.B, s.W, s.C, s.UV, s.L, s.T, s.F = [np.asarray(a) for a in (P, N, B, W, C, UV, L, T, F)]
+        s.R = np.zeros(len(s.T), int) if R is None else np.asarray(R)                  # regiao: REG_COLO = some quando o corpo aparece inteiro
 
     @staticmethod
     def cantos(P, N, B, W, T, uvc, cor, flg, L=None):
@@ -45,7 +48,7 @@ class Malha:
         L = [m for m in L if m is not None and len(m.T)]
         o = np.cumsum([0] + [len(m.P) for m in L[:-1]])
         return Malha(*[np.concatenate([getattr(m, a) for m in L]) for a in ("P", "N", "B", "W", "C", "UV", "L")],
-                     np.concatenate([m.T + k for m, k in zip(L, o)]), np.concatenate([m.F for m in L]))
+                     np.concatenate([m.T + k for m, k in zip(L, o)]), np.concatenate([m.F for m in L]), np.concatenate([m.R for m in L]))
 
     def ver(s, pele=(1.26, 1.42, 1.71), cabelo=(112, 72, 40), iris=(90, 120, 150), couro=0.0, barba=0.0):
         """para o visor: cor por canto, como corner_color em skin.c"""
@@ -130,10 +133,17 @@ class Pessoa:
         q = np.round(cp.barba_zona(cb, cb.P) * 15).astype(int) if not s.fem else np.zeros(len(cb.P), int)
         s.raiz = np.round(cp.couro_zona(cb, cb.P) * 15).astype(int) << 4 | q
         s.wbj, s.wwj = bh.jaw_weights(ch, P0, cb.wb, cb.ww)            # a emenda dos labios e a do modelo original
+        # em volta dos olhos o pescoco nao puxa a pele: os globos vao so com a cabeca, e a palpebra escorregava em cima deles
+        d = np.min([np.linalg.norm(P0 - c, axis=1) for c, _ in cb.olhos], 0); k = np.clip((d - 0.024) / 0.026, 0, 1); k = k * k * (3 - 2 * k); H, N = ch.jidx["Head"], ch.jidx["neck_01"]
+        s.wwj = np.array(s.wwj, float); m = (s.wbj[:, 0] == H) & (s.wbj[:, 1] == N); s.wwj[m, 1] *= k[m]; s.wwj[m, 0] = 1 - s.wwj[m, 1]
 
     def canto(s, P):
-        P = P.copy(); ji = bh.jaw_info(s.ch); q = np.exp(-((np.abs(P[:, 0]) - ji["hw"]) / 0.009) ** 2 - ((P[:, 1] - ji["sy"]) / 0.011) ** 2) * (P[:, 2] > s.cb.olhos[0][0][2] - 0.01)
-        P[:, 1] += q * (0.0026 if s.fem else 0.0016); return P
+        P = P.copy(); ji = bh.jaw_info(s.ch); ax = np.abs(P[:, 0]); y = np.exp(-((P[:, 1] - ji["sy"]) / 0.011) ** 2) * (P[:, 2] > s.cb.olhos[0][0][2] - 0.01)
+        if s.fem:                                                               # a boca dela descia muito alem dos labios
+            P[:, 1] += y * np.exp(-((ax - 0.0275) / 0.0095) ** 2) * 0.0040
+        else:                                                                   # e a dele fazia um V no meio
+            P[:, 1] += y * (np.exp(-((ax - ji["hw"]) / 0.009) ** 2) * 0.0010 + np.exp(-(ax / 0.0085) ** 2) * 0.0019)
+        return P
 
     def textura(s):
         s.img, s.msk = cp.atlas(s.cb, s.mapa)
@@ -145,8 +155,12 @@ class Pessoa:
         # o que fica rente as golas afunda um pouco
         P = cb.P.copy(); colo = np.unique(F[il == "colo"]); k = np.setdiff1d(np.unique(F[np.isin(il, ("pescoco", "colo"))]), np.unique(F[~np.isin(il, ("pescoco", "colo"))]))
         P[k] = cm.afunda(P[k], cb.N[k], ~np.isin(k, colo), cb.anel, s.fem, lod)
+        if lod == 0:                                                            # as palpebras passam por cima do olho, com folga para o meio das arestas
+            for c, r in cb.olhos:
+                d = P - (c + [0, 0, -r * 0.04]); q = np.linalg.norm(d, axis=1); m = (q < r * PALPEBRA) & (q > r * 0.5) & (d[:, 2] > r * 0.20); P[m] += d[m] / q[m][:, None] * (r * PALPEBRA - q[m])[:, None]
         if lod == 0:
-            return Malha.cantos(P, cb.N, s.wbj, s.wwj, F, uvc, TOM, F_SKIN | F_CAB, s.raiz)
+            m = Malha.cantos(P, cb.N, s.wbj, s.wwj, F, uvc, TOM, F_SKIN | F_CAB, s.raiz); m.R = np.where(il == "colo", REG_COLO, 0)
+            return m
         # longe: sem textura, com a cor dela em cada vertice (media em volta)
         import cv2
         m = Malha.cantos(P, cb.N, s.wbj, s.wwj, F, uvc, TOM, F_SKIN, s.raiz)
@@ -185,7 +199,7 @@ class Pessoa:
             P, UV = [], []
             for i, (x, m, h, z) in enumerate(L):
                 for k in (1, 0, -1):
-                    y = m + h * k; zz = s.zface(sx * x, y) + (0.0024 if k == 0 else 0.0006)
+                    y = m + h * k; zz = s.zface(sx * x, y) + (0.0027 if k == 0 else 0.0011)
                     P.append((sx * x, y, zz)); UV.append((0.14 + 0.34 * (1 - k) / 2, 0.06 + 0.86 * i / n))
             P = np.array(P); T = []
             for i in range(n):
@@ -198,9 +212,28 @@ class Pessoa:
             out.append(Malha(P, N, B, W, np.full((len(P), 3), 112.0), ponto(cm.R_PELOS, UV[:, 0], UV[:, 1]), np.zeros(len(P), int), T, np.full(len(T), F_HAIR | F_TWO | F_CAB)))
         return Malha.junta(out)
 
+    def borda_olho(s, c, r, n=11):
+        """borda da palpebra de cima vista de frente: n pontos do canto de dentro ao de fora, onde a pele comeca a tapar o olho"""
+        fora = 1 if c[0] > 0 else -1; q = c + [0, 0, -r * 0.04]; bola = lambda x, y: q[2] + np.sqrt(max(r * r - (x - q[0]) ** 2 - (y - q[1]) ** 2, 0.0)) if np.hypot(x - q[0], y - q[1]) < r else -9.0
+        xs = c[0] + fora * np.linspace(-0.95, 1.10, 60) * r; L = []
+        for x in xs:
+            ys = np.linspace(c[1] - 0.45 * r, c[1] + 0.55 * r, 90); ve = np.array([bola(x, y) > s.zface(x, y) for y in ys])
+            if ve.any():
+                y = ys[np.where(ve)[0].max()] + (ys[1] - ys[0]); L.append((x, y, s.zface(x, y + 0.0004)))
+        L = np.array(L); t = np.linspace(0, len(L) - 1, n); return np.stack([np.interp(t, np.arange(len(L)), np.convolve(np.pad(L[:, j], 2, mode="edge"), np.ones(5) / 5, "valid") if j else L[:, 0]) for j in range(3)], 1), fora
+
     def cilios(s, aberto=True):
         """fileira de cilios na borda da palpebra de cima (olho aberto) ou na emenda (fechado)"""
         out = []
+        for c, r in s.cb.olhos if aberto else ():
+            A, fora = s.borda_olho(np.asarray(c), r); n = len(A); h = np.linspace(-1, 1, n)       # -1: canto de dentro
+            L = r * (0.26 if s.fem else 0.13) * np.interp(h, [-1, -0.6, 0.1, 0.75, 1], [0.15, 0.55, 0.85, 1.15, 0.9])
+            v = np.stack([fora * (0.10 + 0.55 * np.clip(h, -0.3, 1)), 0.62 - 0.12 * h, 0.75 - 0.45 * np.clip(h, 0, 1)], 1); v /= np.linalg.norm(v, axis=1, keepdims=True)
+            a = A + [0, -0.0003, 0.0004]; P = np.vstack([a, a + v * L[:, None]]); T = [[i, i + 1, n + i + 1] for i in range(n - 1)] + [[i, n + i + 1, n + i] for i in range(n - 1)]
+            B, W = osso(s.ch, "Head", len(P))
+            out.append(Malha(P, np.tile([0, 0.3, 0.95], (len(P), 1)), B, W, np.full((len(P), 3), 30.0) * [1.15, 0.85, 0.75], np.zeros((len(P), 2)), np.zeros(len(P), int), np.array(T), np.full(len(T), F_TWO)))
+        if aberto:
+            return Malha.junta(out)
         for c, r in s.cb.olhos:
             fora = 1 if c[0] > 0 else -1; hs = np.linspace(-0.92, 0.92, 8); A, Bp = [], []
             for h in hs:
@@ -267,11 +300,11 @@ def carr(nome, tipo, v, por=24, fmt="%d", alinha=False):
                                                     ",\n".join(",".join(v[i:i + por]) for i in range(0, len(v), por)))
 
 
-def malha_c(out, nome, m, rig="0"):
-    """devolve o inicializador de SkinMesh. rig: so cabelos e barbas de perto (src/pelo.h)"""
+def malha_c(out, nome, m, rig="0", rosto=1):
+    """devolve o inicializador de SkinMesh. rig: so cabelos e barbas de perto (src/pelo.h); rosto: o que ela acompanha no editor (src/rosto.h)"""
     if m is None or not len(m.T):
         return "{ 0 }"
-    n = nome; w = np.clip(np.round(m.W[:, 0] * 255), 0, 255).astype(int); raiz = bool((m.L > 0).any()); uv = bool((m.F & F_CAB).any())
+    n = nome; w = np.clip(np.round(m.W[:, 0] * 255), 0, 255).astype(int); raiz = bool((m.L > 0).any()); uv = bool((m.F & F_CAB).any()); reg = bool(np.any(m.R))
     for c, ty, v, por, f in (("pos", "float", m.P, 12, "%.5ff"), ("nrm", "signed char", np.clip(np.round(m.N * 127), -127, 127).astype(int), 24, "%d"),
                              ("wb", "unsigned char", m.B, 24, "%d"), ("ww", "unsigned char", w, 24, "%d"), ("tri", "unsigned short", m.T, 24, "%d"),
                              ("flg", "unsigned char", m.F, 32, "%d"), ("vcol", "unsigned char", np.clip(np.round(m.C), 0, 255).astype(int), 24, "%d")):
@@ -280,8 +313,10 @@ def malha_c(out, nome, m, rig="0"):
         out.append(carr(n + "_uv", "unsigned short", np.clip(np.round(m.UV * 32768), 0, 32768).astype(int), 24))
     if raiz:
         out.append(carr(n + "_raiz", "unsigned char", m.L, 32))
-    return "{ %d, %d, %s_pos, %s_nrm, %s_wb, %s_ww, %s_tri, 0, %s_flg, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, %s_vcol, %s, %s, %s }" % (
-        (len(m.P), len(m.T)) + (n,) * 7 + (n + "_uv" if uv else "0", n + "_raiz" if raiz else "0", rig))
+    if reg:
+        out.append(carr(n + "_reg", "unsigned char", m.R, 48))
+    return "{ %d, %d, %s_pos, %s_nrm, %s_wb, %s_ww, %s_tri, 0, %s_flg, %s, 0, 0, 0, 0, 0, 0, 0, 0, 0, %s_vcol, %s, %s, %s, %d }" % (
+        (len(m.P), len(m.T)) + (n,) * 6 + (n + "_reg" if reg else "0", n) + (n + "_uv" if uv else "0", n + "_raiz" if raiz else "0", rig, rosto))
 
 
 def rig_c(out, nome, p, m, teto=-0.075):
@@ -361,10 +396,10 @@ def cabelos(ps):
     import cabelos as cb
     out, cabelo = [], []; soma = 0
 
-    def poe(nome, p, m, longe=False, teto=-0.075):
+    def poe(nome, p, m, longe=False, teto=-0.075, rosto=3):
         nonlocal soma
         n, t = len(m.P), len(m.T); soma += n * (12 + 3 + 2 + 1 + 3 + (0 if longe else 4)) + t * 7
-        return malha_c(out, nome, m, "0" if longe else rig_c(out, nome + "_rig", p, m, teto))
+        return malha_c(out, nome, m, "0" if longe else rig_c(out, nome + "_rig", p, m, teto), rosto)
     for p, x in zip(ps, "mf"):
         L = []
         for i, (nome, fn, couro) in enumerate(cb.CABELOS[p.fem]):
@@ -379,7 +414,7 @@ def cabelos(ps):
     for i, (nome, fn, tinta) in enumerate(cb.BARBAS):
         if fn is None:
             L.append("{ { 0 }, { 0 } }"); continue
-        a, b = barba(p, i, fn), barba(p, i, fn, True); L.append("{ %s,\n      %s }" % (poe("barba_%d_0" % i, p, a, False, cb.PEITO), poe("barba_%d_1" % i, p, b, True))); print("b %-20s %4d %4d  cadeias %d, trechos %d" % (nome, len(a.T), len(b.T), len(a.cad), sum(c.n for c in a.cad)))
+        a, b = barba(p, i, fn), barba(p, i, fn, True); L.append("{ %s,\n      %s }" % (poe("barba_%d_0" % i, p, a, False, cb.PEITO, 2), poe("barba_%d_1" % i, p, b, True, rosto=2))); print("b %-20s %4d %4d  cadeias %d, trechos %d" % (nome, len(a.T), len(b.T), len(a.cad), sum(c.n for c in a.cad)))
     f = lambda v: "{ " + ", ".join("%.2ff" % x for x in v) + " }"
     q = lambda v: "{ " + ", ".join('"%s"' % x for x in v) + " }"
     tex = folha_c(out, "fios")

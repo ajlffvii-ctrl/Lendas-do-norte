@@ -13,7 +13,10 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 - Lobos (com matilhas nas matas fechadas), bandidos com adagas e arcos, mortos-vivos que saem da terra (mais numerosos e perigosos à noite) e o chefe Senhor Draugr
 - Raposas, cervas e cervos nas matas do mundo inteiro, cachorros e bois nas vilas
 - Missão completa com o NPC Bjorn, bússola com marcador de objetivo e inimigos, baú escondido
-- Criação de personagem: 12 cabelos para cada sexo, 9 barbas, 8 cores de cabelo, 6 tons de pele e 6 cores de olhos
+- Criação de personagem com editor de rosto: 26 ajustes de rosto, olhos, nariz, boca e orelhas, 9 rostos prontos para cada sexo, músculos, peso e
+  altura, 12 cabelos para cada sexo, 9 barbas, 8 cores de cabelo, 6 tons de pele, 6 cores de olhos, idade, sardas, maquiagem, 6 cicatrizes e 8 pinturas de guerra
+- Cada morador e cada tipo de bandido com rosto, corpo e marcas próprios
+- Mapa em relevo 3D no Select, com lugares a descobrir, marca do jogador e viagem rápida
 - Cabelos soltos, tranças, rabos e barbas compridas que balançam com o corpo e com a brisa
 - Roupas de tecido para o herói, os moradores e os bandidos: moldes costurados e simulados sobre o corpo, com textura própria
   (as capas estão desligadas por enquanto; `-DLDN_CAPES` liga)
@@ -40,8 +43,9 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 | Triângulo | Pular |
 | Bola | Equipamentos |
 | L3 | Câmera colada no ombro / afastada |
-| R3 (ou Select) | Travar mira no inimigo (o herói anda em guarda, de frente para ele: de lado e para trás); analógico direito troca de alvo |
-| Start | Pausa: situação do herói, equipamentos, missões, controles, opções e salvar o jogo |
+| R3 | Travar mira no inimigo (o herói anda em guarda, de frente para ele: de lado e para trás); analógico direito troca de alvo |
+| Select | Mapa: analógico esquerdo move, L2/R2 aproxima, X marca um ponto ou viaja para um lugar já visitado, Triângulo marca, Quadrado volta para o herói |
+| Start | Pausa: situação do herói, mapa, equipamentos, missões, aparência, controles, opções e salvar o jogo |
 
 ## Como compilar (sem PC)
 
@@ -179,6 +183,21 @@ O chão tem sombra assada nas cores (debaixo das copas, dos arbustos e rente às
 faixas castanhas, fendas escuras e musgo embaixo; a neve só assenta onde a encosta é mais suave. A água tem cor pela
 profundidade (escura no rio e no lago, verde-azulada no mar) e vai pela VU1, só nos trechos onde há água. Os lobos também
 vão pela VU1: cada peça do modelo feito por código vira um osso e o EE só calcula as matrizes.
+
+**Roupa de baixo** (`src/base_data.c`, feita por `python3 tools/build_base.py`, depois de `build_cabecas.py`): calção de linho com cordão na cintura e
+amarração cruzada dos lados para o homem; corpete curto de amarrar na frente, com laços nas alças, e calção curto para a mulher. É uma roupa como as
+outras (malha da VU1 e textura de 256x256), só que com o corpo de verdade à mostra: o corpo de Quaternius em alta, repintado, com a beirada do pescoço
+colada ponto a ponto na cabeça. O pano é simulado em cima do corpo (meia peça, espelhada no meio). A pele da textura é neutra e recebe o tom escolhido; o
+linho tem sete cores no criador. O corpo e a roupa de baixo antigos saíram do jogo (`CORPO_ANTIGO` em `src/skin_data*.c`), mas as ferramentas ainda os leem.
+
+**Editor de rosto** (`src/rosto.h`, `src/rosto.c`): 26 ajustes de -5 a +5. Cada um move, estica ou gira algumas regiões ovais do rosto, com a beirada suave,
+e a mesma conta serve para a pele, os olhos, as pálpebras, a boca, a barba e o cabelo, de perto e de longe, então nada se separa nem precisa de malha
+própria. As normais acompanham. Os moradores usam a mesma conta: cada um é a mistura de dois dos 18 rostos prontos (`vil_cara` em `src/game.c`).
+
+**Marcas** (`src/marcas.h`, `tools/build_marcas.py`): cicatrizes, pinturas de guerra, rugas, sardas e maquiagem são desenhos feitos para o jogo numa folha de
+256x256. O jogo recorta os triângulos do rosto que ficam debaixo de cada desenho e os põe por cima da pele, já com o rosto ajustado; só de perto.
+
+**Corpo** (`pose_corpo` em `src/skin.c`): músculos, peso e altura engrossam ou esticam os ossos na pose de ligação, então o corpo e todas as roupas mudam juntos.
 
 **Rostos, cabelos e barbas** (`src/cabeca_data.c` e `src/cabelo_data.c`, feitos por `tools/build_cabecas.py`): a cabeça vem do corpo de
 Quaternius com as coordenadas de textura originais, reduzida sem abrir as emendas (`tools/cabeca_malha.py`), e cada sexo tem uma imagem de
@@ -365,6 +384,12 @@ junta tudo na hora e põe o miúdo que a grade não tem: calombos, cristas, sulc
   jogo percorre os arredores com as mesmas regras de andar e, se não houver mesmo saída, deixa escalar. Jogos salvos em mapas antigos acordam no chão
   bom mais perto (`chao_perto`).
 - **Fim do mundo**: serras nevadas cercam os 4 x 4 km.
+- **Mapa do Select** (`src/carta.h`, `src/carta_data.c`): o quilômetro das vilas visto de cima, em relevo de verdade. `python3 tools/build_carta.py` compila o
+  código do jogo no PC (`tools/carta_dados.c`), pergunta a ele a altura, a cor do chão, as árvores, as casas e as estradas e pinta uma imagem de 511x511
+  pontos com 256 cores; rodar de novo quando o mapa mudar. No jogo são quatro malhas compactas de 32 x 32 quadrados (uns 380 KB, montadas ao abrir e
+  soltas ao fechar), cada uma com um quarto da imagem, que passa pela vaga das roupas dos moradores durante o quadro. As nuvens da beirada são as do céu.
+  Os lugares novos aparecem quando o herói chega perto (`lugares` em `src/carta.h`: raio e ponto de chegada de cada um); a viagem rápida gasta o tempo de
+  ir a pé e não funciona com inimigos por perto.
 
 ## Combate
 
@@ -491,10 +516,10 @@ O herói começa com o **arco de caça** e 20 flechas (aljava no quadril direito
 Na pausa, **SALVAR JOGO** grava no Memory Card do slot 1 (pasta `LENDASDONORTE`, cerca de 40 KB). No navegador do PS2 o jogo
 salvo aparece com o título "LENDAS DO NORTE / PROGRESSO" e um ícone 3D do escudo do herói (`icon.sys` e `lendas.ico`,
 gerados por `tools/build_icon.py`). Na tela de título, se houver jogo salvo, aparecem **CONTINUAR** e **NOVO JOGO**.
-Ficam guardados: posição, vida/magia/vigor, nível, ouro, poções, aparência do herói, equipamentos, a missão de
-Bjorn, os baús abertos, as missões das vilas (os inimigos que faltavam voltam ao lugar), a hora do dia, o arco, as
+Ficam guardados: posição, vida/magia/vigor, nível, ouro, poções, aparência do herói (com rosto, corpo e marcas), equipamentos, os lugares
+descobertos e a marca do mapa, a missão de Bjorn, os baús abertos (também os dos acampamentos), as missões das vilas (os inimigos que faltavam voltam ao lugar), a hora do dia, o arco, as
 flechas e o modo (espada ou arco). O arquivo tem conferência (soma) e versão: um jogo salvo danificado é recusado com
-aviso. Jogos salvos de versões antigas continuam abrindo (os atalhos do direcional começam no padrão). Um jogo salvo antes do arco (versão 1) ganha o arco de caça com 20 flechas; as
+aviso. Jogos salvos de versões antigas continuam abrindo (os atalhos do direcional começam no padrão). Quem já tinha um jogo salvo muda o rosto em **APARÊNCIA**, na pausa. Um jogo salvo antes do arco (versão 1) ganha o arco de caça com 20 flechas; as
 armaduras de jogos salvos antigos voltam ao inventário, agora com os modelos novos, e um jogo salvo de antes do capuz abre sem ele. Usa os módulos `MCMAN`/`MCSERV` da ROM
 do console; no simulador de PC vira o arquivo `lendas_save.bin` (ou o de `SAVEFILE`).
 
@@ -532,6 +557,9 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
 - `src/telas.h`: HUD, pausa, equipamentos, criação de personagem, conversas, lojas e telas (incluído por `game.c`)
 - `src/ui.c`, `src/ui_data.c`: desenho 2D (letras, ícones, barras, linhas) e os atlas gerados por `tools/build_ui.py`
 - `src/cabeca_data.c`: rostos e pescoços; `src/cabelo_data.c`: cabelos, barbas e a folha dos fios (gerados por `tools/build_cabecas.py`)
+- `src/rosto.c`: editor de rosto e rostos prontos; `src/marcas_data.c`: cicatrizes, pinturas e rugas (gerado por `tools/build_marcas.py`)
+- `src/base_data.c`: roupa de baixo e corpo (gerado por `tools/build_base.py`)
+- `src/criador.h`, `src/carta.h`: telas do criador e do mapa (parte de `telas.h`); `src/carta_data.c`: o mapa em relevo (gerado por `tools/build_carta.py`)
 - `src/pelo.h`: cadeias que fazem o cabelo e a barba balançar
 - `src/chama_data.c`: quadros das chamas (gerado por `tools/build_chama.py`)
 - `src/armas_data.c`, `src/arco_data.c`: armas, escudos, arcos, flecha e aljava (gerados por `tools/build_armas.py` e `tools/build_arco.py`)
@@ -551,6 +579,8 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
   `PELOFIXO=1` desliga o balanço do cabelo. `BICHO=5,1,6` põe um bicho (tipo, clipe, distância) na frente do herói e `CAMEN` põe a câmera nele.
   `CAMREL=x,altura,z,giro,inclinação` põe a câmera em qualquer ponto do mapa (altura acima do chão, ângulos em radianos) e `CAM` faz o mesmo com a altura
   absoluta. `PLPOS=30` escreve a posição do herói a cada 30 quadros, `OBJLISTA=1` lista os objetos do cenário e `NOSTAT=1` conta os quadrados do terreno de longe.
+  `HEROSEX`, `HEROSKIN`, `HEROCORPO=3:-2:1`, `ROSTO=0=3,16=-2` e `HEROMARCA=0:2:0:1:5:3` montam o herói (sexo, pele, corpo, ajustes do rosto e marcas) e
+  `HEROITENS=-1` tira o traje; `LUGARES=1` mostra todos os lugares do mapa e `CARTAVER=x,z,zoom` escolhe o que ele mostra.
   Com `VUPROF=1` o simulador desconta as malhas da memória como o PS2 (`MEMMAX=1` mostra o pico, `MEMMB` muda o total)
 
 ## Telas
@@ -560,6 +590,8 @@ um escurecido leve.
 
 - **Durante o jogo**: a bússola em cima com a missão, os quatro atalhos do direcional com ícone e quantidade, e as barras de vida, vigor e magia. O
   chefe tem a barra grande embaixo da bússola; os outros inimigos mostram uma barrinha só quando travados ou feridos há pouco.
+- **Criação de personagem**: seis abas (L1/R1): corpo, rosto, olhos, nariz e boca, cabelo e marcas. Quadrado sorteia a aba, Triângulo volta ao padrão, Select
+  veste ou tira a roupa, e o rosto vira sozinho nos ajustes que só aparecem de lado. A mesma tela abre em **APARÊNCIA**, na pausa.
 - **Letras**: [Jost](https://github.com/indestructible-type/Jost), de Owen Earl (indestructible type), licença SIL Open Font License 1.1
   (`assets/ui/Jost-OFL.txt`). `tools/build_ui.py` desenha três tamanhos num atlas de 4 bits, com o espaço entre pares de letras. Os ícones são os
   modelos do próprio jogo fotografados em 48x48 (`assets/ui/icones/`; os das armas e escudos por `tools/icones_armas.py`).
