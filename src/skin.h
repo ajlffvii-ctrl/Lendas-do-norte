@@ -116,6 +116,9 @@ typedef enum { CLIP_IDLE, CLIP_WALK, CLIP_RUN, CLIP_ATTACK, CLIP_DEATH, CLIP_HIT
                CLIP_TW_IDLE, CLIP_TW_WALK, CLIP_TW_JOG, CLIP_TW_RUN, CLIP_TW_SPRINT, CLIP_TW_GUARD, CLIP_TW_GUARD_HIT, CLIP_TW_PARRY,
                CLIP_TW_HOP, CLIP_TW_HIT, CLIP_TW_HIT_R, CLIP_TW_STAGGER, CLIP_TW_KICK, CLIP_TW_JUMP, CLIP_TW_FALL, CLIP_TW_LAND, CLIP_TW_RELAX,
                CLIP_TW1, CLIP_TW2, CLIP_TW3, CLIP_TWPOWER, CLIP_TWDASH, CLIP_TWTHRUST, CLIP_TH1, CLIP_TH2, CLIP_TH3, CLIP_THPOWER,
+               /* arma numa mao e escudo no braco: andando, trotando, correndo, disparando; de pe com calma, com e sem escudo */
+               CLIP_SH_WALK, CLIP_SH_JOG, CLIP_SH_RUN, CLIP_SH_SPRINT, CLIP_SH_STAND, CLIP_TW_STAND,
+               CLIP_DG_RUN,     /* bandido correndo com as adagas */
                CLIP_COUNT } SkinClipId;
 
 /* estado de animacao de uma instancia, com transicao suave entre clipes */
@@ -131,6 +134,7 @@ typedef struct SkinAnim_ {
     float corpo[3];              /* fisico: quanto engrossam bracos e pernas, a largura e a fundura do tronco (0 = o do modelo). skin_init nao mexe */
     float duas;                  /* 0..1: a mao esquerda presa no cabo da arma, logo atras da direita (heroi sem escudo) */
     float gira;                  /* quanto o cabo da arma rodou dentro da mao direita (rad) */
+    float incl, tomba;           /* o tronco inclinado para a frente e para o lado direito (rad), por cima do clipe */
     /* opcional: SKIN_QF floats de quem usa. Quando um clipe entra no meio da mistura de outros dois, a pose daquele instante fica guardada
        aqui e o novo parte dela (sem isto o corpo pulava). foto_on: 0 nao, 1 tirar, 2 em uso, 3 tirar com a que estava em uso no meio */
     float *foto;

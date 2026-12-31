@@ -63,7 +63,8 @@ Com o PS2SDK e o gsKit instalados (ou a imagem Docker `ps2dev/ps2dev`): `make`
 ## Personagens
 
 Corpos humanos realistas do **Universal Base Characters** e animações da **Universal Animation Library**,
-ambos de [Quaternius](https://quaternius.com), licença CC0 (domínio público). O cenário e as armas são gerados por código.
+ambos de [Quaternius](https://quaternius.com), licença CC0 (domínio público). Andar e correr vêm de gravações de gente de verdade (ver **Andar e correr**, em Combate).
+O cenário e as armas são gerados por código.
 
 **Roupas**: três conjuntos (camisa de caçador, camisa de linho e túnica de lã com gorro), cada um no corpo masculino e no
 feminino, feitos por `tools/build_clothes.py` como roupa de verdade:
@@ -100,7 +101,10 @@ a gola, o avental e os cintos são modelados por código, tudo numa textura de 2
   mesmas alturas e direções, então dobram juntas e uma não fura a outra.
 - Coxas e canelas vão 9 cm mais para o fundo da cena sem mudar de lugar na tela: perna que encosta no pano não aparece por ele. No simulador, `SAIAMEDE=1`
   escreve a cada quadro quanto a perna passa da saia (0 mm andando, correndo, pulando e lutando).
-- Só a heroína veste (`item_dela` em `src/game.c`): os dois já vêm com ela, no criador (Select) e na aba de trajes.
+- Entre os heróis, só a heroína veste (`item_dela` em `src/game.c`): os dois já vêm com ela, no criador (Select) e na aba de trajes.
+- **Nas vilas**, quatro mulheres usam os vestidos: Helga (camponesa) e Astrid (azul) em Pedrafria, Sigrid (camponesa, de saia azul-cinza) e Yrsa (azul
+  tingido de verde). São malhas mais leves, feitas pelo mesmo script (`VILA` em `tools/vestidos.py`): de perto a saia é a mesma, com as cadeias, em menos
+  colunas; a partir de 7,5 m ela vem na malha do corpo, presa na bacia e nas coxas, sem conta nenhuma. Pesam menos do que as roupas que elas usavam antes.
 
 Os moradores e os bandidos usam essas mesmas roupas com **tintas por parte** (camisa, calça, couro, botas, gorro): a cor
 multiplica a textura, então cada um tem a sua sem gastar mais memória. No PS2 o herói tem a textura dele fixa na memória de
@@ -313,7 +317,7 @@ em `assets/textures/`; `python3 tools/build_textures.py` gera `src/tex_data.c` e
 
 Para refazer os modelos: ajuste os caminhos no topo de `tools/human.py` e rode
 `python3 tools/build_humans.py src`, que regenera `src/skin_data*.c`. Para refazer as animações: `python3 tools/build_combat.py`
-(só precisa do que está no repositório). Os clipes que vieram antes do combate novo (andar, correr, conversar, arco, sair da
+(só precisa do que está no repositório). Os clipes que vieram antes do combate novo (conversar, arco, sair da
 terra...) ficam em `tools/clips_src.npz`, extraídos do que `build_humans.py`, `build_ual2.py`, `build_bow.py` e `build_rise.py`
 geraram. A ordem completa, quando a malha das roupas muda: `build_clothes.py`, `refaz_niveis.py`, `patch_pulsos.py`, `build_combat.py`, `poses_do_jogo.py` (fotografa
 as poses do próprio jogo para os passos seguintes), `build_cabecas.py`, `corta_pescocos.py`, `patch_capuz.py`, `corta_cabecas.py`, `build_maos.py`, `tira_furos.py`, `vestidos.py` e `build_armas.py` (com `mede`, ele diz quanto o escudo pode encostar em cada roupa). O arco, a
@@ -326,6 +330,7 @@ Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
 | Herói / heroína | ~3900 da roupa + 1270 da cabeça + 560 a 1440 de cabelo e 90 a 660 de barba | a mesma roupa + 360 + 90 a 490 e 20 a 140 |
 | Heroína de vestido | 3870 (azul) ou 4780 (camponesa), saia incluída, + a mesma cabeça e cabelo | o mesmo vestido + 360 + o cabelo |
 | Moradores e bandidos | ~2200 + 1270 + o mesmo de cabelo e barba | ~750 + 360 + o mesmo de cabelo e barba |
+| Moradoras de vestido | 1880 (azul) ou 2240 (camponesa), saia incluída, + 1270 + o cabelo | 550 ou 680 + 360 + o cabelo |
 | Morto-vivo | ~2330 | ~790 |
 | Senhor Draugr | ~2990 + cabeça | ~1000 + cabeça |
 
@@ -439,8 +444,8 @@ Cada arma tem a própria sequência de três golpes e um golpe forte, com passos
 - **Punhos**: jab, direto e gancho. Forte: gancho de baixo com o corpo inteiro.
 - **Todas**: ataque correndo, estocada depois da esquiva e empurrão com o escudo ou com o pé.
 - **Nas duas mãos**: sem escudo equipado, a espada, o machado e a maça vão nas duas mãos. O dano sobe 30% e a pancada desequilibra mais; em troca a
-  armadura vale três quartos, e defender com a arma deixa passar 28% do golpe e cansa mais. Tem animações só dela: parado em guarda, em descanso com a arma no
-  ombro, andar, trotar, correr, disparar, pular, defender, aparar, levar pancada, o pulinho para trás e duas famílias de golpes (espadas; machado e maça).
+  armadura vale três quartos, e defender com a arma deixa passar 28% do golpe e cansa mais. Tem animações só dela: parado em guarda, pular, defender, aparar,
+  levar pancada, o pulinho para trás e duas famílias de golpes (espadas; machado e maça). Andando e correndo a arma vai numa mão só, com o outro braço solto.
   Pôr um escudo volta para uma mão só. A tela de equipamentos mostra o dano e a defesa dos dois jeitos.
 
 Como funciona (`src/game.c`, com os tempos em `src/combat_data.h`):
@@ -463,12 +468,29 @@ Como funciona (`src/game.c`, com os tempos em `src/combat_data.h`):
 
 As animações foram feitas para o jogo por `tools/build_combat.py`: `tools/rig.py` é o boneco (quadril, tronco, pés plantados no chão, mãos por
 IK, direção da lâmina e do escudo), `tools/golpe.py` transforma as poses em movimento (o quadril puxa o tronco, que puxa a mão, que puxa a lâmina;
-os passos; o fio alinhado com o corte) e `tools/clipc.py` compacta. Os golpes, a guarda e os passos com as **duas mãos** estão em `tools/duas.py` e
-`tools/passada.py` (que também faz trotar, correr e disparar, com e sem arma: tronco reto, um pouco para a frente, e os ombros girando pouco contra o
-quadril). Lá a arma manda: a pose diz onde o cabo está e para onde aponta, e `tools/bracos.py` procura, para o golpe
+os passos; o fio alinhado com o corte) e `tools/clipc.py` compacta. Os golpes e a guarda com as **duas mãos** estão em `tools/duas.py`.
+Lá a arma manda: a pose diz onde o cabo está e para onde aponta, e `tools/bracos.py` procura, para o golpe
 inteiro de uma vez, o giro das mãos, a abertura dos cotovelos e o quanto o cabo pode chegar para o lado sem forçar pulso nem ombro. No jogo, a mão esquerda é
 levada de novo ao cabo a cada quadro (`pose_duas` em `src/skin.c`), porque as misturas entre dois clipes a tirariam dele, e larga quando não alcança. O
 machado e a maça giram dentro das mãos quando o golpe volta pelo outro lado, para o fio ir na frente (`gira_th2` em `src/combat_data.h`).
+
+**Andar e correr** (`tools/gente.py`): os movimentos são de gente de verdade, medidos por `tools/mede_passos.py` em gravações do banco de captura de movimento da
+Carnegie Mellon, de uso livre. São cerca de 150 passos de três pessoas: cada um vira metade do ciclo, os do pé direito são espelhados, e a média tira o
+jeito de cada pessoa e o tremido (o resultado, com 38 KB, é `tools/passos_gente.npz`).
+
+- **Pés no chão**: o corpo do jogo tem outro tamanho e outra velocidade, então a ponta do pé é posta de volta no chão, andando para trás na velocidade do jogo
+  (não patina), e no ar volta aos poucos para o movimento gravado. Correndo mais depressa do que as pessoas gravadas, o apoio encurta e o voo cresce.
+- **O que vai nas mãos** muda só os braços; o tronco e as pernas são sempre os da gravação. Sem escudo, a arma vai numa mão só, baixa ao lado do corpo andando e
+  na frente correndo, com o outro braço solto; com escudo, ele vai no antebraço; o arco vai na mão esquerda, ao lado do corpo; os bandidos correm com as adagas para a
+  frente. São as tabelas `ARMA`, `ESCUDO`, `ARCO` e `ADAGA`.
+- **De pé**: com perigo por perto, em guarda; passado ele, a arma desce para o lado da perna e, sem escudo, depois de 7 s parado, vai apoiada no ombro.
+- **O corpo acompanha** (`corpo_balanca` em `src/game.c`, `corpo_inclina` em `src/skin.c`): por cima do clipe, uma mola joga o tronco para a frente ao arrancar,
+  segura para trás ao parar e o deita um pouco para dentro nas curvas. Os pés não mudam de lugar.
+- Ao arrancar a passada cresce junto com a velocidade (trote, corrida, disparada), e o primeiro passo sai com a perna de trás já subindo. Nos quatro passos o pé
+  esquerdo está no chão na mesma hora do ciclo, então mudar de ritmo não troca de pé. O barulho do passo sai no quadro em que o pé encosta no chão (`som_dos_passos`).
+
+Crédito das gravações: *The data used in this project was obtained from [mocap.cs.cmu.edu](http://mocap.cs.cmu.edu). The database was created with funding from NSF
+EIA-0196217.* Foi usada a conversão para BVH de Bruce Hahne (cgspeed.com). Os arquivos originais não estão no repositório.
 
 **Sacar e guardar**: a mão chega exatamente no cabo que está na bainha, fecha os dedos e só então a arma passa para ela (`_vira_mao`). Um clipe que
 interrompe a mistura de outro parte da pose que estava na tela (`tira_foto` em `src/skin.c`), sem pulo. O rolamento e a queda vêm da **Universal Animation Library** 1 e 2 de
@@ -531,8 +553,8 @@ O herói começa com o **arco de caça** e 20 flechas (aljava no quadril direito
   atacar: o golpe vem no próximo R1. O direcional para a direita também escolhe entre os dois, e **Quadrado** saca e guarda.
 - Com o arco na mão e **sem perigo por perto**, o herói parado descansa: peso numa perna, a mão direita na cintura, o arco em pé ao lado do corpo,
   respirando e olhando em volta. Com um inimigo atento a menos de 26 m (ou logo depois de sacar, atirar ou levar uma pancada) ele fica **em
-  guarda**: de lado, joelhos soltos, o arco na frente e a mão direita livre perto da aljava. **Anda, corre e dispara** com o arco abaixado ao
-  lado do corpo, pronto para erguer.
+  guarda**: de lado, joelhos soltos, o arco na frente e a mão direita livre perto da aljava. **Anda** com o arco baixo ao
+  lado do corpo e **corre** com ele na mão esquerda, na altura da cintura, enquanto o outro braço balança solto.
 - **Segure R2** para puxar a corda: o herói gira o tronco de lado, estende o braço do arco e puxa a
   corda até o queixo, a câmera chega mais perto do ombro e aparece uma mira que fecha conforme a corda é puxada. **Solte R2** para atirar
   (precisa puxar pelo menos 0,4 s; puxada cheia em ~0,9 s dá mais dano e uma flecha mais rápida). Dá para andar devagar mirando.
@@ -552,13 +574,13 @@ O herói começa com o **arco de caça** e 20 flechas (aljava no quadril direito
   prendem a corda em gancho e abrem no tiro. Parado ou andando, o arco fica um pouco virado na mão, com a corda por fora do braço.
 - **O escudo nas costas** tem um osso só dele: com o arco guardado entre os dois ele fica afastado; quando o arco sai, encosta na roupa (quanto,
   em cada uma, está medido em `tools/build_armas.py`) e abre espaço de novo antes de o arco voltar (`escudo_pose` em `src/game.c`).
-- As animações foram feitas para o jogo, sem material de terceiros (o pacote de arqueiro de Kevin Iglesias, que não é CC0, serviu só de
+- As animações foram feitas para o jogo (o pacote de arqueiro de Kevin Iglesias, que não é CC0, serviu só de
   referência visual para as fases do movimento):
   - **puxar** (0,8 s: a mão busca a flecha na aljava, ergue o arco, encaixa a flecha e puxa a corda até o canto da boca enquanto o tronco termina
     de virar de lado), **mirar** e **soltar** vêm de `tools/build_bow.py`;
   - **sacar** e **guardar** (a mão esquerda vai às costas e volta com o arco, sem parar as pernas de quem está andando), **parado em guarda**, **parado descansando**,
-    **andar**, **correr** e **disparar** com o arco são de `tools/build_combat.py`. Andar, correr e disparar usam as pernas da Universal Animation Library,
-    com o tronco e o braço do arco próprios, e o passo não pula quando se saca ou guarda no meio da corrida.
+    **andar**, **correr** e **disparar** com o arco são de `tools/build_combat.py`; os passos são os de **Andar e correr**, em Combate. O passo não pula quando se saca ou
+    guarda no meio da corrida.
   - Os mesmos clipes servem para o herói, a heroína e os bandidos arqueiros, que sacam o arco quando veem o herói.
 
 ## Jogo salvo (Memory Card)
@@ -609,7 +631,7 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
 - `src/cabeca_data.c`: rostos e pescoços; `src/cabelo_data.c`: cabelos, barbas e a folha dos fios (gerados por `tools/build_cabecas.py`)
 - `src/rosto.c`: editor de rosto e rostos prontos; `src/marcas_data.c`: cicatrizes, pinturas e rugas (gerado por `tools/build_marcas.py`)
 - `src/base_data.c`: roupa de baixo e corpo (gerado por `tools/build_base.py`, com as mãos de `tools/build_maos.py`)
-- `src/vestido_data.c`: vestidos da heroína (gerado por `tools/vestidos.py`); `src/saia.h`: cadeias que fazem a saia balançar
+- `src/vestido_data.c`: vestidos da heroína e das moradoras (gerado por `tools/vestidos.py`); `src/saia.h`: cadeias que fazem a saia balançar
 - `src/nuvem_data.c`: nuvens e lua (gerado por `tools/build_nuvens.py`); `src/nuvem.h`, `src/ceu.h`: onde ficam e como são desenhadas (parte de `render.c`)
 - `src/criador.h`, `src/carta.h`: telas do criador e do mapa (parte de `telas.h`); `src/carta_data.c`: o mapa em relevo (gerado por `tools/build_carta.py`)
 - `src/pelo.h`: cadeias que fazem o cabelo e a barba balançar

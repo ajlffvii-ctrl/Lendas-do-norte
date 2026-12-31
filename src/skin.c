@@ -29,7 +29,7 @@
 typedef struct {
     const SkinModel *m; const SkinAnim *a;
     int clip, prev; float t, prev_t, blend;
-    const SkinAnim *legs; int lclip, lprev; float lt, lprev_t, lblend, lw, corpo[3], duas, gira;
+    const SkinAnim *legs; int lclip, lprev; float lt, lprev_t, lblend, lw, corpo[3], duas, gira, incl, tomba;
     int foto, lfoto;
     unsigned stamp;
     float mats[MAX_BONES][12];
@@ -52,7 +52,7 @@ void skin_init(SkinAnim *a, int clip)
     a->fade = 7.0f;
     a->legs = 0;
     a->legs_w = 0.0f;
-    a->duas = a->gira = 0.0f;
+    a->duas = a->gira = a->incl = a->tomba = 0.0f;
     a->foto = 0;
     a->foto_on = 0;
 }
@@ -258,6 +258,18 @@ static void neck_lean(const SkinModel *m, QPose *Q)
     q[0] = w * c - x * s; q[1] = w * s + x * c; q[2] = y * c + z * s; q[3] = z * c - y * s;
 }
 
+/* o tronco se joga para a frente (f) e para o lado (l), por cima do clipe: o quadril um pouco, o peito e os bracos por inteiro e a cabeca quase
+   nada (continua olhando para onde vai). As pernas nao mudam: os pes ficam onde o clipe pos */
+static void corpo_inclina(QPose *Q, float f, float l)
+{
+    static const float quanto[CORE_LEGS] = { 0.30f, 0.55f, 0.80f, 1.0f, 0.72f, 0.35f, 1, 1, 1, 1, 1, 1, 1, 1 };
+    int i;
+    for (i = 0; i < CORE_LEGS; i++) {
+        float *q = Q->q[i], b = f * 0.5f * quanto[i], d = l * 0.5f * quanto[i], w = q[0], x = q[1], y = q[2], z = q[3];
+        q[0] = w - b * x - d * z; q[1] = x + b * w - d * y; q[2] = y + d * x - b * z; q[3] = z + b * y + d * w;
+    }
+}
+
 /* giro e posicao de um osso, preso no pai */
 static void qbone(const SkinModel *m, const QPose *Q, int c, float (*o)[12])
 {
@@ -440,6 +452,7 @@ static void qpose(const SkinModel *m, const SkinAnim *a, float (*o)[12], int lg)
         for (i = 0; i < 3; i++) Q.p[i] += (L.p[i] - Q.p[i]) * lw;
     }
     if (m->leg) neck_lean(m, &Q);
+    if (a->incl != 0.0f || a->tomba != 0.0f) corpo_inclina(&Q, a->incl, a->tomba);
     for (b = 0; b < SKIN_CORE; b++) qbone(m, &Q, b, o);
     if (a->duas > 0.001f && (w = pose_duas(m, o, ease01(a->duas))) > 0.0f) {      /* e os dedos dela fecham no cabo */
         const float (*G)[12] = hand_pose(m, m->clips[CLIP_TW_IDLE].hands);
@@ -660,7 +673,7 @@ static void pose(const SkinModel *m, const SkinAnim *a)
     for (i = 0; i < POSE_CACHE; i++) {
         sl = &pose_cache[i];
         if (sl->m == m && sl->a == a && sl->clip == a->clip && sl->prev == a->prev && sl->t == a->t &&
-            sl->prev_t == a->prev_t && sl->blend == a->blend && sl->corpo[0] == a->corpo[0] && sl->corpo[1] == a->corpo[1] && sl->corpo[2] == a->corpo[2] && sl->duas == a->duas && sl->gira == a->gira && sl->foto == a->foto_on &&
+            sl->prev_t == a->prev_t && sl->blend == a->blend && sl->corpo[0] == a->corpo[0] && sl->corpo[1] == a->corpo[1] && sl->corpo[2] == a->corpo[2] && sl->duas == a->duas && sl->gira == a->gira && sl->incl == a->incl && sl->tomba == a->tomba && sl->foto == a->foto_on &&
             (lg ? (sl->legs == L && sl->lclip == L->clip && sl->lprev == L->prev && sl->lt == L->t &&
                    sl->lprev_t == L->prev_t && sl->lblend == L->blend && sl->lw == a->legs_w && sl->lfoto == L->foto_on) : !sl->legs)) {
             sl->stamp = pose_clock;
@@ -678,7 +691,7 @@ static void pose(const SkinModel *m, const SkinAnim *a)
     } else sample(m, a->clip, a->t, 1.0f);
     if (m->joints) pose_joints(m);
     if (m->jpos && (a->corpo[0] != 0.0f || a->corpo[1] != 0.0f || a->corpo[2] != 0.0f)) pose_corpo(m, a->corpo);
-    memcpy(sl->corpo, a->corpo, sizeof sl->corpo); sl->duas = a->duas; sl->gira = a->gira; sl->foto = a->foto_on;
+    memcpy(sl->corpo, a->corpo, sizeof sl->corpo); sl->duas = a->duas; sl->gira = a->gira; sl->incl = a->incl; sl->tomba = a->tomba; sl->foto = a->foto_on;
     sl->m = m; sl->a = a; sl->clip = a->clip; sl->prev = a->prev; sl->t = a->t;
     sl->prev_t = a->prev_t; sl->blend = a->blend; sl->stamp = pose_clock;
     sl->legs = lg ? L : 0;
@@ -1764,6 +1777,7 @@ static int variant_build_part(Variant *v, int k, int l)
     int id;
     SkinLook lk;
     if (!(v->parts & (1u << k)) || !vu1_ready()) return -1;
+    if (!var_mesh(v, k, l)->ntris) return -1;                /* nada neste nivel (a saia de longe vem na malha do corpo) */
     id = variant_have(v, k, l);
     if (id >= 0) return id;
     if ((var_mesh(v, k, l) == &marca_chave[0] || var_mesh(v, k, l) == &marca_chave[1]) && !skin_tem_marca(&v->look)) return -1;      /* sem desenho no rosto: nada a montar */
@@ -1841,7 +1855,7 @@ int skin_variant_stream(int vi, int want)
         v->miss = 0;
         for (l = i = 0; l < 2; l++)
             for (k = 0; k < v->m->nparts && k < 32; k++) {
-                if (!(v->built & (1 << l)) || !(v->parts & (1u << k)) || v->vu[k][l] >= 0) continue;
+                if (!(v->built & (1 << l)) || !(v->parts & (1u << k)) || v->vu[k][l] >= 0 || !var_mesh(v, k, l)->ntris) continue;
                 if (i) { v->miss = 1; continue; }
                 v->vu[k][l] = (short)variant_build_part(v, k, l);
                 i = 1;
@@ -2142,7 +2156,7 @@ typedef struct {
     float an[SAIA_NC][SAIA_NS], va[SAIA_NC][SAIA_NS];         /* angulo com o prumo, para fora, e a velocidade dele */
     unsigned char quem[SAIA_NC][SAIA_NS];                     /* esfera que mais empurrou cada trecho */
 } SaiaEstado;
-static SaiaEstado saias[3];
+static SaiaEstado saias[6];
 static float sv[SAIA_OSSOS][12];
 
 /* seno e cosseno (de -1,7 a 1,7 rad) e arco tangente (b > 0) por polinomio: a saia faz centenas dessas contas por quadro */
@@ -2221,7 +2235,7 @@ static void saia_ossos(const SaiaRig *r, const SkinModel *m, const SkinAnim *a, 
     f = v3(M0[2], M0[6], M0[10]);                             /* para onde a cintura olha, no mundo */
     yaw = atan2f(W[0] * f.x + W[1] * f.y + W[2] * f.z, W[8] * f.x + W[9] * f.y + W[10] * f.z);
 
-    for (i = 0; i < 3; i++) {
+    for (i = 0; i < (int)(sizeof saias / sizeof saias[0]); i++) {
         if (saias[i].a == a && saias[i].r == r) { e = &saias[i]; break; }
         if (saias[i].fid < saias[velho].fid) velho = i;
     }
@@ -2439,6 +2453,9 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
                 else ndyn++;
             } else if (id[k] >= 0) nvu++;
         }
+        if (var && !lod && var->fit >= 0 && (parts & (1u << HP_SAIA)) && usa[var->fit] == var_mesh(var, var->fit, 1)) {
+            parts &= ~(1u << HP_SAIA); id[HP_SAIA] = -1;      /* o corpo foi o de longe, que ja traz a saia */
+        }
         if (nvu) {
             unsigned cab = 0;
             int saia = -1;
@@ -2464,6 +2481,7 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
             if (saia >= 0) {
                 int qw = 0;
                 const float *blk;
+                if (var && var->fit >= 0) plat_outfit_npc(var->fitt, lod);      /* se os cabelos desceram antes da hora, a vaga e de outra imagem */
                 saia_ossos(usa[saia]->saia, m, a, C, W, pos, scale);
                 blk = vu1_skin_prepare((const float (*)[12])sv, SAIA_OSSOS, 0.62f / scale, tint.r, tint.g, tint.b, amt, &qw);
                 if (blk) { vu1_skin_again(blk, qw); vu1_draw_skinned(id[saia]); }
@@ -2480,7 +2498,7 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
             }
         }
         for (k = 0; k < m->nparts; k++)
-            if ((parts & (1u << k)) && (k >= 32 || id[k] < 0)) {
+            if ((parts & (1u << k)) && (k >= 32 || id[k] < 0) && PART(k)->ntris) {
                 st_ee++;
                 st_part = k;
                 /* cabelo sem lugar na VU1: o EE nao tem a folha dos fios, entao vai a versao de longe, que dispensa a imagem */

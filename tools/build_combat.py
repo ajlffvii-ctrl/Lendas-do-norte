@@ -568,49 +568,20 @@ WG = mov('WG', 0.84, [            # guardar: o caminho de volta
 FASE_CORRE = {'anim_2': 2, 'anim_34': 2, 'anim_7': 2, 'anim_39': 2}      # quadros: na corrida, o apoio de cada pe cai junto com o da caminhada
 
 
-def ciclo(vaga):
-    """um ciclo de andar (WALK), trotar (TROTE), correr (RUN) ou disparar (SPRINT) -> quadros (n, 65, 4, 4), duracao"""
-    if vaga in ('TROTE', 'RUN', 'SPRINT'):                       # feitos para o jogo (tools/passada.py)
-        import passada
-        return passada.corrida(vaga, dict(TROTE=24, RUN=22, SPRINT=18)[vaga])[0], passada.CORRE[vaga]['ciclo']
-    _, tab, _ = _legado(); a, n, fps, _ = tab['m'][vagas().index(vaga)]
-    return quadros(a)[:n].copy(), n / fps
-
-
-def _anda_arco(vaga, off, bal, stave, pole, mexe):
-    """andar, trotar e correr com o arco na mao: pernas, tronco e braco direito da biblioteca; a mao esquerda leva o arco ao lado do corpo.
-    off: pulso em relacao ao ombro (x para fora, y, z); bal: quanto do balanco do braco original fica (x, y, z); stave: direcao do braco de
-    cima do arco (yaw, pitch); mexe: quanto essa direcao balanca com o passo (graus)"""
+def _anda(vaga, como=None):
+    """andar (WALK), trotar (TROTE), correr (RUN) e disparar (SPRINT), gravados de gente de verdade (tools/gente.py): de maos livres, com a arma numa mao,
+    com escudo, com o arco ou com duas adagas"""
     import clipc
-    S, dur = ciclo(vaga); n = len(S); T = np.linspace(0, dur, n + 1)
-    r = rig_de('a'); W = np.array([r.jp(s, 'hand_l') - r.jp(s, 'upperarm_l') for s in S]); d = W - W.mean(0); fase = d[:, 2] / max(np.abs(d[:, 2]).max(), 1e-6)
-    for i in range(n):
-        s = S[i]; Rc = s[4, :3, :3]; alvo = r.jp(s, 'upperarm_l') + np.array(off) + d[i] * np.array(bal)
-        sh, E, P, R1, R2, f = r.braco(s, 'l', alvo, np.array(pole, float), Rc, 0.965)
-        b = rig.dir_of(stave[0] + mexe[0] * fase[i], stave[1] + mexe[1] * fase[i]); ca = np.clip(np.dot(b, f), -1, 1); lim = np.cos(np.radians(38.0))
-        if abs(ca) > lim:
-            b = f * lim * np.sign(ca) + rig.unit(b - f * ca, R2 @ rig.Z) * np.sqrt(1 - lim * lim)
-        Rh = rig.between(R2 @ rig.Z, b) @ R2; R2 = rig.axis_rot(f, rig.twist_about(Rh @ R2.T, f) * 0.62) @ R2
-        r._set(s, 'upperarm_l', R1, sh); r._set(s, 'lowerarm_l', R2, E); r._set(s, 'hand_l', Rh, P); s[rig.FING[:15]] = s[10] @ r.rel[:15]; s[r.leaf[:5]] = s[10]
-    q, p, _ = clipc.para_q(S, 'm'); F = clipc.dedos(S)
-    for i in range(1, len(q)):
-        q[i] *= np.where((q[i] * q[i - 1]).sum(1, keepdims=True) < 0, -1.0, 1.0)
-    return T, q, p, None, True, F
+    import gente
+    S, dur = gente.levando(vaga, como)
+    return _fecha(S, dur, None if como else np.repeat(clipc.dedos(quadros('anim_2'))[:1], len(S), 0))
 
 
-def andar_arco(): return _anda_arco('WALK', (0.12, -0.42, 0.10), (0.5, 0.5, 0.40), (9, 24), (0.7, -0.1, -0.8), (0, 5))
-def trotar_arco(): return _anda_arco('RUN', (0.14, -0.30, 0.20), (0.4, 0.5, 0.34), (13, 32), (0.8, -0.3, -0.7), (3, 7))
-def correr_arco(): return _anda_arco('SPRINT', (0.15, -0.31, 0.15), (0.4, 0.5, 0.36), (12, 18), (0.8, -0.2, -0.7), (4, 9))
-
-
-def meio_trote_arco(): return _anda_arco('TROTE', (0.13, -0.37, 0.15), (0.45, 0.5, 0.40), (11, 29), (0.75, -0.2, -0.75), (2, 6))
-
-
-def solto(vaga):
-    """trotar, correr e disparar com uma mao na arma (ou sem nada nas maos); os dedos sao os da corrida da biblioteca"""
-    import clipc
-    S, dur = ciclo(vaga); F = clipc.dedos(quadros('anim_2'))[:1]
-    return _fecha(S, dur, np.repeat(F, len(S), 0))
+def _parado(como):
+    """de pe com calma: o corpo de quem descansa com a arma no ombro (TD, em tools/duas.py), com ela baixa ao lado da perna"""
+    import gente
+    _, T, S, _, _ = pronto('TD'); k = (len(T) - 1) // 32
+    return _fecha(gente.parado(S[:-1:k].copy(), como), T[-1])
 
 
 def _fecha(S, dur, F=None):
@@ -621,14 +592,9 @@ def _fecha(S, dur, F=None):
     return np.linspace(0, dur, len(S) + 1), q, p, None, True, clipc.dedos(S) if F is None else F
 
 
-def _anda_duas(vaga):
-    import passada
-    S, dur = ciclo(vaga)
-    return _fecha(passada.duas_maos(rig_de('t'), S, dur, vaga)[0], dur)
-
-
-BIB = dict(RL=rolamento, KD=queda, W1=andar_arco, W2=trotar_arco, W3=correr_arco, W4=meio_trote_arco, JG=lambda: solto('TROTE'), JR=lambda: solto('RUN'), JS=lambda: solto('SPRINT'),
-           T1=lambda: _anda_duas('WALK'), T2=lambda: _anda_duas('TROTE'), T3=lambda: _anda_duas('RUN'), T4=lambda: _anda_duas('SPRINT'))
+_VAGA = ('WALK', 'TROTE', 'RUN', 'SPRINT')
+BIB = dict(RL=rolamento, KD=queda, TS=lambda: _parado('arma'), XS=lambda: _parado('escudo'), DR=lambda: _anda('RUN', 'adagas'),
+           **{a + str(i + 1): (lambda v=v, c=c: _anda(v, c)) for a, c in (('J', None), ('T', 'arma'), ('X', 'escudo'), ('W', 'arco')) for i, v in enumerate(_VAGA)})
 _pronto = {}
 
 
@@ -691,8 +657,9 @@ def _na_bainha(S, T, troca, saca, sx):
 HEROI = dict(IDLE='ID', ATTACK='E1', ATTACK2='E2', ATTACK3='E3', POWER='EP', HIT='HL', CAST='MG', UIDLE='PI', UATK1='P1', UATK2='P2', UATK3='P3', UPOWER='PP', BLOCK='GI',
              SWDASH='ED', SWTHRUST='EE', AX1='A1', AX2='A2', AX3='A3', AXPOWER='AP', MC1='M1', MC2='M2', MC3='M3', MCPOWER='MP', KICK='CH', SHBASH='GB',
              BLOCK_HIT='GH', PARRY='PA', WGUARD='WI', WGUARD_HIT='WH', WPARRY='WP', FGUARD='FI', FGUARD_HIT='FH', ROLL='RL', HOP_L='SL', HOP_R='SR', HOP_B='SB',
-             HIT_R='HR', STAGGER='ST', PARRIED='PD', DOWN='KD', DG_IDLE='B0', DG1='B1', DG2='B2', DG3='B3',
-             BW_IDLE='W0', BW_WALK='W1', BW_RUN='W2', BW_SPRINT='W3', BW_DRAW='WS', BW_STOW='WG', BW_RELAX='WD', JOG='JG', RUN='JR', SPRINT='JS', BW_JOG='W4',
+             HIT_R='HR', STAGGER='ST', PARRIED='PD', DOWN='KD', DG_IDLE='B0', DG_RUN='DR', DG1='B1', DG2='B2', DG3='B3',
+             BW_IDLE='W0', BW_WALK='W1', BW_RUN='W3', BW_SPRINT='W4', BW_DRAW='WS', BW_STOW='WG', BW_RELAX='WD', WALK='J1', JOG='J2', RUN='J3', SPRINT='J4', BW_JOG='W2',
+             SH_WALK='X1', SH_JOG='X2', SH_RUN='X3', SH_SPRINT='X4', SH_STAND='XS', TW_STAND='TS',
              TW_IDLE='TI', TW_WALK='T1', TW_JOG='T2', TW_RUN='T3', TW_SPRINT='T4', TW_GUARD='TG', TW_GUARD_HIT='TH', TW_PARRY='TP',
              TW_HOP='TB', TW_HIT='TL', TW_HIT_R='TR', TW_STAGGER='TQ', TW_KICK='TK', TW_JUMP='TJ', TW_FALL='TF', TW_LAND='TN', TW_RELAX='TD',
              TW1='S1', TW2='S2', TW3='S3', TWPOWER='SP', TWDASH='SD', TWTHRUST='SE', TH1='H1', TH2='H2', TH3='H3', THPOWER='HP')

@@ -4,7 +4,8 @@ verde de manga bufante, avental, sobressaia presa dos lados e saia de baixo). Fe
 costurado e simulado em cima do corpo; textura de 256 x 256 pintada a partir da simulacao.
 
 A saia vai numa malha separada, com ossos proprios: 16 cadeias em volta da cintura, 4 trechos em cada uma (src/saia.h). O jogo mexe nelas:
-a saia pende da cintura, as pernas a empurram por dentro e ela balanca com o passo.
+a saia pende da cintura, as pernas a empurram por dentro e ela balanca com o passo. As mulheres das vilas usam malhas mais leves (VILA): de
+perto com a mesma saia, de longe com ela presa na bacia e nas coxas.
 Maos e capuz saem da roupa de linho que ja esta no jogo (src/outfit_data_f.c).
 
 Uso: python3 tools/vestidos.py [dir_src]        (depois de build_maos.py, corta_pescocos.py e patch_capuz.py)"""
@@ -141,6 +142,7 @@ def inteiro(q, ix):
         o.Pb = np.vstack([q.Pb, q.Pb * sx])[fi]
     if getattr(q, "baixa", None) is not None:
         o.baixa = (iv[np.vstack([q.baixa[0], q.baixa[0][:, [0, 2, 1]] + n])], np.vstack([q.baixa[1], q.baixa[1][:, [0, 2, 1]]]))
+    o.leves = [(iv[np.vstack([t, t[:, [0, 2, 1]] + n])], np.vstack([a, a[:, [0, 2, 1]]])) for t, a in getattr(q, "leves", ())]
     ok = pp.drop_small(o.P, o.T); o.T, o.A, o.isl, o.side = o.T[ok], o.A[ok], o.isl[ok], o.side[ok]; o.N = geo.vnormals(o.P, o.T); return o
 
 
@@ -561,7 +563,7 @@ def saia_grade(c, nome, r, barra, topo, larg, ncol, alturas, molda=None, dens=0.
     if np.abs(G[:, 0, 0]).max() < 0.02:
         G[:, 0, 0] = 0
     fo = G - [0, 0, c.zc]; fo[..., 1] = 0; q = pp.grid(nome, G, np.stack([T * larg, -S], -1), fo, nome, mu=np.stack([T, S], -1), dens=dens, two=True); q.N = geo.vnormals(q.P, q.T); F = fo.reshape(-1, 3); e = q.T; fn = np.cross(q.P[e[:, 1]] - q.P[e[:, 0]], q.P[e[:, 2]] - q.P[e[:, 0]])
-    q.grade_ = (nl, nc); s_ = np.sign((q.N * F).sum(1).reshape(nl, nc).sum(0)); lado = np.sign((q.N * F).sum()); q.N = q.N * lado; q.T, q.A = malha_grade(nl, nc, q.N, G); ar.baixa(q, linhas, escolhe(G[4:], ncol, 1, nas_cadeias(G, c.zc, 4, mais)), dobra=False); T_, A_ = q.baixa; q.baixa = lado_certo(q, T_, A_); q.Pb = q.P.copy(); return q
+    q.grade_ = (nl, nc); s_ = np.sign((q.N * F).sum(1).reshape(nl, nc).sum(0)); lado = np.sign((q.N * F).sum()); q.N = q.N * lado; q.T, q.A = malha_grade(nl, nc, q.N, G); q.linhas_, q.colunas_ = linhas, escolhe(G[4:], ncol, 1, nas_cadeias(G, c.zc, 4, mais)); ar.baixa(q, q.linhas_, q.colunas_, dobra=False); T_, A_ = q.baixa; q.baixa = lado_certo(q, T_, A_); q.Pb = q.P.copy(); return q
 
 
 def monotono(a):
@@ -670,7 +672,7 @@ def avental(c, por_baixo, L, larg0, larg1, nl=65, nc=17):
     for i in range(nl):
         w = 0.5 * (larg0 + (larg1 - larg0) * s[i] / L); r = R[i]; x = np.c_[np.sin(a) * r, np.cos(a) * r]; d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(x, axis=0), axis=1))]; ai = np.interp(T * w, d, a); ri = np.interp(ai, a, r) + 0.0042 * np.cos(2 * np.pi * (T * w / 0.047 + 0.5 * np.sin(T * 5))) * np.exp(-s[i] / 0.13) * float(sst(0.012, 0.055, s[i])); G[i] = np.c_[np.sin(ai) * ri, np.full(nc, y[i]), c.zc + np.cos(ai) * ri]
     G[:, 0, 0] = 0; t_, s_ = np.meshgrid(T, s); w = 0.5 * (larg0 + (larg1 - larg0) * s_ / L); fo = G - [0, 0, c.zc]; fo[..., 1] = 0; q = pp.grid("avental", G, np.stack([t_ * w, -s_], -1), fo, "avental", dens=0.95, two=True); N = geo.vnormals(q.P, q.T); q.N = N * np.where((N * fo.reshape(-1, 3)).sum(1) < 0, -1, 1)[:, None]; q.grade_ = (nl, nc)
-    ar.baixa(q, [0] + [int(np.argmin(np.abs(y - v))) for v in (1.050, 0.975, 0.900, 0.790, 0.680)] + [nl - 1], sorted({0, 3, nc - 1} | set(nas_cadeias(G, c.zc, 24))), dobra=False); q.Pb = q.P.copy(); return q
+    q.linhas_, q.colunas_ = [0] + [int(np.argmin(np.abs(y - v))) for v in (1.050, 0.975, 0.900, 0.790, 0.680)] + [nl - 1], sorted({0, 3, nc - 1} | set(nas_cadeias(G, c.zc, 24))); ar.baixa(q, q.linhas_, q.colunas_, dobra=False); q.Pb = q.P.copy(); return q
 
 
 def raio_fora(P, T, zc, dentro=False):
@@ -827,10 +829,10 @@ def monta(nome, c, log=print):
     fora = np.vstack([q.P for q in feitas]); fora = np.vstack([fora, fora * [-1, 1, 1]]); az = np.round(np.arctan2(fora[:, 0], fora[:, 2] - c.zc) / 0.10); yy = np.round(fora[:, 1] / 0.02); rr = np.hypot(fora[:, 0], fora[:, 2] - c.zc); ch = az * 1000 + yy; u, iv = np.unique(ch, return_inverse=True); mx = np.zeros(len(u)); np.maximum.at(mx, iv.ravel(), rr)
     rig = Cadeias(nome, c.zc, fora[rr > mx[iv.ravel()] - 0.045])
     for k, q in enumerate(feitas):
-        q.W = rig.pesos(q.P); nm = q.name; q = inteiro(q, rig.ix); q.name = nm; feitas[k] = q; sa.append(q)
+        q.leves = grades_leves(q, c.zc, nome); q.W = rig.pesos(q.P); nm = q.name; q = inteiro(q, rig.ix); q.name = nm; feitas[k] = q; sa.append(q)
     surf = Surf([(q.P, q.T) for q in feitas] + [(cor_.P, cor_.T)])
     if nome == "campo":
-        LA, l0, l1 = 0.462, 0.290, 0.430; tudo_ = Surf([(q.P, q.T) for q in feitas]); q = avental(c, (tudo_.P, tudo_.T), LA, l0, l1); q.W = rig.pesos(q.P); q = inteiro(q, rig.ix); q.name = "avental"; mats["avental"] = avental_mat(cor["avental"], LA, l0, l1)
+        LA, l0, l1 = 0.462, 0.290, 0.430; tudo_ = Surf([(q.P, q.T) for q in feitas]); q = avental(c, (tudo_.P, tudo_.T), LA, l0, l1); q.leves = grades_leves(q, c.zc, nome); q.W = rig.pesos(q.P); q = inteiro(q, rig.ix); q.name = "avental"; mats["avental"] = avental_mat(cor["avental"], LA, l0, l1)
         sa.append(q); feitas.append(q); surf = Surf([(q.P, q.T) for q in feitas] + [(cor_.P, cor_.T)])
 
     # ---- cinto: por cima do franzido
@@ -947,14 +949,14 @@ def constroi(nome, log=print):
             p.P = p.Pb
     for p in ps:
         p.lods = [p.lod[:2], None, None]
-    S = bc.com_juntas(c.S, c.B.sk); X = np.diag([-1.0, 1, 1, 1]); g, err = bc.game_arrays(ps, q, S, "vestido", X @ S[c.ix] @ X); g = dict(pos=g["pos"], nrm=g["nrm"], b=g["b"], w=g["w"], uv=g["uv"], col=g["col"], tri=g["tri"][0], flg=g["flg"][0])
+    S = bc.com_juntas(c.S, c.B.sk); X = np.diag([-1.0, 1, 1, 1]); g, err = bc.game_arrays(ps, q, S, "vestido", X @ S[c.ix] @ X); pecas_ = np.repeat(bc.game_arrays.pecas[0], [t[0] for t in bc.game_arrays.pecas[1]]); g = dict(pos=g["pos"], nrm=g["nrm"], b=g["b"], w=g["w"], uv=g["uv"], col=g["col"], tri=g["tri"][0], flg=g["flg"][0])
 
     def junta(T, uv=None):                                       # pedacos que ja vem do jogo
         u, iv = np.unique(T, return_inverse=True); n = len(g["pos"])
         for k, v in (("pos", jogo["P"][u]), ("nrm", jogo["N"][u]), ("b", jogo["b"][u]), ("w", jogo["w"][u]), ("uv", np.zeros((len(u), 2)) if uv is None else uv), ("col", jogo["C"][u]), ("tri", iv.reshape(-1, 3) + n)):
             g[k] = np.concatenate([g[k], v])
     junta(jogo["T"][jogo["maos"]]); g["flg"] = np.r_[g["flg"], jogo["F"][jogo["maos"]]]; g["nv0"], g["nt0"] = len(g["pos"]), len(g["tri"]); f = jogo["F"][jogo["capuz"]]; Tc = jogo["T"][jogo["capuz"]]; junta(Tc[f & 64 > 0], cap.auv); junta(Tc[f & 64 == 0]); g["flg"] = np.r_[g["flg"], f[f & 64 > 0], f[f & 64 == 0]]
-    s = malha_saia(sa, rig, q); log("%s: corpo %d triangulos (+%d do capuz), %d vertices; saia %d triangulos, %d vertices; %.0f texels/m; volta ao bind %.2g mm" % (nome, g["nt0"], len(g["tri"]) - g["nt0"], len(g["pos"]), len(s["tri"]), len(s["pos"]), at.D, err * 1000)); iS = lambda o: np.linalg.inv(S[c.B.idx[o]]); return dict(corpo=g, saia=s, rig=rig, idx=idx, pal=pal, img=q, ps=ps, sa=sa, base=iS("spine_01"), pel=iS("pelvis")[:3, :3] @ [0, -1.0, 0], es=esferas(c, S, ps))
+    s = malha_saia(sa, rig, q); log("%s: corpo %d triangulos (+%d do capuz), %d vertices; saia %d triangulos, %d vertices; %.0f texels/m; volta ao bind %.2g mm" % (nome, g["nt0"], len(g["tri"]) - g["nt0"], len(g["pos"]), len(s["tri"]), len(s["pos"]), at.D, err * 1000)); v = vila(nome, c, S, g, pecas_, sa, rig, jogo, q, log); iS = lambda o: np.linalg.inv(S[c.B.idx[o]]); return dict(vila=v, corpo=g, saia=s, rig=rig, idx=idx, pal=pal, img=q, ps=ps, sa=sa, base=iS("spine_01"), pel=iS("pelvis")[:3, :3] @ [0, -1.0, 0], es=esferas(c, S, ps))
 
 
 # ---------------------------------------------------------------- src/vestido_data.c
@@ -998,6 +1000,123 @@ def soltas(rig, F, es):
     return out
 
 
+# ---------------------------------------------------------------- malhas leves: as mulheres das vilas
+
+# corpo: triangulos de perto e de longe, sem as maos. Cada peca em grade da saia: (linhas, colunas de meia volta) de perto e de longe, escolhidas
+# entre as que a malha da heroina usa. tiras: triangulos do que pende do cinto (0 = nao vai). As pernas por baixo da saia nao vao
+VILA = dict(azul=dict(corpo=(1230, 340), saia=(((0, 1, 2, 3, 4, 5), 19), ((0, 1, 2, 4, 5), 10)), tiras=dict(rabicho=(40, 10))),
+            campo=dict(corpo=(1330, 400), saia=(((0, 1, 2, 3, 4, 5), 19), ((0, 1, 2, 4, 5), 10)), saia2=(((0, 2, 3), 15), ((0, 3), 10)), avental=(((0, 1, 3, 4, 6), 9), ((0, 2, 4, 6), 3)),
+                       tiras=dict(rabicho=(28, 8), bolsa=(56, 14), aba=(34, 8), ponteira=(12, 0))))
+VILA_SEM = (("meias", "borda_pe"), ("meias", "borda_pe", "cadarco", "volta", "fivela", "vivo_d", "vivo_c"))      # pecas que nao vao: de perto, de longe
+# regioes para tingir (SkinLook.armor em game.c): 1 botas, 2 avental, 3 saia, 4 cinto e couro, 5 camisa, 6 corpete, 7 metal
+VILA_REG = dict(botas=1, cano=1, avental=2, saia=3, saia2=3, cinto=4, volta=4, cadarco=4, rabicho=4, bolsa=4, aba=4, camisa=5, manga=5, punho=5, gola=5, corpete=6, vivo_d=6, vivo_c=6, fivela=7, ponteira=7)
+
+
+def grades_leves(q, zc, nome):
+    """[(T, A) de perto, (T, A) de longe] de uma peca da saia em grade, com menos linhas e colunas"""
+    G = q.P.reshape(*q.grade_, 3); cs = list(q.colunas_); nas = [cs.index(j) for j in nas_cadeias(G, zc, 4) if j in cs]; b, out = q.baixa, []; hero = np.zeros(len(q.P), bool); hero[b[0].ravel()] = True
+    for lin, ncol in VILA[nome][q.name]:
+        k = escolhe(G[4:][:, cs], ncol, 1, nas if ncol > len(nas) else ()); ar.baixa(q, [q.linhas_[i] for i in lin], [cs[i] for i in k], dobra=False); T, A = lado_certo(q, *q.baixa)
+        if q.name == "saia" and nome == "campo":                 # embaixo do avental
+            az = np.abs(np.arctan2(q.P[:, 0], q.P[:, 2] - zc)); f = ((q.P[:, 1] > 0.73) & (az < 0.62))[T].all(1); T, A = T[~f], A[~f]
+        out.append((T, A))
+    q.baixa = b; return out
+
+
+def saia_leve(nome, sa, zc, nivel, gap):
+    """pecas da saia para as vilas: [(peca, T, A, P)], cada camada por fora da de baixo"""
+    por = {q.name: q for q in sa}; out = {}
+    for n in ("saia2", "saia", "avental", "rabicho", "bolsa", "aba", "ponteira"):
+        if n not in por:
+            continue
+        q = por[n]; P = q.P.copy(); al = VILA[nome]["tiras"].get(n, (0, 0))[nivel]
+        if getattr(q, "leves", None):
+            T, A = q.leves[nivel]
+        elif al == 0:
+            continue
+        else:
+            T, A = q.lod[:2]
+            if al < len(T):
+                T, A, _ = geo.decimate(q.P, T, A, al, seam_w=4.0 if nivel == 0 else 0.5)
+        baixo = dict(saia=("saia2",), avental=("saia",), rabicho=("avental", "saia")).get(n, ())
+        for m in baixo:
+            if m in out:
+                P, _ = separa(P, T, (out[m][3], out[m][1]), zc, gap * {"rabicho": 0.7, "avental": 1.8 if nivel else 1.0}.get(n, 1.0))
+        out[n] = (q, T, A, P)
+    if nivel:                                                    # de longe ela nao abre com o passo: a barra ja vai um pouco mais aberta
+        for n, (q, T, A, P) in out.items():
+            k = 1 + 0.07 * sst(0.25, 0.95, (CINTO - P[:, 1:2]) / 0.95); out[n] = (q, T, A, np.c_[P[:, :1] * k, P[:, 1:2], zc + (P[:, 2:] - zc) * k])
+    return list(out.values())
+
+
+def junta_pecas(lista, img, extra):
+    """[(peca, T, A, P)] -> vertices unicos, triangulos, marcas e regioes; extra(peca, P, N, p) -> pos, nrm, ossos, pesos"""
+    blur = np.clip(np.stack([cv2.GaussianBlur(np.asarray(img, np.float32)[..., k], (0, 0), 1.2) for k in range(3)], -1), 0, 255); G = {k: [] for k in ("pos", "nrm", "b", "w", "uv", "col", "tri", "flg", "reg")}; off = 0
+    for q, T, A, P in sorted(lista, key=lambda v: (v[0].uv is None, v[0].flags & 32)):
+        tex = q.uv is not None; u, iv = np.unique(np.c_[T.ravel(), A.ravel() if tex else np.zeros(T.size, int)], axis=0, return_inverse=True); p, a = u.T; pos, nrm, b, w = extra(q, P, q.lod[2], p); uv = q.auv[a] if tex else np.zeros((len(p), 2)); xy = np.clip((uv * 256).astype(int), 0, 255)
+        for k, v in (("pos", pos), ("nrm", nrm), ("b", b), ("w", w), ("uv", uv), ("col", blur[xy[:, 1], xy[:, 0]] if tex else q.col[p]), ("tri", iv.reshape(-1, 3) + off), ("flg", np.full(len(T), (64 if tex else 0) | (q.flags & 32))), ("reg", np.full(len(T), VILA_REG[q.name]))):
+            G[k].append(v)
+        off += len(p)
+    return {k: np.concatenate(v) for k, v in G.items()}
+
+
+def no_corpo(c, S, zc):
+    """extra de junta_pecas para a saia de longe: sem ossos proprios. De cima para baixo ela passa do cinto para a bacia e, perto da barra, metade
+    acompanha a coxa do lado dela: o passo leva o pano sem conta nenhuma"""
+    ix = c.B.idx
+
+    def f(q, P, N, p):
+        X, n = P[p], len(p); t = np.clip((CINTO - X[:, 1]) / 0.95, 0, 1); r = np.maximum(np.hypot(X[:, 0], X[:, 2] - zc), 1e-6); lado = np.clip(np.abs(X[:, 0]) / r / 0.62, 0, 1); w = 0.50 * sst(0.14, 0.85, t) * lado; cinto = 1 - sst(0.005, 0.10, t); b = np.full((n, 2), ix["pelvis"]); k = cinto > 0.02
+        b[:, 1] = np.where(k, ix["spine_01"], np.where(X[:, 0] >= 0, ix["thigh_l"], ix["thigh_r"])); w1 = np.where(k, cinto, w); w0 = np.round((1 - w1) * 255); f_ = (w0 / 255)[:, None, None]; M = S[b[:, 0]] * f_ + S[b[:, 1]] * (1 - f_)
+        return np.linalg.solve(M, np.c_[X, np.ones(n)][..., None])[:, :3, 0], nrmz(np.einsum("nji,nj->ni", S[ix["pelvis"]][None, :3, :3].repeat(n, 0), N[p])), b, w0
+    return f
+
+
+def pes_juntos(c, S, g):
+    """de longe a saia nao abre atras para o pe que fica no fim do passo: os pes dao menos de meio passo, embaixo dela"""
+    b, w = g["b"].astype(int), g["w"] / 255.0; M = S[b[:, 0]] * w[:, None, None] + S[b[:, 1]] * (1 - w)[:, None, None]; P = np.einsum("nij,nj->ni", M, np.c_[g["pos"], np.ones(len(b))]); b2 = np.c_[np.where(w >= 0.5, b[:, 0], b[:, 1]), np.full(len(b), c.B.idx["pelvis"])]; w2 = np.full(len(b), 110)
+    f = (w2 / 255.0)[:, None, None]; M = S[b2[:, 0]] * f + S[b2[:, 1]] * (1 - f); return dict(g, pos=np.linalg.solve(M, P[..., None])[:, :3, 0], b=b2, w=w2)
+
+
+def corpo_leve(nome, g, pecas_, img, log=print):
+    """corpete, camisa, mangas, cinto e botas com menos triangulos, na ordem que menos muda a aparencia (tools/refaz_niveis.py)"""
+    import niveis
+    import refaz_niveis as rn
+    r = rn.Roupa.__new__(rn.Roupa); r.nome = nome; r.P, r.N, r.C, r.B, r.w, r.uv = g["pos"].astype(float), g["nrm"].astype(float), g["col"].astype(float), g["b"].astype(int), g["w"] / 255.0, g["uv"].astype(float); r.tex = np.asarray(img, np.float32)
+    _, r.um, iv = np.unique(np.round(r.P, 5), axis=0, return_index=True, return_inverse=True); r.solda = iv.ravel(); n = len(pecas_); T, F = g["tri"][:n].astype(int), g["flg"][:n].astype(int); R = np.array([VILA_REG.get(x, 0) for x in pecas_]); z = np.load(os.path.join(HERE, "poses_corpo.npz"))["f"]; Ps = [r.P] + [r.em_pose(M)[0] for M in z]; r.niv = {}
+    nada = lambda r, T, F: np.zeros(len(T), bool); out = {}
+    for l in (1, 2):                                             # um nivel por vez: de longe vao menos pecas
+        k = ~np.isin(pecas_, VILA_SEM[l - 1]); t, f, q = T[k], F[k], R[k]; lam = 0.6 if l == 1 else 0.35; r.cont = [(len(r.P), len(t))]
+        a = rn.reduz(r, t, f, q, VILA[nome]["corpo"][l - 1], Ps, np.ones((len(t), len(niveis.AM))), lam); r.niv = {0: [t, f, q], l: list(a)}; out[l] = rn.refaz(r, "f", voltas=(4, 5), diz=False, pele_do_pescoco=nada, mais=(0, 0))[l]
+    return out
+
+
+def maos_leves():
+    """as maos das roupas que as mulheres das vilas ja usam: {nivel: T}, com os vertices da roupa de linho"""
+    t = open(os.path.join(SRC, "outfit_data_f.c")).read(); le = lambda n: np.array([int(x) for x in re.findall(r"\d+", re.search(r" of_f_linen_%s\[\d+\][^=]*= \{(.*?)\};" % n, t, re.S).group(1))]); P = do_jogo()["P"]; out = {}
+    for l in (1, 2):
+        T, F = le("tri%d" % l).reshape(-1, 3), le("flg%d" % l); T = T[F == 8]; out[l] = T[np.abs(P[T][:, :, 0].mean(1)) > 0.45]
+    return out
+
+
+def vila(nome, c, S, g, pecas_, sa, rig, jogo, img, log=print):
+    """-> corpo (perto e longe, a de longe ja com a saia) e a saia de perto, com os ossos das cadeias"""
+    zc = rig.zc; niv = corpo_leve(nome, g, pecas_, img, log); perto, longe = saia_leve(nome, sa, zc, 0, 0.0085), saia_leve(nome, sa, zc, 1, 0.0190); maos = maos_leves()
+
+    def cadeia(q, P, N, p):
+        o, w = bc.top2(q.W); return P[p], N[p], o[p], w[p]
+    s1, s2 = junta_pecas(perto, img, cadeia), junta_pecas(longe, img, no_corpo(c, S, zc)); G = {k: [] for k in ("pos", "nrm", "b", "w", "uv", "col")}; off = 0; tri, flg, reg = {1: [], 2: []}, {1: [], 2: []}, {1: [], 2: []}
+    g = {k: g[k] for k in ("pos", "nrm", "b", "w", "uv", "col")}; pe = niv[2][2] == 1; pes = tuple(v[pe] for v in niv[2]); niv[2] = tuple(v[~pe] for v in niv[2])
+    for fonte, listas in ((g, niv), (pes_juntos(c, S, g), {2: pes}), (dict(pos=jogo["P"], nrm=jogo["N"], b=jogo["b"], w=jogo["w"], uv=np.zeros((len(jogo["P"]), 2)), col=jogo["C"]), {l: (t, np.full(len(t), 8), np.zeros(len(t), int)) for l, t in maos.items()}), (s2, {2: (s2["tri"], s2["flg"], s2["reg"])})):
+        u = np.unique(np.concatenate([v[0].ravel() for v in listas.values()])); rm = np.zeros(len(fonte["pos"]), int); rm[u] = np.arange(len(u)) + off; off += len(u)
+        for k in G:
+            G[k].append(fonte[k][u])
+        for l, (t, f, q) in listas.items():
+            tri[l].append(rm[t]); flg[l].append(f); reg[l].append(q)
+    G = {k: np.concatenate(v) for k, v in G.items()}; j = lambda d: {l: np.concatenate(v) for l, v in d.items()}; G["tri"], G["flg"], G["reg"] = j(tri), j(flg), j(reg)
+    log("%s nas vilas: perto %d triangulos + saia %d, longe %d (%d da saia), %d vertices" % (nome, len(G["tri"][1]), len(s1["tri"]), len(G["tri"][2]), len(s2["tri"]), len(G["pos"]))); return G, s1
+
+
 def escreve(arq, res):
     carr = bc.carr
     ln = ["/* GERADO por tools/vestidos.py. Nao editar a mao.", "   Vestidos da heroina: pano simulado em cima do corpo, textura de 256x256 pintada a partir da simulacao. A saia e uma malha a parte, com ossos",
@@ -1005,16 +1124,24 @@ def escreve(arq, res):
 
     def malha(n, g):
         ln.append(st(carr(n + "_pos", "float", g["pos"], 12, "%.5ff")))
-        for f, ty, a in (("nrm", "signed char", np.clip(np.round(g["nrm"] * 127), -127, 127)), ("wb", "unsigned char", g["b"]), ("ww", "unsigned char", g["w"]), ("vcol", "unsigned char", np.clip(np.round(g["col"]), 0, 255)), ("uv", "unsigned short", np.clip(np.round(g["uv"] * 32768), 0, 32768)), ("tri", "unsigned short", g["tri"]), ("flg", "unsigned char", g["flg"]), ("reg", "unsigned char", np.zeros(len(g["tri"])))):
+        for f, ty, a in (("nrm", "signed char", np.clip(np.round(g["nrm"] * 127), -127, 127)), ("wb", "unsigned char", g["b"]), ("ww", "unsigned char", g["w"]), ("vcol", "unsigned char", np.clip(np.round(g["col"]), 0, 255)), ("uv", "unsigned short", np.clip(np.round(g["uv"] * 32768), 0, 32768)), ("tri", "unsigned short", g["tri"]), ("flg", "unsigned char", g.get("flg")), ("reg", "unsigned char", g.get("reg", np.zeros(len(g["pos"]) if g["tri"] is None else len(g["tri"]))))):
+            if g["tri"] is None and f in ("tri", "flg", "reg"):
+                continue
             ln.append(st(carr(n + "_" + f, ty, np.asarray(a).astype(int))))
     linha = lambda n, nv, nt, fim="": "{ %d, %d, %s_pos, %s_nrm, %s_wb, %s_ww, %s_tri, 0, %s_flg, %s_reg, 0, 0, 0, 0, 0, 0, 0, 0, 0, %s_vcol, %s_uv%s }" % (nv, nt, n, n, n, n, n, n, n, n, n, fim)
     for nome, r in res:
         n = "vs_" + nome; g, s, rig = r["corpo"], r["saia"], r["rig"]; malha(n, g); malha(n + "_saia", s); nv, nt = len(g["pos"]), len(g["tri"]); num = lambda a: ", ".join("%.5ff" % v for v in np.asarray(a).ravel())
-        ln += ["const SkinMesh %s[4] = {" % n, "    %s," % linha(n, g["nv0"], g["nt0"]), "    { 0 },", "    { 0 },", "    %s," % linha(n, nv, nt), "};"]
+        vg, vs = r["vila"]; m = n + "_v"; malha(m, dict(vg, tri=None)); nl = len(vg["pos"])
+        for l in (1, 2):
+            for f, ty in (("tri", "unsigned short"), ("flg", "unsigned char"), ("reg", "unsigned char")):
+                ln.append(st(carr("%s_%s%d" % (m, f, l), ty, vg[f][l].astype(int), 24 if f == "tri" else 48)))
+        malha(n + "_saia1", vs); leve = lambda l: "{ %d, %d, %s_pos, %s_nrm, %s_wb, %s_ww, %s_tri%d, 0, %s_flg%d, %s_reg%d, 0, 0, 0, 0, 0, 0, 0, 0, 0, %s_vcol, %s_uv }" % (nl, len(vg["tri"][l]), m, m, m, m, m, l, m, l, m, l, m, m)
+        ln += ["const SkinMesh %s[4] = {      /* heroina, morador de perto, de longe (com a saia), heroina de capuz */" % n, "    %s," % linha(n, g["nv0"], g["nt0"]), "    %s," % leve(1), "    %s," % leve(2), "    %s," % linha(n, nv, nt), "};"]
         ln += ["static const SaiaRig %s_rig = {" % n, "    %.5ff," % rig.zc, "    { %s }," % num(rig.y), "    { " + ",\n      ".join("{ %s }" % num(q) for q in rig.r) + " },", "    { " + ",\n      ".join("{ %s }" % num(q) for q in folgas(s, rig)) + " },", "    { %s }," % num(r["base"][:3]), "    { %s }," % num(r["pel"]), "    { " + ",\n      ".join("{ { %s }, %.4ff, %d }" % (num(p), q, i) for i, p, _, q in r["es"]) + " },", "    { " + ",\n      ".join("{ %s }" % num(q) for q in soltas(rig, folgas(s, rig), r["es"])) + " },", "};"]
-        ln.append("const SkinMesh %s_saia = %s;" % (n, linha(n + "_saia", len(s["pos"]), len(s["tri"]), ", .saia = &%s_rig" % n))); v = r["pal"].astype(int); v = v[:, 0] | (v[:, 1] << 8) | (v[:, 2] << 16) | (0x80 << 24); ln.append(st(carr(n + "_pal", "unsigned int", v, 8, "0x%08x")))
-        ln.append(carr(n + "_img", "unsigned char", r["idx"], 64).replace("const unsigned", "static const unsigned", 1).replace("] = {", "] __attribute__((aligned(64))) = {", 1)); ln.append("const TexImage %s_tex = { 256, 256, %s_img, %s_pal, { 0, 0, 0 }, 141.0f, 0 };" % (n, n, n)); ln.append("")
-    ln += ["const OutfitDef vestido_def[N_VESTIDOS] = { %s };" % ", ".join("{ vs_%s, &vs_%s_tex, &vs_%s_saia }" % (n, n, n) for n, _ in res)]
+        ln.append("const SkinMesh %s_saia = %s;" % (n, linha(n + "_saia", len(s["pos"]), len(s["tri"]), ", .saia = &%s_rig" % n))); ln.append("const SkinMesh %s_saia1 = %s;" % (n, linha(n + "_saia1", len(vs["pos"]), len(vs["tri"]), ", .saia = &%s_rig" % n))); v = r["pal"].astype(int); v = v[:, 0] | (v[:, 1] << 8) | (v[:, 2] << 16) | (0x80 << 24); ln.append(st(carr(n + "_pal", "unsigned int", v, 8, "0x%08x")))
+        o1 = bc.CAB * 2 + 65536; o2 = o1 + 16384 + bc.CAB; o3 = o2 + 4096 + bc.CAB; ln.append(carr(n + "_gs", "unsigned char", bc.bloco_gs(r["idx"].astype(np.uint8), r["pal"], r["img"]), 64).replace("const unsigned", "static unsigned", 1).replace("] = {", "] __attribute__((aligned(64))) = {", 1))
+        ln.append("const TexImage %s_tex = { 256, 256, %s_gs + %d, %s_pal, { %s_gs + %d, %s_gs + %d, %s_gs + %d }, 141.0f, %s_gs };" % (n, n, bc.CAB, n, n, o1, n, o2, n, o3, n)); ln.append("")
+    ln += ["const OutfitDef vestido_def[N_VESTIDOS] = { %s };" % ", ".join("{ vs_%s, &vs_%s_tex, &vs_%s_saia, &vs_%s_saia1 }" % (n, n, n, n) for n, _ in res)]
     open(arq, "w").write("\n".join(ln) + "\n")
 
 
