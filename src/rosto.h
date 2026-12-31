@@ -17,6 +17,7 @@ enum { ROSTO_PELE = 1, ROSTO_BARBA, ROSTO_CABELO };
 #define ROSTO_NB 40
 typedef struct {
     float c[3], ir[3], q0;           /* centro (x sempre do lado positivo), 1/raio em cada eixo, miolo parado */
+    float ifora, idesce;             /* 1/raio para o lado da orelha e para baixo (os do olho vao mais longe ali, para a pele descer sem degrau) */
     float d[3], s[3], g;             /* no miolo: quanto anda, quanto estica em volta do centro, quanto gira (seno) */
     int olho;                        /* 1 = move o olho; os outros nao mexem nele */
 } RostoB;

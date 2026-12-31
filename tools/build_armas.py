@@ -280,11 +280,12 @@ def maca():
 
 
 # ------------------------------------------------------------------ lugares (pose de bind): mao/antebraco do homem; cintura/costas; a mulher
-MAO, BACIA, ANTEBRACO, COSTAS = 34, 1, 9, 64                  # 64: acompanha a coluna (4); o jogo encosta ele no corpo (BO_ESCUDO em skin.h)
-T_MAO = np.array([-0.7705, 1.4505, 0.0]); T_BRACO = np.array([0.5600, 1.5090, -0.0700])
+MAO, BACIA, ANTEBRACO, COSTAS = 50, 1, 9, 64                  # 50: acompanha a mao direita (34), e a arma pode girar dentro dela (BO_ARMA em skin.h); 64: acompanha a coluna (4); o jogo encosta ele no corpo (BO_ESCUDO em skin.h)
+T_GUARDADA = np.array([-0.7705, 1.4505, 0.0]); T_BRACO = np.array([0.5600, 1.5090, -0.0700])
+T_MAO = dict(m=np.array([-0.8025, 1.4300, 0.0]), f=np.array([-0.7069, 1.3953, 0.0138]))      # meio do buraco da mao fechada (tools/build_maos.py)
 R_BAINHA = np.array([[0.0, 0.9569, 0.2904], [0.7950, 0.1762, -0.5804], [-0.6066, 0.2309, -0.7607]]); T_BAINHA = np.array([-1.1551, 1.4598, -0.6759])
 R_COSTAS = np.array([[0.0, 0.0, 1.0], [-0.9613, -0.2756, 0.0], [0.2756, -0.9613, 0.0]]); T_COSTAS = np.array([0.0700, 2.1828, 1.0515])
-F_MAO, F_BRACO = np.array([0.0656, -0.0372, 0.0138]), np.array([-0.0711, -0.0374, 0.0142])          # quanto muda na mulher
+F_BRACO = np.array([-0.0711, -0.0374, 0.0142])          # quanto muda na mulher
 F_BAINHA, F_COSTAS = np.array([-0.0570, -0.0173, -0.0027]), np.array([0.0, -0.0203, 0.0332])
 VIRA = np.array([[0.0, 0, 1], [0, 1, 0], [-1, 0, 0]])           # escudo de tabuas em pe nas costas
 
@@ -323,9 +324,9 @@ def pecas():
     """numero da parte (hero_x_eN) -> peca, osso, R, t"""
     o = {}
     for x in "mf":
-        dm, db, dq, dc = (0, 0, 0, 0) if x == "m" else (F_MAO, F_BRACO, F_BAINHA, F_COSTAS)
+        db, dq, dc = (0, 0, 0) if x == "m" else (F_BRACO, F_BAINHA, F_COSTAS)
         for n, na, f in ((3, 11, espada_ferro), (4, 12, espada_aco), (5, 13, machado), (6, 14, maca)):
-            so = f in (espada_ferro, espada_aco); o["hero_%s_e%d" % (x, n)] = (f(), MAO, np.eye(3), T_MAO + dm); o["hero_%s_e%d" % (x, na)] = (f(True) if so else f(), BACIA, R_BAINHA, R_BAINHA @ T_MAO + T_BAINHA + dq)
+            so = f in (espada_ferro, espada_aco); o["hero_%s_e%d" % (x, n)] = (f(), MAO, np.eye(3), T_MAO[x]); o["hero_%s_e%d" % (x, na)] = (f(True) if so else f(), BACIA, R_BAINHA, R_BAINHA @ T_GUARDADA + T_BAINHA + dq)
         for n, na, f in ((7, 17, escudo_madeira), (8, 18, escudo_ferro)):
             o["hero_%s_e%d" % (x, n)] = (f(), ANTEBRACO, np.eye(3), T_BRACO + db); o["hero_%s_e%d" % (x, na)] = (f(), COSTAS, R_COSTAS @ VIRA, R_COSTAS @ T_BRACO + T_COSTAS + dc)
     return o

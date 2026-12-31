@@ -31,6 +31,7 @@ typedef struct {
     const unsigned char *pelo;   /* nverts: quanto a cor do cabelo tinge a pele aqui: 4 bits de cima = couro cabeludo, de baixo = barba */
     const struct PeloRig_ *rig;  /* cabelo ou barba de perto: ossos proprios, que balancam (pelo.h), e a folha dos fios como imagem */
     int rosto;                   /* acompanha os ajustes de rosto (rosto.h): 0 nao, 1 pele e olhos, 2 barba, 3 cabelo */
+    const signed char *mus;      /* nverts*6 (corpo sem roupa): quanto o vertice anda (1/8 mm) e a normal muda (x127) com os musculos no maximo */
 } SkinMesh;
 
 /* Clipe de animacao. Dois formatos:
@@ -108,6 +109,12 @@ typedef enum { CLIP_IDLE, CLIP_WALK, CLIP_RUN, CLIP_ATTACK, CLIP_DEATH, CLIP_HIT
                CLIP_DG_IDLE, CLIP_DG1, CLIP_DG2, CLIP_DG3,
                /* arco na mao: parado em guarda, andando, trotando, correndo; sacar e guardar; parado descansando (sem inimigo por perto) */
                CLIP_BW_IDLE, CLIP_BW_WALK, CLIP_BW_RUN, CLIP_BW_SPRINT, CLIP_BW_DRAW, CLIP_BW_STOW, CLIP_BW_RELAX,
+               /* trote (entre andar e correr), sem e com o arco na mao */
+               CLIP_JOG, CLIP_BW_JOG,
+               /* arma nas duas maos (tools/duas.py): em guarda, andando, defendendo; espada; machado e maca */
+               CLIP_TW_IDLE, CLIP_TW_WALK, CLIP_TW_JOG, CLIP_TW_RUN, CLIP_TW_SPRINT, CLIP_TW_GUARD, CLIP_TW_GUARD_HIT, CLIP_TW_PARRY,
+               CLIP_TW_HOP, CLIP_TW_HIT, CLIP_TW_HIT_R, CLIP_TW_STAGGER, CLIP_TW_KICK, CLIP_TW_JUMP, CLIP_TW_FALL, CLIP_TW_LAND, CLIP_TW_RELAX,
+               CLIP_TW1, CLIP_TW2, CLIP_TW3, CLIP_TWPOWER, CLIP_TWDASH, CLIP_TWTHRUST, CLIP_TH1, CLIP_TH2, CLIP_TH3, CLIP_THPOWER,
                CLIP_COUNT } SkinClipId;
 
 /* estado de animacao de uma instancia, com transicao suave entre clipes */
@@ -121,6 +128,13 @@ typedef struct SkinAnim_ {
     float legs_w;
     float jaw;                   /* abertura da boca 0..1 (so modelos com mandibula) */
     float corpo[3];              /* fisico: quanto engrossam bracos e pernas, a largura e a fundura do tronco (0 = o do modelo). skin_init nao mexe */
+    float duas;                  /* 0..1: a mao esquerda presa no cabo da arma, logo atras da direita (heroi sem escudo) */
+    float gira;                  /* quanto o cabo da arma rodou dentro da mao direita (rad) */
+    /* opcional: SKIN_QF floats de quem usa. Quando um clipe entra no meio da mistura de outros dois, a pose daquele instante fica guardada
+       aqui e o novo parte dela (sem isto o corpo pulava). foto_on: 0 nao, 1 tirar, 2 em uso, 3 tirar com a que estava em uso no meio */
+    float *foto;
+    int foto_on, f_clip, f_prev;
+    float f_t, f_prev_t, f_blend;
 } SkinAnim;
 
 /* aparencia escolhida pelo jogador: tom de pele (multiplicador 0..1) e cor do cabelo */
@@ -134,7 +148,7 @@ typedef struct SkinAnim_ {
 enum { LM_IDADE, LM_SARDAS, LM_MAQUIAGEM, LM_CICATRIZ, LM_PINTURA, LM_TINTA, LM_N = 8 };
 /* semcolo: 1 = o corpo ja traz o peito e os ombros (roupa de baixo): os triangulos do colo da cabeca (regiao REG_COLO) nao aparecem */
 #define REG_COLO 15
-typedef struct { Col skin; Col hair; const Col *armor; Col under; Col iris; float couro, barba; const struct Rosto_ *rosto; int rv[3]; unsigned char marca[LM_N]; int semcolo; } SkinLook;
+typedef struct { Col skin; Col hair; const Col *armor; Col under; Col iris; float couro, barba; const struct Rosto_ *rosto; int rv[3]; unsigned char marca[LM_N]; int semcolo; int musculo; } SkinLook;      /* musculo: -5 a 5, nas malhas com SkinMesh.mus */
 
 /* partes dos modelos do heroi: 0 corpo (sem a cabeca), cabelo e barba (cabeca.h troca as malhas), depois os equipamentos */
 enum { HP_HAIR = 1, HP_BEARD, HP_MARCAS,                      /* HP_MARCAS: desenhos na pele do rosto (SkinLook.marca), so de perto */
@@ -152,8 +166,10 @@ enum { HP_HAIR = 1, HP_BEARD, HP_MARCAS,                      /* HP_MARCAS: dese
 
 /* ossos que nenhuma malha do corpo usa (pontas de dedo): servem ao arco (empunhadura, braco de cima, braco de baixo, corda), a flecha e a
    aljava. Quem desenha escreve a posicao deles em skin_bones() depois de animar */
-enum { BO_ARCO = 22, BO_CIMA = 26, BO_BAIXO = 30, BO_CORDA = 46, BO_FLECHA = 50, BO_ALJAVA = 54, BO_ESCUDO = 64 };
-/* BO_ESCUDO (ponta do pe direito, tambem livre): escudo nas costas. Sem ninguem escrever nele, acompanha a coluna, com espaco para o arco */
+enum { BO_ARCO = 22, BO_CIMA = 26, BO_BAIXO = 30, BO_CORDA = 46, BO_FLECHA = 50, BO_ALJAVA = 54, BO_ESCUDO = 64, BO_ARMA = BO_FLECHA };
+/* BO_ARMA: espada, machado e maca na mao direita (a flecha so aparece com elas guardadas); SkinAnim.gira roda a arma dentro da mao.
+   BO_ESCUDO (ponta do pe direito, tambem livre): escudo nas costas. Sem ninguem escrever nele, acompanha a coluna, com espaco para o arco */
+extern const float skin_pega[2][3];                    /* meio do cabo de uma arma na mao direita fechada, na pose de ligacao [homem, mulher]; na esquerda, x com o sinal trocado */
 extern const float escudo_perto[2][13];                 /* armas_data.c: como encostar o escudo em cada roupa */
 
 /* partes que usam a textura da cabeca */

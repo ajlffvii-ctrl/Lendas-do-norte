@@ -497,7 +497,7 @@ static int plant_candidate(int a, int b, int kind, float *ox, float *oz, float *
             x = clampf(x - gx * e, (float)floor_div(a, 4) * PG_CELL + 0.05f, (float)(floor_div(a, 4) + 1) * PG_CELL - 0.05f);
             z = clampf(z - gz * e, (float)floor_div(b, 4) * PG_CELL + 0.05f, (float)(floor_div(b, 4) + 1) * PG_CELL - 0.05f);
             y = world_height(x, z);
-            if (y < W_WATER - 0.75f || !plant_spot(x, z, y, kind)) return 0;
+            if (y < W_WATER - 0.75f || !plant_spot(x, z, y, kind) || road_dist(x, z) < 5.4f) return 0;      /* nem na cabeceira da ponte */
             *ox = floorf(x * 64.0f + 0.5f) / 64.0f; *oz = floorf(z * 64.0f + 0.5f) / 64.0f; *oy = (float)(short)(fmaxf(y + 0.04f, W_WATER - 0.03f) * 64.0f) / 64.0f;
             *omodel = TM_SEIXO1 + (int)(prand(&hh) * 1.99f);
             *os = (float)(unsigned char)((0.95f + 0.50f * prand(&hh)) * 128.0f) / 128.0f;
@@ -560,6 +560,7 @@ static int plant_candidate(int a, int b, int kind, float *ox, float *oz, float *
         } else { model = TM_BUSH1 + (int)(prand(&hh) * 2.99f); sc = 0.8f + 0.6f * prand(&hh); }
     }
     if (!plant_spot(x, z, y, kind)) return 0;
+    if (kind == PK_PEDRA && road_dist(x, z) < 2.2f + TREE_LOD(model * 2)->radius * sc) return 0;        /* as grandes nao entram na estrada */
     *ox = floorf(x * 64.0f + 0.5f) / 64.0f;   /* a posicao guardada no registro de 10 bytes */
     *oz = floorf(z * 64.0f + 0.5f) / 64.0f;
     *oy = (float)(short)(y * 64.0f) / 64.0f;
@@ -991,7 +992,7 @@ static void cerca_linha(int model, float x0, float z0, float x1, float z1)
 /* arvore posta a mao, com o tronco barrando a passagem */
 static void planta_fixa(float x, float z, int model, float esc)
 {
-    if (n_fixas >= MAX_FIXAS) return;
+    if (n_fixas >= MAX_FIXAS || road_dist(x, z) < 5.0f) return;                        /* nunca no meio da estrada */
     fixas[n_fixas].x = x; fixas[n_fixas].z = z; fixas[n_fixas].y = world_height(x, z); fixas[n_fixas].s = esc; fixas[n_fixas].model = (short)model;
     fixas[n_fixas].yaw = (unsigned char)(hash2((int)x, (int)z) * 255.0f); n_fixas++;
     add_block(x, z, 0.42f * esc);
@@ -1021,7 +1022,7 @@ static const float vila_cercas[][6] = {      /* vila, modelo, de, ate */
     { 3, PM_CERCA3, -23.4f, 1.6f, -23.6f, 9.6f }, { 3, PM_CERCA3, -23.6f, 9.6f, -16.0f, 9.8f } };
 static const float vila_arvores[][5] = {     /* vila, x, z, modelo, escala */
     { 0, -13.5f, -13.2f, TM_FRONDE2, 0.95f }, { 0, 8.6f, -17.4f, TM_FRONDE2, 0.90f }, { 0, 23.4f, -11.2f, TM_FRONDE1, 1.0f }, { 0, 15.4f, 21.5f, TM_FRONDE1, 1.0f }, { 0, -21.5f, 8.6f, TM_FRONDE1, 1.1f }, { 0, -27.0f, -20.5f, TM_PINE1, 1.0f }, { 0, 28.0f, 5.4f, TM_FRONDE2, 1.0f },
-    { 1, -12.6f, -9.4f, TM_PINE2, 1.1f }, { 1, 10.5f, -17.8f, TM_FRONDE2, 1.0f }, { 1, 25.6f, 3.4f, TM_PINE1, 1.05f }, { 1, -21.6f, -13.4f, TM_PINE1, 1.15f }, { 1, 2.0f, 17.6f, TM_FRONDE1, 1.0f }, { 1, -8.4f, 23.0f, TM_PINE1, 1.0f }, { 1, 9.6f, 25.6f, TM_PINE2, 1.2f }, { 1, -26.8f, 0.4f, TM_FRONDE1, 0.95f },
+    { 1, -12.6f, -9.4f, TM_PINE2, 1.1f }, { 1, 10.5f, -17.8f, TM_FRONDE2, 1.0f }, { 1, 27.0f, 14.5f, TM_PINE1, 1.05f }, { 1, -21.6f, -13.4f, TM_PINE1, 1.15f }, { 1, 2.0f, 17.6f, TM_FRONDE1, 1.0f }, { 1, -8.4f, 23.0f, TM_PINE1, 1.0f }, { 1, 9.6f, 25.6f, TM_PINE2, 1.2f }, { 1, -26.8f, 0.4f, TM_FRONDE1, 0.95f },
     { 2, -8.0f, -17.2f, TM_FRONDE1, 1.0f }, { 2, 8.0f, 22.6f, TM_FRONDE2, 1.05f }, { 2, -26.0f, 13.6f, TM_FRONDE1, 1.1f }, { 2, 4.8f, -20.4f, TM_FRONDE2, 1.0f },
     { 3, -9.6f, -17.0f, TM_FRONDE2, 0.95f }, { 3, 23.6f, 12.6f, TM_FRONDE1, 1.0f }, { 3, -17.4f, 15.6f, TM_PINE2, 1.0f }, { 3, 17.6f, -17.2f, TM_FRONDE2, 1.0f } };
 static void vilas_monta(void)
@@ -3556,44 +3557,36 @@ static int batch_back(int mesh, int b, const float *MV, int mir)
     return back * 10 > tot * 6;
 }
 
-/* um lote de cenario que encosta na camera (MV = modelo -> camera): a VU1 desenha as faces que estao todas na frente e o EE so as
-   que ela larga, recortadas */
-static void near_batch(int mesh, int b, const float *MV, int mir, int *begun, int chao)
+/* um lote de cenario que encosta na camera (MV = modelo -> camera): a VU1 desenha as faces que estao todas na frente e o EE so as que ela
+   larga, recortadas. Primeiro so as posicoes: a cor e a textura sao abertas para as poucas faces que passam pelo EE */
+static void near_batch(int mesh, int b, const float *MV, int *begun, int chao)
 {
     static VV vv[60];
     static unsigned char fora[60];
     static const unsigned char tq[2][3] = { { 1, 0, 2 }, { 1, 2, 3 } };       /* quadrilatero guardado 1 0 2 3 */
-    int n, quad, tex, i, t, q, nf = 0;
-    const float *v0 = vu1_batch_verts(mesh, b, &n, &quad, &tex), *v = v0;
+    int quad, tex, i, t, q, n = vu1_batch_view(mesh, b, MV, &vv[0].x, (int)(sizeof(VV) / sizeof(float)), &quad, &tex), nf = r_lote_fora(vv, n, fora);
     float k = inv_night();
-    (void)mir;   /* ee_tri_both nao precisa: um dos sentidos e a frente, espelhado ou nao */
-    for (i = 0; i < n; i++, v += 16) {
-        view_pt(&vv[i], MV, v[0], v[1], v[2]);
-        fora[i] = (unsigned char)!r_vu_inside(&vv[i]);
-        nf += fora[i];
-    }
+    if (nf < 0) return;                                    /* nada dele aparece */
     if (nf < n) {
         if (!*begun) { if (chao) vu1_begin_static(); else vu1_begin_skinned((const float (*)[12])MV, 1, 0.0f, 0, 0, 0, 0); *begun = 1; }
         vu1_draw_batch(mesh, b);
     }
     if (!nf) return;
-    for (i = 0; i < n; i++) if (fora[i]) fora[i] = 2;                          /* 2: fora; 1: ja pronto para o EE */
     for (i = 0; i < n; i += 3 + quad)
         for (t = 0; t <= quad; t++) {
+            VV p[3];
             int e[3];
             for (q = 0; q < 3; q++) e[q] = i + (quad ? tq[t][q] : q);
-            if (!((fora[e[0]] | fora[e[1]] | fora[e[2]]) & 2)) continue;       /* esta a VU1 desenhou */
+            if (!(fora[e[0]] | fora[e[1]] | fora[e[2]]) || (vv[e[0]].oc & vv[e[1]].oc & vv[e[2]].oc)) continue;      /* esta a VU1 desenhou, ou nao aparece */
             for (q = 0; q < 3; q++) {
-                VV *o = &vv[e[q]];
-                if (fora[e[q]] & 1) continue;
-                v = v0 + e[q] * 16;
-                o->r = v[8]; o->g = v[9]; o->b = v[10];
+                const float *v = vu1_batch_vert(mesh, b, e[q]);
+                VV *o = &p[q];
+                *o = vv[e[q]];
+                o->r = v[8]; o->g = v[9]; o->b = v[10]; o->u = o->v = 0.0f;
                 if (tex) { o->r += v[4] * k; o->g += v[5] * k; o->b += v[6] * k; o->u = v[12]; o->v = v[13]; }
-                else o->u = o->v = 0.0f;
                 r_vv_prep(o);
-                fora[e[q]] |= 1;
             }
-            ee_tri_both(&vv[e[0]], &vv[e[1]], &vv[e[2]], tex);
+            ee_tri_both(&p[0], &p[1], &p[2], tex);
         }
 }
 
@@ -3893,7 +3886,7 @@ void world_draw_terrain(void)
                     if (vz - r > 1.2f && fabsf(vx) + r < 3.0f * (vz - r) && fabsf(vy) + r < 3.0f * (vz - r)) {
                         if (!begun) { vu1_begin_static(); begun = 1; }
                         vu1_draw_batch(mesh, bb);
-                    } else near_batch(mesh, bb, V, 0, &begun, 1);
+                    } else near_batch(mesh, bb, V, &begun, 1);
                 }
             }
         }
@@ -3976,11 +3969,10 @@ static int vu_model(int vu, const float *MV, float s, float d, float radius, int
             if (!begun) { vu1_begin_skinned((const float (*)[12])MV, 1, 0.0f, 0, 0, 0, 0); begun = 1; }
             vu1_draw_batch(vu, b);
         } else {
-            int n, quad, tex;
-            vu1_batch_verts(vu, b, &n, &quad, &tex);
+            int tex = vu1_batch_tex(vu, b);
             /* folhas encostando na camera somem (como entrar na moita); a copa por cima dela continua */
             if (tex >= TX_LEAVES && tex <= TX_BUSHLEAF && z0 <= R_NEAR * 1.6f && vx * vx + vy * vy + vz * vz < (r + 0.3f) * (r + 0.3f)) continue;
-            if (dentro) ee_batch(vu, b, MV, mir); else near_batch(vu, b, MV, mir, &begun, 0);
+            if (dentro) ee_batch(vu, b, MV, mir); else near_batch(vu, b, MV, &begun, 0);
         }
     }
     return 1;

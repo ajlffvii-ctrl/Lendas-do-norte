@@ -403,6 +403,29 @@ const float *vu1_batch_verts(int mesh, int b, int *n, int *quad, int *tex)
     *n = hb->nverts; *quad = hb->quad; *tex = hb->tex;
     return meshes[mesh].verts + hb->start * 16;
 }
+int vu1_batch_tex(int mesh, int b)
+{
+    int n, q, t;
+    vu1_batch_verts(mesh, b, &n, &q, &t);
+    return t;
+}
+int vu1_batch_view(int mesh, int b, const float *MV, float *out, int passo, int *quad, int *tex)
+{
+    int n, i;
+    const float *v = vu1_batch_verts(mesh, b, &n, quad, tex);
+    for (i = 0; i < n; i++, v += 16, out += passo) {
+        out[0] = MV[0] * v[0] + MV[1] * v[1] + MV[2] * v[2] + MV[3];
+        out[1] = MV[4] * v[0] + MV[5] * v[1] + MV[6] * v[2] + MV[7];
+        out[2] = MV[8] * v[0] + MV[9] * v[1] + MV[10] * v[2] + MV[11];
+    }
+    return n;
+}
+const float *vu1_batch_vert(int mesh, int b, int i)
+{
+    int n, q, t;
+    const float *v = vu1_batch_verts(mesh, b, &n, &q, &t);
+    return v ? v + i * 16 : 0;
+}
 int vu1_room(int qw) { (void)qw; return vprof(); }
 
 /* ---------- desenho (VUDRAW): recorte da VU1, sem descarte de face traseira ---------- */
@@ -487,7 +510,7 @@ void vu1_draw_batch(int mesh, int b)
     if (m && begin_ok && b >= 0 && b < m->nb) draw_batch(m, b, begin_mat);
 }
 /* bloco com a luz, a tinta e os ossos de um personagem (vale ate o fim do quadro) */
-typedef struct { int n; float kd, t[4]; float m[VU1_MAX_BONES][12]; } HBloco;
+typedef struct { int n; float kd, t[4], noite[4]; float m[VU1_MAX_BONES][12]; } HBloco;      /* noite: a tinta na hora em que o bloco foi feito, com a luz dos lampioes na pessoa */
 static HBloco blocos[160];
 static int n_blocos;
 static const HBloco *bloco;
@@ -499,16 +522,20 @@ static const HBloco *bloco_novo(const float (*bone_view)[12], int nbones, float 
     k = &blocos[n_blocos++];
     k->n = nbones > VU1_MAX_BONES ? VU1_MAX_BONES : nbones; k->kd = kd;
     k->t[0] = tr; k->t[1] = tg; k->t[2] = tb; k->t[3] = ta;
+    r_night_get(k->noite);
     memcpy(k->m, bone_view, (size_t)k->n * sizeof(k->m[0]));
     return k;
 }
-/* os lacos de skinning do microprograma (a noite entra em render.c, como no resto do simulador) */
+/* os lacos de skinning do microprograma (a noite entra em render.c, como no resto do simulador, mas com a tinta do bloco) */
 static void draw_pers(const HMesh *m, int b, const HBloco *k)
 {
     const HBatch *hb = &m->batches[b];
     const float *v0 = m->verts + hb->start * 16;
     Col fog = r_fog_color();
+    float agora[4];
     int i, q, c;
+    r_night_get(agora);
+    r_set_night(col(k->noite[0], k->noite[1], k->noite[2]), k->noite[3]);
     for (i = 0; i + 3 <= hb->nverts; i += 3) {
         VV vv[3];
         int fora = 0;
@@ -539,6 +566,7 @@ static void draw_pers(const HMesh *m, int b, const HBloco *k)
         if (hb->tex) { r_tri_view_tex(&vv[0], &vv[1], &vv[2], hb->tex); r_tri_view_tex(&vv[0], &vv[2], &vv[1], hb->tex); }
         else { r_tri_view(&vv[0], &vv[1], &vv[2]); r_tri_view(&vv[0], &vv[2], &vv[1]); }
     }
+    r_set_night(col(agora[0], agora[1], agora[2]), agora[3]);
 }
 void vu1_draw_skinned(int mesh)
 {

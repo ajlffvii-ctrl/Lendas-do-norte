@@ -26,6 +26,7 @@ import garment as gm
 import geo
 import human
 import materiais as mt
+import musculos as ms
 import pecas as pp
 import simroupa as sr
 from pecas import Piece, nrmz
@@ -164,9 +165,9 @@ def espelho(B, q):
     return o
 
 
-def pele_mat(pele, fem):
+def pele_mat(pele, fem, relevo, marca):
     """pele neutra (128 = o tom escolhido): relevo e cor das texturas do corpo original, sombra das dobras, rubor nas juntas; o pescoco
-    e o colo saem da textura da cabeca"""
+    e o colo saem da textura da cabeca. marca[0]: quanto os musculos aparecem (0 = pele lisa, 1 = bem marcados)"""
     cor = human.tex(human.TEX + ("T_Superhero_Female_Light_BaseColor.png" if fem else "T_Superhero_Male_Ligh.png")).astype(np.float32)
     ref = np.array([186.0, 134.0, 90.0]) if fem else np.array([180.0, 128.0, 84.0])
     mx, mn = cor.max(2), cor.min(2); pano = cv2.dilate(((mx - mn) / np.maximum(mx, 1) < 0.22).astype(np.uint8), np.ones((15, 15), np.uint8)).astype(np.float32)
@@ -180,16 +181,26 @@ def pele_mat(pele, fem):
         e1, e2 = q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]; d1, d2 = m[:, 1] - m[:, 0], m[:, 2] - m[:, 0]
         det = d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]; det = np.where(np.abs(det) < 1e-14, 1e-14, det)
         tu = nrmz((e1 * d2[:, 1:2] - e2 * d1[:, 1:2]) / det[:, None]); tv = nrmz((e2 * d1[:, 0:1] - e1 * d2[:, 0:1]) / det[:, None])
-        n3 = cp.amostra(nrm, c.mu); k = 1.15 if fem else 0.95
+        n3 = cp.amostra(nrm, c.mu); mk = marca[0]; k = (0.60 + 0.80 * mk) if fem else 0.35 + 0.75 * mk
         Nd = nrmz(tu[c.face] * n3[:, 0:1] * k - tv[c.face] * n3[:, 1:2] * k + c.N * np.maximum(n3[:, 2:3], 0.3))
         hemi = lambda N: 0.60 + 0.40 * (0.5 + 0.5 * N[:, 1]) + 0.05 * np.abs(N[:, 2])
         luz = np.clip((hemi(Nd) / hemi(c.Nl)) ** 1.9, 0.62, 1.30)
+        nm = np.array(pc.islands)[c.isl]; corpo_ = ~np.isin(nm, ("palma", "sola", "dorso", "pe"))
+        if mk > 0:                                                                 # vale escuro, crista clara, e a luz que vem de cima
+            h, lz = relevo.ve(c.lig); f_ = mk * corpo_ * (0.12 + 0.88 * sst(0.003, 0.026, relevo.costura.query(c.lig)[0]))      # some na emenda das ilhas, senao ela aparece
+            if fem:                                                                # junto com o relevo dela mesma; a barriga e desenhada aqui (a do homem, encolhida, virava manchas)
+                x_, y_ = np.abs(c.lig[:, 0]), c.lig[:, 1]; xl = 0.055 + 0.16 * (y_ - 1.10); g_ = lambda a, l: np.exp(-(a / l) ** 2)
+                b_ = -3.4 * g_(x_, 0.0060) - 2.9 * g_(x_ - xl, 0.0105) - 1.9 * g_(y_ - 1.128, 0.0070) * sst(xl, xl - 0.012, x_) + 1.5 * g_(x_ - 0.030, 0.014) * (1 - g_(y_ - 1.128, 0.014)) + 1.0 * g_(x_ - 0.088, 0.018)
+                q_ = sst(-0.01, 0.03, c.lig[:, 2]) * sst(0.125, 0.105, x_) * sst(1.22, 1.17, y_) * (nm == "tronco"); h = h * (1 - q_) + b_ * q_; lz = 1 + (lz - 1) * (1 - q_)
+                h = 0.88 * h + 1.0 * cp.amostra(ms.altura(True)[0][..., None], c.mu)[:, 0]
+            marcado = np.exp(np.clip(h, -6.0, 3.5) * 0.112) * np.clip(lz, 0.5, 1.6) ** 1.5; marcado = np.where(marcado > 1, 1 + (marcado - 1) * 0.40, marcado)      # brilho fraco: pele, nao metal
+            luz = luz * np.clip(marcado, 0.48, 1.20) ** f_
         r = cp.amostra(R, c.mu); l = r.mean(1)
         S = np.ones((len(c.P), 3)) * (np.clip(l, 0.6, 1.15) ** (0.42 if fem else 0.50))[:, None]
         amb = (0.52 + 0.48 * np.clip(c.ao, 0, 1)) * (0.90 + 0.10 * c.sky) * np.clip(1 + 0.9 * c.cur, 0.80, 1.12)
         sh = amb * luz
         S *= np.stack([sh ** 0.80, sh ** 0.97, sh ** 1.03], -1)                    # a sombra da pele puxa para o vermelho
-        nm = np.array(pc.islands)[c.isl]; J = pc.juntas; P = c.P
+        J = pc.juntas; P = c.P
         quente = np.zeros(len(P))
         for a, raio, forca in (("lowerarm_l", 0.055, 0.8), ("calf_l", 0.070, 0.8), ("hand_l", 0.030, 0.25), ("ball_l", 0.050, 0.8), ("foot_l", 0.050, 0.35)):
             quente = np.maximum(quente, forca * np.exp(-(np.linalg.norm(P - J[a], axis=1) / raio) ** 2))
@@ -552,7 +563,9 @@ def monta(key, log=print):
     sd = acima_da_base(cb, corpo.ligacao); _, d, a, _ = pele.cor(corpo.ligacao)
     off = np.interp(sd, [-0.03, 0.0, 0.010, 0.024], [0.0, 0.0006, 0.0002, -0.0030]) * (d < 0.03)      # (o colo da cabeca nao aparece junto: REG_COLO)
     corpo.P = corpo.P + corpo.N * off[:, None]; corpo.N = geo.vnormals(corpo.P, corpo.T); corpo.mat = "corpo"; corpo.juntas = J
-    ps = [corpo]; mats = dict(corpo=pele_mat(pele, fem))
+    BM = gm.Posed("m") if fem else None; relevo = ms.Relevo(B, BW, BM); marca = [0.0]
+    usa = np.zeros((len(corpo.ligacao), len(corpo.islands)), bool); usa[corpo.T.ravel(), np.repeat(corpo.isl, 3)] = True; relevo.costura = cKDTree(corpo.ligacao[usa.sum(1) > 1])
+    ps = [corpo]; mats = dict(corpo=pele_mat(pele, fem, relevo, marca)); mats["marca"] = marca
 
     # ---- calcao
     r = simula_calcao(B, sp, log); cal = pp.pants_piece(r, junta=1e-5); cal.name = cal.mat = "calcao"; cal.islands = ["calcao"]; cal.isl = np.zeros(len(cal.T), int)
@@ -660,10 +673,11 @@ def reduz(ps, key):
 
 
 def assa(ps, mats, key, log=print):
-    vazio = np.zeros((3, 3)); assar.prepare(ps, vazio, np.zeros((0, 3), int))
-    lows = reduz(ps, key); at = assar.Atlas(ps, verbose=log is print); img, cov = assar.paint(ps, at, lows, None, mats)
+    """textura com a pele lisa e com os musculos marcados, no mesmo lugar"""
+    vazio = np.zeros((3, 3)); assar.prepare(ps, vazio, np.zeros((0, 3), int)); marca = mats.pop("marca")
+    lows = reduz(ps, key); at = assar.Atlas(ps, verbose=log is print); marca[0] = 0.0; img, cov = assar.paint(ps, at, lows, None, mats); marca[0] = 1.0; forte, _ = assar.paint(ps, at, lows, None, mats)
     log("  triangulos:", {pc.name: len(pc.lod[0]) for pc in ps}, sum(len(pc.lod[0]) for pc in ps))
-    return at, img, cov
+    return at, img, forte, cov
 
 
 TOM = np.array([170.0, 118.0, 82.0])
@@ -680,20 +694,42 @@ def tinge(img, ps, at, pele=(1.26, 1.42, 1.71)):
 
 # ---------------------------------------------------------------- saida em C
 
-def malha_c(ln, key, g, pal, idx):
+def malha_c(ln, key, g, pal, idx, idx2, lut):
     n = "ob_" + key; st = lambda x: "static " + x
     ln.append(st(bc.carr(n + "_pos", "float", g["pos"], 12, "%.5ff")))
     for f, ty, a in (("nrm", "signed char", np.clip(np.round(g["nrm"] * 127), -127, 127)), ("wb", "unsigned char", g["b"]), ("ww", "unsigned char", g["w"]),
                      ("vcol", "unsigned char", np.clip(np.round(g["col"]), 0, 255)), ("uv", "unsigned short", np.clip(np.round(g["uv"] * 32768), 0, 32768)),
-                     ("tri", "unsigned short", g["tri"][0])):
+                     ("tri", "unsigned short", g["tri"][0]), ("mus", "signed char", g["mus"])):
         ln.append(st(bc.carr(n + "_" + f, ty, a.astype(int))))
     for f, a in (("flg", g["flg"][0]), ("reg", g["reg"][0])):
         ln.append(st(bc.carr(n + "_" + f, "unsigned char", a.astype(int), 48)))
-    ln.append("static const SkinMesh %s = { %d, %d, %s_pos, %s_nrm, %s_wb, %s_ww, %s_tri, 0, %s_flg, %s_reg, 0, 0, 0, 0, 0, 0, 0, 0, 0, %s_vcol, %s_uv };" % ((n, len(g["pos"]), len(g["tri"][0])) + (n,) * 9))
+    ln.append("static const SkinMesh %s = { %d, %d, %s_pos, %s_nrm, %s_wb, %s_ww, %s_tri, 0, %s_flg, %s_reg, 0, 0, 0, 0, 0, 0, 0, 0, 0, %s_vcol, %s_uv, 0, 0, 0, %s_mus };" % ((n, len(g["pos"]), len(g["tri"][0])) + (n,) * 10))
     v = pal.astype(int); v = v[:, 0] | (v[:, 1] << 8) | (v[:, 2] << 16) | (0x80 << 24)
     ln.append(st(bc.carr(n + "_pal", "unsigned int", v, 8, "0x%08x")))
-    ln.append(bc.carr(n + "_img", "unsigned char", idx, 64).replace("const unsigned", "static const unsigned", 1).replace("] = {", "] __attribute__((aligned(64))) = {", 1))
+    for f, a in (("img", idx), ("forte", idx2), ("lut", lut)):
+        ln.append(bc.carr(n + "_" + f, "unsigned char", a, 64).replace("const unsigned", "static const unsigned", 1).replace("] = {", "] __attribute__((aligned(64))) = {", 1))
     ln.append("static const TexImage %s_tex = { 256, 256, %s_img, %s_pal, { 0, 0, 0 }, 141.0f, 0 };\n" % (n, n, n))
+
+
+UN_MUS = 0.000125                                    # m por unidade de SkinMesh.mus
+
+
+def musculos(g, B, fem, borda):
+    """quanto cada vertice anda (e a normal muda) com o ajuste MUSCULOS no maximo; o pano vai com a pele de baixo dele"""
+    J = {n: B.sk.J[i] for n, i in B.idx.items()}; Nc = geo.vnormals(B.wP, B.wT); Dc = ms.bojo(B.wP, Nc, J, fem); pos, T = g["pos"], g["tri"][0]; pele = np.zeros(len(pos), bool); pele[T[g["reg"][0] == 1].ravel()] = True
+    d, i = cKDTree(B.wP).query(pos, k=8); w = 1 / np.maximum(d, 2e-3) ** 2; w /= w.sum(1, keepdims=True); D = (Dc[i] * w[..., None]).sum(1)
+    d, _ = cKDTree(borda).query(pos); D *= sst(0.004, 0.070, d)[:, None]                  # a emenda com o pescoco da cabeca nao se mexe
+    _, iv = np.unique(np.round(pos, 5), axis=0, return_inverse=True); iv = iv.ravel(); n = iv.max() + 1
+
+    def normais(P):
+        Q = np.zeros((n, 3)); Q[iv] = P; return geo.vnormals(Q, iv[T])[iv]
+    dN = normais(pos + D) - normais(pos); print("  musculos: anda ate %.1f mm; media na pele %.1f mm" % (np.linalg.norm(D, axis=1).max() * 1000, np.linalg.norm(D[pele], axis=1).mean() * 1000), flush=True)
+    return np.c_[np.clip(np.round(D / UN_MUS), -127, 127), np.clip(np.round(dN * 127), -127, 127)]
+
+
+def tabela_cores(pal):
+    """cor de 5 bits por canal -> cor mais perto da paleta (o jogo mistura as duas texturas e volta para a paleta por aqui)"""
+    v = np.arange(32) * 8 + 4.0; b, g_, r = np.meshgrid(v, v, v, indexing="ij"); return cKDTree(pal).query(np.stack([r, g_, b], -1).reshape(-1, 3))[1].astype(np.uint8)
 
 
 def cola_pescoco(g, key, fundo=0.0022):
@@ -719,15 +755,17 @@ def cola_pescoco(g, key, fundo=0.0022):
     fora = ((pos[v] - p) * n).sum(1)
     print("  pescoco %s: %d pontos na beirada, estavam de %.1f a %.1f mm da pele da cabeca" % (key, len(v), fora.min() * 1000, fora.max() * 1000), flush=True)
     g["pos"][v] = p - n * fundo; g["nrm"][v] = n; g["b"][v] = wb[q]; g["w"][v] = ww[q]
+    return g["pos"][v]
 
 
 def um(key):
-    B, Ln, bN, ps, mats = monta(key, lambda *a: None); at, img, cov = assa(ps, mats, key, lambda *a: None)
-    idx, pal = assar.palette(np.clip(img, 0, 255), cov); bc.NOMES[:] = list(B.sk.names)
-    g, err = bc.game_arrays(ps, pal[idx], bc.com_juntas(B.skin(Ln), B.sk), "base")
-    cola_pescoco(g, key)
+    B, Ln, bN, ps, mats = monta(key, lambda *a: None); at, img, forte, cov = assa(ps, mats, key, lambda *a: None)
+    idx, pal = assar.palette(np.clip(np.vstack([img, forte]), 0, 255), np.vstack([cov, cov])); idx, idx2 = idx[:256], idx[256:]; igual = np.abs(img - forte).max(2) < 0.75; idx2[igual] = idx[igual]; bc.NOMES[:] = list(B.sk.names)
+    S = bc.com_juntas(B.skin(Ln), B.sk); X = np.diag([-1.0, 1, 1, 1])      # os bracos da pose nao sao iguais: a direita, espelhada, volta com as matrizes da esquerda
+    g, err = bc.game_arrays(ps, pal[idx], S, "base", X @ S[espelho_ossos(B)] @ X)
+    g["mus"] = musculos(g, B, key == "f", cola_pescoco(g, key))
     print("%s: %d vertices, %d triangulos %s, %.0f texels/m (volta ao bind: %.2g mm)" % (key, len(g["pos"]), len(g["tri"][0]), {p.name: len(p.lod[0]) for p in ps}, at.D, err * 1000), flush=True)
-    return key, (g, pal, idx)
+    return key, (g, pal, idx, idx2, tabela_cores(pal))
 
 
 def main():
@@ -742,6 +780,7 @@ def main():
     for key in "mf":
         malha_c(ln, key, *res[key])
     ln.append("const OutfitDef outfit_base[2] = { { &ob_m, &ob_m_tex }, { &ob_f, &ob_f_tex } };")
+    ln.append("const unsigned char *const outfit_base_forte[2] = { ob_m_forte, ob_f_forte }, *const outfit_base_lut[2] = { ob_m_lut, ob_f_lut };")
     open(os.path.join(out, "base_data.c"), "w").write("\n".join(ln) + "\n")
 
 

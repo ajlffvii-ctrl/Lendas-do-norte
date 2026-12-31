@@ -18,6 +18,9 @@ void r_set_night(Col tint, float amt)
     vu1_set_ambient_tint(tint.r, tint.g, tint.b, amt);
 }
 float r_night_amount(void) { return night_amt; }
+#ifdef HOST_BUILD
+void r_night_get(float q[4]) { q[0] = night_r; q[1] = night_g; q[2] = night_b; q[3] = night_amt; }
+#endif
 
 /* ---------- luz das fogueiras ----------
    Cada luz: x, y, z, raio, r, g, b (cor ja multiplicada pela intensidade, em 0..255). O chao recebe a luz por
@@ -338,6 +341,24 @@ int r_vu_inside(const VV *v)
     /* os mesmos limites do microprograma (GUARD em vu1.c), com uma folga: a face na divisa e desenhada pelos dois */
     float g = 1580.0f * v->z;
     return v->z > R_NEAR * 1.04f && fabsf(v->x) * FX < g && fabsf(v->y) * FY < g;
+}
+
+/* n vertices com so x, y, z (espaco da camera): oc recebe os planos da tela que cada um viola, e fora[i] = 1 se a VU1 nao pode desenhar
+   (r_vu_inside). Devolve quantos estao fora, ou -1 se todos ficam do lado de la de um mesmo plano (nada aparece) */
+int r_lote_fora(VV *v, int n, unsigned char *fora)
+{
+    float gx = 1580.0f / FX, gy = 1580.0f / FY;
+    int i, nf = 0, todos = ~0;
+    for (i = 0; i < n; i++) {
+        float x = v[i].x, y = v[i].y, z = v[i].z, ax = fabsf(x), ay = fabsf(y), tx = tanx * z, ty = tany * z;
+        int oc = z < R_NEAR;
+        if (ax > tx) { if (x > tx) oc |= 2; if (-x > tx) oc |= 4; }
+        if (ay > ty) { if (y > ty) oc |= 8; if (-y > ty) oc |= 16; }
+        v[i].oc = oc; todos &= oc;
+        fora[i] = !(z > R_NEAR * 1.04f && ax < gx * z && ay < gy * z);
+        nf += fora[i];
+    }
+    return todos ? -1 : nf;
 }
 
 void r_vv_prep(VV *v)

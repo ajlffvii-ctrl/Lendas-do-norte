@@ -24,6 +24,7 @@ typedef struct {
 /* calcula outcode e projecao de um vertice ja em espaco de camera */
 void r_vv_prep(VV *v);
 /* a VU1 aceita este vertice? (na frente do plano de perto e dentro da banda de guarda; ela larga a face que tem um fora) */
+int  r_lote_fora(VV *v, int n, unsigned char *fora);
 int  r_vu_inside(const VV *v);
 /* matriz mundo -> camera (3x4 por linha), luz do sol em espaco de camera, neblina */
 void r_view_matrix(float m[12]);
@@ -66,6 +67,7 @@ int  r_sprite(V3 p, float size, float *sx, float *sy, float *q, float *half, flo
 /* noite (e entardecer): cores do mundo puxadas para tint na proporcao amt (0 = dia) */
 void r_set_night(Col tint, float amt);
 float r_night_amount(void);
+void r_night_get(float q[4]);        /* so no simulador: a tinta de agora (a da pessoa, se estiver perto de uma luz) */
 /* luzes (x, y, z, raio, r, g, b com a intensidade): primeiro as nfire fogueiras, que tremem e clareiam o chao a cada quadro; depois
    os lampioes, que aqui so contam para pessoas e objetos soltos (no chao e nas casas a luz deles e fixa, ver world.c) */
 void r_set_lights(const float (*l)[7], int n, int nfire);

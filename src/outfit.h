@@ -18,6 +18,9 @@ typedef struct {
 
 extern const OutfitDef outfit_def[2][OUTFIT_COUNT];    /* [0 homem, 1 mulher][roupa] */
 extern const OutfitDef outfit_base[2];                 /* [0 homem, 1 mulher] roupa de baixo com o corpo a mostra (so FITM_HERO; tools/build_base.py) */
+/* a textura dela tem duas versoes com a mesma paleta: a de outfit_base e a pele lisa e esta a dos musculos bem marcados. lut: cor de 5 bits por
+   canal (azul nos bits altos) -> cor da paleta, para misturar as duas */
+extern const unsigned char *const outfit_base_forte[2], *const outfit_base_lut[2];
 extern const OutfitDef outfit_zombie;                  /* morto-vivo inteiro: pele, cabelo e roupa (so perto e longe) */
 extern const float outfit_joints_m[24], outfit_joints_f[24];    /* SkinModel.joints dos herois */
 

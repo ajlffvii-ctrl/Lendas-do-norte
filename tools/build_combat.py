@@ -5,6 +5,7 @@ import os
 import numpy as np
 
 import build_bow as bb
+import duas
 import maos
 import rig
 from golpe import Mov
@@ -22,9 +23,10 @@ def _pose0(arr):
 
 
 def rig_de(corpo='m'):
-    """bonecos: m/f = heroi com a arma na mao (guarda de espada e escudo); a = com o arco (q: mao direita na cintura); p = punhos; d = morto-vivo"""
+    """bonecos: m/f = heroi com a arma na mao (guarda de espada e escudo); t = a arma nas duas maos; a = com o arco (q: mao direita na cintura);
+    p = punhos; d = morto-vivo"""
     if corpo not in _rig:
-        S0 = _pose0({'m': 'anim_0', 'h': 'anim_0', 'a': 'anim_0', 'q': 'anim_0', 'f': 'anim_32', 'p': 'anim_15', 'd': 'ual2_zidle'}[corpo])[:1]
+        S0 = _pose0({'m': 'anim_0', 'h': 'anim_0', 't': 'anim_0', 'a': 'anim_0', 'q': 'anim_0', 'f': 'anim_32', 'p': 'anim_15', 'd': 'ual2_zidle'}[corpo])[:1]
         if corpo == 'd':                                         # as coxas dele vinham soltas do quadril
             import clipc
             q, p, _ = clipc.para_q(S0, 'm')
@@ -32,6 +34,8 @@ def rig_de(corpo='m'):
         r = _rig[corpo] = rig.Rig('f' if corpo == 'f' else 'm', S0[0])
         if corpo in 'aq':
             r.rel = maos.rel(r.J, maos.mao(r.J, 'l', *maos.ARCO), maos.mao(r.J, 'r', *(maos.SOLTA if corpo == 'a' else maos.PUNHO)))
+        if corpo == 't':                                         # a esquerda fecha no cabo como a direita
+            r.rel = np.concatenate([rig.espelha(r.rel[15:]), r.rel[15:]])
         r.rest['hip'] = np.array([0.0, 0.015, 0.0])              # pes no chao (a pose antiga afundava 3 cm)
     return _rig[corpo]
 
@@ -459,6 +463,8 @@ DS = mov('DS', 1.16, [
     (1.02, dict(root=(0, -0.82), look=(0, 0, 0))),
 ], corpo='d', passos=[('r', 0.02, 0.20, (-0.26, -0.78, -30), 0.05), ('l', 0.16, 0.38, (0.26, -0.50, 14), 0.05), ('r', 0.44, 0.62, (-0.239, -0.955, -22), 0.03), ('l', 0.72, 0.96, (0.241, -0.611, 14), 0.03)], fio=-1)
 
+duas.cria(mov, _onda)
+
 
 # ------------------------------------------------------------------ da biblioteca (Universal Animation Library 1 e 2, Quaternius, CC0)
 def _lib(nome):
@@ -559,12 +565,24 @@ WG = mov('WG', 0.84, [            # guardar: o caminho de volta
 ], base=BASE_A, fio=-1, troca=0.40, corpo='a', dedos=[(0, 'ARCO', 'SOLTA'), (0.43, 'ARCO', 'SOLTA'), (0.52, 'ABERTA', 'SOLTA')])
 
 
+FASE_CORRE = {'anim_2': 2, 'anim_34': 2, 'anim_7': 2, 'anim_39': 2}      # quadros: na corrida, o apoio de cada pe cai junto com o da caminhada
+
+
+def ciclo(vaga):
+    """um ciclo de andar (WALK), trotar (TROTE), correr (RUN) ou disparar (SPRINT) -> quadros (n, 65, 4, 4), duracao"""
+    if vaga == 'TROTE':
+        import passada
+        return passada.trote(rig_de('m'))[0], passada.CICLO
+    _, tab, _ = _legado(); a, n, fps, _ = tab['m'][vagas().index(vaga)]
+    return quadros(a)[:n].copy(), n / fps
+
+
 def _anda_arco(vaga, off, bal, stave, pole, mexe):
     """andar, trotar e correr com o arco na mao: pernas, tronco e braco direito da biblioteca; a mao esquerda leva o arco ao lado do corpo.
     off: pulso em relacao ao ombro (x para fora, y, z); bal: quanto do balanco do braco original fica (x, y, z); stave: direcao do braco de
     cima do arco (yaw, pitch); mexe: quanto essa direcao balanca com o passo (graus)"""
     import clipc
-    z, tab, _ = _legado(); a, n, fps, _ = tab['m'][vagas().index(vaga)]; S = bb.to_mats(z[a].astype(float))[:n].copy(); T = np.arange(n + 1) / fps
+    S, dur = ciclo(vaga); n = len(S); T = np.linspace(0, dur, n + 1)
     r = rig_de('a'); W = np.array([r.jp(s, 'hand_l') - r.jp(s, 'upperarm_l') for s in S]); d = W - W.mean(0); fase = d[:, 2] / max(np.abs(d[:, 2]).max(), 1e-6)
     for i in range(n):
         s = S[i]; Rc = s[4, :3, :3]; alvo = r.jp(s, 'upperarm_l') + np.array(off) + d[i] * np.array(bal)
@@ -585,7 +603,32 @@ def trotar_arco(): return _anda_arco('RUN', (0.14, -0.30, 0.20), (0.4, 0.5, 0.34
 def correr_arco(): return _anda_arco('SPRINT', (0.15, -0.31, 0.15), (0.4, 0.5, 0.36), (12, 18), (0.8, -0.2, -0.7), (4, 9))
 
 
-BIB = dict(RL=rolamento, KD=queda, W1=andar_arco, W2=trotar_arco, W3=correr_arco)
+def meio_trote_arco(): return _anda_arco('TROTE', (0.13, -0.37, 0.15), (0.45, 0.5, 0.40), (11, 29), (0.75, -0.2, -0.75), (2, 6))
+
+
+def trotar():
+    """o trote de uma mao: os dedos sao os da corrida"""
+    import clipc
+    S, dur = ciclo('TROTE'); F = clipc.dedos(ciclo('RUN')[0])[:1]
+    return _fecha(S, dur, np.repeat(F, len(S), 0))
+
+
+def _fecha(S, dur, F=None):
+    import clipc
+    q, p, _ = clipc.para_q(S, 'm')
+    for i in range(1, len(q)):
+        q[i] *= np.where((q[i] * q[i - 1]).sum(1, keepdims=True) < 0, -1.0, 1.0)
+    return np.linspace(0, dur, len(S) + 1), q, p, None, True, clipc.dedos(S) if F is None else F
+
+
+def _anda_duas(vaga):
+    import passada
+    S, dur = ciclo(vaga)
+    return _fecha(passada.duas_maos(rig_de('t'), S, dur, vaga)[0], dur)
+
+
+BIB = dict(RL=rolamento, KD=queda, W1=andar_arco, W2=trotar_arco, W3=correr_arco, W4=meio_trote_arco, JG=trotar,
+           T1=lambda: _anda_duas('WALK'), T2=lambda: _anda_duas('TROTE'), T3=lambda: _anda_duas('RUN'), T4=lambda: _anda_duas('SPRINT'))
 _pronto = {}
 
 
@@ -614,20 +657,34 @@ def _legado():
     return z, tab, clipc
 
 
-def _vira_mao(S, T, troca, saca, sx):
-    """sacar e guardar: a arma foi virada na mao (tools/turn_weapons.py); perto da troca a mao gira para a lamina caber na bainha"""
+def quadros(a):
+    """quadros de um clipe pronto, com a fase das corridas acertada"""
+    S = bb.to_mats(_legado()[0][a].astype(float))
+    return np.roll(S, FASE_CORRE[a], axis=0) if a in FASE_CORRE else S
+
+
+def _na_bainha(S, T, troca, saca, sx):
+    """sacar e guardar: na troca a mao tem que estar fechada no cabo da arma embainhada, com a lamina na linha da bainha, para a arma nao
+    pular da cintura para a mao. Antes e depois a correcao vai sumindo; os dedos abrem para pegar (ou soltar) -> S, dedos"""
+    import build_armas as ba
+    import clipc
     from golpe import ease
-    ex = (-0.7704, 1.4505) if sx == 'm' else (-0.7050, 1.4133)
-    d = T - troca
-    w = np.where(d < 0, 1 - ease(-d / (0.12 if saca else 0.17)), 1 - ease((d - 0.02) / (0.15 if saca else 0.12)))
-    S = S.copy()
-    for i, k in enumerate(np.clip(w, 0, 1)):
-        a = np.radians(-90.0 * k)
-        R = np.eye(4); R[:2, :2] = [[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]]
-        R[:2, 3] = np.array(ex) - R[:2, :2] @ np.array(ex)
-        M = S[i, 34] @ R @ np.linalg.inv(S[i, 34])
-        S[i, 34:55] = M @ S[i, 34:55]
-    return S
+    J = clipc.juntas(sx)[1]; G = ba.T_MAO[sx]; i0 = int(np.argmin(np.abs(T - troca))); P, H = S[i0, 1], S[i0, 34]
+    Rb = P[:3, :3] @ ba.R_BAINHA; gb = P[:3, :3] @ (ba.R_BAINHA @ ba.T_GUARDADA + ba.T_BAINHA + (ba.F_BAINHA if sx == 'f' else 0)) + P[:3, 3]
+    gira = rig.rot_vec(Rb @ H[:3, :3].T); vai = gb - (H[:3, :3] @ G + H[:3, 3]); d = T - troca
+    w = np.where(d < 0, 1 - ease(-d / (0.17 if saca else 0.24)), 1 - ease((d - 0.012) / (0.22 if saca else 0.18))); out = S.copy()
+    for i in np.nonzero(w > 1e-3)[0]:
+        Rh = rig.vec_rot(gira * w[i]) @ S[i, 34, :3, :3]; g = S[i, 34, :3, :3] @ G + S[i, 34, :3, 3] + vai * w[i]
+        s = _leva_mao(S[i], J, 'r', g - Rh @ (G - J[34]), 1.0); W = s[34, :3, :3] @ J[34] + s[34, :3, 3]
+        M = np.eye(4); M[:3, :3] = Rh @ s[34, :3, :3].T; M[:3, 3] = W - M[:3, :3] @ W; s[34:55] = M @ s[34:55]
+        E = s[33, :3, :3] @ J[33] + s[33, :3, 3]; f = rig.unit(W - E)          # o antebraco leva parte do giro
+        muda = s[33, :3, :3].T @ s[34, :3, :3] @ (S[i, 33, :3, :3].T @ S[i, 34, :3, :3]).T; t = rig.twist_about(s[33, :3, :3] @ muda @ s[33, :3, :3].T, f)
+        M = np.eye(4); M[:3, :3] = rig.axis_rot(f, 0.6 * t); M[:3, 3] = E - M[:3, :3] @ E; s[33] = M @ s[33]; out[i] = s
+    F = clipc.dedos(S); aberta = clipc.quat(maos.mao(J, 'r', *maos.ABERTA)); e = lambda a, b: np.clip((d - a) / (b - a), 0, 1)
+    k = np.minimum(e(-0.21, -0.12), 1 - e(-0.065, 0.0)) if saca else np.minimum(e(0.02, 0.09), 1 - e(0.17, 0.30)); k = (k * k * (3 - 2 * k))[:, None, None]
+    A = np.broadcast_to(aberta, F[:, 15:].shape) * np.where((F[:, 15:] * aberta).sum(2, keepdims=True) < 0, -1.0, 1.0); q = F[:, 15:] * (1 - k) + A * k
+    F[:, 15:] = q / np.linalg.norm(q, axis=2, keepdims=True)
+    return out, F
 
 
 # clipes de cada corpo por vaga (src/skin.h, SkinClipId): o resto vem de tools/clips_src.npz
@@ -635,7 +692,10 @@ HEROI = dict(IDLE='ID', ATTACK='E1', ATTACK2='E2', ATTACK3='E3', POWER='EP', HIT
              SWDASH='ED', SWTHRUST='EE', AX1='A1', AX2='A2', AX3='A3', AXPOWER='AP', MC1='M1', MC2='M2', MC3='M3', MCPOWER='MP', KICK='CH', SHBASH='GB',
              BLOCK_HIT='GH', PARRY='PA', WGUARD='WI', WGUARD_HIT='WH', WPARRY='WP', FGUARD='FI', FGUARD_HIT='FH', ROLL='RL', HOP_L='SL', HOP_R='SR', HOP_B='SB',
              HIT_R='HR', STAGGER='ST', PARRIED='PD', DOWN='KD', DG_IDLE='B0', DG1='B1', DG2='B2', DG3='B3',
-             BW_IDLE='W0', BW_WALK='W1', BW_RUN='W2', BW_SPRINT='W3', BW_DRAW='WS', BW_STOW='WG', BW_RELAX='WD')
+             BW_IDLE='W0', BW_WALK='W1', BW_RUN='W2', BW_SPRINT='W3', BW_DRAW='WS', BW_STOW='WG', BW_RELAX='WD', JOG='JG', BW_JOG='W4',
+             TW_IDLE='TI', TW_WALK='T1', TW_JOG='T2', TW_RUN='T3', TW_SPRINT='T4', TW_GUARD='TG', TW_GUARD_HIT='TH', TW_PARRY='TP',
+             TW_HOP='TB', TW_HIT='TL', TW_HIT_R='TR', TW_STAGGER='TQ', TW_KICK='TK', TW_JUMP='TJ', TW_FALL='TF', TW_LAND='TN', TW_RELAX='TD',
+             TW1='S1', TW2='S2', TW3='S3', TWPOWER='SP', TWDASH='SD', TWTHRUST='SE', TH1='H1', TH2='H2', TH3='H3', THPOWER='HP')
 MORTO = dict(ATTACK='D1', ATTACK2='D2', ATTACK3='D3', HIT='DH', HIT_R='DH', STAGGER='DS', PARRIED='DS', DOWN='KD')
 MORTO_USA = ('IDLE', 'WALK', 'RUN', 'DEATH', 'RISE', 'SLAM', 'SFWD', 'SBACK', 'SLEFT', 'SRIGHT')
 # golpes (src/combat_data.h): nome, vaga, movimento, instante em que o corpo espera armado enquanto o botao esta apertado
@@ -645,6 +705,8 @@ GOLPES = [('SW1', 'ATTACK', 'E1', 0.17), ('SW2', 'ATTACK2', 'E2', 0.09), ('SW3',
           ('FT1', 'UATK1', 'P1', 0.05), ('FT2', 'UATK2', 'P2', 0.06), ('FT3', 'UATK3', 'P3', 0.09), ('FTP', 'UPOWER', 'PP', 0),
           ('KICK', 'KICK', 'CH', 0), ('BASH', 'SHBASH', 'GB', 0),
           ('DG1', 'DG1', 'B1', 0), ('DG2', 'DG2', 'B2', 0), ('DG3', 'DG3', 'B3', 0),
+          ('TW1', 'TW1', 'S1', 0.19), ('TW2', 'TW2', 'S2', 0.10), ('TW3', 'TW3', 'S3', 0.22), ('TWP', 'TWPOWER', 'SP', 0), ('TWD', 'TWDASH', 'SD', 0), ('TWT', 'TWTHRUST', 'SE', 0), ('TWK', 'TW_KICK', 'TK', 0),
+          ('TH1', 'TH1', 'H1', 0.25), ('TH2', 'TH2', 'H2', 0.12), ('TH3', 'TH3', 'H3', 0.29), ('THP', 'THPOWER', 'HP', 0),
           ('CL1', 'ATTACK', 'D1', 0), ('CL2', 'ATTACK2', 'D2', 0), ('CL3', 'ATTACK3', 'D3', 0)]
 
 
@@ -653,6 +715,20 @@ def vagas():
     t = open(os.path.join(SRC, 'skin.h')).read()
     t = re.sub(r'/\*.*?\*/', '', re.search(r'typedef enum \{ (CLIP_IDLE.*?)\} SkinClipId', t, re.S).group(1), flags=re.S)
     return [n[5:] for n in re.findall(r'CLIP_\w+', t)][:-1]
+
+
+def giro_do_cabo(nome, dt=0.04):
+    """machado nas duas maos voltando da esquerda para a direita: a mao de cima nao consegue virar o fio para esse lado sem quebrar o pulso,
+    entao o cabo gira dentro das maos. -> graus a cada dt s (0 no comeco e no fim), para o fio ir na frente enquanto a lamina corta"""
+    m = MOV[nome]; T, S, rt, _ = m.assa(rig_de(m.corpo)); b = S[:, 34, :3, 2]; d = -S[:, 34, :3, 0]
+    tip = np.einsum('nij,j->ni', S[:, 34, :3, :3], np.array(rig.PEGA['m']) + [0, 0, 0.62]) + S[:, 34, :3, 3]; tip[:, 0] += rt[:, 0]; tip[:, 2] += rt[:, 1]
+    v = np.gradient(tip, T, axis=0); e = v - (v * b).sum(1, keepdims=True) * b; sp = np.linalg.norm(e, axis=1); h = m.meta['hit']
+    k = (T >= h[0] - 0.05) & (T <= h[1]); a = np.zeros(len(T)); a[k] = np.unwrap(np.arctan2((np.cross(d, e) * b).sum(1), (d * e).sum(1))[k])
+    if a[k][0] > np.pi or a[k].mean() > np.pi:
+        a[k] -= 2 * np.pi
+    w = np.where(k, np.clip(sp / 10, 0, 1) ** 2, 0.0) + 0.002; w[[0, 1, -1, -2]] = 1e4; n = len(T); D = np.diff(np.eye(n), 2, axis=0); L = 3e3 * (m.dur / n * 120) ** 4 * D.T @ D
+    x = np.linalg.solve(np.diag(w) + L, w * a); t = np.arange(0, m.dur + dt, dt)
+    return np.degrees(np.interp(t, T, x)), dt
 
 
 def golpes_h():
@@ -666,7 +742,9 @@ def golpes_h():
         d = MOV[m]; h2 = d.meta.get('hit2', (9, 9))
         L.append('    { CLIP_%s, %.3ff, %.3ff, %.3ff, %.3ff, %.3ff, %.3ff, %.3ff, %.3ff, %.3ff },   /* %s */' %
                  (v, d.dur, *d.meta['hit'], *h2, d.meta['chain'], d.meta['som'], d.meta.get('som2', 9), w, n))
-    L += ['};', '#define CAST_AT %.3ff      /* a bola de fogo sai da mao */' % MOV['MG'].meta['solta'],
+    g, dt = giro_do_cabo('H2')
+    L += ['};', '/* 2o golpe do machado nas duas maos: quanto o cabo gira dentro delas (graus, a cada GIRA_DT s), para o fio ir na frente */', '#define GIRA_DT %.3ff' % dt,
+          '#define GIRA_N %d' % len(g), 'static const short gira_th2[GIRA_N] = { %s };' % ', '.join('%d' % round(v) for v in g), '#define CAST_AT %.3ff      /* a bola de fogo sai da mao */' % MOV['MG'].meta['solta'],
           '/* arco: duracao de sacar e de guardar, e quando ele passa das costas para a mao (e de volta) */',
           'static const float bw_saca[2] = { %.3ff, %.3ff }, bw_guarda[2] = { %.3ff, %.3ff };' % (MOV['WS'].dur, MOV['WS'].meta['troca'], MOV['WG'].dur, MOV['WG'].meta['troca']), '', '#endif', '']
     open(os.path.join(SRC, 'combat_data.h'), 'w').write('\n'.join(L))
@@ -800,10 +878,10 @@ def gera(dest=None):
                 continue
             arr, n, fps, loop = tab[g][k]
             if (arr, n, sx) not in cache:
-                S = bb.to_mats(z[arr].astype(float))[:n]
+                S = quadros(arr)[:n]
                 if g == 'f' and tab['m'][k][0] != arr:
-                    S = _pescoco_f(S, bb.to_mats(z[tab['m'][k][0]].astype(float)))
-                T = np.arange(n + 1 if loop else n) / fps
+                    S = _pescoco_f(S, quadros(tab['m'][k][0]))
+                T = np.arange(n + 1 if loop else n) / fps; F = None
                 sw = {'26': (0.27, 1), '28': (0.30, 1), '27': (0.56, 0), '29': (0.58, 0)}.get(arr[-2:]) if arr.startswith('orig_') else None
                 if arr.startswith(('bow_load', 'bow_shot')):
                     S, T = _arco(arr, S, T, sx)
@@ -815,8 +893,7 @@ def gera(dest=None):
                     for i in range(1, len(q)):
                         q[i] *= np.where((q[i] * q[i - 1]).sum(1, keepdims=True) < 0, -1.0, 1.0)
                     S2 = cq.matrizes(_em(T, q, T2), _em(T, p, T2), cq.juntas(sx)[1], cq.mat(cq.dedos(S)[0]))
-                    S, T, n = _vira_mao(S2, T2, sw[0], sw[1], sx), T2, len(T2)
-                F = None
+                    (S, F), T, n = _na_bainha(S2, T2, sw[0], sw[1], sx), T2, len(T2)
                 if arr.startswith('bow_'):
                     S, F = _maos_arco(arr, S, T, sx)
                 cache[arr, n, sx] = out.clipe((arr if n > 1 else arr + '_1') + ('_f' if g == 'f' and not arr.startswith(('anim_', 'orig_f')) and not arr.endswith('_f') else ''), clipc.compacta(S, T, loop, sx, F=F))

@@ -594,7 +594,8 @@ def solto(m, comp=-0.235, frente=True, onda=0.009, n_cima=9, h=0.013, larg=0.060
     frente_ = {}                                                                    # moldura do rosto: caminho de cada mecha da frente e uma cadeia por lado
     for sg in (1, -1):
         for a, e, y in ((50, e0 + 2, comp + 0.03), (66, e0 + 16, comp + 0.015)):
-            P = cr.reta((risco + 0.4 * sg, e - (2.0 if a < 60 else 0.0)) if not sob else (a * sg, 26), (a * sg, 6), 6, (0.003, h, h * 1.25, h * 1.1)); p = P[-1]; L = p[1] - (cr.ey + max(y, ate)); f = 1 if a < 60 else 0.4
+            cruza = -3.4 if sg * risco < 0 else 0.4 if a < 60 else -0.8            # uma mecha passa por cima do risco: na linha do cabelo as duas abriam um V de testa
+            P = cr.reta((risco + cruza * sg, e - (2.0 if a < 60 else 0.0)) if not sob else (a * sg, 26), (a * sg, 6), 6, (0.003 + 0.0012 * (cruza < -1), h, h * 1.25, h * 1.1)); p = P[-1]; L = p[1] - (cr.ey + max(y, ate)); f = 1 if a < 60 else 0.4
             frente_[sg, a] = P, cr.fora_corpo([p, p + [0.005 * sg, -L * 0.30, 0.006 * f], p + [0.006 * sg, -L * 0.62, 0.016 * f], p + [0.000, -L, 0.034 * f]], 0.030)
     an = anel(m, (-102, -146, 180, 146, 102), lambda a: fim(a) + 0.012, nos, h, kq=dict(costas=costas), forca=forca, amort=0.36, peito=(0, 0.35, 0.85)); ft = {}
     if not m.longe:

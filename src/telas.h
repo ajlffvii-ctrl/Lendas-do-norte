@@ -67,12 +67,12 @@ static void atalho_arco(int novo)
     for (i = 0; i < 4 && !ja; i++) if (atalho[i] >= 0 && atalho[i] < N_ITEMS && items[atalho[i]].cat == EQ_BOW) { atalho[i] = novo; ja = 1; }
 }
 
-/* o arco vira a arma da vez (1) ou da lugar a espada (0). Quem saca e guarda e o Quadrado; armado, a troca se completa sozinha */
+/* o arco vira a arma da vez (1) ou da lugar a espada (0). Armado, a troca se completa sozinha; R2 tambem o traz direto (update_player) */
 static void arma_arco(int on)
 {
     static int dica;
     if (on && equipped[EQ_BOW] < 0) return;
-    if (on && !pl.bow_mode && !pl.drawn && dica < 2) { dica++; msg_push("Quadrado: sacar o arco   R1: puxar a corda"); }
+    if (on && !pl.bow_mode && !pl.drawn && dica < 2) { dica++; msg_push("R2: sacar o arco e puxar a corda"); }
     pl.bow_mode = on;
 }
 
@@ -404,7 +404,6 @@ static void gira_heroi(const Input *in, float dt)
     preview_yaw += in->rx * 2.5f * dt;
     if (in->buttons & BTN_L2) preview_yaw -= 2.0f * dt;
     if (in->buttons & BTN_R2) preview_yaw += 2.0f * dt;
-    skin_play(&pl_sa, state == ST_EQUIP && pl.bow_mode ? CLIP_BW_RELAX : CLIP_IDLE, 0, 1.0f);
     pl.yaw = preview_yaw;
 }
 
@@ -430,7 +429,9 @@ static int eq_list(int ab, int *out)
 static int eq_on(int s) { return s < N_ITEMS && equipped[items[s].cat] == s; }
 /* equipado e em uso: das armas, so a da vez (a espada ou o arco) */
 static int eq_vez(int s) { return eq_on(s) && (items[s].cat == EQ_BOW ? pl.bow_mode : items[s].cat == EQ_WEAPON ? !pl.bow_mode : 1); }
-static int item_dano(int s) { return (int)((14.0f + (float)pl.level * 3.0f) * items[s].dmg + 0.5f); }
+/* dano com uma arma; as de perto valem mais nas duas maos (sem escudo) */
+static int item_dano_mao(int s, int duas) { return (int)((14.0f + (float)pl.level * 3.0f) * items[s].dmg * (duas && items[s].cat == EQ_WEAPON ? DUAS_DANO : 1.0f) + 0.5f); }
+static int item_dano(int s) { return item_dano_mao(s, equipped[EQ_SHIELD] < 0); }
 
 static void open_equip(void)
 {
@@ -531,8 +532,10 @@ static void draw_equip(void)
     }
     if (n) {
         int s = list[eq_row], at = s < N_ITEMS ? equipped[items[s].cat] : -1;
+        char desc[160];
         const char *d = s == SC_CURA ? "Restaura 50 de vida" : s == SC_VIGOR ? "Restaura 80 de vigor" : s == SC_MAGIA ? "Restaura 50 de magia" : items[s].desc;
         ui_linha(64, 655, 590, cor_a(UC_TINTA, 0.6f), cor_a(UC_TINTA, 0.0f));
+        if (s < N_ITEMS && items[s].cat == EQ_WEAPON && equipped[EQ_SHIELD] < 0) { snprintf(desc, sizeof desc, "%s. Sem escudo, vai nas duas mãos: bate mais, defende menos", d); d = desc; }
         ui_paragrafo(72, 688, 575, 25, 30, d, C_MEIA, 0.02f, -1);
         y = ui_largura(25, d, 0.02f) > 575.0f ? 762.0f : 734.0f;
         if (s >= SC_CURA) compara(72, y, "VOCÊ TEM", -1, at_qtd(s), "");
@@ -540,7 +543,11 @@ static void draw_equip(void)
             float x = compara(72, y, "DANO", at >= 0 ? item_dano(at) : -1, item_dano(s), "");
             x = compara(x, y, items[s].cat == EQ_BOW ? "PUXADA" : "RITMO", -1, (int)(items[s].speed * 100.0f + 0.5f), "%");
             if (items[s].cat == EQ_BOW) compara(x, y, "FLECHAS", -1, pl.arrows, "");
-        } else compara(72, y, "DEFESA", at >= 0 ? items[at].def : 0, items[s].def, "");
+        } else {
+            float x = compara(72, y, "DEFESA", at >= 0 ? items[at].def : 0, items[s].def, "");
+            int w = equipped[EQ_WEAPON];                         /* com o escudo a arma volta para uma mao so */
+            if (items[s].cat == EQ_SHIELD && w >= 0) compara(x, y, "DANO", item_dano(w), item_dano_mao(w, 0), "");
+        }
     }
     ui_texto(1112, 560, 22, eq_pega ? "ESCOLHA A DIREÇÃO" : "ATALHOS", eq_pega ? UC_OURO2 : C_FRACA, 1, eq_pega ? 0.08f : 0.2f);
     hud_atalhos(1112, 676, eq_pega);
@@ -717,22 +724,31 @@ static void pag_missoes(void)
 
 static void pag_controles(void)
 {
-    static const char *const t[13][2] = {
-        { "R1", "Atacar; segure: golpe forte" }, { "L1", "Defender; na hora certa, apara" }, { "L1 + R1", "Empurrar" }, { "X", "Esquivar, falar, abrir" },
-        { "Q", "Sacar ou guardar a espada ou o arco" }, { "T", "Pular" }, { "L2", "Bola de fogo" }, { "R2", "Correr (segure)" },
-        { "O", "Equipamentos" }, { "SELECT", "Mapa e viagem rápida" }, { "D", "Atalhos" }, { "R3", "Travar a mira" }, { "L3", "Aproximar a câmera" },
+    static const char *const l[15][2] = {
+        { "R1", "Atacar; segure: golpe forte" }, { "L1", "Defender; na hora certa, apara" }, { "L1 + R1", "Empurrar" },
+        { "R2", "Arco: segure, mire e solte" }, { "L2", "Bola de fogo" }, { "L", "Andar, trotar, correr e disparar" },
+        { "X", "Pulinho para trás; falar, abrir" }, { "L + X", "Rolar para onde empurrar" }, { "T", "Pular" }, { "Q", "Sacar ou guardar a arma" },
+        { "O", "Equipamentos" }, { "D", "Atalhos" }, { "SELECT", "Mapa e viagem rápida" }, { "R3", "Travar a mira" }, { "L3", "Aproximar a câmera" },
     };
     int i;
     ui_texto(560, 122, 32, "CONTROLES", UC_TINTA, 0, 0.07f);
     divisa(158);
-    for (i = 0; i < 13; i++) {
-        float y = 200.0f + 39.5f * (float)i;
-        const char *p = t[i][0];
-        if (strchr(p, '+')) { float w = ui_botao("L1", 560, y); ui_texto(560 + w + 6, y, 22, "+", C_FRACA, 0, 0); ui_botao("R1", 560 + w + 26, y); }
-        else ui_botao(p, 560, y);
-        ui_texto(690, y, 26, t[i][1], UC_TINTA, 0, 0.03f);
+    for (i = 0; i < 15; i++) {
+        float y = 194.0f + 35.5f * (float)i, x = 560.0f;
+        const char *p = l[i][0], *q;
+        for (;;) {                                       /* "L1 + R1": um botao de cada vez */
+            char um[8];
+            int n = 0;
+            for (q = p; *q && *q != ' ' && n < 7; q++) um[n++] = *q;
+            um[n] = 0;
+            x += ui_botao(um, x, y);
+            if (!*q) break;
+            x += ui_texto(x + 6.0f, y, 22, "+", C_FRACA, 0, 0) + 13.0f;
+            p = q + 3;
+        }
+        ui_texto(690, y, 25, l[i][1], UC_TINTA, 0, 0.03f);
     }
-    ui_paragrafo(560, 730, 640, 24, 32, "Direcional para a direita: espada ou arco. Com o arco, segure R1 para puxar a corda e solte para atirar.", C_FRACA, 0.03f, -1);
+    ui_paragrafo(560, 738, 640, 24, 31, "L é o analógico esquerdo: quanto mais empurra, mais rápido. Sem escudo a arma vai nas duas mãos: mais dano, menos defesa.", C_FRACA, 0.03f, -1);
 }
 
 static void pag_opcoes(void)

@@ -12,7 +12,7 @@ import rig as R
 
 FPS = 120.0
 LEAD = dict(pelv=0.026, hip=0.018, chest=0.012, look=0.02, rh=0.0, rp=0.0, bl=-0.012, lh=-0.006, lp=0.0, root=0.0)
-DIM = dict(root=2, hip=3, pelv=3, chest=3, look=3, rh=3, lh=3, rp=3, lp=3, bl=2, ew=1, lf=4, lb=3, lx=1, rx=1)
+DIM = dict(root=2, hip=3, pelv=3, chest=3, look=3, rh=3, lh=3, rp=3, lp=3, bl=2, ew=1, lf=4, lb=3, lx=1, rx=1, duas=1)
 
 
 def pchip(t, y, x, d0=None, d1=None):
@@ -146,6 +146,8 @@ class Mov:
         n = max(2, int(round(self.dur * fps)) + 1)
         T = np.linspace(0, self.dur, n)
         C = self.controles(rg, T)
+        if C['duas'].max() > 0.5:
+            return self._assa_duas(rg, T, C)
         inf = []
         def cc(i):
             return {k: v[i] for k, v in C.items()}
@@ -182,6 +184,51 @@ class Mov:
         k = sp > 0.6 * sp.max() if sp.max() > 1 else np.zeros(n, bool)
         info = dict(T=T, C=C, vel=sp, est=est, tw=tw, wr=wr, roll=np.degrees(rl), fio=float(erro[k].mean()) if k.any() else 0.0, W=W, B=B, root=rt)
         return T, S, rt, info
+
+
+    def _assa_duas(self, rg, T, C):
+        """arma nas duas maos (tools/bracos.py): primeiro o tronco e as pernas, depois os dois bracos no movimento inteiro"""
+        import bracos
+        n = len(T); S = np.zeros((n, 65, 4, 4)); inf = []
+        for i in range(n):
+            d = {}; S[i] = rg.pose({k: v[i] for k, v in C.items()}, 0.0, d); inf.append(d)
+        G = np.array([d['G'] for d in inf]); B = np.array([d['b'] for d in inf]); Y = np.array([d['Ryc'] for d in inf]); rt = C['root']
+        fio = None; sp = np.zeros(n)
+        if n > 2 and not self.loop:
+            tip = G + B * 0.62; tip[:, 0] += rt[:, 0]; tip[:, 2] += rt[:, 1]
+            v = np.gradient(tip, T, axis=0); e = v - (v * B).sum(1, keepdims=True) * B; sp = np.linalg.norm(e, axis=1)
+            if self.fio >= 0:
+                ew = C['ew'][:, 0] if np.abs(C['ew']).max() > 0 else np.ones(n)
+                fio = e / np.maximum(sp, 1e-6)[:, None], np.clip(sp / 10.0, 0, 1) ** 2 * ew, self.fio, self.meta.get('afia', 1.0)
+        # comeca e termina como os vizinhos: a parada (base) e o golpe de onde este emenda
+        ini = fim = None
+        if n > 2:
+            p = self._parado(rg); fim = p if self.fim or self.loop else None
+            ini = p if self.ini is None else self.ini[0].estado(rg, self.ini[1])
+        S, G2, est, (qd, qe, tr, D, E) = bracos.duas(rg, S, T, G, B, C['rp'], C['lp'], Y, fio, ini, fim, self.loop, self.meta.get('preso', 1.0))
+        S[:, R.FING] = S[:, R.HAND] @ rg.rel; S[:, rg.leaf[:5]] = S[:, 10:11]; S[:, rg.leaf[5:]] = S[:, 34:35]
+        self._est = {id(rg): (T, [(a['d'], r[1]) for a, r in zip((qd, qe), est)])}
+        k = sp > 0.6 * sp.max() if sp.max() > 1 else np.zeros(n, bool); erro = 0.0
+        if fio is not None and k.any():
+            c = (fio[0] * qd['d']).sum(1); erro = float(np.degrees(np.arccos(np.clip(np.abs(c) if self.fio == 0 else c, -1, 1)))[k].mean())
+        info = dict(T=T, C=C, vel=sp, est=np.array([d['est'] for d in inf]), G=G2, puxou=np.linalg.norm(G2 - G, axis=1), qd=qd, qe=qe, tr=tr, B=B, root=rt, fio=erro, bracos=est)
+        return T, S, rt, info
+
+    def _parado(self, rg):
+        """giro das maos e cotovelos na pose de base"""
+        ch = rg.__dict__.setdefault('_parados', {}); k = repr(sorted((a, repr(b)) for a, b in (self.base or {}).items()))
+        if k not in ch:
+            m = Mov('base', 0.0, [], base=self.base, fim=False, fio=-1)
+            m._assa_duas(rg, np.zeros(1), m.controles(rg, np.zeros(1)))
+            ch[k] = tuple((d[0], phi[0]) for d, phi in m._est[id(rg)][1])
+        return ch[k]
+
+    def estado(self, rg, t):
+        """giro das maos e cotovelos no instante t (para o golpe seguinte emendar)"""
+        if id(rg) not in getattr(self, '_est', {}):
+            self.assa(rg)
+        T, est = self._est[id(rg)]
+        return tuple((R.unit(np.array([np.interp(t, T, d[:, c]) for c in range(3)])), float(np.interp(t, T, phi))) for d, phi in est)
 
 
 def capsulas(rg, S):

@@ -289,7 +289,7 @@ def reduce_piece(pc, target, smoothN=3, bone_w=0.4, seam_w=10.0, wgt=None):
 
 def palette(img, mask=None, n=256, dither=0.6):
     """256 cores (k-means no espaco Lab) e indices com difusao de erro leve"""
-    s = img.shape[0]
+    h, s = img.shape[:2]
     im = np.clip(img, 0, 255).astype(np.float32)
     lab = cv2.cvtColor(im / 255.0, cv2.COLOR_RGB2Lab)
     px = lab[mask] if mask is not None else lab.reshape(-1, 3)
@@ -303,15 +303,15 @@ def palette(img, mask=None, n=256, dither=0.6):
     from scipy.spatial import cKDTree
     tr = cKDTree(pal)
     buf = im.astype(np.float64).copy()
-    idx = np.zeros((s, s), np.uint8)
-    for y in range(s):
+    idx = np.zeros((h, s), np.uint8)
+    for y in range(h):
         for x in range(s):
             c = buf[y, x]
             _, i = tr.query(c)
             idx[y, x] = i
             e = (c - pal[i]) * dither
             if x + 1 < s: buf[y, x + 1] += e * 7 / 16
-            if y + 1 < s:
+            if y + 1 < h:
                 if x: buf[y + 1, x - 1] += e * 3 / 16
                 buf[y + 1, x] += e * 5 / 16
                 if x + 1 < s: buf[y + 1, x + 1] += e / 16

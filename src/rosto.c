@@ -23,7 +23,7 @@ static const Parte partes[] = {
     { RO_LARGURA,     Y_BOCA,   0, P2 | P3, { 0, 26, -66 },  { 118, 84, 92 }, 0.20f, { 0, 0, 0 }, { 0.095f, 0, 0 }, 0 },
     { RO_LARGURA,     Y_OLHO,   1, 0,       { 0, 0, 0 },     { 0, 0, 0 },     0,     { 1.6f, 0, 0 }, { 0, 0, 0 }, 0 },
     { RO_MACAS,       Y_OLHO,   0, P2 | P3, { 56, -29, -20 }, { 31, 25, 40 },  0.04f, { 6.6f, 1.6f, 5.0f }, { 0, 0, 0 }, 0, 0.65f },
-    { RO_BOCHECHA,    Y_BOCA,   0, P2,      { 48, 14, -38 }, { 30, 32, 40 },  0.06f, { 7.2f, 0, 5.2f }, { 0, 0, 0 }, 0, 0.75f },
+    { RO_BOCHECHA,    Y_BOCA,   0, P2,      { 48, 13, -38 }, { 40, 40, 50 },  0.03f, { 6.8f, 0, 4.8f }, { 0, 0, 0 }, 0, 0.75f },
     { RO_MANDIBULA,   Y_BOCA,   0, P2,      { 56, -8, -68 }, { 36, 38, 48 },  0.08f, { 8.4f, -1.6f, 0 }, { 0, 0, 0 }, 0, 0.8f },
     { RO_QUEIXO_ALT,  Y_QUEIXO, 0, P2,      { 0, -6, -8 },   { 52, 38, 56 },  0.10f, { 0, -10.0f, 1.0f }, { 0, 0, 0 }, 0 },
     { RO_QUEIXO_PROJ, Y_QUEIXO, 0, P2,      { 0, 2, 2 },     { 40, 30, 44 },  0.08f, { 0, 0, 9.5f }, { 0, 0, 0 }, 0 },
@@ -76,11 +76,11 @@ void rosto_prepara(Rosto *r, int sexo, const RostoV *v)
         if (f < 0.0f && p->menos > 0.0f) f *= p->menos;
         n++;
         b->olho = p->olho;
-        if (p->olho) { memcpy(b->c, r->oc, sizeof b->c); b->ir[0] = 1.0f / 0.034f; b->ir[1] = 1.0f / 0.027f; b->ir[2] = 1.0f / 0.044f; b->q0 = 0.36f; }
+        if (p->olho) { memcpy(b->c, r->oc, sizeof b->c); b->ir[0] = 1.0f / 0.034f; b->ir[1] = 1.0f / 0.034f; b->ir[2] = 1.0f / 0.056f; b->ifora = 1.0f / 0.052f; b->idesce = 1.0f / 0.046f; b->q0 = 0.21f; }
         else {
             b->c[0] = p->c[0] * 0.001f; b->c[1] = y + p->c[1] * 0.001f; b->c[2] = z + p->c[2] * 0.001f;
             for (i = 0; i < 3; i++) b->ir[i] = 1000.0f / p->r[i];
-            b->q0 = p->q0;
+            b->ifora = b->ir[0]; b->idesce = b->ir[1]; b->q0 = p->q0;
         }
         for (i = 0; i < 3; i++) { b->d[i] = p->d[i] * 0.001f * f; b->s[i] = p->s[i] * f; }
         b->g = p->g * f;
@@ -121,8 +121,7 @@ void rosto_pontos(const Rosto *r, const float *p, const signed char *n, int q, f
         float y0 = i ? fatia_base + (float)i * FATIA_H : -9.0f, y1 = i < FATIAS - 1 ? fatia_base + (float)(i + 1) * FATIA_H : 9.0f;
         fatia_n[i] = 0;
         for (k = 0; k < r->n; k++) {
-            float raio = 1.0f / r->b[k].ir[1];
-            if (r->b[k].c[1] + raio > y0 && r->b[k].c[1] - raio < y1) fatia_b[i][fatia_n[i]++] = (unsigned char)k;
+            if (r->b[k].c[1] + 1.0f / r->b[k].ir[1] > y0 && r->b[k].c[1] - 1.0f / r->b[k].idesce < y1) fatia_b[i][fatia_n[i]++] = (unsigned char)k;
         }
     }
     for (i = 0; i < q; i++, p += 3, n += 3) {
@@ -149,13 +148,13 @@ static void ponto(const Rosto *r, const float *p, const float *n, float *op, flo
     }
     for (i = 0; i < nq; i++) {
         const RostoB *b = &r->b[quais ? quais[i] : i];
-        float dx, dy = y - b->c[1], dz, ax, ay = dy * b->ir[1], az, q, w, dw, vx, vy, vz, gx, gy, gz;
+        float dx, dy = y - b->c[1], dz, ix, iy = dy < 0.0f ? b->idesce : b->ir[1], ax, ay = dy * iy, az, q, w, dw, vx, vy, vz, gx, gy, gz;
         if (ay >= 1.0f || ay <= -1.0f) continue;                 /* a maioria sai aqui: a parte fica em outra altura do rosto */
-        dx = x - b->c[0]; dz = z - b->c[2]; ax = dx * b->ir[0]; az = dz * b->ir[2];
+        dx = x - b->c[0]; dz = z - b->c[2]; ix = dx > 0.0f ? b->ifora : b->ir[0]; ax = dx * ix; az = dz * b->ir[2];
         q = ax * ax + ay * ay + az * az;
         if (q >= 1.0f || (!b->olho && om <= 0.0f)) continue;
         w = peso(q, b->q0, &dw);
-        gx = dw * 2.0f * ax * b->ir[0]; gy = dw * 2.0f * ay * b->ir[1]; gz = dw * 2.0f * az * b->ir[2];
+        gx = dw * 2.0f * ax * ix; gy = dw * 2.0f * ay * iy; gz = dw * 2.0f * az * b->ir[2];
         if (!b->olho) { gx = gx * om + ogx * w; gy = gy * om + ogy * w; gz = gz * om + ogz * w; w *= om; }
         vx = b->d[0] + b->s[0] * dx - b->g * dy; vy = b->d[1] + b->s[1] * dy + b->g * dx; vz = b->d[2] + b->s[2] * dz;
         ux += vx * w; uy += vy * w; uz += vz * w;

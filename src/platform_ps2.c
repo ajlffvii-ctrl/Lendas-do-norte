@@ -403,6 +403,16 @@ static float axis(unsigned char v)
     return f;
 }
 
+/* analogico esquerdo: zona morta redonda e curso cheio, para os niveis de corrida serem iguais em qualquer direcao */
+static void alavanca(unsigned char h, unsigned char v, float *x, float *y)
+{
+    float a = ((float)h - 127.5f) / 127.5f, b = ((float)v - 127.5f) / 127.5f, r = sqrtf(a * a + b * b), k;
+    if (r < 0.24f) { *x = *y = 0.0f; return; }
+    k = (r - 0.24f) / 0.70f;
+    if (k > 1.0f) k = 1.0f;
+    *x = a * k / r; *y = b * k / r;
+}
+
 void plat_input(Input *in)
 {
     struct padButtonStatus b;
@@ -432,8 +442,7 @@ void plat_input(Input *in)
     if (d & PAD_R3) in->buttons |= BTN_R3;
 
     if (padInfoMode(0, 0, PAD_MODECURID, 0) == PAD_TYPE_DUALSHOCK) {
-        in->lx = axis(b.ljoy_h);
-        in->ly = axis(b.ljoy_v);
+        alavanca(b.ljoy_h, b.ljoy_v, &in->lx, &in->ly);
         in->rx = axis(b.rjoy_h);
         in->ry = axis(b.rjoy_v);
     }

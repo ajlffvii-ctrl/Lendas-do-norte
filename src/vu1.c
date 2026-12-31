@@ -887,6 +887,55 @@ const float *vu1_batch_verts(int mesh, int b, int *nverts, int *quad, int *tex)
     return blk + kind_head(*tex) * 4;
 }
 
+int vu1_batch_tex(int mesh, int b) { return meshes[mesh].bdata[b * 4 + 2]; }
+/* so as posicoes de um lote, levadas para a camera por MV (3 x 4), uma a cada passo floats em out; devolve quantas */
+int vu1_batch_view(int mesh, int b, const float *MV, float *out, int passo, int *quad, int *tex)
+{
+    const VuMesh *m = &meshes[mesh];
+    const float *blk = m->data + m->bdata[b * 4] * 4;
+    const int *hdr = (const int *)blk;
+    int i, n;
+    *tex = m->bdata[b * 4 + 2];
+    if (m->comp && *tex) {
+        float K[12];
+        const short *p;
+        n = hdr[2]; *quad = hdr[3] == 6;
+        for (i = 0; i < 3; i++) {
+            const float *r = MV + i * 4;
+            K[i * 4] = r[0] * m->esc; K[i * 4 + 1] = r[1] * m->esc; K[i * 4 + 2] = r[2] * m->esc;
+            K[i * 4 + 3] = r[0] * m->org[0] + r[1] * m->org[1] + r[2] * m->org[2] + r[3];
+        }
+        p = (const short *)((const unsigned char *)blk + COMP_P(n));
+        for (i = 0; i < n; i++, p += 3, out += passo) {
+            float x = (float)p[0], y = (float)p[1], z = (float)p[2];
+            out[0] = K[0] * x + K[1] * y + K[2] * z + K[3];
+            out[1] = K[4] * x + K[5] * y + K[6] * z + K[7];
+            out[2] = K[8] * x + K[9] * y + K[10] * z + K[11];
+        }
+        return n;
+    }
+    n = hdr[0]; *quad = hdr[1] == 4;
+    blk += kind_head(*tex) * 4;
+    for (i = 0; i < n; i++, blk += 16, out += passo) {
+        out[0] = MV[0] * blk[0] + MV[1] * blk[1] + MV[2] * blk[2] + MV[3];
+        out[1] = MV[4] * blk[0] + MV[5] * blk[1] + MV[6] * blk[2] + MV[7];
+        out[2] = MV[8] * blk[0] + MV[9] * blk[1] + MV[10] * blk[2] + MV[11];
+    }
+    return n;
+}
+/* o vertice i do lote inteiro, no formato de vu1_batch_verts; vale ate a proxima chamada */
+const float *vu1_batch_vert(int mesh, int b, int i)
+{
+    const VuMesh *m = &meshes[mesh];
+    const float *blk = m->data + m->bdata[b * 4] * 4;
+    if (m->comp && m->bdata[b * 4 + 2]) {
+        static float v[16];
+        comp_get((const unsigned char *)blk, ((const int *)blk)[2], i, v, m->org, m->esc);
+        return v;
+    }
+    return blk + (kind_head(m->bdata[b * 4 + 2]) + i * 4) * 4;
+}
+
 /* espaco no pacote do quadro para mais n qwords (com folga para o fim do quadro) */
 int vu1_room(int qw)
 {

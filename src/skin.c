@@ -17,7 +17,7 @@
 #include <string.h>
 
 #define MAX_BONES 72
-#define MAX_VERTS 4096
+#define MAX_VERTS 4224
 #define LOD_FAR   5.5f
 /* luz ambiente dos personagens e a do metal (o reflexo ja da o volume): multiplos de 1/16, como cabem no vertice compacto (vu1_comp.h) */
 #define AMB_PELE  0.5625f
@@ -28,7 +28,8 @@
 typedef struct {
     const SkinModel *m; const SkinAnim *a;
     int clip, prev; float t, prev_t, blend;
-    const SkinAnim *legs; int lclip, lprev; float lt, lprev_t, lblend, lw, corpo[3];
+    const SkinAnim *legs; int lclip, lprev; float lt, lprev_t, lblend, lw, corpo[3], duas, gira;
+    int foto, lfoto;
     unsigned stamp;
     float mats[MAX_BONES][12];
 } PoseSlot;
@@ -50,14 +51,26 @@ void skin_init(SkinAnim *a, int clip)
     a->fade = 7.0f;
     a->legs = 0;
     a->legs_w = 0.0f;
+    a->duas = a->gira = 0.0f;
+    a->foto = 0;
+    a->foto_on = 0;
 }
 
 void skin_play(SkinAnim *a, int clip, int restart, float speed)
 {
     a->speed = speed;
     if (clip == a->clip && !restart) return;
-    a->prev = a->clip;
-    a->prev_t = a->t;
+    if (a->foto && a->blend < 1.0f) {                            /* ainda misturando: parte da pose deste instante (skin_update tira a foto) */
+        if (a->blend > 0.0f && (a->foto_on & 1) == 0) {
+            a->f_clip = a->clip; a->f_t = a->t; a->f_prev = a->prev; a->f_prev_t = a->prev_t; a->f_blend = a->blend;
+            a->foto_on |= 1;
+            if (a->blend > 0.5f) { a->prev = a->clip; a->prev_t = a->t; }
+        }
+    } else {
+        a->foto_on = 0;
+        a->prev = a->clip;
+        a->prev_t = a->t;
+    }
     a->clip = clip;
     a->t = 0.0f;
     a->blend = 0.0f;
@@ -89,10 +102,13 @@ void skin_play_sync(SkinAnim *a, const SkinModel *m, int clip, float speed)
     a->t = ph * clip_len(n);
 }
 
+static void tira_foto(const SkinModel *m, SkinAnim *a);
+
 void skin_update(SkinAnim *a, const SkinModel *m, float dt)
 {
     const SkinClip *c = &m->clips[a->clip];
     float len = clip_len(c);
+    if (a->foto_on & 1) tira_foto(m, a);
     a->t += dt * a->speed;
     if (!(a->t == a->t) || a->t > 1e6f || a->t < -1e6f) a->t = 0.0f;      /* tempo invalido: volta ao comeco */
     if (c->loop) { if (len > 1e-4f && a->t >= len) a->t = fmodf(a->t, len); }
@@ -106,7 +122,7 @@ void skin_update(SkinAnim *a, const SkinModel *m, float dt)
         if (p->loop) { if (pl > 1e-4f && a->prev_t >= pl) a->prev_t = fmodf(a->prev_t, pl); }
         else if (a->prev_t > pl) a->prev_t = pl;
         a->blend += dt * (a->fade > 0.0f ? a->fade : 7.0f);
-        if (a->blend > 1.0f) a->blend = 1.0f;
+        if (a->blend >= 1.0f) { a->blend = 1.0f; a->foto_on = 0; }
     }
 }
 
@@ -214,6 +230,26 @@ static void qpose_mix(QPose *a, const QPose *b, float w)
     for (i = 0; i < 3; i++) a->p[i] += (b->p[i] - a->p[i]) * w;
 }
 
+static float ease01(float w) { return w * w * (3.0f - 2.0f * w); }
+
+/* pose do clipe que esta saindo (a guardada, se um clipe entrou no meio da mistura de outros) */
+static void qsai(const SkinModel *m, const SkinAnim *a, QPose *o)
+{
+    if (a->foto_on & 2) memcpy(o, a->foto, sizeof *o);
+    else qsample(m, &m->clips[a->prev], a->prev_t, o);
+}
+
+static void tira_foto(const SkinModel *m, SkinAnim *a)
+{
+    static QPose A, B;
+    if (a->foto_on & 2) memcpy(&A, a->foto, sizeof A);
+    else qsample(m, &m->clips[a->f_prev], a->f_prev_t, &A);
+    qsample(m, &m->clips[a->f_clip], a->f_t, &B);
+    qpose_mix(&A, &B, ease01(a->f_blend));
+    memcpy(a->foto, &A, sizeof A);
+    a->foto_on = 2;
+}
+
 /* pescoco da mulher: mais inclinado para a frente que o do homem no mesmo clipe. A cabeca vai junto sem mudar para onde olha */
 static void neck_lean(const SkinModel *m, QPose *Q)
 {
@@ -298,7 +334,74 @@ static void hand_mul(float *o, const float *H, const float *R)
     }
 }
 
-static float ease01(float w) { return w * w * (3.0f - 2.0f * w); }
+static void junta(const SkinModel *m, const float *M, int b, float p[3])      /* articulacao do osso b levada pela matriz M */
+{
+    const float *J = m->jpos + b * 3;
+    int r;
+    for (r = 0; r < 3; r++) p[r] = M[r * 4] * J[0] + M[r * 4 + 1] * J[1] + M[r * 4 + 2] * J[2] + M[r * 4 + 3];
+}
+
+/* gira o osso pelo giro minimo que leva a direcao a em b (qualquer tamanho) e poe a articulacao dele em p */
+static void osso_vira(const SkinModel *m, float *M, int bone, const float a[3], const float b[3], const float p[3])
+{
+    float q[4], R[12], N[12];
+    const float *J = m->jpos + bone * 3;
+    int r, c;
+    q[1] = a[1] * b[2] - a[2] * b[1]; q[2] = a[2] * b[0] - a[0] * b[2]; q[3] = a[0] * b[1] - a[1] * b[0];
+    q[0] = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + sqrtf((a[0] * a[0] + a[1] * a[1] + a[2] * a[2]) * (b[0] * b[0] + b[1] * b[1] + b[2] * b[2])) + 1e-9f;
+    quat_mat(q, R);
+    for (r = 0; r < 3; r++) for (c = 0; c < 3; c++) N[r * 4 + c] = R[r * 4] * M[c] + R[r * 4 + 1] * M[4 + c] + R[r * 4 + 2] * M[8 + c];
+    for (r = 0; r < 3; r++) N[r * 4 + 3] = p[r] - (N[r * 4] * J[0] + N[r * 4 + 1] * J[1] + N[r * 4 + 2] * J[2]);
+    memcpy(M, N, sizeof N);
+}
+
+/* arma nas duas maos: a esquerda fecha no cabo, logo atras da direita. Os clipes de tools/duas.py ja vem assim; aqui se acerta a mistura de
+   dois clipes, o corpo da mulher e os clipes de uma mao so (pulo, tombos). Onde o braco nao alcanca, a mao solta aos poucos. -> quanto segurou */
+const float skin_pega[2][3] = { { -0.8025f, 1.4300f, -0.0600f }, { -0.7069f, 1.3953f, -0.0500f } };      /* PEGA em tools/rig.py */
+static float pose_duas(const SkinModel *m, float (*o)[12], float peso)
+{
+    static const float vao[2] = { 0.100f, 0.095f };
+    const float *G = skin_pega[m->leg != 0], *J = m->jpos + 10 * 3;
+    float *H = o[10], A[3], E[3], W[3], P[3], b[3], z[3], N[3], v[3], u[3], pv[3], L1, L2, d, full, k, h, c, R[12];
+    int r;
+    for (r = 0; r < 3; r++) { b[r] = o[34][r * 4 + 2]; P[r] = o[34][r * 4] * G[0] + o[34][r * 4 + 1] * G[1] + b[r] * (G[2] - vao[m->leg != 0]) + o[34][r * 4 + 3]; z[r] = H[r * 4 + 2]; }
+    junta(m, o[8], 8, A); junta(m, o[9], 9, E); junta(m, H, 10, W);
+    memcpy(R, H, sizeof R);
+    c = b[0] * z[0] + b[1] * z[1] + b[2] * z[2];
+    if (c < 0.965f) {                                             /* o cabo atravessa a palma no maximo uns 15 graus */
+        float q = c < -0.98f ? 1.0f : 1.0f - 0.26f / acosf(c);    /* parte do giro que falta */
+        for (r = 0; r < 3; r++) v[r] = z[r] + (b[r] - z[r]) * q;
+        h = 1.0f / sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + 1e-6f);
+        for (r = 0; r < 3; r++) v[r] = z[r] + (v[r] * h - z[r]) * peso;
+        osso_vira(m, R, 10, z, v, W);
+    }
+    for (r = 0; r < 3; r++) N[r] = P[r] - (R[r * 4] * (-G[0] - J[0]) + R[r * 4 + 1] * (G[1] - J[1]) + R[r * 4 + 2] * (G[2] - J[2]));      /* pulso que poe o cabo no meio da mao */
+    L1 = sqrtf((E[0] - A[0]) * (E[0] - A[0]) + (E[1] - A[1]) * (E[1] - A[1]) + (E[2] - A[2]) * (E[2] - A[2]));
+    L2 = sqrtf((W[0] - E[0]) * (W[0] - E[0]) + (W[1] - E[1]) * (W[1] - E[1]) + (W[2] - E[2]) * (W[2] - E[2]));
+    full = (L1 + L2) * 0.995f;
+    d = sqrtf((N[0] - A[0]) * (N[0] - A[0]) + (N[1] - A[1]) * (N[1] - A[1]) + (N[2] - A[2]) * (N[2] - A[2]));
+    if (d > full) { k = 1.0f - (d - full - 0.01f) / 0.07f; peso *= k < 0.0f ? 0.0f : k > 1.0f ? 1.0f : k; }
+    if (peso < 0.001f) return 0.0f;
+    for (r = 0; r < 3; r++) { N[r] = W[r] + (N[r] - W[r]) * peso; u[r] = N[r] - A[r]; }
+    d = sqrtf(u[0] * u[0] + u[1] * u[1] + u[2] * u[2] + 1e-9f);
+    for (r = 0; r < 3; r++) u[r] /= d;
+    if (d > full) d = full;
+    if (d < 0.08f) d = 0.08f;
+    c = (E[0] - A[0]) * u[0] + (E[1] - A[1]) * u[1] + (E[2] - A[2]) * u[2];
+    for (r = 0; r < 3; r++) pv[r] = E[r] - A[r] - u[r] * c;       /* o cotovelo continua para o lado em que estava */
+    h = sqrtf(pv[0] * pv[0] + pv[1] * pv[1] + pv[2] * pv[2]);
+    if (h < 0.01f) return 0.0f;
+    k = (L1 * L1 - L2 * L2 + d * d) / (2.0f * d);
+    c = L1 * L1 - k * k; c = c > 1e-6f ? sqrtf(c) / h : 0.0f;
+    for (r = 0; r < 3; r++) { v[r] = u[r] * k + pv[r] * c; N[r] = A[r] + u[r] * d; }      /* cotovelo novo (em relacao ao ombro) e pulso */
+    for (r = 0; r < 3; r++) pv[r] = E[r] - A[r];
+    osso_vira(m, o[8], 8, pv, v, A);
+    for (r = 0; r < 3; r++) { pv[r] = W[r] - E[r]; E[r] = A[r] + v[r]; v[r] = N[r] - E[r]; }
+    osso_vira(m, o[9], 9, pv, v, E);
+    memcpy(H, R, sizeof R);
+    for (r = 0; r < 3; r++) H[r * 4 + 3] = N[r] - (R[r * 4] * J[0] + R[r * 4 + 1] * J[1] + R[r * 4 + 2] * J[2]);
+    return peso;
+}
 
 /* corpo e dedos de uma instancia (com a troca de clipes e a camada das pernas) -> matrizes de pele */
 static void qpose(const SkinModel *m, const SkinAnim *a, float (*o)[12], int lg)
@@ -313,7 +416,7 @@ static void qpose(const SkinModel *m, const SkinAnim *a, float (*o)[12], int lg)
     F = fingers_at(m, c, a->t, ft[0]);
     if (w < 1.0f) {
         const float (*G)[12] = fingers_at(m, p, a->prev_t, ft[1]);
-        qsample(m, p, a->prev_t, &Q);
+        qsai(m, a, &Q);
         qsample(m, c, a->t, &T);
         qpose_mix(&Q, &T, w);
         if (G != F) {
@@ -327,7 +430,7 @@ static void qpose(const SkinModel *m, const SkinAnim *a, float (*o)[12], int lg)
         const SkinAnim *l = a->legs;
         float lw = a->legs_w;
         if (l->blend < 1.0f) {
-            qsample(m, &m->clips[l->prev], l->prev_t, &L);
+            qsai(m, l, &L);
             qsample(m, &m->clips[l->clip], l->t, &L2);
             qpose_mix(&L, &L2, ease01(l->blend));
         } else qsample(m, &m->clips[l->clip], l->t, &L);
@@ -337,6 +440,13 @@ static void qpose(const SkinModel *m, const SkinAnim *a, float (*o)[12], int lg)
     }
     if (m->leg) neck_lean(m, &Q);
     for (b = 0; b < SKIN_CORE; b++) qbone(m, &Q, b, o);
+    if (a->duas > 0.001f && (w = pose_duas(m, o, ease01(a->duas))) > 0.0f) {      /* e os dedos dela fecham no cabo */
+        const float (*G)[12] = hand_pose(m, m->clips[CLIP_TW_IDLE].hands);
+        if (G != F) {
+            for (b = 0; b < SKIN_FING; b++) for (i = 0; i < 12; i++) ft[1][b][i] = b < 15 ? F[b][i] + (G[b][i] - F[b][i]) * w : F[b][i];
+            F = (const float (*)[12])ft[1];
+        }
+    }
     for (b = 0; b < SKIN_FING; b++) hand_mul(o[skin_fing[b]], o[b < 15 ? 10 : 34], F[b]);
     memcpy(o[0], ident, sizeof ident);
     memcpy(o[59], o[58], sizeof ident);
@@ -344,6 +454,14 @@ static void qpose(const SkinModel *m, const SkinAnim *a, float (*o)[12], int lg)
     /* pontas dos dedos: as malhas nao usam (quatro delas viram ossos de junta em pose_joints) */
     for (b = 14; b <= 30; b += 4) memcpy(o[b], o[10], sizeof ident);
     for (b = 38; b <= 54; b += 4) memcpy(o[b], o[34], sizeof ident);
+    if (a->gira != 0.0f) {                                        /* a arma roda em volta do proprio cabo */
+        const float *g = skin_pega[m->leg != 0], *H = o[34];
+        float *A = o[BO_ARMA], cs = cosf(a->gira), sn = sinf(a->gira);
+        for (i = 0; i < 12; i += 4) {
+            A[i] = H[i] * cs + H[i + 1] * sn; A[i + 1] = H[i + 1] * cs - H[i] * sn;
+            A[i + 3] = H[i + 3] + (H[i] - A[i]) * g[0] + (H[i + 1] - A[i + 1]) * g[1];
+        }
+    }
 }
 
 static void mat_quat(const float *M, float q[4])
@@ -541,9 +659,9 @@ static void pose(const SkinModel *m, const SkinAnim *a)
     for (i = 0; i < POSE_CACHE; i++) {
         sl = &pose_cache[i];
         if (sl->m == m && sl->a == a && sl->clip == a->clip && sl->prev == a->prev && sl->t == a->t &&
-            sl->prev_t == a->prev_t && sl->blend == a->blend && sl->corpo[0] == a->corpo[0] && sl->corpo[1] == a->corpo[1] && sl->corpo[2] == a->corpo[2] &&
+            sl->prev_t == a->prev_t && sl->blend == a->blend && sl->corpo[0] == a->corpo[0] && sl->corpo[1] == a->corpo[1] && sl->corpo[2] == a->corpo[2] && sl->duas == a->duas && sl->gira == a->gira && sl->foto == a->foto_on &&
             (lg ? (sl->legs == L && sl->lclip == L->clip && sl->lprev == L->prev && sl->lt == L->t &&
-                   sl->lprev_t == L->prev_t && sl->lblend == L->blend && sl->lw == a->legs_w) : !sl->legs)) {
+                   sl->lprev_t == L->prev_t && sl->lblend == L->blend && sl->lw == a->legs_w && sl->lfoto == L->foto_on) : !sl->legs)) {
             sl->stamp = pose_clock;
             bm = sl->mats;
             return;
@@ -559,12 +677,12 @@ static void pose(const SkinModel *m, const SkinAnim *a)
     } else sample(m, a->clip, a->t, 1.0f);
     if (m->joints) pose_joints(m);
     if (m->jpos && (a->corpo[0] != 0.0f || a->corpo[1] != 0.0f || a->corpo[2] != 0.0f)) pose_corpo(m, a->corpo);
-    memcpy(sl->corpo, a->corpo, sizeof sl->corpo);
+    memcpy(sl->corpo, a->corpo, sizeof sl->corpo); sl->duas = a->duas; sl->gira = a->gira; sl->foto = a->foto_on;
     sl->m = m; sl->a = a; sl->clip = a->clip; sl->prev = a->prev; sl->t = a->t;
     sl->prev_t = a->prev_t; sl->blend = a->blend; sl->stamp = pose_clock;
     sl->legs = lg ? L : 0;
     if (lg) { sl->lclip = L->clip; sl->lprev = L->prev; sl->lt = L->t; sl->lprev_t = L->prev_t;
-              sl->lblend = L->blend; sl->lw = a->legs_w; }
+              sl->lblend = L->blend; sl->lw = a->legs_w; sl->lfoto = L->foto_on; }
 }
 
 float (*skin_bones(const SkinModel *m, const SkinAnim *a))[12] { pose(m, a); return bm; }
@@ -666,7 +784,9 @@ static Col corner_color(const SkinMesh *s, int i, int v, const SkinLook *look)
         c = col(c.r * look->skin.r, c.g * look->skin.g, c.b * look->skin.b);
         if (s->pelo && s->pelo[v]) {        /* raiz do cabelo e da barba escurecendo a pele */
             float m = ((float)(s->pelo[v] >> 4) * look->couro + (float)(s->pelo[v] & 15) * look->barba) * (1.0f / 15.0f);
-            if (m > 0.0f) c = colmix(c, col(look->hair.r * 0.50f + c.r * 0.22f, look->hair.g * 0.50f + c.g * 0.22f, look->hair.b * 0.50f + c.b * 0.22f), m > 1.0f ? 1.0f : m);
+            float h = 0.50f, k = 0.22f;
+            if (look->couro > 0.8f && (s->pelo[v] >> 4)) { h = 0.40f; k = 0.08f; m *= 1.12f; }      /* debaixo do cabelo cheio: escuro como a raiz, senao aparece pele entre as mechas */
+            if (m > 0.0f) c = colmix(c, col(look->hair.r * h + c.r * k, look->hair.g * h + c.g * k, look->hair.b * h + c.b * k), m > 1.0f ? 1.0f : m);
         }
     } else if (fl & 128) {
         if (fl & 32) c = col(c.r * look->iris.r * (1.0f / 128.0f), c.g * look->iris.g * (1.0f / 128.0f), c.b * look->iris.b * (1.0f / 128.0f));
@@ -791,8 +911,30 @@ static const Rosto *dyn_r;
 static int dyn_ver;
 static int muda_rosto(const SkinMesh *s, const SkinLook *look) { return s->rosto && look && look->rosto && look->rosto->muda && s->nverts <= MAX_VERTS; }
 static int rosto_feito(const SkinMesh *s, const SkinLook *look) { return dyn_s == s && dyn_r == look->rosto && dyn_ver == look->rosto->ver[ROSTO_PELE]; }
+/* corpo sem roupa: a malha com os musculos deste ajuste (dyn_ver guarda qual) */
+static int com_musculo(const SkinMesh *s, const SkinLook *look)
+{
+    const signed char *m = s->mus, *n = s->nrm;
+    const float *p = s->pos;
+    float t, k;
+    int i;
+    if (!look || !look->musculo || s->nverts > MAX_VERTS) return 0;
+    if (dyn_s == s && !dyn_r && dyn_ver == look->musculo) return 1;
+    t = (float)look->musculo * (1.0f / 5.0f);
+    if (t < 0.0f) t *= 0.7f;
+    k = t * 0.000125f;
+    for (i = 0; i < s->nverts; i++, p += 3, n += 3, m += 6) {
+        float x = (float)n[0] + (float)m[3] * t, y = (float)n[1] + (float)m[4] * t, z = (float)n[2] + (float)m[5] * t, l = 127.0f / sqrtf(x * x + y * y + z * z + 1.0f);
+        dyn_p[i][0] = p[0] + (float)m[0] * k; dyn_p[i][1] = p[1] + (float)m[1] * k; dyn_p[i][2] = p[2] + (float)m[2] * k;
+        dyn_n[i][0] = x * l; dyn_n[i][1] = y * l; dyn_n[i][2] = z * l;
+    }
+    dyn_s = s; dyn_r = 0; dyn_ver = look->musculo;
+    return 1;
+}
+/* 1 = dyn_p e dyn_n tem os pontos e as normais desta malha com os ajustes desta aparencia */
 static int com_rosto(const SkinMesh *s, const SkinLook *look)
 {
+    if (s->mus) return com_musculo(s, look);
     if (!muda_rosto(s, look)) return 0;
     if (rosto_feito(s, look)) return 1;
     rosto_pontos(look->rosto, s->pos, s->nrm, s->nverts, dyn_p, dyn_n);
@@ -1442,13 +1584,14 @@ void skin_set_part(const SkinModel *m, int part, const SkinMesh *l0, const SkinM
 }
 
 /* o que da aparencia muda esta malha: 1 pele, 2 cabelo, 4 roupa (armor e under), 8 raiz do cabelo e da barba, 16 iris; 32, 64 e 128: ajustes
-   de rosto na pele, na barba e no cabelo; 256: marcas; 512: colo da cabeca */
+   de rosto na pele, na barba e no cabelo; 256: marcas; 512: colo da cabeca; 1024: musculos */
 static int mesh_uses(const SkinMesh *s)
 {
     int i, u = 0;
     if (s->reg) u |= s->rosto ? 512 : s->uv ? 4 : 7;
     if (s->pelo) u |= 2 | 8;
     if (s->rosto) u |= 16 << s->rosto;
+    if (s->mus) u |= 1024;
     if (s == &marca_chave[0] || s == &marca_chave[1]) return 1 | 32 | 256;
     for (i = 0; i < s->ntris; i++) {
         if (s->flags[i] & 16) u |= 2;
@@ -1475,6 +1618,7 @@ static void vu_recolor(const SkinModel *m, const SkinLook *look)
     for (i = 0; i < 3; i++) if (a->rosto != look->rosto || a->rv[i] != look->rv[i]) mudou |= 32 << i;
     if (memcmp(a->marca, look->marca, sizeof look->marca)) mudou |= 256;
     if (a->semcolo != look->semcolo) mudou |= 512;
+    if (a->musculo != look->musculo) mudou |= 1024;
     look_guarda(slot, look);
     if (!mudou) return;
     if (mudou & (1 | 32 | 256))      /* as marcas sao refeitas quando forem desenhadas */

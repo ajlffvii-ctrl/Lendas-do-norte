@@ -29,17 +29,17 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 
 | Botão | Ação |
 |---|---|
-| Analógico esquerdo | Andar |
+| Analógico esquerdo | Quanto mais empurrado, mais depressa: andar, trotar, correr e, no fim do curso, disparar |
 | Analógico direito | Câmera |
 | Quadrado | Sacar / guardar a arma escolhida: a espada (na bainha) com o escudo, ou o arco (nas costas). Com a arma guardada o herói anda e corre normalmente. R1 ou L1 com a arma guardada também sacam |
-| R1 | Toque: golpes leves em sequência de três (não gastam vigor). Segure: golpe forte da arma (25 de vigor). Correndo: ataque com salto (14 de vigor). Logo depois de uma esquiva ou de aparar: estocada. Com o arco: segure para puxar a corda e solte para atirar |
+| R1 | Toque: golpes leves em sequência de três (não gastam vigor). Segure: golpe forte da arma (25 de vigor). Correndo: ataque com salto (14 de vigor). Logo depois de uma esquiva ou de aparar: estocada. Com o arco na mão, volta para a arma de perto e já ataca |
 | L1 (segurar) | Defender de frente, gastando vigor: com o escudo, com a arma atravessada (deixa passar um pouco) ou com os braços. Sem vigor, a defesa cede |
 | L1 (na hora da pancada) | Aparar: a arma do inimigo volta e ele fica de guarda aberta, levando 60% a mais de dano |
 | L1 + R1 | Empurrar com o escudo, ou com um chute se não houver escudo (12 de vigor): desequilibra o inimigo |
 | L2 | Bola de fogo (20 de magia) |
-| R2 (segurar) | Correr |
+| R2 (segurar) | Arco, se houver um equipado: saca (guardando a espada, se for o caso) e puxa a corda; soltar atira |
 | Direcional | Quatro atalhos, mostrados no canto da tela. No começo: cima = cura (+50 vida), baixo = magia (+50 magia), esquerda = vigor (+80 vigor), direita = escolhe entre espada e arco (com a arma na mão, ele guarda uma e saca a outra). Nos equipamentos, Quadrado + uma direção põe ali o item escolhido (poção, arma, escudo, arco ou traje) |
-| X | Esquivar (18 de vigor): rola na direção do analógico; com alvo travado, salta para os lados ou para trás; parado, salta para trás. Perto de alguém ou de um baú, fora de luta: falar, abrir, continuar o diálogo |
+| X | Esquivar (18 de vigor): sem mexer no analógico, um pulinho para trás; empurrando, rola para aquele lado, com ou sem alvo travado. Perto de alguém ou de um baú, fora de luta: falar, abrir, continuar o diálogo |
 | Triângulo | Pular |
 | Bola | Equipamentos |
 | L3 | Câmera colada no ombro / afastada |
@@ -80,7 +80,13 @@ feminino, feitos por `tools/build_clothes.py` como roupa de verdade:
 - cotovelos e joelhos têm um osso de junta que gira metade da dobra (`pose_joints` em `src/skin.c`), para a manga folgada
   não murchar quando o braço cruza;
 - `tools/patch_pulsos.py` acerta o encontro da mão com a manga: a pele entra 6 cm na manga (nada de borda aparecendo quando o pulso dobra), a
-  ponta da manga não segue os dedos, e a manga que embolou na simulação é esticada de novo.
+  ponta da manga não segue os dedos, e a manga que embolou na simulação é esticada de novo;
+- as **mãos** (e as luvas de aço) têm malha própria, feita por `tools/build_maos.py` depois de tudo isso: cada dedo é um tubo medido na mão original,
+  com um anel de vértices em cada junta, para dobrar sem ponta nem dobra torta. São duas versões, a do herói e a dos moradores de perto.
+
+**Músculos** (`tools/musculos.py`): o relevo do corpo de Quaternius vira desenho (os vales escuros, as cristas claras) e cada músculo também tem volume,
+um caroço preso ao osso que empurra a pele e o pano para fora. O ajuste MÚSCULOS do criador mistura os dois, do corpo liso ao bem marcado (`pele_musculos` em
+`src/game.c`, `com_musculo` em `src/skin.c`).
 
 Os moradores e os bandidos usam essas mesmas roupas com **tintas por parte** (camisa, calça, couro, botas, gorro): a cor
 multiplica a textura, então cada um tem a sua sem gastar mais memória. No PS2 o herói tem a textura dele fixa na memória de
@@ -104,7 +110,7 @@ delas vem de terceiros:
 - **Cota de malha**: anéis desenhados na textura (acompanham o caimento do pano), ombreiras de couro presas por correia, gola e
   cinto, com camisa grossa por baixo;
 - **Armadura de aço**: cota escura com barra de couro, ombreiras e braçais de aço, luvas, gola alta, correia no peito, faixa
-  azul e bolsa no cinto;
+  azul e bolsa no cinto. A camisa que passa por baixo da cota acompanha o avesso dela em todos os golpes (`tools/tira_furos.py`);
 - **Capuz de couro**: peça à parte (`FITM_HOOD` em `src/outfit.h`) que vale para todos os trajes: o manto curto cai por cima
   da roupa que estiver embaixo (`cai_por_cima`), e o gorro da túnica e a gola virada do caçador saem quando ele é posto.
 
@@ -415,6 +421,10 @@ Cada arma tem a própria sequência de três golpes e um golpe forte, com passos
 - **Maça**: arcos largos, com o peso puxando o corpo. Forte: um moinho ao lado do corpo e uma pancada no chão.
 - **Punhos**: jab, direto e gancho. Forte: gancho de baixo com o corpo inteiro.
 - **Todas**: ataque correndo, estocada depois da esquiva e empurrão com o escudo ou com o pé.
+- **Nas duas mãos**: sem escudo equipado, a espada, o machado e a maça vão nas duas mãos. O dano sobe 30% e a pancada desequilibra mais; em troca a
+  armadura vale três quartos, e defender com a arma deixa passar 28% do golpe e cansa mais. Tem animações só dela: parado em guarda, em descanso com a arma no
+  ombro, andar, trotar, correr, disparar, pular, defender, aparar, levar pancada, o pulinho para trás e duas famílias de golpes (espadas; machado e maça).
+  Pôr um escudo volta para uma mão só. A tela de equipamentos mostra o dano e a defesa dos dois jeitos.
 
 Como funciona (`src/game.c`, com os tempos em `src/combat_data.h`):
 
@@ -436,9 +446,16 @@ Como funciona (`src/game.c`, com os tempos em `src/combat_data.h`):
 
 As animações foram feitas para o jogo por `tools/build_combat.py`: `tools/rig.py` é o boneco (quadril, tronco, pés plantados no chão, mãos por
 IK, direção da lâmina e do escudo), `tools/golpe.py` transforma as poses em movimento (o quadril puxa o tronco, que puxa a mão, que puxa a lâmina;
-os passos; o fio alinhado com o corte) e `tools/clipc.py` compacta. O rolamento e a queda vêm da **Universal Animation Library** 1 e 2 de
-[Quaternius](https://quaternius.com) (CC0), com o rolamento mais baixo e rápido que o original. As armas foram viradas na mão por
-`tools/turn_weapons.py`, para o fio ficar na direção dos nós dos dedos, como se segura uma espada de verdade.
+os passos; o fio alinhado com o corte) e `tools/clipc.py` compacta. Os golpes, a guarda e os passos com as **duas mãos** estão em `tools/duas.py` e
+`tools/passada.py` (que também faz o trote). Lá a arma manda: a pose diz onde o cabo está e para onde aponta, e `tools/bracos.py` procura, para o golpe
+inteiro de uma vez, o giro das mãos, a abertura dos cotovelos e o quanto o cabo pode chegar para o lado sem forçar pulso nem ombro. No jogo, a mão esquerda é
+levada de novo ao cabo a cada quadro (`pose_duas` em `src/skin.c`), porque as misturas entre dois clipes a tirariam dele, e larga quando não alcança. O
+machado e a maça giram dentro das mãos quando o golpe volta pelo outro lado, para o fio ir na frente (`gira_th2` em `src/combat_data.h`).
+
+**Sacar e guardar**: a mão chega exatamente no cabo que está na bainha, fecha os dedos e só então a arma passa para ela (`_vira_mao`). Um clipe que
+interrompe a mistura de outro parte da pose que estava na tela (`tira_foto` em `src/skin.c`), sem pulo. O rolamento e a queda vêm da **Universal Animation Library** 1 e 2 de
+[Quaternius](https://quaternius.com) (CC0), com o rolamento mais baixo e rápido que o original. O cabo das armas passa pelo
+meio do punho fechado, medido em cada corpo (`skin_pega` em `src/skin.c`, `PEGA` em `tools/rig.py`), com o fio na direção dos nós dos dedos.
 
 ## Inimigos novos e níveis por região
 
@@ -492,15 +509,15 @@ fundo, o túmulo do chefe. Tudo é modelado por código em `tools/build_cemiteri
 
 O herói começa com o **arco de caça** e 20 flechas (aljava no quadril direito, arco atravessado nas costas).
 
-- **Direcional direita** escolhe entre espada e arco. **Quadrado** saca o arco das costas (e guarda); com uma arma na mão, trocar guarda
-  uma e já saca a outra.
+- **R2** é o arco: com ele guardado, ou com a espada na mão, o herói troca de arma e já puxa a corda (0,7 s). **R1** ou **L1** voltam para a espada, atacando
+  ou defendendo. O direcional para a direita também escolhe entre os dois, e **Quadrado** saca e guarda.
 - Com o arco na mão e **sem perigo por perto**, o herói parado descansa: peso numa perna, a mão direita na cintura, o arco em pé ao lado do corpo,
   respirando e olhando em volta. Com um inimigo atento a menos de 26 m (ou logo depois de sacar, atirar ou levar uma pancada) ele fica **em
   guarda**: de lado, joelhos soltos, o arco na frente e a mão direita livre perto da aljava. **Anda, corre e dispara** com o arco abaixado ao
   lado do corpo, pronto para erguer.
-- **Segure R1** para puxar a corda (com o arco guardado, R1 saca primeiro): o herói gira o tronco de lado, estende o braço do arco e puxa a
-  corda até o queixo, a câmera chega mais perto do ombro e aparece uma mira que fecha conforme a corda é puxada. **Solte R1** para atirar
-  (precisa puxar pelo menos 0,3 s; puxada cheia em ~0,9 s dá mais dano e uma flecha mais rápida). Dá para andar devagar mirando.
+- **Segure R2** para puxar a corda: o herói gira o tronco de lado, estende o braço do arco e puxa a
+  corda até o queixo, a câmera chega mais perto do ombro e aparece uma mira que fecha conforme a corda é puxada. **Solte R2** para atirar
+  (precisa puxar pelo menos 0,4 s; puxada cheia em ~0,9 s dá mais dano e uma flecha mais rápida). Dá para andar devagar mirando.
 - A flecha vai para onde o centro da tela aponta (primeiro inimigo ou chão no raio da câmera, até 70 m), com
   gravidade leve e compensada na saída, então acerta a mira. Com a mira travada (R3) ela vai no alvo.
 - **Ataque furtivo**: flecha em inimigo que ainda não viu o herói dá dano dobrado. Inimigo atingido de longe
@@ -595,7 +612,7 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
   `CAMREL=x,altura,z,giro,inclinação` põe a câmera em qualquer ponto do mapa (altura acima do chão, ângulos em radianos) e `CAM` faz o mesmo com a altura
   absoluta. `PLPOS=30` escreve a posição do herói a cada 30 quadros, `OBJLISTA=1` lista os objetos do cenário e `NOSTAT=1` conta os quadrados do terreno de longe.
   `HEROSEX`, `HEROSKIN`, `HEROCORPO=3:-2:1`, `ROSTO=0=3,16=-2` e `HEROMARCA=0:2:0:1:5:3` montam o herói (sexo, pele, corpo, ajustes do rosto e marcas) e
-  `HEROITENS=-1` tira o traje; `LUGARES=1` mostra todos os lugares do mapa e `CARTAVER=x,z,zoom` escolhe o que ele mostra.
+  `HEROITENS=-1` tira o traje; `HEROSTAT=1` escreve a cada quadro a posição, a velocidade, o clipe e o vigor dele; `LUGARES=1` mostra todos os lugares do mapa e `CARTAVER=x,z,zoom` escolhe o que ele mostra.
   O simulador monta e desenha os personagens pelo mesmo caminho do console, a partir dos lotes empacotados (`EEPERS=1` volta ao caminho do EE, para comparar),
   e desconta as malhas da memória como o PS2 (`MEMMAX=1` mostra o pico, `MEMMB` muda o total). Para medir: `PERFILQ=1` escreve o tempo de cada parte em cada
   quadro, `FUNDOSTAT=1` o de cada tarefa de fundo, `TERSTAT=1` o que falta do terreno, `SOBRA=0` tira o tempo livre dos quadros, `PERFHUD=1` mostra o medidor

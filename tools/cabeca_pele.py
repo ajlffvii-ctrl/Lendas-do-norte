@@ -126,7 +126,9 @@ def rosto(cb, mapa):
     olho = np.minimum(np.linalg.norm((P - c0) * [1, 1.25, 0.8], axis=1), np.linalg.norm((P - c1) * [1, 1.25, 0.8], axis=1))
     miolo = ros * np.clip(ss(0.040, 0.020, olho) + ss(0.036, 0.020, np.hypot(ax, (y - sy - 0.034) * 0.75)) * (z > ez) + ss(0.034, 0.022, np.hypot(ax * 0.85, (y - sy) * 1.7)) * (z > ez), 0, 1)
     lum = R.mean(1, keepdims=True)
-    R = np.minimum(lum, 1.0 + (lum - 1.0) * 0.45) ** 0.80 * (R / lum) ** 0.55
+    # (a pintura original tem olheira roxa, nariz azulado e manchas nas macas: fica so um pouco da sombra, quase nada da cor)
+    boca_ = ss(0.034, 0.022, np.hypot(ax * 0.85, (y - sy) * 1.7)) * (z > ez); q = (0.30 + 0.50 * boca_)[:, None]
+    R = np.minimum(lum, 1.0 + (lum - 1.0) * 0.45) ** q * (R / lum) ** (0.06 + 0.49 * boca_[:, None])
     S = 1 + (R - 1) * miolo[:, None]
     # ---- relevo da textura: luz de cima e sulcos
     det = (NM - NM2)
@@ -145,23 +147,22 @@ def rosto(cb, mapa):
         a = cm.colo_lugar(P[k], cb.anel, fem)[0]; queixo = np.zeros(len(P)); queixo[k] = tapa * q * (1 - 0.75 * ss(55, 115, a))
     fino, largo = [np.clip(a, 0, 1.05) for a in (fino, largo)]
     amb = (0.30 + 0.70 * fino) * (0.62 + 0.38 * largo)
+    amb = np.where(ros, 1 - (1 - amb) * (1 - 0.45 * ss(0.030, 0.018, olho)), amb)      # em volta dos olhos a sombra pintada, esticada pelo editor, virava olho roxo
     if baixo.any():
         amb *= 1 - SOMBRA_QUEIXO * queixo
-    S *= np.where(baixo[:, None], np.stack([amb ** 0.84, amb ** 0.97, amb ** 1.02], -1), np.stack([amb ** 0.72, amb ** 0.95, amb ** 1.02], -1))    # sombra da pele puxa para o vermelho
+    S *= np.where(baixo[:, None], np.stack([amb ** 0.84, amb ** 0.97, amb ** 1.02], -1), np.stack([amb ** 0.76, amb ** 0.94, amb ** 0.98], -1))    # sombra da pele puxa para o vermelho
     canto = np.exp(-(((ax - ji["hw"]) / 0.0065) ** 2 + ((y - sy) / 0.0050) ** 2)) * (z > ez)      # canto da boca: menos sombra
     S += (1 - S) * (0.55 if fem else 0.35) * canto[:, None]
     if fem:                                                                    # a covinha escura alem do canto dos labios
         canto = np.exp(-(((ax - 0.0305) / 0.0090) ** 2 + ((y - sy + 0.0035) / 0.0075) ** 2)) * (z > ez - 0.01); S += (1 - S) * 0.78 * canto[:, None]
     # ---- zonas de cor
     nariz = np.exp(-((x / 0.017) ** 2 + ((y - sy - 0.032) / 0.013) ** 2)) * (z > ez + 0.012)
-    maca = np.exp(-(((ax - 0.041) / 0.020) ** 2 + ((y - ey + 0.036) / 0.016) ** 2)) * (z > ez - 0.03)
+    maca = np.exp(-(((ax - 0.041) / 0.026) ** 2 + ((y - ey + 0.036) / 0.021) ** 2)) * (z > ez - 0.03)
     orelha = np.exp(-(((ax - 0.078) / 0.012) ** 2 + ((y - ey + 0.006) / 0.03) ** 2 + ((z + 0.004) / 0.03) ** 2))
-    k = (0.55 * nariz + (0.75 if fem else 0.55) * maca + 0.55 * orelha)[:, None]
+    k = (0.30 * nariz + (0.34 if fem else 0.22) * maca + 0.55 * orelha)[:, None]
     S *= 1 + k * np.array([0.045, -0.085, -0.075])
     testa = (ss(ey + 0.03, ey + 0.06, y) * (z > 0))[:, None]
     S *= 1 + testa * np.array([0.02, 0.022, 0.0])
-    olheira = np.maximum(*[np.exp(-(((x - c[0]) / 0.015) ** 2 + ((y - c[1] + 0.0165) / 0.0055) ** 2)) for c in (c0, c1)]) * (z > ez - 0.02)
-    S *= 1 - olheira[:, None] * np.array([0.045, 0.075, 0.035])
     # labios
     lx = ji["hw"] * (1.30 if fem else 1.12); alt = 0.0088 if fem else 0.0066
     ly = (y - sy) / np.where(y > sy, alt, alt * 1.12); arco = 1 - np.clip(ax / lx, 0, 1) ** 2.2
@@ -174,24 +175,18 @@ def rosto(cb, mapa):
         d = (P - c) / r0; rr = np.hypot(d[:, 0] / 1.12, d[:, 1] / 0.62)
         beira = np.exp(-((rr - 1.0) / 0.13) ** 2) * (z > ez - 0.012)
         S *= 1 - beira[:, None] * (0.46 if fem else 0.34) * np.where(d[:, 1:2] > 0, 1.0, 0.45) * np.array([0.9, 1.0, 1.0])
-    # ---- pele viva: manchas largas, textura fina, sardas e poros
+    # ---- pele viva: textura fina (sardas, idade e marcas sao escolha do jogador: tools/build_marcas.py)
     m1, m2, m3, m4 = ruido(P, 1, 0.030), ruido(P, 2, 0.011), ruido(P, 3, 0.0042), ruido(P, 4, 0.0021)
     fina = np.ones(len(P))                                                     # no pescoco a textura e mais grossa na altura: a parte fina viraria risco em pe
     if baixo.any():
         fina[baixo] -= 0.70 * ss(0.0, 0.015, longe_da_emenda(cb, P[baixo]))
-    S *= (1 + 0.022 * m1 + 0.022 * m2 + (0.030 * m3 + 0.030 * m4) * fina)[:, None]
-    S *= 1 + m1[:, None] * np.array([0.012, -0.018, -0.014]) + ruido(P, 7, 0.017)[:, None] * np.array([0.010, -0.012, -0.010])
-    rng = np.random.default_rng(5 if fem else 9)
-    ok = np.where((ros) & (z > ez - 0.028) & (y > sy + 0.004) & (y < ey + 0.045) & (olho > 0.017) & (lab < 0.05))[0]
-    pr = 0.10 + maca[ok] + 0.8 * nariz[ok]; ok = rng.choice(ok, 95 if fem else 70, replace=False, p=pr / pr.sum())
-    for q in ok:
-        d = np.linalg.norm(P - P[q], axis=1); a = np.exp(-(d / rng.uniform(0.0008, 0.0014)) ** 2) * rng.uniform(0.07, 0.20)
-        S *= 1 - a[:, None] * np.array([0.55, 0.85, 1.0])
+    S *= (1 + 0.008 * m1 + 0.010 * m2 + (0.016 * m3 + 0.020 * m4) * fina)[:, None]
+    S *= 1 + m1[:, None] * np.array([0.003, -0.004, -0.003])
     if colo.any():   # perto do fim do colo a textura fica neutra: ali ele encosta na malha do corpo sem roupa, que nao tem textura
         a, d = cm.colo_lugar(P[colo], cb.anel, fem); q = ss(0.98, 0.72, d / np.interp(a, cm.COLO_ANG, cm.COLO_FIM[fem]))[:, None]; S[colo] = 1 + (S[colo] - 1) * q
     if not fem:      # sombra da barba feita
         q = barba_zona(cb, P, 3.2)
-        S *= 1 - q[:, None] * np.array([0.085, 0.074, 0.056]) * (1 + 0.6 * m4[:, None])
+        S *= 1 - q[:, None] * np.array([0.050, 0.044, 0.034]) * (1 + 0.6 * m4[:, None])
     img = np.ones((RES, RES, 3), np.float32); msk = np.zeros((RES, RES), np.float32)
     img[ys, xs] = S; msk[ys, xs] = 1
     return img, msk

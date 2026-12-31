@@ -900,9 +900,10 @@ def pesos_juntas(W):
     return W
 
 
-def game_arrays(ps, img, S, name=""):
+def game_arrays(ps, img, S, name="", S2=None):
     """junta as pecas numa malha so (vertices unicos), de volta a pose de bind. Os niveis (heroi, morador perto, morador longe)
-    usam os mesmos vertices; o capuz fica no fim, para o heroi poder usar a roupa sem ele"""
+    usam os mesmos vertices; o capuz fica no fim, para o heroi poder usar a roupa sem ele.
+    S2: matrizes da metade direita (x < 0), quando ela e o espelho da esquerda e a pose nao e igual dos dois lados"""
     reg = dict(REGIAO, **REGIAO_DE.get(name, {}))
     PV, NV, BV, WV, UV, CV, QN, QT = [], [], [], [], [], [], [], []
     TT = [[], [], []]; FF = [[], [], []]; RR = [[], [], []]
@@ -925,11 +926,15 @@ def game_arrays(ps, img, S, name=""):
         o, w0 = top2(pc.W if pc.name == "pescoco" and name != "zumbi" else pesos_juntas(pc.W))
         o, w0 = o[p], w0[p]
         w = (w0 / 255.0)[:, None, None]
-        M = S[o[:, 0]] * w + S[o[:, 1]] * (1 - w)
         Pn = pc.P[p]
-        Pb = np.linalg.solve(M, np.c_[Pn, np.ones(len(Pn))][..., None])[:, :3, 0]
-        err = max(err, np.abs(np.einsum("nij,nj->ni", M, np.c_[Pb, np.ones(len(Pb))])[:, :3] - Pn).max())
-        Nb = nrmz(np.einsum("nji,nj->ni", S[o[:, 0]][:, :3, :3], N[p]))
+
+        def volta(S):
+            M = S[o[:, 0]] * w + S[o[:, 1]] * (1 - w); X = np.linalg.solve(M, np.c_[Pn, np.ones(len(Pn))][..., None])[:, :3, 0]
+            return X, nrmz(np.einsum("nji,nj->ni", S[o[:, 0]][:, :3, :3], N[p])), np.abs(np.einsum("nij,nj->ni", M, np.c_[X, np.ones(len(X))])[:, :3] - Pn).max()
+        Pb, Nb, e = volta(S); err = max(err, e)
+        if S2 is not None:
+            Pd, Nd, e = volta(S2); err = max(err, e); k = np.where(np.abs(Pn[:, 0]) < 1e-6, 0.5, (Pn[:, 0] < 0) * 1.0)[:, None]
+            Pb = Pb * (1 - k) + Pd * k; Nb = nrmz(Nb * (1 - k) + Nd * k)
         if tex:
             uv = pc.auv[a]
             xy = np.clip((uv * img.shape[0]).astype(int), 0, img.shape[0] - 1)

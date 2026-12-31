@@ -79,6 +79,10 @@ const float *vu1_batch_sphere(int mesh, int b);              /* x, y, z, raio (m
 /* os vertices de um lote de cenario, para o EE desenhar o que encosta na camera: 16 floats cada (x y z 1, luz somada, -, cor,
    -, u v, -, -), 3 por triangulo ou, com quad, 4 por quadrilatero na ordem 1 0 2 3 */
 const float *vu1_batch_verts(int mesh, int b, int *nverts, int *quad, int *tex);
+/* o mesmo aos pedacos, para o lote que encosta na camera: a textura, so as posicoes ja na camera, um vertice inteiro */
+int  vu1_batch_tex(int mesh, int b);
+int  vu1_batch_view(int mesh, int b, const float *MV, float *out, int passo, int *quad, int *tex);
+const float *vu1_batch_vert(int mesh, int b, int i);
 int  vu1_room(int qw);
 void vu1_draw_batch(int mesh, int b);             /* muda a cada vu1_frame_begin */
 

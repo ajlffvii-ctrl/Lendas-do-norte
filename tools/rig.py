@@ -19,10 +19,17 @@ Controles (cada um e uma curva no tempo, ver Golpe):
   lb    (yaw, pitch, peso)   direcao da "lamina" da mao esquerda (adaga, punho)
   lx    graus que a mao esquerda dobra para tras (palma para a frente: magia, empurrao)
   rx    o mesmo na mao direita (mao apoiada na cintura)
+  duas  1 = arma nas duas maos: rh passa a ser o ponto do cabo no meio da mao direita, a esquerda fica logo atras (lh e lb nao valem), rp e lp
+        sao so a preferencia dos cotovelos. Os bracos saem de tools/bracos.py, no movimento inteiro de uma vez
 O que uma chave nao diz vem do repouso, medido na pose de base."""
 import numpy as np
 
 import build_bow as bb
+
+# onde o cabo da arma passa na mao fechada, na pose de ligacao (o mesmo de T_MAO em tools/build_armas.py; na esquerda, espelhado), e a
+# distancia entre as duas maos no cabo. [homem, mulher]
+PEGA = dict(m=(-0.8025, 1.4300, -0.0600), f=(-0.7069, 1.3953, -0.0500))
+VAO = dict(m=0.100, f=0.095)
 
 CORE = list(range(0, 11)) + list(range(31, 35)) + list(range(55, 65))
 FING = [11, 12, 13, 15, 16, 17, 19, 20, 21, 23, 24, 25, 27, 28, 29, 35, 36, 37, 39, 40, 41, 43, 44, 45, 47, 48, 49, 51, 52, 53]
@@ -113,9 +120,16 @@ def twist_about(R, ax):
     return 2 * np.arctan2(np.dot(v, ax), q0)
 
 
+def espelha(M):
+    """matrizes (n, 4, 4) de um lado do corpo para o outro"""
+    E = np.diag([-1.0, 1, 1, 1])
+    return E @ M @ E
+
+
 class Rig:
     """esqueleto de um corpo (m ou f) com uma pose de base"""
     def __init__(self, sexo, S0, dedos=None):
+        self.sexo = sexo
         self.names, self.J, sub = bb.skeleton(bb.MODELS[sexo][1])
         self.sub = {k: np.array(v) for k, v in sub.items()}
         self.ix = {n: i for i, n in enumerate(self.names)}
@@ -145,7 +159,7 @@ class Rig:
         S = self.S0
         pv = self.jp(S, "pelvis")
         self.pv0 = pv
-        r = dict(root=(0, 0), hip=(0, 0, 0), pelv=(0, 0, 0), chest=(0, 0, 0), look=(0, 0, 0), ew=(0.0,), lf=(0, 0, 1, 0), lb=(0, 0, 0), lx=(0.0,), rx=(0.0,))
+        r = dict(root=(0, 0), hip=(0, 0, 0), pelv=(0, 0, 0), chest=(0, 0, 0), look=(0, 0, 0), ew=(0.0,), lf=(0, 0, 1, 0), lb=(0, 0, 0), lx=(0.0,), rx=(0.0,), duas=(0.0,))
         for s in "lr":
             b = self.jp(S, "ball_" + s)
             f = S[self.ix["foot_" + s], :3, :3] @ Z
@@ -262,29 +276,8 @@ class Rig:
         k = self.ix[n]
         return S[k, :3, :3] @ p + S[k, :3, 3]
 
-    def pose(self, c, roll=0.0, info=None):
-        """c: dict de controles -> matrizes de pele (65, 4, 4)"""
-        S = self.S0.copy()
-        ix = self.ix
-        kh, ka, kl = self.kh, self.ka, self.kl
-        hip = np.asarray(c["hip"], float) * kl
-        Rp = euler(c["pelv"]); Rc = euler(c["chest"]); Rl = euler(c["look"])
-        pv = self.pv0
-        T = np.eye(4); T[:3, :3] = Rp; T[:3, 3] = pv + hip - Rp @ pv
-        S[self.sub[ix["pelvis"]]] = T @ S[self.sub[ix["pelvis"]]]
-        prev = Rp
-        for n, f in (("spine_01", 0.32), ("spine_02", 0.68), ("spine_03", 1.0)):
-            R = slerp(Rp, Rc, f)
-            self._rot(S, n, R @ prev.T, self.jp(S, n)); prev = R
-        Rn = slerp(Rc, Rl, 0.45)
-        self._rot(S, "neck_01", Rn @ Rc.T, self.jp(S, "neck_01"))
-        self._rot(S, "Head", Rl @ Rn.T, self.jp(S, "Head"))
-        cen = np.array([pv[0] + hip[0], 0, pv[2] + hip[2]])
-        Ryc = ry(c["chest"][0])
-
-        def mao(h):
-            a = np.radians(h[0])
-            return cen + np.array([-h[1] * ka * np.sin(a), h[2] * kh + hip[1], h[1] * ka * np.cos(a)])
+    def _bracos(self, S, c, roll, info, mao, Rc, Ryc):
+        """uma mao na arma: cada braco vai ate o alvo dele"""
         # braco direito e arma
         sh, E, W, R1, R2, f = self.braco(S, "r", mao(c["rh"]), Ryc @ np.asarray(c["rp"], float), Rc, c.get("reach", 0.965))
         b = dir_of(*c["bl"])
@@ -329,6 +322,35 @@ class Rig:
         if abs(float(c["lx"][0])) > 0.1:
             Rh = Rh @ rz(float(c["lx"][0]))
         self._set(S, "upperarm_l", R1, sh); self._set(S, "lowerarm_l", R2, E); self._set(S, "hand_l", Rh, W)
+
+    def pose(self, c, roll=0.0, info=None):
+        """c: dict de controles -> matrizes de pele (65, 4, 4)"""
+        S = self.S0.copy()
+        ix = self.ix
+        kh, ka, kl = self.kh, self.ka, self.kl
+        hip = np.asarray(c["hip"], float) * kl
+        Rp = euler(c["pelv"]); Rc = euler(c["chest"]); Rl = euler(c["look"])
+        pv = self.pv0
+        T = np.eye(4); T[:3, :3] = Rp; T[:3, 3] = pv + hip - Rp @ pv
+        S[self.sub[ix["pelvis"]]] = T @ S[self.sub[ix["pelvis"]]]
+        prev = Rp
+        for n, f in (("spine_01", 0.32), ("spine_02", 0.68), ("spine_03", 1.0)):
+            R = slerp(Rp, Rc, f)
+            self._rot(S, n, R @ prev.T, self.jp(S, n)); prev = R
+        Rn = slerp(Rc, Rl, 0.45)
+        self._rot(S, "neck_01", Rn @ Rc.T, self.jp(S, "neck_01"))
+        self._rot(S, "Head", Rl @ Rn.T, self.jp(S, "Head"))
+        cen = np.array([pv[0] + hip[0], 0, pv[2] + hip[2]])
+        Ryc = ry(c["chest"][0])
+
+        def mao(h):
+            a = np.radians(h[0])
+            return cen + np.array([-h[1] * ka * np.sin(a), h[2] * kh + hip[1], h[1] * ka * np.cos(a)])
+        duas = float(c["duas"][0]) > 0.5
+        if duas and info is not None:
+            info.update(G=mao(c["rh"]), b=dir_of(*c["bl"]), Ryc=Ryc)
+        if not duas:
+            self._bracos(S, c, roll, info, mao, Rc, Ryc)
         # dedos presos na mao
         S[FING] = S[HAND] @ self.rel
         S[self.leaf[:5]] = S[10]; S[self.leaf[5:]] = S[34]
