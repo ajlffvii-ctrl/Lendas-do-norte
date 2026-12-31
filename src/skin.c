@@ -63,6 +63,8 @@ static float clip_len(const SkinClip *c)
     return c->loop ? (float)c->nframes / c->fps : (float)(c->nframes - 1) / c->fps;
 }
 
+float skin_clip_len(const SkinModel *m, int clip) { return clip_len(&m->clips[clip]); }
+
 /* como skin_play, mas ao trocar entre dois ciclos (andar/correr/disparar) continua na mesma fase do passo,
    para os pes nao "travarem" voltando ao comeco do ciclo */
 void skin_play_sync(SkinAnim *a, const SkinModel *m, int clip, float speed)
@@ -350,19 +352,45 @@ static void mat_quat(const float *M, float q[4])
     }
 }
 
-/* mistura duas matrizes rigidas por quaternio (giro) + deslocamento linear.
-   Interpolar a matriz elemento a elemento encolhia o osso no meio do
-   segmento (ate 44% no galope assado a 10 fps): a perna murchava e
-   voltava a cada quadro-chave, o animal "travado" que o Antonio viu */
-static void mix_rigid(float *o, const float *A, const float *B, float w)
+/* bichos: o meio dos vertices que cada osso leva (pose de bind) */
+static float (*bone_mid(const SkinModel *m))[3]
 {
-    float a[4], b[4];
+    static struct { const SkinModel *m; float p[MAX_BONES][3]; } c[8];
+    static float peso[MAX_BONES];
+    static int n;
+    const SkinMesh *s = m->parts[0].lod[0];
+    int i, j, k;
+    for (i = 0; i < n; i++) if (c[i].m == m) return c[i].p;
+    if (n < 8) n++;                            /* sem vaga: a ultima troca de dono */
+    c[n - 1].m = m;
+    memset(c[n - 1].p, 0, sizeof c[n - 1].p); memset(peso, 0, sizeof peso);
+    for (i = 0; i < s->nverts; i++)
+        for (k = 0; k < 2; k++) {
+            int b = s->wb[i * 2 + k];
+            float w = (float)(k ? 255 - s->ww[i] : s->ww[i]);
+            for (j = 0; j < 3; j++) c[n - 1].p[b][j] += s->pos[i * 3 + j] * w;
+            peso[b] += w;
+        }
+    for (i = 0; i < m->nbones; i++) for (j = 0; j < 3; j++) c[n - 1].p[i][j] /= peso[i] + 1e-6f;
+    return c[n - 1].p;
+}
+
+/* mistura duas poses de um osso: o giro por quaternio e o lugar pelo meio dos vertices dele (pv), que anda em linha reta de um para o
+   outro. Misturar o deslocamento da matriz, que e medido na origem do modelo, jogava a perna ate 13 cm fora do encaixe no meio de cada
+   troca de animacao (e, elemento a elemento, a perna murchava) */
+static void mix_rigid(float *o, const float *A, const float *B, float w, const float *pv)
+{
+    float a[4], b[4], p[3];
     int i;
+    for (i = 0; i < 3; i++) {
+        const float *x = A + i * 4, *y = B + i * 4;
+        p[i] = (x[0] * pv[0] + x[1] * pv[1] + x[2] * pv[2] + x[3]) * (1.0f - w) + (y[0] * pv[0] + y[1] * pv[1] + y[2] * pv[2] + y[3]) * w;
+    }
     mat_quat(A, a);
     mat_quat(B, b);
     quat_mix(a, b, w);
     quat_mat(a, o);
-    for (i = 0; i < 3; i++) o[i * 4 + 3] = A[i * 4 + 3] + (B[i * 4 + 3] - A[i * 4 + 3]) * w;
+    for (i = 0; i < 3; i++) o[i * 4 + 3] = p[i] - (o[i * 4] * pv[0] + o[i * 4 + 1] * pv[1] + o[i * 4 + 2] * pv[2]);
 }
 
 /* bichos: o clipe no instante t, misturado em bm com peso w (w = 1 substitui) */
@@ -372,12 +400,13 @@ static void sample(const SkinModel *m, int clip, float t, float w)
     int f0, f1, b;
     float k = frame_at(c, t, &f0, &f1), MA[12], MB[12], M[12];
     const short *A = c->mats + f0 * m->nbones * 12, *B = c->mats + f1 * m->nbones * 12;
+    float (*pv)[3] = bone_mid(m);
     for (b = 0; b < m->nbones; b++, A += 12, B += 12) {
         lerp_mat(A, A, 0.0f, MA);
         lerp_mat(B, B, 0.0f, MB);
-        mix_rigid(M, MA, MB, k);
+        mix_rigid(M, MA, MB, k, pv[b]);
         if (w >= 1.0f) memcpy(bm[b], M, sizeof M);
-        else mix_rigid(bm[b], bm[b], M, w);
+        else mix_rigid(bm[b], bm[b], M, w, pv[b]);
     }
 }
 
@@ -1526,6 +1555,9 @@ static int pelo_ossos(const PeloRig *r, const SkinModel *m, const SkinAnim *a, c
     return PELO_OSSO + r->nt;
 }
 
+static float tilt_p, tilt_r;             /* inclinacao do proximo desenho */
+void skin_tilt(float sobe, float tomba) { tilt_p = sobe; tilt_r = tomba; }
+
 static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw, float scale,
                         Col tint, float amt, unsigned parts, const SkinLook *look, const Variant *var)
 {
@@ -1542,6 +1574,14 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
     W[0] = cy * scale;  W[1] = 0;     W[2] = sy * scale;  W[3] = pos.x;
     W[4] = 0;           W[5] = scale; W[6] = 0;           W[7] = pos.y;
     W[8] = -sy * scale; W[9] = 0;     W[10] = cy * scale; W[11] = pos.z;
+    if (tilt_p != 0.0f || tilt_r != 0.0f) {     /* deitado na encosta: antes do giro, sobe a frente (z) e o lado esquerdo (x) */
+        float cp = cosf(tilt_p), sp = sinf(tilt_p), cr = cosf(tilt_r), sr = sinf(tilt_r), T[12], U[12];
+        T[0] = cr;       T[1] = -sr;      T[2] = 0.0f; T[3] = 0.0f;
+        T[4] = cp * sr;  T[5] = cp * cr;  T[6] = sp;   T[7] = 0.0f;
+        T[8] = -sp * sr; T[9] = -sp * cr; T[10] = cp;  T[11] = 0.0f;
+        mul34(U, W, T); memcpy(W, U, sizeof W);
+        tilt_p = tilt_r = 0.0f;
+    }
     mul34(C, V, W);
     for (b = 0; b < m->nbones; b++) mul34(bv[b], C, bm[b]);
 

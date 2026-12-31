@@ -95,7 +95,14 @@ int plat_running(void) { return host_frame < total_frames; }
 float plat_dt(void) { return 1.0f / 60.0f; }
 float plat_work_ms(void) { return 0.0f; }
 float plat_wait_ms(void) { return 0.0f; }
-float plat_free_mb(void) { return 0.0f; }
+long vu1_host_bytes(void);
+extern float host_mem_mb;
+float plat_free_mb(void)      /* 0 = sem medida (sem VUPROF nem VUDRAW, nada ocupa a memoria das malhas) */
+{
+    static int lido;
+    if (!lido) { const char *e = getenv("MEMMB"); if (e) host_mem_mb = (float)atof(e); lido = 1; }
+    return vu1_host_bytes() ? fmaxf(host_mem_mb - (float)vu1_host_bytes() / 1048576.0f, 0.01f) : 0.0f;
+}
 unsigned int plat_cycles(void) { return (unsigned int)(clock() * (294912000.0 / CLOCKS_PER_SEC)); }
 int plat_tex_regs(int tex, unsigned long long r[3]) { r[0] = r[1] = r[2] = 0; return tex > 0 && tex < TX_COUNT; }
 

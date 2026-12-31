@@ -12,10 +12,31 @@
 #include "../src/vu1.h"
 #include "../src/render.h"
 
-static int vp = -1, vp_n, vp_fid;
+static int vp = -1, vp_fid;
 static long vp_verts;
 static int vdraw(void) { return getenv("VUDRAW") != 0; }
 static int vprof(void) { if (vp < 0) vp = getenv("VUPROF") != 0 || vdraw(); return vp; }
+
+/* memoria das malhas como no PS2 (64 bytes por vertice, mais as tags e a esfera de cada lote; as mesmas 700 vagas): plat_free_mb()
+   do simulador desconta dela, entao o jogo aperta a memoria no PC como no console. MEMMAX=1 mostra o pico no fim */
+#define VM_MAX 700
+int vu1_fail_count;
+static int vm_b[VM_MAX], vm_n;
+static long vm_total, vm_peak, vm_v0;
+float host_mem_mb = 18.0f;                 /* o que sobra no PS2 para as malhas: acertado pelo medidor do console */
+long vu1_host_bytes(void) { return vm_total; }
+static int vm_put(int id, long verts)
+{
+    long b = verts * 67 + 64;
+    if ((float)(vm_total + b) / 1048576.0f > host_mem_mb) { vu1_fail_count++; return 0; }
+    vm_b[id] = (int)b; vm_total += b; vm_n++;
+    if (vm_total > vm_peak) vm_peak = vm_total;
+    return 1;
+}
+static void vm_drop(int id) { if (id >= 0 && id < VM_MAX && vm_b[id]) { vm_total -= vm_b[id]; vm_b[id] = 0; vm_n--; } }
+static void vm_fim(void) __attribute__((destructor));
+static void vm_fim(void) { if (getenv("MEMMAX")) fprintf(stderr, "MALHAS %d  %.2f MB  pico %.2f MB  falhas %d\n", vm_n, vm_total / 1048576.0, vm_peak / 1048576.0, vu1_fail_count);
+    if (getenv("MEMLISTA")) { int i; for (i = 0; i < VM_MAX; i++) if (vm_b[i]) fprintf(stderr, "M %d %d\n", i, (vm_b[i] - 64) / 67 / 3); } }
 
 /* ---------- malhas guardadas (VUDRAW) ---------- */
 #define KIND_QUAD 0x40
@@ -56,6 +77,7 @@ static int build_start(int max_verts, int copy)
     build_drop();
     build_copy = copy;
     build_max = max_verts;
+    vm_v0 = vp_verts;
     if (!vdraw()) return vprof();
     build_kind = (unsigned char *)calloc((size_t)(max_verts / 3 + 2), 1);
     if (copy) build_buf = (float *)malloc((size_t)(max_verts > 0 ? max_verts : 1) * 16 * sizeof(float));
@@ -206,7 +228,11 @@ int vu1_mesh_end(void)
 {
     HMesh *m;
     int slot, b, i;
-    if (!vdraw()) return vprof() && vp_n < 1000 ? vp_n++ : -1;
+    if (!vdraw()) {
+        if (!vprof()) return -1;
+        for (slot = 0; slot < VM_MAX && vm_b[slot]; slot++) {}
+        return slot < VM_MAX && vm_put(slot, vp_verts - vm_v0) ? slot : -1;
+    }
     if (build_copy) {
         int ntri = build_n / 3;
         if (!build_kind || !mesh_layout(ntri)) { build_drop(); return -1; }
@@ -237,21 +263,20 @@ int vu1_mesh_end(void)
         }
         hb->sph[3] = sqrtf(r2);
     }
+    if (slot >= VM_MAX || !vm_put(slot, m->nverts)) { build_drop(); return -1; }
     build_slot = -1;                       /* a malha fica; so o estado de construcao sai */
     build_drop();
     return slot;
 }
 void vu1_mesh_free(int mesh)
 {
-    if (!vdraw()) { if (vp_n > 0) vp_n--; return; }
+    vm_drop(mesh);
+    if (!vdraw()) return;
     if (mesh >= 0 && mesh < nmeshes) mesh_clear(&meshes[mesh]);
 }
 int vu1_mesh_count(void)
 {
-    int i, n = 0;
-    if (!vdraw()) return vp_n;
-    for (i = 0; i < nmeshes; i++) n += meshes[i].used;
-    return n;
+    return vm_n;
 }
 int vu1_mesh_batches(int mesh)
 {
@@ -397,7 +422,6 @@ void vu1_mesh_set_positions(int mesh, const unsigned short *idx, const unsigned 
                             const float (*p)[3], const float (*n)[3])
 { (void)mesh; (void)idx; (void)tri_flags; (void)p; (void)n; }
 int vu1_stream(const void *gs_packet, int qw) { (void)gs_packet; (void)qw; return 1; }
-int vu1_fail_count;
 int vu1_hang_count;
 void vu1_mesh_head_tex(int mesh, int tex) { (void)mesh; (void)tex; }
 const float *vu1_skin_block(int *qw) { *qw = 0; return 0; }

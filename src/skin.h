@@ -173,6 +173,9 @@ void skin_init(SkinAnim *a, int clip);
 /* troca de clipe (restart = recomeca mesmo se ja for o atual) */
 void skin_play(SkinAnim *a, int clip, int restart, float speed);
 void skin_play_sync(SkinAnim *a, const SkinModel *m, int clip, float speed);
+float skin_clip_len(const SkinModel *m, int clip);      /* duracao em segundos */
+/* o proximo skin_draw sai inclinado: subir/descer (positivo = frente para cima) e tombar para o lado (positivo = esquerda para cima) */
+void skin_tilt(float sobe, float tomba);
 void skin_fade(SkinAnim *a, float secs);     /* duracao da mistura da troca que acabou de ser feita */
 float skin_len(const SkinModel *m, int clip);                    /* duracao do clipe em segundos */
 /* quanto o corpo anda entre dois instantes do clipe (x para a esquerda dele, z para a frente) */

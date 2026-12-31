@@ -8,7 +8,8 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 - Câmera em terceira pessoa e combate com golpes próprios para espada, machado, maça e punhos, arco e flecha, defesa, aparar, empurrão,
   esquiva e bola de fogo, além de corrida, pulo e poções
 - Vida, magia e vigor, com subida de nível pela experiência
-- Lobos (com matilhas nas matas fechadas), ursos, bandidos com adagas e arcos, mortos-vivos que saem da terra (mais numerosos e perigosos à noite) e o chefe Senhor Draugr
+- Lobos (com matilhas nas matas fechadas), bandidos com adagas e arcos, mortos-vivos que saem da terra (mais numerosos e perigosos à noite) e o chefe Senhor Draugr
+- Raposas, cervas e cervos nas matas do mundo inteiro, cachorros e bois nas vilas
 - Missão completa com o NPC Bjorn, bússola com marcador de objetivo e inimigos, baú escondido
 - Criação de personagem: 12 cabelos para cada sexo, 9 barbas, 8 cores de cabelo, 6 tons de pele e 6 cores de olhos
 - Cabelos soltos, tranças, rabos e barbas compridas que balançam com o corpo e com a brisa
@@ -109,8 +110,9 @@ calça de cintura alta com a barra virada, pés descalços, cruz no pescoço, pe
 Draugr** veste a armadura de aço escurecida, com faixa vermelha, cabelo e barba brancos. As malhas antigas deles saíram dos
 dados com `tools/patch_draugr.py`.
 
-**Memória**: a versão de perto (a pesada) das malhas de moradores, bandidos e mortos-vivos só existe a menos de 26 m do herói
-e é solta a 40 m; de longe fica só a leve (`skin_variant_stream` em `src/skin.c`). Toda malha da VU1 é guardada em blocos de
+**Memória**: a versão de perto (a pesada) das malhas de moradores, bandidos e mortos-vivos só aparece a menos de 5,5 m da câmera:
+ela é montada a 8,5 m e fica enquanto a memória sobra; com menos de 5 MB livres, sai a partir de 12 m (`var_stream` em `src/game.c`). De longe fica só a leve
+(`skin_variant_stream` em `src/skin.c`). Antes os sete moradores da praça de Pedrafria guardavam a pesada ao mesmo tempo (6,5 MB), e o chão não cabia. Toda malha da VU1 é guardada em blocos de
 até 32 KB ligados em corrente (`SEG_QW` em `src/vu1.c`) e montada em duas passadas, sem cópia intermediária: a roupa do herói
 tem ~1 MB e, com a memória picotada, às vezes não havia um pedaço livre desse tamanho; aí o EE desenhava o herói sozinho
 (26 ms) e o jogo caía para 20 FPS. Se mesmo assim faltar memória, a malha é tentada de novo a cada 128 quadros, e o chão de
@@ -199,7 +201,7 @@ Quaternius com as coordenadas de textura originais, reduzida sem abrir as emenda
   barba acompanha a mandíbula na fala;
 - **balanço** (`src/pelo.h`, conta em `src/skin.c`): o que cai solto fica preso a cadeias de nós (até 36 por penteado). Cada nó tem uma mola para o
   lugar dele no penteado, sente a inclinação da cabeça, o giro do corpo, as arrancadas e a brisa, guarda o comprimento e não atravessa o
-  peito, as costas nem o chão. Só quem está a menos de 7,5 m balança, no máximo 16 cabeleiras e barbas de uma vez; de longe o cabelo vai duro,
+  peito, as costas nem o chão. Só quem está a menos de 5,5 m balança, no máximo 16 cabeleiras e barbas de uma vez; de longe o cabelo vai duro,
   sem imagem e com poucos triângulos;
 - **no PS2** as cabeças de perto são desenhadas juntas no fim dos personagens (`skin_heads_flush` em `src/skin.c`): as duas imagens passam uma
   vez por quadro pela vaga das roupas dos moradores, só o nível de 128x128 (22 KB cada) durante o jogo e a imagem inteira nas conversas, lojas,
@@ -381,10 +383,11 @@ os passos; o fio alinhado com o corte) e `tools/clipc.py` compacta. O rolamento 
 
 ## Inimigos novos e níveis por região
 
-- **Ursos** (8, cada um numa toca na mata fechada, longe das vilas): grandes, lentos para virar e de golpe pesado.
-  O urso é o lobo do pacote de Quaternius (CC0) remodelado por `tools/build_bear.py`: mesmo esqueleto e mesmas
-  animações, com a cauda encolhida, focinho curto, orelhas redondas, tronco largo com corcova, patas grossas e
-  pelagem marrom, desenhado 1,4x maior.
+- **Animais** (`src/animais_data.c`, feito por `tools/build_animais.py` com o pacote Ultimate Animated Animals de Quaternius, CC0): raposa, cerva e
+  cervo nascem nas matas em volta do herói, no mundo inteiro; cachorro, vaca e touro ficam nas vilas. Os silvestres percebem o herói, erguem
+  a cabeça e olham; se ele chega perto ou vem correndo, fogem por alguns segundos, até ficar longe, e voltam a pastar. O gado só dá passagem, e o
+  touro ataca se apanhar. O clipe de andar e o de galope tocam no ritmo do quanto o bicho andou de verdade (`passada` em `src/game.c`), então as
+  patas não patinam; o corpo se deita na encosta, e ele contorna o que estiver na frente. Vale também para os lobos.
 - **Bandidos** (3 acampamentos, cada um com a sua fogueira, baú, caixotes e barril, a uns 45 m das estradas entre as vilas; 3 bandidos em
   cada): usam o corpo e as animações do herói, com três aparências. Gritam ao ver o herói, deixam ouro e às vezes uma
   poção. Todos vestem **túnicas de lã com gorro** em cores escuras.
@@ -400,7 +403,7 @@ os passos; o fio alinhado com o corte) e `tools/clipc.py` compacta. O rolamento 
   veem o herói de mais longe e ficam com os olhos brilhando em azul. Além disso, até 6 draugr extras saem da terra a
   22-36 m do herói (quase sempre na frente da câmera; nunca dentro das vilas nem do cemitério, que tem os seus). Ao amanhecer os que
   sobraram queimam e voltam para a terra. Os draugr mortos também voltam mais depressa à noite.
-- Ursos, bandidos e as matilhas da mata voltam para casa depois de 2,5 minutos mortos, se o herói estiver longe.
+- Bandidos, animais das vilas e as matilhas da mata voltam para casa depois de 2,5 minutos mortos, se o herói estiver longe.
 - **Níveis por região**: perto de Pedrafria (até 170 m) os inimigos são nível 1; no meio do mapa, nível 2; nos
   cantos, nível 3 (+40% de vida e +30% de dano por nível, e mais ouro e XP). A trava de mira mostra o nível.
 - Os números de cada tipo (vida, corrida, alcance, dano, recarga...) ficam numa tabela só em `game.c` (`kinds`).
@@ -523,7 +526,8 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
   missão inteira sozinho (no fim deve mostrar `st=5 q=5 boss=1 amu=1`); `ROBO=7160` com `host/roteiro_cemiterio.txt` mata lobos
   pelo mapa e depois fica parado no cemitério, para conferir que os mortos continuam atacando (a vida tem de cair). Para fotos: `SEMCUT=1` pula a cena da chegada, `SEMINIM=1` tira os inimigos,
   `HORA=22` escolhe a hora, `CAMVIL` e `CAMFOGO` põem a câmera num personagem ou numa fogueira, `FOGUEIRA=0` a `2` escolhe o modelo e
-  `PELOFIXO=1` desliga o balanço do cabelo
+  `PELOFIXO=1` desliga o balanço do cabelo. `BICHO=5,1,6` põe um bicho (tipo, clipe, distância) na frente do herói e `CAMEN` põe a câmera nele.
+  Com `VUPROF=1` o simulador desconta as malhas da memória como o PS2 (`MEMMAX=1` mostra o pico, `MEMMB` muda o total)
 
 ## Telas
 
