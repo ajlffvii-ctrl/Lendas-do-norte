@@ -60,6 +60,8 @@ void plat_rect(float x, float y, float w, float h, unsigned char r, unsigned cha
 #define FX_BLOOD 3
 /* nuvens: textura misturada ao fundo; v->r = opacidade (0..128), v->g = brilho, v->b = brilho do azul */
 void plat_tri_tex_blend(const SV *a, const SV *b, const SV *c, int tex);
+/* cor que multiplica a folha das nuvens (128 = como ela e), no ceu e no reflexo da agua */
+void plat_ceu_cor(unsigned char r, unsigned char g, unsigned char b);
 /* reflexo na agua: como plat_tri_tex_blend (r = opacidade, cor = g,g,b; tex 0 = sem textura), mas fica para
    depois da VU1 (a agua e desenhada por ela) e testa a profundidade sem gravar */
 void plat_refl_tri(const SV *a, const SV *b, const SV *c, int tex);
@@ -71,9 +73,7 @@ void plat_sprite(float sx, float sy, float q, float half, int cell,
    neste desenho; centro e meias medidas em pixels, flip = espelhada, a = 0..128. Testa a profundidade sem gravar; antes das particulas */
 void plat_flame_img(const unsigned char *const quadros[4]);
 void plat_flame(float sx, float sy, float hw, float hh, float q, int tile, int flip, int a);
-/* arvore de longe (impostor do atlas TX_TREEIMP): retangulo na tela (centro e meias medidas em pixels),
-   q da profundidade, quadro 0..3, cor neutra (tex_imp_shade), neblina 0..1 e nivel de mipmap (0 ou 1).
-   Grava o Z e recorta pelo alfa; desenhada no fim do quadro, antes das particulas */
+/* arvore ou conjunto de arvores de longe: cell 0 a 3 = quadro de TX_TREEIMP, 4 ou 5 = metade de cima ou de baixo de TX_CONJ; + 8 = espelhado */
 void plat_tree_sprite(float sx, float sy, float hw, float hh, float q, int cell, int shade, float fog, int mip);
 /* ---------- desenho 2D: HUD e menus (usar as funcoes de ui.h) ----------
    Vai para o fim do quadro, por cima de tudo, com transparencia. A ordem e: formas de cor; icones; letras e mascaras; formas do topo. Dentro

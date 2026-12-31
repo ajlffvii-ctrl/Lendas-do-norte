@@ -6,6 +6,10 @@
 #include <stdlib.h>
 #include "render.h"
 #include "vu1.h"
+#ifdef HOST_BUILD
+#define vu1_ready  vu1_skin_ready
+#define vu1_active vu1_skin_ready
+#endif
 #include "platform.h"
 #include <string.h>
 

@@ -10,6 +10,7 @@
 #include "vu1.h"
 #include "platform.h"
 #include "tex.h"
+#include "vu1_comp.h"
 
 extern u32 VU1Lendas_CodeStart __attribute__((section(".vudata")));
 extern u32 VU1Lendas_CodeEnd __attribute__((section(".vudata")));
@@ -34,6 +35,8 @@ typedef struct {
     int nb;                /* lotes */
     float *sph;            /* por lote: centro (x, y, z) e raio, no espaco do modelo */
     int *bdata;            /* por lote: inicio (qwords contados de data), qwords, textura, triangulos */
+    int comp;              /* lotes com textura em vertices compactos (vu1_comp.h) */
+    float org[3], esc;     /* deles: origem e tamanho da unidade das posicoes */
 } VuMesh;
 
 static VuMesh meshes[MAX_MESHES];
@@ -41,14 +44,21 @@ static int nmeshes;
 static int ready, enabled;
 
 /* malha em construcao */
+static int lodk_chao = -1, lodk_rocha = -1;      /* K do mipmap do chao e da pedra na malha em montagem (vu1_mesh_density); -1 = o de cada textura */
+static int imm_qw;                 /* quanto do buffer do modo imediato ja foi usado neste quadro */
+static const float *skin_blk;      /* matrizes do personagem atual, na memoria do quadro */
+static int skin_qw;
 static float *build_buf;           /* vertices na ordem em que chegam (so na montagem com copia) */
 static unsigned char *build_tex;   /* textura de cada triangulo */
-static float **build_dst;          /* lugar de cada triangulo na malha pronta */
+typedef struct { float *p; unsigned short n, i; } BDst;     /* compacto: comeco do lote, vertices dele e o primeiro do triangulo; comum: o vertice (n = 0) */
+static BDst *build_dst;            /* lugar de cada triangulo na malha pronta */
 static int *build_ord;             /* triangulos na ordem dos lotes */
 static int build_n, build_max;     /* vertices recebidos e maximo */
 static int build_ntri;             /* duas passadas: triangulos anunciados na primeira */
 static int build_t, build_k;       /* duas passadas: triangulo e vertice (dentro da face) que chega agora */
 static int build_slot = -1;
+static int build_comp;             /* malha compacta: origem, escala e o inverso dela */
+static float build_org[3], build_esc, build_inv;
 
 /* quadro */
 #ifdef LDN_SINGLEBUF
@@ -63,8 +73,8 @@ static float *arena = arenas[0];
 static int cur_buf, in_flight;
 static int arena_qw;
 static float consts[CONST_QW * 4] __attribute__((aligned(16)));
-static int static_set, frame_tris, kicked, skin_ok;
-static float static_view[12];
+static int static_set, frame_tris, kicked, skin_ok;       /* static_set: 1 = matriz do mundo, 2 = a das malhas compactas */
+static float static_view[12], static_cam[3];
 
 int vu1_ready(void) { return ready; }
 int vu1_active(void) { return ready && enabled; }
@@ -153,6 +163,8 @@ static void build_drop(void)
     free(build_buf); free(build_tex); free(build_dst); free(build_ord);
     build_buf = 0; build_tex = 0; build_dst = 0; build_ord = 0;
     build_slot = -1;
+    build_comp = 0;
+    lodk_chao = lodk_rocha = -1;
 }
 
 static int build_start(int max_verts, int copy)
@@ -170,6 +182,23 @@ static int build_start(int max_verts, int copy)
 
 int vu1_mesh_begin(int max_verts) { return build_start(max_verts, 1); }
 int vu1_mesh_begin2(int max_tris) { return build_start(max_tris * 3, 0); }
+
+/* logo depois de vu1_mesh_begin ou begin2: os lotes com textura desta malha vao compactos. Posicoes em unidades de esc metros a partir
+   de (x, y, z): +-32767 unidades; u e v de cada face entre -8 e 8 */
+void vu1_mesh_compact(float x, float y, float z, float esc)
+{
+#ifndef LDN_OLDVU
+    build_comp = 1;
+    build_org[0] = x; build_org[1] = y; build_org[2] = z; build_esc = esc; build_inv = 1.0f / esc;
+#else
+    (void)x; (void)y; (void)z; (void)esc;
+#endif
+}
+/* texels por metro da textura do chao e da pedra nesta malha (o terreno estica a textura conforme a distancia): escolhe o mipmap certo.
+   0 = o de cada textura */
+static int dens_k(float d) { return d > 0.0f ? (int)floorf(logf(d / 457.0f) * (16.0f / 0.6931472f) + 4.5f) & 0xfff : -1; }
+void vu1_mesh_density(float chao, float rocha) { lodk_chao = dens_k(chao); lodk_rocha = dens_k(rocha); }
+#define KIND_COMP(kind) (build_comp && (kind) && !((kind) & 0x80) && !TX_IS_FIT((kind) & 0x3f))
 
 int vu1_tex_metal(int tex) { return plat_tex0(tex) ? 0x80 | tex : 0; }
 int vu1_tex_fit(int tex) { return TX_IS_FIT(tex) && plat_tex0(tex) ? tex : 0; }
@@ -192,17 +221,29 @@ int vu1_tex_static(int tex) { return plat_tex0(tex) ? tex : 0; }
 /* o quadrilatero 0 1 2 3 vai como a faixa 1 0 2 3 */
 static const unsigned char strip4[4] = { 1, 0, 2, 3 };
 
+/* vertice que ainda espera u e v para ser guardado compacto (build_flush, no fim de vu1_mesh_vertex_lamp) */
+static float build_v[16] __attribute__((aligned(16)));
+static const BDst *build_vd;
+static int build_vi;
+
 /* onde vai o proximo vertice */
 static float *build_next(void)
 {
     if (build_buf) return build_n < build_max ? build_buf + build_n * 16 : 0;
     if (build_dst && build_t < build_ntri) {
-        int quad = IS_QUAD(build_tex[build_t]);
-        float *d = build_dst[build_t] + (quad ? strip4[build_k] : build_k) * 16;
+        const BDst *d = &build_dst[build_t];
+        int quad = IS_QUAD(build_tex[build_t]), k = quad ? strip4[build_k] : build_k;
         if (++build_k == 3 + quad) { build_k = 0; build_t += 1 + quad; }
-        return d;
+        if (!d->n) return d->p + k * 16;
+        build_vd = d; build_vi = d->i + k;
+        return build_v;
     }
     return 0;
+}
+static void build_flush(void)
+{
+    if (build_vd) comp_put((unsigned char *)build_vd->p, build_vd->n, build_vi, build_v, build_org, build_inv);
+    build_vd = 0;
 }
 
 static float *build_vertex(float x, float y, float z, float w0, float nx, float ny, float nz, float amb,
@@ -264,6 +305,7 @@ void vu1_mesh_vertex_lamp(float x, float y, float z, float r, float g, float b, 
     d[14] = u; d[15] = v;
 #else
     if (kind) { d[12] = u; d[13] = v; d[14] = 1.0f; d[15] = 0.0f; }
+    build_flush();
 #endif
 }
 
@@ -348,6 +390,40 @@ static void cluster(int *ord, int n, int per)
     }
 }
 
+/* o fluxo VIF de um lote compacto de n vertices, sem os vertices (ver vu1_comp.h e vu_gen.py) */
+#define VIF(cmd, num, imm) ((u32)(cmd) << 24 | (u32)(num) << 16 | (u32)(imm))
+static void comp_batch(float *blk, int n, int tex, int quad, const float *org, float esc)
+{
+    unsigned char *b = (unsigned char *)blk;
+    u32 *w = (u32 *)b;
+    int *hdr = (int *)(b + 8);
+    float *o = (float *)(b + 8 + 16 * (COMP_HQ - 1));
+    int k;
+    memset(b, 0, (size_t)COMP_QW(n) * 16);
+    w[0] = VIF(0x01, 0, 0x0101);                                         /* STCYCL 1/1 */
+    w[1] = VIF(0x6c, COMP_HQ, 0x8000);                                   /* UNPACK V4-32 no buffer da vez (0x8000: soma o TOPS) */
+    hdr[0] = n; hdr[1] = quad ? 6 : 5;
+    tex_tags((u64 *)(b + 8 + 16), n, tex, quad);
+    k = tex == TX_ROCK || tex == TX_SNOW ? lodk_rocha : tex <= TX_SAND ? lodk_chao : -1;
+    if (k >= 0) { u64 *t1 = (u64 *)(b + 8 + 16 + 32); *t1 = (*t1 & ~(0xfffull << 32)) | (u64)k << 32; }        /* TEX1: o K do nivel */
+    o[0] = org[0]; o[1] = org[1]; o[2] = org[2]; o[3] = esc;
+    w = (u32 *)(b + COMP_P(n));
+    w[-2] = VIF(0x01, 0, 0x0104);                                        /* STCYCL: escreve 1 qword de cada 4 */
+    w[-1] = VIF(0x69, n, 0x8000 | COMP_HQ);                              /* V3-16 com sinal: posicao */
+    ((u32 *)(b + COMP_L(n)))[-1] = VIF(0x6e, n, 0xc000 | (COMP_HQ + 1)); /* V4-8 sem sinal: luz e lampiao */
+    ((u32 *)(b + COMP_C(n)))[-1] = VIF(0x6e, n, 0xc000 | (COMP_HQ + 2)); /* cor */
+    ((u32 *)(b + COMP_T(n)))[-1] = VIF(0x65, n, 0x8000 | (COMP_HQ + 3)); /* V2-16 com sinal: u v */
+    w = (u32 *)(b + COMP_F(n));
+    w[0] = VIF(0x11, 0, 0);                                              /* FLUSH: a VU1 e o envio do lote anterior acabaram */
+    w[1] = VIF(0x14, 0, 0);                                              /* MSCAL 0 */
+}
+static void comp_ref(packet2_t *p, float *blk, int qw)
+{
+    packet2_chain_ref(p, blk, (u32)qw, 0, 0, 0);
+    packet2_vif_nop(p, 0);
+    packet2_vif_nop(p, 0);
+}
+
 /* agrupa os triangulos por textura (os sem textura na ordem em que vieram), divide cada grupo em lotes e reserva o lugar deles.
    Os lotes ficam em blocos de ate SEG_QW qwords, e nao num pedaco so: a roupa do heroi passa de 1 MB e, depois de um tempo de
    jogo, com a memoria livre toda picada, nao achava lugar inteiro (o EE desenhava o heroi sozinho e o jogo caia para 20 FPS).
@@ -376,7 +452,7 @@ static int mesh_layout(int ntri)
     m->sph = (float *)malloc((size_t)nb * 4 * sizeof(float));
     m->bdata = (int *)malloc((size_t)nb * 4 * sizeof(int));
     m->chain = packet2_create(nb * 2 + 4, P2_TYPE_NORMAL, P2_MODE_CHAIN, 1);
-    build_dst = (float **)malloc((size_t)ntri * sizeof(float *));
+    build_dst = (BDst *)malloc((size_t)ntri * sizeof(BDst));
     if (!build_ord || !m->sph || !m->bdata || !m->chain || !build_dst) { mesh_drop(m); goto fail; }
     for (i = 0; i < ntri; i++) build_ord[first[build_tex[i]]++] = i;
     if (build_buf)
@@ -395,7 +471,7 @@ static int mesh_layout(int ntri)
         for (; left > 0; left -= per, b++) {
             int n = left < per ? left : per;
             m->bdata[b * 4] = t;                 /* por enquanto a textura; vira o inicio do lote logo abaixo */
-            m->bdata[b * 4 + 1] = kind_head(t) + (IS_QUAD(t) ? 8 : 12) * n;
+            m->bdata[b * 4 + 1] = KIND_COMP(t) ? COMP_QW(IS_QUAD(t) ? n * 2 : n * 3) : kind_head(t) + (IS_QUAD(t) ? 8 : 12) * n;
             m->bdata[b * 4 + 2] = k; m->bdata[b * 4 + 3] = n;
             k += n;
         }
@@ -413,6 +489,17 @@ static int mesh_layout(int ntri)
         for (; b < e; b++) {
             int kind = m->bdata[b * 4], n = m->bdata[b * 4 + 3], hq = kind_head(kind), quad = IS_QUAD(kind);
             int *hdr = (int *)blk;
+            if (KIND_COMP(kind)) {
+                BDst d;
+                comp_batch(blk, quad ? n * 2 : n * 3, kind & 0x3f, quad, build_org, build_esc);
+                d.p = blk; d.n = (unsigned short)(quad ? n * 2 : n * 3);
+                for (i = 0; i < n; i++) { d.i = (unsigned short)(quad ? i / 2 * 4 : i * 3); build_dst[build_ord[m->bdata[b * 4 + 2] + i]] = d; }
+                comp_ref(m->chain, blk, m->bdata[b * 4 + 1]);
+                m->bdata[b * 4] = (int)((blk - m->data) / 4);
+                m->bdata[b * 4 + 2] = kind & 0x3f;
+                blk += m->bdata[b * 4 + 1] * 4;
+                continue;
+            }
             hdr[0] = quad ? n * 2 : n * 3; hdr[2] = 0; hdr[3] = 0;
             hdr[1] = !kind ? 0 : kind & 0x80 ? 2 : quad ? 4 : TX_IS_FIT(kind) ? 3 : 1;
             if (kind) tex_tags((u64 *)(blk + 4), hdr[0], kind & 0x3f, quad);
@@ -422,7 +509,10 @@ static int mesh_layout(int ntri)
                 c[0] = 0.5f; c[1] = -0.5f; c[2] = 0.5f; c[3] = 0.0f;
             }
             /* os dois triangulos de um quadrilatero apontam para o mesmo lugar */
-            for (i = 0; i < n; i++) build_dst[build_ord[m->bdata[b * 4 + 2] + i]] = blk + (hq + (quad ? i / 2 * 16 : 12 * i)) * 4;
+            for (i = 0; i < n; i++) {
+                BDst *d = &build_dst[build_ord[m->bdata[b * 4 + 2] + i]];
+                d->p = blk + (hq + (quad ? i / 2 * 16 : 12 * i)) * 4; d->n = d->i = 0;
+            }
             packet2_utils_vu_add_unpack_data(m->chain, 0, blk, (u32)m->bdata[b * 4 + 1], 1);
             packet2_utils_vu_add_start_program(m->chain, 0);
             m->bdata[b * 4] = (int)((blk - m->data) / 4);
@@ -435,6 +525,8 @@ static int mesh_layout(int ntri)
     packet2_vif_nop(m->chain, 0);
     packet2_chain_close_tag(m->chain);
     m->nb = nb;
+    m->comp = build_comp;
+    memcpy(m->org, build_org, sizeof(m->org)); m->esc = build_esc;
     m->nverts = ntri * 3;
     if (slot == nmeshes) nmeshes++;
     build_slot = slot;
@@ -508,10 +600,15 @@ int vu1_mesh_end(void)
 #endif
         if (!mesh_layout(ntri)) return -1;
         for (i = 0; i < ntri; i++) {
-            if (IS_QUAD(build_tex[i])) {
-                for (k = 0; k < 4; k++) memcpy(build_dst[i] + strip4[k] * 16, build_buf + i * 48 + k * 16, 16 * sizeof(float));
-                i++;
-            } else memcpy(build_dst[i], build_buf + i * 48, 48 * sizeof(float));
+            const BDst *d = &build_dst[i];
+            int quad = IS_QUAD(build_tex[i]);
+            for (k = 0; k < 3 + quad; k++) {
+                const float *v = build_buf + i * 48 + k * 16;
+                int e = quad ? strip4[k] : k;
+                if (d->n) comp_put((unsigned char *)d->p, d->n, d->i + e, v, build_org, build_inv);
+                else memcpy(d->p + e * 16, v, 16 * sizeof(float));
+            }
+            i += quad;
         }
     }
     if (build_slot < 0) { build_drop(); return -1; }
@@ -519,8 +616,8 @@ int vu1_mesh_end(void)
     m = &meshes[slot];
     /* esfera de cada lote: centro da caixa e o vertice mais longe dele */
     for (b = 0; b < m->nb; b++) {
-        int n = ((const int *)(m->data + m->bdata[b * 4] * 4))[0], q, j;       /* vertices do lote */
-        const float *v = m->data + (m->bdata[b * 4] + m->bdata[b * 4 + 1] - n * 4) * 4;
+        int n, q, j, qd, tx;
+        const float *v = vu1_batch_verts(slot, b, &n, &qd, &tx);
         float lo[3], hi[3], r2 = 0.0f, *sp = m->sph + b * 4;
         for (j = 0; j < 3; j++) lo[j] = hi[j] = v[j];
         for (q = 0; q < n; q++)
@@ -591,6 +688,25 @@ void vu1_mesh_lamps(int mesh, float k, float glass)
         float *blk = m->data + m->bdata[b * 4] * 4, *v;
         const int *hdr = (const int *)blk;
         int i, c;
+        if (m->comp && m->bdata[b * 4 + 2]) {
+            unsigned char *cb = (unsigned char *)blk;
+            int n = *(const int *)(cb + 8);
+            unsigned char *l = cb + COMP_L(n), *q = cb + COMP_C(n);
+            for (i = 0; i < n; i++, l += 4, q += 4) {
+                float a = l[3] ? comp_unlamp(l[3]) : 0.0f, w;
+                int brasa = l[3] >= 192;
+                const float *f;
+                if (!l[3]) { l[0] = l[1] = l[2] = 0; continue; }
+                w = (brasa ? a + 1000.0f : a) * (a < 0.0f ? glass : k);
+                f = cor[brasa ? 2 : w < 0.0f];
+                if (w < 0.0f) w = -w;
+                for (c = 0; c < 3; c++) {
+                    float L = w * f[c], lim = 255.0f - ((float)q[c] * ia + amb_tint[c] * amb_tint[3]);
+                    l[c] = (unsigned char)comp_u8(L < lim ? L : lim);
+                }
+            }
+            continue;
+        }
         if (hdr[1] != 1 && hdr[1] != 4) continue;   /* so lotes de cenario (o 2o qword dos outros e a normal) */
         v = blk + TEX_HQ * 4;
         for (i = 0; i < hdr[0]; i++, v += 16) {
@@ -620,11 +736,15 @@ void vu1_mesh_light_add(int mesh, const float L[7])
         const int *hdr = (const int *)blk;
         const float *sp = m->sph + b * 4;
         float dx = sp[0] - L[0], dy = sp[1] - L[1], dz = sp[2] - L[2], rr = L[3] + sp[3];
-        int k, j, c, nv;
-        if ((hdr[1] != 1 && hdr[1] != 4) || dx * dx + dy * dy + dz * dz > rr * rr) continue;
-        v = blk + TEX_HQ * 4;
-        nv = hdr[1] == 4 ? 4 : 3;
-        for (k = 0; k + nv <= hdr[0]; k += nv, v += nv * 16) {
+        int k, j, c, nv, tot, comp = m->comp && m->bdata[b * 4 + 2], qd, tx;
+        unsigned char *lb = 0;
+        if ((!comp && hdr[1] != 1 && hdr[1] != 4) || dx * dx + dy * dy + dz * dz > rr * rr) continue;
+        if (comp) {                              /* abre o lote num rascunho e grava so a luz de volta */
+            v = (float *)vu1_batch_verts(mesh, b, &tot, &qd, &tx);
+            nv = 3 + qd;
+            lb = (unsigned char *)blk + COMP_L(tot);
+        } else { v = blk + TEX_HQ * 4; nv = hdr[1] == 4 ? 4 : 3; tot = hdr[0]; }
+        for (k = 0; k + nv <= tot; k += nv, v += nv * 16) {
             /* normal da face (para fora: como o chao, que da +y); num quadrilatero (guardado 1 0 2 3), pelas diagonais */
             const float *a0 = nv == 4 ? v + 16 : v, *a1 = nv == 4 ? v + 32 : v + 16;
             const float *b0 = v, *b1 = nv == 4 ? v + 48 : v + 32;
@@ -648,6 +768,7 @@ void vu1_mesh_light_add(int mesh, const float L[7])
                     lim[c] = 255.0f - (q[8 + c] * ia + amb_tint[c] * amb_tint[3]);
                     q[4 + c] += w * L[4 + c];
                     if (q[4 + c] > lim[c]) q[4 + c] = lim[c] > 0.0f ? lim[c] : 0.0f;
+                    if (lb) lb[(k + j) * 4 + c] = (unsigned char)comp_u8(q[4 + c]);
                 }
             }
         }
@@ -693,6 +814,14 @@ const float *vu1_batch_verts(int mesh, int b, int *nverts, int *quad, int *tex)
     const VuMesh *m = &meshes[mesh];
     const float *blk = m->data + m->bdata[b * 4] * 4;
     const int *hdr = (const int *)blk;
+    if (m->comp && m->bdata[b * 4 + 2]) {              /* compacto: abre num rascunho, que vale ate a proxima chamada */
+        static float aberto[BATCH_VERTS * 16];
+        int i;
+        hdr += 2;
+        *nverts = hdr[0]; *quad = hdr[1] == 6; *tex = m->bdata[b * 4 + 2];
+        for (i = 0; i < hdr[0]; i++) comp_get((const unsigned char *)blk, hdr[0], i, aberto + i * 16, m->org, m->esc);
+        return aberto;
+    }
     *nverts = hdr[0]; *quad = hdr[1] == 4; *tex = m->bdata[b * 4 + 2];
     return blk + kind_head(*tex) * 4;
 }
@@ -711,8 +840,11 @@ void vu1_draw_batch(int mesh, int b)
     if (!ready || !skin_ok || mesh < 0 || mesh >= nmeshes) return;
     m = &meshes[mesh];
     if (b < 0 || b >= m->nb) return;
-    packet2_utils_vu_add_unpack_data(frame_pk, 0, m->data + m->bdata[b * 4] * 4, (u32)m->bdata[b * 4 + 1], 1);
-    packet2_utils_vu_add_start_program(frame_pk, 0);
+    if (m->comp && m->bdata[b * 4 + 2]) comp_ref(frame_pk, m->data + m->bdata[b * 4] * 4, m->bdata[b * 4 + 1]);
+    else {
+        packet2_utils_vu_add_unpack_data(frame_pk, 0, m->data + m->bdata[b * 4] * 4, (u32)m->bdata[b * 4 + 1], 1);
+        packet2_utils_vu_add_start_program(frame_pk, 0);
+    }
     frame_tris += m->bdata[b * 4 + 3];
 }
 
@@ -733,6 +865,7 @@ void vu1_frame_begin(void)
     arena = arenas[cur_buf];
     packet2_reset(frame_pk, 0);
     arena_qw = 0;
+    imm_qw = 0;
     static_set = 0;
     frame_tris = 0;
     kicked = 0;
@@ -757,6 +890,18 @@ void vu1_set_camera(const float view[12], float fx, float fy, float cx, float cy
     c[23] = -255.0f / (fog_far - fog_near);
     c[31] = 255.0f * (1.0f + fog_near / (fog_far - fog_near));
     memcpy(static_view, view, sizeof(static_view));
+}
+
+/* a camera no mundo: as malhas compactas fazem a conta a partir dela (mais certa longe da origem) */
+void vu1_set_cam_pos(float x, float y, float z) { static_cam[0] = x; static_cam[1] = y; static_cam[2] = z; }
+
+/* neblina do que vem a seguir no quadro: f(z) = a + b * z, de 0 (sem) a 1 */
+void vu1_set_fog(float a, float b)
+{
+    if (b < 1e-9f) b = 1e-9f;
+    consts[8] = -a / b; consts[9] = b;                 /* lotes sem textura: (z - inicio) * k */
+    consts[23] = -255.0f * b; consts[31] = 255.0f * (1.0f - a);
+    static_set = 0;
 }
 
 static float *arena_alloc(int qw)
@@ -813,25 +958,69 @@ void vu1_set_ambient_tint(float r, float g, float b, float amt)
     amb_tint[0] = r; amb_tint[1] = g; amb_tint[2] = b; amb_tint[3] = amt;
 }
 
-void vu1_draw_static(int mesh)
+static int static_consts(int quer)
 {
-    if (!ready || mesh < 0 || mesh >= nmeshes) return;
-    if (!static_set) {
-        float *blk = arena_alloc(CONST_QW + 4);
-        if (!blk) return;
+    if (static_set != quer) {
+        float *blk = arena_alloc(CONST_QW + 5);
+        if (!blk) return 0;
         skin_ok = 0;
         memcpy(blk, consts, sizeof(consts));
         blk[3] = 0.0f;                                   /* sem luz difusa: ja iluminado */
         blk[32] = amb_tint[0]; blk[33] = amb_tint[1]; blk[34] = amb_tint[2]; blk[35] = amb_tint[3];   /* noite */
         put_columns(blk + CONST_QW * 4, static_view);
-        upload(blk, CONST_QW + 4);
-        static_set = 1;
+        if (quer == 2) {                                 /* compactas: so o giro; o deslocamento sai de (origem - camera) */
+            float *c = blk + (CONST_QW + 3) * 4;
+            c[0] = c[1] = c[2] = 0.0f;
+            c[4] = static_cam[0]; c[5] = static_cam[1]; c[6] = static_cam[2]; c[7] = 0.0f;
+        }
+        upload(blk, CONST_QW + 3 + quer);
+        static_set = quer;
     }
+    return 1;
+}
+
+void vu1_draw_static(int mesh)
+{
+    if (!ready || mesh < 0 || mesh >= nmeshes || !static_consts(1 + (meshes[mesh].comp != 0))) return;
     call_mesh(mesh);
 }
 
-static const float *skin_blk;            /* matrizes do personagem atual, na memoria do quadro */
-static int skin_qw;
+/* para desenhar lotes soltos (vu1_draw_batch) de malhas compactas do mundo */
+void vu1_begin_static(void) { skin_ok = 0; if (ready && static_consts(2)) skin_ok = 1; skin_blk = 0; }
+
+/* ---------- modo imediato: quadrilateros montados neste quadro (agua) ---------- */
+#define IMM_QW 5200
+static float imm_buf[NBUF][IMM_QW * 4] __attribute__((aligned(64)));
+static int imm_n, imm_tex;
+static float imm_v[BATCH_QUAD][16], imm_org[3], imm_inv;
+void vu1_imm_begin(int tex, float x, float y, float z, float esc)
+{
+    imm_tex = ready && vu1_tex_static(tex) && static_consts(2) ? tex : 0;
+    imm_n = 0;
+    imm_org[0] = x; imm_org[1] = y; imm_org[2] = z; imm_inv = 1.0f / esc;
+}
+static void imm_flush(void)
+{
+    int n = imm_n & ~3, i, qw = COMP_QW(n);
+    float *blk = imm_buf[cur_buf] + imm_qw * 4;
+    imm_n = 0;
+    if (!n || imm_qw + qw > IMM_QW || !vu1_room(8)) return;
+    comp_batch(blk, n, imm_tex, 1, imm_org, 1.0f / imm_inv);
+    for (i = 0; i < n; i++) comp_put((unsigned char *)blk, n, (i & ~3) + strip4[i & 3], imm_v[i], imm_org, imm_inv);
+    comp_ref(frame_pk, blk, qw);
+    imm_qw += qw;
+    frame_tris += n / 2;
+}
+/* 4 por quadrilatero, em volta */
+void vu1_imm_vertex(float x, float y, float z, float r, float g, float b, float u, float v)
+{
+    float *d;
+    if (!imm_tex) return;
+    d = imm_v[imm_n++];
+    d[0] = x; d[1] = y; d[2] = z; d[4] = d[5] = d[6] = d[7] = 0.0f; d[8] = r; d[9] = g; d[10] = b; d[12] = u; d[13] = v;
+    if (imm_n == BATCH_QUAD) imm_flush();
+}
+void vu1_imm_end(void) { if (imm_tex) imm_flush(); }
 
 /* bloco com as constantes e as matrizes dos ossos, pronto para vu1_skin_again; NULL se nao coube */
 const float *vu1_skin_prepare(const float (*bone_view)[12], int nbones, float kd, float tint_r, float tint_g, float tint_b, float tint_amt, int *qw)
@@ -840,8 +1029,9 @@ const float *vu1_skin_prepare(const float (*bone_view)[12], int nbones, float kd
     int b;
     if (!ready) return 0;
     if (nbones > VU1_MAX_BONES) nbones = VU1_MAX_BONES;
-    blk = arena_alloc(CONST_QW + 4 * nbones);
+    blk = arena_alloc(CONST_QW + 4 * nbones + (nbones == 1));
     if (!blk) return 0;
+    if (nbones == 1) blk[(CONST_QW + 4) * 4] = blk[(CONST_QW + 4) * 4 + 1] = blk[(CONST_QW + 4) * 4 + 2] = blk[(CONST_QW + 4) * 4 + 3] = 0.0f;     /* compactas: a matriz ja e a do modelo */
     memcpy(blk, consts, sizeof(consts));
     blk[3] = kd;
     if (amb_tint[3] > 0.0f) {   /* noite junto com a tinta do personagem (ex.: inimigo irritado) */
@@ -853,7 +1043,7 @@ const float *vu1_skin_prepare(const float (*bone_view)[12], int nbones, float kd
     }
     blk[32] = tint_r; blk[33] = tint_g; blk[34] = tint_b; blk[35] = tint_amt;
     for (b = 0; b < nbones; b++) put_columns(blk + (CONST_QW + 4 * b) * 4, bone_view[b]);
-    *qw = CONST_QW + 4 * nbones;
+    *qw = CONST_QW + 4 * nbones + (nbones == 1);
     return blk;
 }
 

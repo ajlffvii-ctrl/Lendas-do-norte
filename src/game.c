@@ -9,6 +9,7 @@
 #include "tex.h"
 #include "world.h"
 #include "road.h"
+#include "mapa.h"
 #include "ui.h"
 #include "models.h"
 #include "skin.h"
@@ -168,7 +169,7 @@ enum { CEM_BURIED, CEM_UP, CEM_KILLED };
 #define BOSS_HP  780.0f       /* o Senhor Draugr: bem mais vida e dano que os outros (62 e 11); cresce com o nivel do heroi */
 #define BOSS_DMG 45.0f
 
-typedef struct { float x, y, z, yaw; int opened, quest; } Chest;
+typedef struct { float x, y, z, yaw; int opened, quest, tampa; float ab; } Chest;       /* tampa: objeto dela em w_objs; ab: quanto ja abriu */
 typedef struct { V3 p, v; float life; int active; } Fireball;
 /* flecha: voando (com gravidade) ou fincada no chao/arvore; foe = disparada por inimigo */
 typedef struct { V3 p, v; float life, dmg; int active, foe, stuck; } Arrow;
@@ -213,7 +214,7 @@ static int amb_spawned, amb_despawned, amb_killed;   /* contadores do teste AMBI
 #endif
 #define NCHEST 2
 static Chest chests[NCHEST];
-#define NCAMP_CHEST 3       /* um bau em cada acampamento de bandidos (fora do save) */
+#define NCAMP_CHEST 4       /* um bau em cada acampamento de bandidos e o do castelo (fora do save) */
 static Chest camp_chests[NCAMP_CHEST];
 static Fireball fb[MAX_FB];
 static Arrow ar[MAX_AR];
@@ -702,12 +703,13 @@ static void spawn_particles(V3 p, int n, Col c, float speed)
     fx_sparkle(p, n, c);
 }
 
+static int escala, barrou;             /* o heroi pode escalar (ver preso_confere); uma encosta segurou o passo dele */
 static int terrain_ok(float ox, float oz, float nx, float nz)
 {
     float hn = world_height(nx, nz);
     if (nx < WORLD_MIN + 4.0f || nz < WORLD_MIN + 4.0f || nx > WORLD_MAX - 4.0f || nz > WORLD_MAX - 4.0f) return 0;   /* fim do mundo (4096 m) */
     if (hn < W_WATER - 0.9f) return 0;
-    if (hn > world_height(ox, oz) && world_normal(nx, nz).y < 0.64f) return 0;
+    if (hn > world_height(ox, oz) && world_normal(nx, nz).y < (hn > 70.0f ? 0.56f : 0.64f)) { barrou = 1; return escala; }      /* na serra alta da para subir mais */
     return 1;
 }
 
@@ -723,6 +725,49 @@ static void move_body(float *x, float *z, float dx, float dz, float radius)
     world_collide(&nx, &nz, radius);
     if (terrain_ok(*x, *z, nx, nz)) { *x = nx; *z = nz; }
     *x = clampf(*x, WORLD_MIN + 4.0f, WORLD_MAX - 4.0f); *z = clampf(*z, WORLD_MIN + 4.0f, WORLD_MAX - 4.0f);   /* a cordilheira fecha o mapa */
+}
+
+/* Fenda de paredao, vao entre uma pedra e a encosta: descer sempre pode, subir nem sempre, e ali o heroi ficaria preso. Quando uma encosta
+   segura o passo dele por um tempo, o jogo percorre os arredores com calma (passos de meio metro, poucos por quadro, com as mesmas regras
+   de andar) e, se nao houver mesmo saida, deixa escalar ate ele sair dali */
+#define PR_N 96
+#define PR_MAX 700
+static struct { float x, z, cx, cz, t; int fase, q0, q1; short q[PR_MAX]; unsigned char v[PR_N][PR_N / 8]; } preso;
+static int preso_marca(int i, int j) { int b = preso.v[i][j >> 3] >> (j & 7) & 1; preso.v[i][j >> 3] |= (unsigned char)(1 << (j & 7)); return b; }
+static void preso_confere(float ox, float oz, float anda, float dt)
+{
+    static const signed char dir[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+    int k, d;
+    if (preso.fase == 2) {             /* escalando: ate pisar em chao bom fora do buraco */
+        int i = (int)floorf((pl.x - preso.cx) * 2.0f + 0.5f) + PR_N / 2, j = (int)floorf((pl.z - preso.cz) * 2.0f + 0.5f) + PR_N / 2;
+        if (i < 0 || j < 0 || i >= PR_N || j >= PR_N || (!(preso.v[i][j >> 3] >> (j & 7) & 1) && world_normal(pl.x, pl.z).y > 0.70f)) { preso.fase = 0; preso.t = 0.0f; }
+        return;
+    }
+    if (preso.fase == 0) {
+        if (dist2d(pl.x, pl.z, preso.x, preso.z) > 12.0f) { preso.x = pl.x; preso.z = pl.z; preso.t = fminf(preso.t, 0.0f); }
+        if (preso.t < 0.0f) preso.t = fminf(preso.t + dt, 0.0f);
+        else if (barrou && anda > 0.3f && dist2d(pl.x, pl.z, ox, oz) < 1.2f * dt) preso.t += dt;
+        else preso.t = fmaxf(preso.t - 0.2f * dt, 0.0f);
+        if (preso.t < 2.5f) return;
+        memset(preso.v, 0, sizeof(preso.v));
+        preso.fase = 1; preso.cx = pl.x; preso.cz = pl.z; preso.q0 = 0; preso.q1 = 1; preso.q[0] = PR_N / 2 * PR_N + PR_N / 2;
+        preso_marca(PR_N / 2, PR_N / 2);
+        return;
+    }
+    for (k = 0; k < 5 && preso.q0 < preso.q1; k++) {
+        int c = preso.q[preso.q0++], i = c / PR_N, j = c % PR_N;
+        float x = preso.cx + (float)(i - PR_N / 2) * 0.5f, z = preso.cz + (float)(j - PR_N / 2) * 0.5f;
+        for (d = 0; d < 4; d++) {
+            int a = i + dir[d][0], b = j + dir[d][1];
+            float px = x + 0.5f * (float)dir[d][0], pz = z + 0.5f * (float)dir[d][1], nx = px, nz = pz;
+            if (a < 0 || b < 0 || a >= PR_N || b >= PR_N || preso.q1 >= PR_MAX) { preso.fase = 0; preso.t = -8.0f; return; }        /* ha caminho: so nao da para subir ali */
+            if ((preso.v[a][b >> 3] >> (b & 7) & 1) || !terrain_ok(x, z, px, pz)) continue;
+            world_collide(&nx, &nz, 0.40f);
+            if (fabsf(nx - px) + fabsf(nz - pz) > 0.06f) continue;
+            preso_marca(a, b); preso.q[preso.q1++] = (short)(a * PR_N + b);
+        }
+    }
+    if (preso.q0 >= preso.q1) { preso.fase = 2; msg_push("Você acha apoio nas pedras e consegue subir"); }
 }
 
 static float turn_to(float cur, float target, float maxstep);
@@ -908,16 +953,18 @@ void game_init(void)
     { int i, p; static const float pk[4][3] = { {150,650,4},{700,700,3},{735,852,5},{120,350,4} };
       for (p = 0; p < 4; p++) for (i = 0; i < (int)pk[p][2]; i++)
         add_enemy(EN_WOLF, pk[p][0] + (i % 3 - 1) * 3.0f, pk[p][1] + (i / 3) * 3.0f, 0);
-      for (i = 0; i < 16; i++) {
-        float x = 85.0f + rnd() * 854.0f, z = 85.0f + rnd() * 854.0f;   /* longe da cordilheira */
-        if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 35.0f || dist2d(x, z, CEM_X, CEM_Z) < 40.0f) continue;
-        add_enemy(EN_DRAUGR, x, z, 0);
+      for (i = p = 0; i < 14 && p < 400; p++) {
+        float x = 85.0f + rnd() * 854.0f, z = 85.0f + rnd() * 760.0f, h;   /* longe da cordilheira e do mar */
+        if (world_village_dist(x, z) < 45.0f || dist2d(x, z, CEM_X, CEM_Z) < 40.0f || dist2d(x, z, CAST_X, CAST_Z) < 55.0f || dist2d(x, z, FAZ_X, FAZ_Z) < 45.0f) continue;
+        h = world_height(x, z);
+        if (h < W_WATER + 0.8f || h > 40.0f || world_normal(x, z).y < 0.85f || road_dist(x, z) < 6.0f) continue;
+        add_enemy(EN_DRAUGR, x, z, 0); i++;
       } }
 
     {   /* bandidos nos acampamentos, 3 em volta de cada fogueira */
         float pts[8][2];
         int i, k, n = world_camps(pts);
-        for (i = 0; i < n && i < NCAMP_CHEST; i++) {   /* bau do acampamento, ao lado da fogueira */
+        for (i = 0; i < n && i < NCAMP_CHEST - 1; i++) {   /* bau do acampamento, ao lado da fogueira */
             float a = (float)i * 1.7f - 0.9f;
             camp_chests[i].x = pts[i][0] + sinf(a) * 2.6f;
             camp_chests[i].z = pts[i][1] + cosf(a) * 2.6f;
@@ -931,6 +978,12 @@ void game_init(void)
                 add_enemy(EN_BANDIT, pts[i][0] + sinf(a) * 3.2f, pts[i][1] + cosf(a) * 3.2f, 0);
                 en[n_en - 1].look = k;
             }
+        {   /* o castelo abandonado de Valdrun: um bando maior no patio, e o bau deles no pe da muralha do norte */
+            static const float bp[5][2] = { { 13.5f, 4.0f }, { 11.0f, -5.5f }, { 4.5f, 4.0f }, { 2.5f, -8.0f }, { -3.5f, 9.8f } };
+            Chest *c = &camp_chests[NCAMP_CHEST - 1];
+            c->x = CAST_X + 4.6f; c->z = CAST_Z - 13.3f; c->yaw = 0.0f; c->opened = 0;
+            for (k = 0; k < 5; k++) { add_enemy(EN_BANDIT, CAST_X + bp[k][0], CAST_Z + bp[k][1], 0); en[n_en - 1].look = k % 3; }
+        }
         /* mais lobos: matilhas de 3 ou 4 nas manchas de mata fechada (voltam para la depois de mortos) */
         add_quiet = 1;
         n = world_wolf_spots(pts, 7);
@@ -986,13 +1039,31 @@ void game_init(void)
     }
     chests[0].quest = 1;
     chests[1].x = 520.0f; chests[1].z = 548.0f; chests[1].yaw = 1.0f;
-    { int ci; for (ci = 0; ci < NCHEST; ci++) chests[ci].y = world_height(chests[ci].x, chests[ci].z); }
+    {   /* cada bau e um objeto do cenario: nordico no cemiterio, de latao o escondido e o do castelo, de ferro os dos bandidos */
+        int ci;
+        for (ci = 0; ci < NCHEST + NCAMP_CHEST; ci++) {
+            Chest *c = ci < NCHEST ? &chests[ci] : &camp_chests[ci - NCHEST];
+            c->y = world_height(c->x, c->z);
+            c->tampa = world_chest(ci == 0 ? 1 : ci == 1 || ci == NCHEST + NCAMP_CHEST - 1 ? 2 : 0, c->x, c->z, c->yaw);
+        }
+    }
 
     quest = 0;
     state = ST_TITLE;
     gtime = 0.0f;
     save_probe();      /* ha jogo salvo? (a tela de titulo oferece continuar) */
 #ifdef HOST_BUILD
+    if (getenv("ALTURAS")) {      /* "x,z x,z ...": altura, inclinacao e estorvo em cada ponto */
+        const char *q = getenv("ALTURAS");
+        float x, z, cx, cz;
+        int n;
+        while (sscanf(q, "%f,%f%n", &x, &z, &n) == 2) {
+            cx = x; cz = z;
+            fprintf(stderr, "ponto %.1f %.1f: altura %.2f normal %.2f livre %d mata %.2f\n", x, z, world_height(x, z), world_normal(x, z).y, !world_collide(&cx, &cz, 0.5f), world_forest_density(x, z));
+            for (q += n; *q == ' '; q++) {}
+        }
+    }
+    if (getenv("INIMIGOS")) { int i; for (i = 0; i < n_en; i++) fprintf(stderr, "inimigo %d tipo %d fl %d: %.1f %.1f altura %.2f normal %.2f\n", i, en[i].type, en[i].fl, en[i].x, en[i].z, world_height(en[i].x, en[i].z), world_normal(en[i].x, en[i].z).y); }
     if (getenv("HORA")) gtime = fmodf(((float)atof(getenv("HORA")) - 6.0f) / 24.0f * 6.2831853f + 6.2831853f, 6.2831853f) / 0.01f;
 #endif
 }
@@ -1273,6 +1344,24 @@ static void save_probe(void)
     save_exists = save_valid(&d, plat_save_read(&d, (int)sizeof(d)));
 }
 
+/* o lugar mais perto onde da para ficar de pe */
+static void chao_perto(float *x, float *z)
+{
+    float r, bx = *x, bz = *z;
+    int a;
+    world_collide(&bx, &bz, 0.45f);
+    for (r = 0.0f; r < 90.0f; r += 1.5f)
+        for (a = 0; a < (r > 0.0f ? 24 : 1); a++) {
+            float px = bx + sinf((float)a * PI_F / 12.0f) * r, pz = bz + cosf((float)a * PI_F / 12.0f) * r, nx = px, nz = pz;
+            if (world_height(px, pz) < W_WATER - 0.6f || world_normal(px, pz).y < 0.70f) continue;
+            world_collide(&nx, &nz, 0.45f);
+            if (fabsf(nx - px) + fabsf(nz - pz) > 0.05f) continue;
+            *x = px; *z = pz;
+            return;
+        }
+    *x = VILLAGE_X; *z = VILLAGE_Z - 11.0f;
+}
+
 static void reset_player(void);
 static int game_load(void)
 {
@@ -1288,7 +1377,7 @@ static int game_load(void)
     pl.maxhp = d.maxhp; pl.maxmp = d.maxmp; pl.maxsp = d.maxsp;
     reset_player();
     pl.x = d.x; pl.z = d.z; pl.yaw = d.yaw;
-    world_collide(&pl.x, &pl.z, 0.45f);        /* jogo salvo antes de as casas mudarem de lugar */
+    chao_perto(&pl.x, &pl.z);                  /* jogo salvo antes de o mapa mudar: tira o heroi de dentro das casas, da agua e dos paredoes */
     pl.y = world_height(pl.x, pl.z);
     pl.hp = d.hp; pl.mp = d.mp; pl.sp = d.sp;
     pl.level = d.level; pl.xp = d.xp; pl.gold = d.gold; pl.potions = d.potions; pl.mpots = d.mpots; pl.spots = d.spots;
@@ -2241,11 +2330,17 @@ static void update_arrows(float dt)
             a->stuck = 1; a->life = a->foe ? 5.0f : 30.0f;
             continue;
         }
+        if (world_solid(a->p.x, a->p.y, a->p.z)) {      /* parede, cerca, casa */
+            a->p = v3add(p0, v3scale(v3sub(a->p, p0), 0.35f));
+            a->stuck = 1; a->life = a->foe ? 5.0f : 12.0f;
+            continue;
+        }
         {   /* troncos das arvores */
             float tn[4][4];
-            int n = world_trees_near(a->p.x, a->p.z, 1.2f, tn, 4);
+            int n = world_trees_near(a->p.x, a->p.z, 2.4f, tn, 4);
             for (k = 0; k < n; k++)
-                if (dist2d(a->p.x, a->p.z, tn[k][0], tn[k][2]) < 0.32f * tn[k][3] + 0.05f && a->p.y < tn[k][1] + 4.5f * tn[k][3]) {
+                if (tn[k][3] < 0.0f ? dist2d(a->p.x, a->p.z, tn[k][0], tn[k][2]) < -0.85f * tn[k][3] && a->p.y < tn[k][1] - 1.5f * tn[k][3]
+                                    : dist2d(a->p.x, a->p.z, tn[k][0], tn[k][2]) < 0.36f * tn[k][3] + 0.05f && a->p.y < tn[k][1] + 4.5f * tn[k][3]) {
                     a->stuck = 1; a->life = a->foe ? 5.0f : 12.0f;
                     break;
                 }
@@ -3385,7 +3480,7 @@ static void night_draugr(float dt)
             if (dist2d(x, z, vx, vz) < (v == 0 ? 70.0f : 50.0f)) ok = 0;
         }
         h = world_height(x, z);
-        if (!ok || h < W_WATER + 0.5f || h > 12.0f || world_normal(x, z).y < 0.8f) return;   /* tenta de novo logo */
+        if (!ok || h < W_WATER + 0.5f || h > 60.0f || world_normal(x, z).y < 0.8f || dist2d(x, z, CAST_X, CAST_Z) < 34.0f) return;   /* tenta de novo logo */
         e->x = e->homex = e->wx = x; e->z = e->homez = e->wz = z;
         e->lvl = region_level(x, z);
         e->maxhp = e->hp = kinds[EN_DRAUGR].hp * (1.0f + 0.4f * (float)(e->lvl - 1));
@@ -3397,9 +3492,9 @@ static void night_draugr(float dt)
 }
 
 /* Animais ambientes: a mata do mundo inteiro tem bicho, mas so perto do heroi.
-   12 vagas reutilizaveis, no maximo 10 vivos num anel de 60 a 118 m (alem da
-   neblina de ~48 m): nascem conforme ele anda, somem a mais de 135 m atras e
-   a reposicao e continua -- cacou todos, outros nascem alem da neblina.
+   12 vagas reutilizaveis, no maximo 10 vivos num anel de 60 a 130 m (na frente
+   da camera, so de 94 m em diante, onde os bichos ja nao sao desenhados): nascem
+   conforme ele anda, somem a mais de 150 m e a reposicao e continua.
    Especie pelo ambiente: cerva/cervo na mata fechada, raposa na borda.
    Nenhum a menos de 90 m de vila (perto de vila so husky e bois fixos) e a
    densidade cai perto das vilas. Nada do mapa inteiro e simulado: longe de
@@ -3429,7 +3524,7 @@ static int amb_try_spawn(void)
     if (!slot) return 0;
     for (k = 0; k < 28; k++) {
         float a = ernd() < 0.65f ? cam_yaw + (ernd() - 0.5f) * 2.6f : ernd() * 6.2831853f;
-        float r = 60.0f + 58.0f * sqrtf(ernd());
+        float r = fabsf(wrap_angle(a - cam_yaw)) < 0.95f ? 94.0f + 36.0f * ernd() : 60.0f + 68.0f * sqrtf(ernd());       /* na frente da camera, so alem de onde os bichos aparecem */
         float x = pl.x + sinf(a) * r, z = pl.z + cosf(a) * r;
         float f, h, roll;
         int type, ok = 1;
@@ -3439,7 +3534,8 @@ static int amb_try_spawn(void)
         f = world_forest_density(x, z);
         if (f < 0.34f) continue;                       /* campo aberto nao tem bicho */
         h = world_height(x, z);
-        if (h < W_WATER + 0.6f || h > 12.5f || world_normal(x, z).y < 0.78f) continue;
+        if (h < W_WATER + 0.6f || h > 60.0f || world_normal(x, z).y < 0.78f) continue;
+        if (dist2d(x, z, CAST_X, CAST_Z) < 45.0f) continue;
         if (road_dist(x, z) < 4.0f) continue;
         { float cx = x, cz = z; if (world_collide(&cx, &cz, 0.6f)) continue; }
         for (i = 0; i < n_en && ok; i++) {
@@ -3492,7 +3588,7 @@ static void ambient_animals(float dt)
         float d;
         if (!(e->fl & EF_AMBIENT) || !e->alive) continue;
         d = dist2d(pl.x, pl.z, e->x, e->z);
-        if (d > 135.0f || (d > 55.0f && world_village_dist(e->x, e->z) < 55.0f)) {
+        if (d > 150.0f || (d > 55.0f && world_village_dist(e->x, e->z) < 55.0f)) {
             /* ficou para tras (alem da neblina) ou fugiu para perto de vila: a vaga volta para o anel */
             e->alive = 0; e->dead_t = 999.0f; e->aggro = 0; e->alert = 0.0f; e->move = 0.0f;
             if (lock_t == i) lock_t = -1;
@@ -3693,8 +3789,13 @@ static void open_camp_chest(int i)
 {
     Chest *c = &camp_chests[i];
     c->opened = 1;
-    pl.gold += 50 + 20 * i; pl.potions += 2; pl.spots += 1;
-    msg_push(i == 0 ? "Baú dos bandidos: +50 ouro, +2 de cura, +1 de vigor"
+    if (i == NCAMP_CHEST - 1) {
+        pl.gold += 180; pl.potions += 3; pl.mpots += 2; pl.spots += 2; pl.arrows += 15;
+        msg_push("Baú do castelo: +180 ouro, +15 flechas");
+        msg_push("+3 de cura, +2 de magia, +2 de vigor");
+        gain_xp(50);
+    } else { pl.gold += 50 + 20 * i; pl.potions += 2; pl.spots += 1; }
+    if (i < NCAMP_CHEST - 1) msg_push(i == 0 ? "Baú dos bandidos: +50 ouro, +2 de cura, +1 de vigor"
            : i == 1 ? "Baú dos bandidos: +70 ouro, +2 de cura, +1 de vigor"
                     : "Baú dos bandidos: +90 ouro, +2 de cura, +1 de vigor");
     gain_xp(30);
@@ -5174,7 +5275,10 @@ void game_update(const Input *in, float dt)
     }
 #endif
     plat_where_game = "JOGADOR";
-    update_player(in, pressed, dt);
+    { float ox = pl.x, oz = pl.z; escala = preso.fase == 2; barrou = 0; update_player(in, pressed, dt); escala = 0; preso_confere(ox, oz, stk_len, dt); }
+#ifdef HOST_BUILD
+    if (getenv("PLPOS") && host_frame % atoi(getenv("PLPOS")) == 0) fprintf(stderr, "heroi %d: %.2f %.2f altura %.2f normal %.2f preso %d %.1f\n", host_frame, pl.x, pl.z, pl.y, world_normal(pl.x, pl.z).y, preso.fase, preso.t);
+#endif
     if (state != ST_PLAY) return;
 
     {   /* entrou numa vila (ou no cemiterio): mostra o nome */
@@ -5652,28 +5756,14 @@ static void draw_combat_fx(void)
     }
 }
 
-static void draw_chests(void)
+/* a tampa sobe aos poucos (as malhas sao objetos do cenario: world_chest) */
+static void chests_lids(void)
 {
     int i;
-    for (i = 0; i < NCAMP_CHEST; i++) {
-        const Chest *c = &camp_chests[i];
-        V3 o = v3(c->x, c->y, c->z);
-        if (!r_sphere_visible(v3(o.x, o.y + 0.4f, o.z), 1.0f)) continue;
-        {
-            int lit = r_firelight_begin(v3(o.x, o.y + 0.5f, o.z), 0.5f);      /* fogueira do acampamento */
-            mdl_chest(o, c->yaw, c->opened);
-            if (lit) r_firelight_end();
-        }
-    }
-    for (i = 0; i < NCHEST; i++) {
-        const Chest *c = &chests[i];
-        V3 o = v3(c->x, c->y, c->z);
-        if (!r_sphere_visible(v3(o.x, o.y + 0.4f, o.z), 1.0f)) continue;
-        {
-            int lit = r_firelight_begin(v3(o.x, o.y + 0.5f, o.z), 0.5f);      /* fogueira ou velas por perto */
-            mdl_chest(o, c->yaw, c->opened);
-            if (lit) r_firelight_end();
-        }
+    for (i = 0; i < NCHEST + NCAMP_CHEST; i++) {
+        Chest *c = i < NCHEST ? &chests[i] : &camp_chests[i - NCHEST];
+        c->ab += clampf((float)c->opened - c->ab, -4.0f * g_dt, 1.6f * g_dt);
+        world_chest_open(c->tampa, c->ab * c->ab * (3.0f - 2.0f * c->ab));
     }
 }
 
@@ -5810,10 +5900,16 @@ void game_render(void)
     Camera cam;
     float dia = daylight(), ent = dusk();
     float clima = 0.5f + 0.5f * sinf(gtime * 0.003f + 2.0f);
-    Col fog = colmix(colmix(col(22, 28, 48), col(172, 186, 200), dia), col(120, 130, 140), clima * 0.5f * dia);
-    Col sky = colmix(col(6, 10, 30), col(84, 122, 178), dia);
+    Col fog = colmix(colmix(col(22, 28, 48), col(178, 200, 220), dia), col(126, 138, 150), clima * 0.5f * dia);
+    Col sky = colmix(col(6, 10, 30), col(58, 112, 190), dia);
     fog = colmix(fog, col(214, 150, 110), ent * 0.3f);      /* entardecer */
     sky = colmix(sky, col(150, 110, 130), ent * 0.28f);
+    {   /* de frente para o sol da tarde o ar fica dourado */
+        float k = sinf(cam_yaw) * SOL_X + cosf(cam_yaw) * SOL_Z;
+        k = k > 0.0f ? k * k * 1.8f * dia : 0.0f;
+        fog = colmix(fog, col(232, 214, 176), k * 0.55f);
+        sky = colmix(sky, col(122, 152, 196), k * 0.45f);
+    }
     V3 target;
     int previa = state == ST_CREATE || state == ST_EQUIP;      /* so o heroi, na frente do fundo do menu */
     static int st_ant = -1;
@@ -5853,7 +5949,7 @@ void game_render(void)
            camera do gameplay: o jogo comeca daquela vista, sem corte. */
         static const float kp[4][3] = {         /* posicao da camera: direita, altura, frente */
             { 11.0f, 4.0f, -7.0f }, { 0.38f, 1.56f, 1.15f },
-            { 2.5f, 2.3f, -5.5f }, { 0.8f, 1.9f, -3.8f }
+            { 1.5f, 2.3f, -5.5f }, { 0.8f, 1.9f, -3.8f }          /* 1,5 m e nao 2,5: o lampiao da entrada passava colado na camera e tapava a tela */
         };
         static const float kl[4][3] = {         /* ponto olhado, tambem em relacao ao heroi */
             { 0.0f, 1.2f, 5.0f }, { 0.0f, 1.50f, 0.0f },
@@ -5964,7 +6060,8 @@ void game_render(void)
             if (i >= w_nobjs + 2) {      /* arvores da vegetacao */
                 const float *tr = tn[i - w_nobjs - 2];
                 bx = tr[0]; by = tr[1]; bz = tr[2];
-                r = 1.5f * tr[3]; top = 7.0f * tr[3];
+                if (tr[3] < 0.0f) { r = -1.05f * tr[3]; top = -1.7f * tr[3]; }          /* pedra */
+                else { r = 1.5f * tr[3]; top = 7.0f * tr[3]; }
             } else if (i < w_nobjs) {
                 const Obj *o = &w_objs[i];
                 bx = o->x; by = o->y; bz = o->z;
@@ -6056,6 +6153,11 @@ void game_render(void)
             sscanf(cs, "%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4]);
             cam.pos = v3(v[0], v[1], v[2]); cam.yaw = v[3]; cam.pitch = v[4];
         }
+        if ((cs = getenv("CAMREL")) != 0) {        /* o mesmo com a altura contada do chao: CAMREL="x,altura,z,yaw,pitch" */
+            float v[5] = { 0 };
+            sscanf(cs, "%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4]);
+            cam.pos = v3(v[0], fmaxf(world_height(v[0], v[2]), W_WATER) + v[1], v[2]); cam.yaw = v[3]; cam.pitch = v[4];
+        }
         if (getenv("VILPOS")) {    /* mostra onde estao os moradores no quadro pedido */
             static int nq;
             int k;
@@ -6144,8 +6246,10 @@ void game_render(void)
         fire_lights();
     }
     if (!previa) r_sky();
-    if (!previa) world_draw_skyline();
-    if (!previa) r_clouds(gtime);
+    if (!previa) {   /* nuvens: douradas no nascer e no por do sol, apagadas a noite */
+        Col nuv = colmix(colmix(col(24, 30, 48), col(128, 128, 128), dia), col(142, 108, 88), ent * 0.75f);
+        r_clouds(gtime, nuv);
+    }
     PROF_MARK(0);
     plat_where_game = "DESENHO DO TERRENO";
     if (!previa) world_draw_terrain();
@@ -6159,7 +6263,7 @@ void game_render(void)
     plat_where_game = "DESENHO DOS TUFOS E PEDRAS";
     if (!previa) world_draw_clutter();
     plat_where_game = "DESENHO DOS BAUS";
-    if (!previa) draw_chests();
+    chests_lids();
     if (!previa && sq_state[SQ_MACHADO] == 1) {
         float sx, sz, yy;
         world_quest_site(SQ_MACHADO, &sx, &sz);

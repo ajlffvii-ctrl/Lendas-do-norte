@@ -13,15 +13,18 @@
 #include "trees.h"
 #include "props.h"
 #include "road.h"
+#include "mapa.h"
+#include "longe.h"
 
 #define T_UV 0.42f     /* repeticoes da textura do solo por metro */
+#define T_ROCHA 0.17f  /* a da pedra a pique, maior */
+#define T_ALTO  0.50f  /* de lado, a textura estica para cima: a pedra racha em pe */
 
 #define CHUNK 8
 
-/* altura em 1 byte: ate 10 m em passos de 1/16 m (todo o terreno de jogo, igual a antes); de 10 m a 60 m
-   (a cordilheira da borda) em passos que crescem ate ~1,2 m */
+/* altura em 16 bits: passos de 1/64 m, de -16 a 1008 m */
+#define HGT(e) ((float)(e) * (1.0f / 64.0f) - 16.0f)
 static int camp_lit = 1;          /* fogueiras dos acampamentos acesas (so a noite; game.c decide) */
-static float hgt_lut[256];
 /* grade global de vertices de 2 m (i, j podem ser negativos): o valor mora na janela de
    streaming quando ela cobre o vertice; fora dela, e gerado proceduralmente com a mesma
    quantizacao, cor e sombra de antes -- nenhuma tabela do mapa inteiro fica residente */
@@ -32,18 +35,10 @@ static int grid_cell_tex(int i, int j);
 static int tree_vu[TREE_NMODELS * 2];   /* malha da VU1 de cada modelo da natureza (perto, longe) */
 static int prop_vu[PM_COUNT * 2];       /* malha da VU1 das casas e objetos: as de perto vem e vao (prop_stream) */
 static unsigned char prop_lit[PM_COUNT * 2];   /* luz dos lampioes na malha: 0 nao tem, 1 falta escrever, 2 certa */
-static void hgt_lut_init(void)
+static unsigned short hgt_enc(float h)
 {
-    int v;
-    for (v = 0; v < 256; v++)
-        hgt_lut[v] = v < 192 ? (float)v * 0.0625f - 2.0f : 10.0f + 50.0f * powf((float)(v - 192) / 63.0f, 1.5f);
-}
-static unsigned char hgt_enc(float h)
-{
-    float hh;
-    if (h < 10.0f) { hh = (h + 2.0f) * 16.0f; return (unsigned char)(hh < 0 ? 0 : hh > 191 ? 191 : hh); }
-    hh = 192.0f + powf((h - 10.0f) / 50.0f, 1.0f / 1.5f) * 63.0f + 0.5f;
-    return (unsigned char)(hh > 255 ? 255 : hh);
+    float v = (h + 16.0f) * 64.0f + 0.5f;
+    return (unsigned short)(v < 0.0f ? 0.0f : v > 65535.0f ? 65535.0f : v);
 }
 /* alturas das faixas de terra das estradas e dos acampamentos por cima do terreno */
 #define LIFT_BED  0.030f
@@ -59,10 +54,10 @@ typedef struct {
     unsigned short x, z;           /* posicao em 1/64 m */
     short y;                       /* altura do chao em 1/64 m */
     unsigned char yaw, s;          /* giro (256 = volta inteira) e escala (1/128) */
-    unsigned char model, flags;    /* TM_*; bit 0 = arvore (tronco colide) */
+    unsigned char model, flags;    /* TM_*; bit 0 = arvore (tronco colide), bit 1 = pedra (colide se for grande) */
 } Plant;
 #define PG_CELL 16.0f              /* grade de 16 m da vegetacao (a mesma dos pedacos) */
-static int prop_mesh(const PropLod *t);
+static int prop_mesh(int i);
 static float qsite[3][2];          /* lugares das missoes das vilas (escolhidos na carga) */
 #define N_CAMPS 3
 static float camps[N_CAMPS][2];    /* acampamentos de bandidos */
@@ -104,13 +99,6 @@ static float fbm(float x, float z)
 }
 
 
-static unsigned rng_state = 12345u;
-static float frand(void)
-{
-    rng_state = rng_state * 1103515245u + 12345u;
-    return (float)((rng_state >> 8) & 0xFFFF) / 65535.0f;
-}
-
 static const float vilas[4][2] = { { VILLAGE_X, VILLAGE_Z }, { 200.0f, 200.0f }, { 800.0f, 300.0f }, { 300.0f, 800.0f } };
 
 float world_village_dist(float x, float z)
@@ -123,33 +111,76 @@ float world_village_dist(float x, float z)
     }
     return best;
 }
+float mapa_vnoise(float x, float z) { return vnoise(x, z); }
+
+/* cabana da serra, na beira da trilha de Freixal */
+#define CAB_X 373.5f
+#define CAB_Z 90.5f
+static float faz_y, cab_y;                                                         /* chao da fazenda e da cabana */
+
 /* o relevo antes das estradas */
 static float base_height(float x, float z)
 {
-    float h = 3.2f + fbm(x * 0.035f, z * 0.035f) * 6.5f;
-    float e = fminf(fminf(x - WORLD_MIN, z - WORLD_MIN), fminf(WORLD_MAX - x, WORLD_MAX - z)), dl, dv, dr;
-    if (e < 75.0f) {
-        /* borda do mapa: cordilheira nevada que fecha o mundo. Os ultimos ~45 m sao ingremes demais para
-           subir (o jogador para na encosta) e a crista fica na propria borda, entao nao se ve o fim do terreno */
-        float t = smooth(75.0f, 6.0f, e);
-        float ridge = 32.0f + fbm(x * 0.018f + 7.0f, z * 0.018f + 3.0f) * 26.0f;
-        h += t * t * ridge + t * fbm(x * 0.09f + 1.0f, z * 0.09f + 2.0f) * 5.0f;
+    float h = mapa_relevo(x, z), d;
+    int i;
+    d = dist2d(x, z, LAKE_X, LAKE_Z);
+    if (d < 20.0f) h = lerpf(h, W_WATER - 1.7f, smooth(18.0f, 7.0f, d));
+    for (i = 0; i < 4; i++) {
+        d = dist2d(x, z, vilas[i][0], vilas[i][1]);
+        if (d < 42.0f) h = lerpf(h, 5.0f, smooth(42.0f, 25.0f, d));
     }
-    dl = dist2d(x, z, LAKE_X, LAKE_Z);
-    h -= smooth(17.0f, 5.0f, dl) * 7.5f;
-    dv = dist2d(x, z, VILLAGE_X, VILLAGE_Z);
-    h = lerpf(h, 5.0f, smooth(21.0f, 12.0f, dv));
-    h = lerpf(h, 5.0f, smooth(13.0f, 7.5f, dist2d(x, z, TAVERN_X, TAVERN_Z)));     /* chao da taverna */
-    { int i; for (i = 1; i < 4; i++) h = lerpf(h, 5.0f, smooth(21.0f, 12.0f, dist2d(x, z, vilas[i][0], vilas[i][1]))); }
-    dr = dist2d(x, z, CEM_X, CEM_Z);
-    h = lerpf(h, CEM_Y, smooth(28.0f, 18.0f, dr));            /* chao do cemiterio */
+    d = dist2d(x, z, TAVERN_X, TAVERN_Z);
+    if (d < 15.0f) h = lerpf(h, 5.0f, smooth(15.0f, 8.0f, d));                 /* chao da taverna */
+    d = dist2d(x, z, CEM_X, CEM_Z);
+    if (d < 30.0f) h = lerpf(h, CEM_Y, smooth(30.0f, 18.0f, d));               /* chao do cemiterio */
+    if (faz_y > 0.0f) {
+        d = dist2d(x, z, FAZ_X, FAZ_Z - 3.0f);
+        if (d < 32.0f) h = lerpf(h, faz_y, smooth(32.0f, 19.5f, d));
+        d = dist2d(x, z, CAB_X, CAB_Z);
+        if (d < 15.0f) h = lerpf(h, cab_y, smooth(15.0f, 6.0f, d));
+    }
     return h;
 }
 
-/* pracas das vilas e cemiterio: chao plano */
+/* ponte da estrada de Ventoalto: centro, altura do chao nas pontas e direcao (z local ao longo dela) */
+#define PONTE_L 7.6f
+#define PONTE_W 1.75f
+static struct { float x, y, z, c, s, yaw; } ponte;
+static int na_ponte(float x, float z, float *u, float *v)
+{
+    float dx = x - ponte.x, dz = z - ponte.z;
+    if (fabsf(dx) > 20.0f || fabsf(dz) > 20.0f || ponte.y <= 0.0f) return 0;
+    *u = dx * ponte.c - dz * ponte.s; *v = dx * ponte.s + dz * ponte.c;
+    return 1;
+}
+static void ponte_init(void)
+{
+    float s, best = 1e9f, bs = 0.0f, x, z, dx, dz, w, y0 = 0.0f, y1 = 0.0f;
+    for (s = 0.0f; s < road_len(1); s += 0.25f) {
+        float d;
+        road_at(1, s, &x, &z, &dx, &dz);
+        d = mapa_rio(x, z, &w);
+        if (d < best) { best = d; bs = s; }
+    }
+    road_at(1, bs - PONTE_L, &x, &z, &dx, &dz); road_bed(x, z, &y0);
+    road_at(1, bs + PONTE_L, &ponte.x, &ponte.z, &dx, &dz); road_bed(ponte.x, ponte.z, &y1);
+    dx = ponte.x - x; dz = ponte.z - z; w = sqrtf(dx * dx + dz * dz);
+    ponte.x = (x + ponte.x) * 0.5f; ponte.z = (z + ponte.z) * 0.5f;
+    ponte.s = dx / w; ponte.c = dz / w; ponte.yaw = atan2f(dx, dz);
+    ponte.y = (y0 + y1) * 0.5f;
+}
+
+/* trapiche da praia de Brumafunda: comeca onde a areia tem a altura do piso e entra no mar (z cresce) */
+#define CAIS_L 7.0f
+#define CAIS_W 1.05f
+static struct { float x, y, z; } cais;
+static int no_cais(float x, float z) { return cais.y > 0.0f && fabsf(x - cais.x) < CAIS_W + 0.06f && fabsf(z - cais.z) < CAIS_L; }
+
+/* pracas das vilas, cemiterio e patio do castelo: chao plano */
 static int flat_ground(float x, float z)
 {
-    return world_village_dist(x, z) < 12.0f || dist2d(x, z, CEM_X, CEM_Z) < 18.0f || dist2d(x, z, TAVERN_X, TAVERN_Z) < 7.5f;
+    return world_village_dist(x, z) < 12.0f || dist2d(x, z, CEM_X, CEM_Z) < 18.0f || dist2d(x, z, TAVERN_X, TAVERN_Z) < 7.5f ||
+           dist2d(x, z, CAST_X, CAST_Z) < CAST_R;
 }
 
 /* a estrada corre num leito plano de lado a lado, que se perde no relevo a uns 8 m */
@@ -165,7 +196,13 @@ static float raw_height(float x, float z)
     }
     if (flat_ground(x, z)) return h;
     w = road_bed(x, z, &y);
-    return w > 0.0f ? lerpf(h, y, w) : h;
+    if (w > 0.0f) h = lerpf(h, y, w);
+    y = mapa_rio_corta(x, z, h, W_WATER);                                       /* o rio passa por baixo da ponte */
+    if (y < h) {                                                                /* aterro nas cabeceiras dela */
+        float u, v;
+        if (na_ponte(x, z, &u, &v)) y = lerpf(y, h, smooth(PONTE_L - 2.4f, PONTE_L - 0.4f, fabsf(v)) * smooth(4.6f, 2.6f, fabsf(u)));
+    }
+    return y;
 }
 
 /* montes das covas: quem passa por cima sobe um pouco */
@@ -190,8 +227,11 @@ static float sun_light(V3 n);
 static float ground_height(float x, float z);
 float world_height(float x, float z)
 {
-    float h = ground_height(x, z);
-    return nmounds && h < 12.0f ? h + mound_h(x, z) : h;
+    float h = ground_height(x, z), u, v;
+    if (nmounds && h < 12.0f) h += mound_h(x, z);
+    if (no_cais(x, z)) h = fmaxf(h, cais.y);
+    if (na_ponte(x, z, &u, &v) && fabsf(u) < PONTE_W && fabsf(v) < PONTE_L + 0.45f) h = fmaxf(h, ponte.y + 0.05f + 0.34f * (1.0f - v * v / (PONTE_L * PONTE_L)));
+    return h;
 }
 
 static float ground_height(float x, float z)
@@ -205,7 +245,8 @@ static float ground_height(float x, float z)
 }
 V3 world_normal(float x, float z)
 {
-    float e = 1.0f;
+    float e = 1.0f, u, v;
+    if (no_cais(x, z) || (na_ponte(x, z, &u, &v) && fabsf(u) < PONTE_W && fabsf(v) < PONTE_L + 0.45f)) return v3(0.0f, 1.0f, 0.0f);
     float hl = world_height(x - e, z), hr = world_height(x + e, z);
     float hd = world_height(x, z - e), hu = world_height(x, z + e);
     return v3norm(v3(hl - hr, 2.0f * e, hd - hu));
@@ -216,7 +257,8 @@ V3 world_normal(float x, float z)
 /* construcoes e objetos (PM_*): colisao (meia-largura e meia-profundidade; so a primeira = circulo), estorvo da camera (raio e
    topo) e distancia em que troca para a versao de longe */
 typedef struct { float hx, hz, camr, camtop, lod; } PropInfo;
-static const PropInfo prop_info[PM_COUNT] = {
+enum { PAREDE_PORTAO = PM_COUNT, PAREDE_PONTE, PAREDE_CAIS, N_PROPINFO };          /* paredes que nao aparecem (OB_PAREDE) */
+static const PropInfo prop_info[N_PROPINFO] = {
     [PM_HOUSE]      = { 3.10f, 2.40f, 3.3f, 5.6f, 16.0f },  [PM_HOUSE2]   = { 3.05f, 2.40f, 3.3f, 5.8f, 16.0f },
     [PM_HOUSE3]     = { 3.00f, 2.40f, 3.3f, 5.8f, 16.0f },  [PM_TAVERN]   = { 4.95f, 3.15f, 5.0f, 7.0f, 17.0f },
     [PM_SIGN_SHOP]  = { 0.00f, 0.00f, 0.0f, 0.0f, 18.0f },  [PM_SIGN_SMITH] = { 0.00f, 0.00f, 0.0f, 0.0f, 18.0f },
@@ -235,8 +277,30 @@ static const PropInfo prop_info[PM_COUNT] = {
     [PM_CANDLES]    = { 0.30f, 0.00f, 0.0f, 0.0f, 10.0f },
     [PM_FIRE_CABANA] = { 0.66f, 0.00f, 0.0f, 0.0f, 16.0f }, [PM_FIRE_ESTRELA] = { 0.74f, 0.00f, 0.0f, 0.0f, 16.0f },
     [PM_FIRE_PANELA] = { 0.92f, 0.00f, 0.0f, 0.0f, 17.0f },
+    [PM_CABANA]     = { 2.70f, 3.05f, 3.4f, 5.4f, 20.0f },  [PM_CELEIRO]  = { 3.40f, 4.85f, 4.9f, 6.2f, 30.0f },
+    [PM_CASA_BAIXA] = { 3.10f, 2.12f, 3.2f, 5.0f, 22.0f },  [PM_CERCA1]   = { 2.00f, 0.12f, 0.0f, 0.0f, 14.0f },
+    [PM_CERCA2]     = { 2.00f, 0.12f, 0.0f, 0.0f, 14.0f },  [PM_CERCA3]   = { 2.00f, 0.12f, 0.0f, 0.0f, 14.0f },
+    [PM_CARRO]      = { 0.95f, 1.60f, 0.0f, 0.0f, 13.0f },  [PM_POCO]     = { 1.52f, 0.00f, 1.3f, 1.5f, 14.0f },
+    [PM_PONTE]      = { 0.00f, 0.00f, 0.0f, 0.0f, 26.0f },  [PM_FARDO]    = { 0.64f, 0.66f, 0.0f, 0.0f, 12.0f },
+    [PM_TINA]       = { 0.94f, 0.00f, 0.0f, 0.0f, 12.0f },  [PM_TORA]     = { 2.00f, 0.22f, 0.0f, 0.0f, 13.0f },
+    [PM_BAU_FERRO]  = { 0.54f, 0.37f, 0.0f, 0.0f, 9.0f },   [PM_BAU_FERRO_T] = { 0.00f, 0.00f, 0.0f, 0.0f, 9.0f },
+    [PM_BAU_NORTE]  = { 0.60f, 0.50f, 0.0f, 0.0f, 9.0f },   [PM_BAU_NORTE_T] = { 0.00f, 0.00f, 0.0f, 0.0f, 9.0f },
+    [PM_BAU_LATAO]  = { 0.54f, 0.37f, 0.0f, 0.0f, 9.0f },   [PM_BAU_LATAO_T] = { 0.00f, 0.00f, 0.0f, 0.0f, 9.0f },
+    [PM_CAST_TORRE] = { 3.60f, 0.00f, 3.7f, 13.0f, 26.0f }, [PM_CAST_MURO] = { 4.00f, 0.98f, 4.0f, 7.8f, 22.0f },
+    [PM_CAST_PORTAO] = { 0.00f, 0.00f, 0.0f, 0.0f, 26.0f }, [PM_CAST_TORREAO] = { 6.55f, 5.55f, 8.4f, 15.0f, 30.0f },
+    [PM_CAST_PALACIO] = { 5.35f, 2.85f, 5.6f, 11.0f, 26.0f }, [PM_CAST_TORRINHA] = { 1.85f, 0.00f, 1.9f, 14.0f, 22.0f },
+    [PM_CAST_MURETA] = { 2.06f, 0.30f, 0.0f, 0.0f, 16.0f },
+    [PM_CASTELO]    = { 0.00f, 0.00f, 0.0f, 0.0f, 0.0f },
+    [PM_CABANA2]    = { 2.10f, 2.62f, 3.0f, 4.6f, 18.0f },  [PM_CASA_PRAIA] = { 3.10f, 2.12f, 3.2f, 5.0f, 18.0f },
+    [PM_HORTA]      = { 0.00f, 0.00f, 0.0f, 0.0f, 15.0f },  [PM_BARCO]    = { 0.72f, 2.05f, 0.0f, 0.0f, 15.0f },
+    [PM_REDES]      = { 1.80f, 0.16f, 0.0f, 0.0f, 15.0f },  [PM_LENHA]    = { 1.36f, 0.52f, 0.0f, 0.0f, 14.0f },
+    [PM_PALHEIRO]   = { 1.52f, 0.00f, 1.6f, 2.4f, 15.0f },  [PM_MOINHO]   = { 2.50f, 0.00f, 2.6f, 8.6f, 26.0f },
+    [PM_PAS]        = { 0.00f, 0.00f, 0.0f, 0.0f, 26.0f },  [PM_CAIS]     = { 0.00f, 0.00f, 0.0f, 0.0f, 20.0f },
+    [PAREDE_PORTAO] = { 1.12f, 2.70f, 3.0f, 9.4f, 0.0f },   [PAREDE_PONTE] = { 0.10f, 7.70f, 0.0f, 0.0f, 0.0f },
+    [PAREDE_CAIS]   = { 0.10f, 6.60f, 0.0f, 0.0f, 0.0f },
 };
 
+#define SEM_MODELO(o) ((o)->type == OB_BLOCK || (o)->type == OB_PAREDE)
 static int nature(int type) { return type == OB_PINE || type == OB_ROCK || type == OB_STUMP || type == OB_BUSH; }
 
 static Obj *new_obj(int type, float x, float z, float yaw, float s, int model, float radius)
@@ -255,7 +319,8 @@ static Obj *new_obj(int type, float x, float z, float yaw, float s, int model, f
 static Obj *add_prop(int model, float x, float z, float yaw, float s)
 {
     const PropInfo *p = &prop_info[model];
-    int type = model == PM_TAVERN ? OB_TAVERN : model == PM_HOUSE || model == PM_HOUSE2 || model == PM_HOUSE3 ? OB_HOUSE : OB_PROP;
+    int type = model == PM_TAVERN ? OB_TAVERN : model == PM_HOUSE || model == PM_HOUSE2 || model == PM_HOUSE3 || model == PM_CABANA || model == PM_CELEIRO ||
+               model == PM_CASA_BAIXA || model == PM_CABANA2 || model == PM_CASA_PRAIA || model == PM_MOINHO ? OB_HOUSE : OB_PROP;
     Obj *o = new_obj(type, x, z, yaw, s, model, fmaxf(p->hx, p->hz) * s);
     o->y -= type != OB_PROP || model == PM_SIGN_SHOP || model == PM_SIGN_SMITH ? 0.08f : 0.03f;      /* enterrado um pouco */
     return o;
@@ -263,6 +328,9 @@ static Obj *add_prop(int model, float x, float z, float yaw, float s)
 
 /* so barra a passagem (peca de um modelo maior) */
 static void add_block(float x, float z, float r) { new_obj(OB_BLOCK, x, z, 0.0f, 1.0f, 0, r); }
+
+/* parede reta que nao aparece (PAREDE_*) */
+static void add_parede(int k, float x, float y, float z, float yaw) { new_obj(OB_PAREDE, x, z, yaw, 1.0f, k, fmaxf(prop_info[k].hx, prop_info[k].hz))->y = y; }
 
 /* pedra ou toco (natureza) */
 static Obj *add_obj(int type, float x, float z, float yaw, float s)
@@ -286,14 +354,6 @@ static V3 obj_point(const Obj *o, float lx, float ly, float lz)
     return v3(o->x + lx * c + lz * sn, o->y + ly * o->s, o->z - lx * sn + lz * c);
 }
 
-static int spot_free(float x, float z, float r)
-{
-    int i;
-    for (i = 0; i < w_nobjs; i++)
-        if (dist2d(x, z, w_objs[i].x, w_objs[i].z) < r + w_objs[i].radius + 0.5f) return 0;
-    return 1;
-}
-
 /* ---------- vegetacao: geracao ---------- */
 static unsigned int phash(int a, int b, int c)
 {
@@ -310,37 +370,93 @@ static float prand(unsigned int *h)
     return (float)((*h >> 8) & 0xFFFF) / 65536.0f;
 }
 
-/* manchas grandes de floresta (~100 m) com a borda recortada: 0..1 */
+/* manchas de floresta do mapa pronto, com a borda recortada: 0..1 */
 static float forest_density(float x, float z)
 {
-    return fbm(x * 0.011f + 50.0f, z * 0.011f + 30.0f) * 0.8f + fbm(x * 0.06f + 11.0f, z * 0.06f + 7.0f) * 0.2f;
+    float f = mapa_grade(mapa_mata, x, z);
+    return f <= 0.02f ? 0.0f : clampf(f + (vnoise(x * 0.055f + 11.0f, z * 0.055f + 7.0f) - 0.5f) * 0.20f + (vnoise(x * 0.13f, z * 0.13f + 3.0f) - 0.5f) * 0.08f, 0.0f, 1.0f);
 }
 
 float world_forest_density(float x, float z) { return forest_density(x, z); }
 
-/* lugar livre para planta: longe das vilas, do cemiterio, das estradas, da agua, da neve, das encostas e das construcoes */
-static int plant_spot(float x, float z, float h, int tree)
+/* trigais em volta da fazenda: centro, meias medidas e giro. Devolve 1 dentro (com a beira ondulada), caindo a 0 em 3 m */
+#define CEL_X 636.5f       /* celeiro e casa da fazenda */
+#define CEL_Z 379.0f
+#define CBX_X 663.0f
+#define CBX_Z 379.5f
+static const float trigais[][5] = { { 626.0f, 409.0f, 18.0f, 24.0f, 0.10f }, { 672.0f, 391.0f, 13.0f, 15.0f, 0.25f }, { 690.0f, 440.0f, 34.0f, 25.0f, -0.30f }, { 640.4f, 455.3f, 27.0f, 19.5f, 0.607f },
+    { 848.0f, 311.0f, 17.0f, 21.0f, 0.15f }, { 786.0f, 345.0f, 21.0f, 13.0f, 0.10f } };
+#define N_TRIGAIS ((int)(sizeof(trigais) / sizeof(trigais[0])))
+static float trigo(float x, float z)
 {
+    float m = 0.0f, w;
     int i;
+    if (!((x > 590.0f && x < 750.0f && z > 360.0f && z < 500.0f) || (x > 760.0f && x < 872.0f && z > 284.0f && z < 364.0f))) return 0.0f;
+    for (i = 0; i < N_TRIGAIS; i++) {
+        const float *t = trigais[i];
+        float c = cosf(t[4]), s = sinf(t[4]), dx = x - t[0], dz = z - t[1], u, v;
+        u = t[2] - fabsf(dx * c - dz * s); v = t[3] - fabsf(dx * s + dz * c);
+        m = fmaxf(m, smooth(-1.5f, 1.5f, fminf(u, v) + (vnoise(x * 0.3f, z * 0.3f) - 0.5f) * 2.0f));
+    }
+    if (m <= 0.0f) return 0.0f;
+    if (x < 690.0f && z < 425.0f) {      /* para fora das cercas do patio da fazenda (ver lugares_monta) */
+        float a = (637.0f - x) * 0.829f + (z - 401.6f) * 0.563f, b = (x - 671.2f) * 0.908f + (z - 386.0f) * 0.420f, c = (x - 665.2f) * 0.376f + (z - 399.0f) * 0.926f;
+        m *= smooth(0.9f, 2.2f, fmaxf(a, fmaxf(b, c)));
+        if (m <= 0.0f) return 0.0f;
+    }
+    m *= smooth(3.4f, 4.6f, road_dist(x, z));
+    if (m > 0.0f && mapa_rio(x, z, &w) < w + 9.0f) return 0.0f;
+    return m * smooth(14.0f, 16.0f, dist2d(x, z, FAZ_X, FAZ_Z)) * smooth(7.0f, 8.0f, dist2d(x, z, CEL_X, CEL_Z)) * smooth(5.5f, 6.5f, dist2d(x, z, CBX_X, CBX_Z));
+}
+float world_wheat(float x, float z) { return trigo(x, z); }
+static int trigo_perto(float x, float z) { return (x > 580.0f && x < 760.0f && z > 350.0f && z < 510.0f) || (x > 755.0f && x < 890.0f && z > 275.0f && z < 380.0f); }
+
+/* campo de flores da serra */
+static float florido(float x, float z)
+{
+    float dx = (x - 446.0f) / 84.0f, dz = (z - 12.0f) / 78.0f, d = dx * dx + dz * dz;
+    return d > 1.6f ? 0.0f : smooth(1.3f, 0.5f, d + (vnoise(x * 0.05f, z * 0.05f) - 0.5f) * 0.7f);
+}
+
+/* arvores postas a mao, entre as casas das vilas e em volta da fazenda e do castelo */
+#define MAX_FIXAS 48
+static struct { float x, y, z, s; short model; unsigned char yaw; } fixas[MAX_FIXAS];
+static int n_fixas;
+
+/* tipos de planta: arbusto, arvore e pedra solta; vagas por lado em cada celula de 16 m */
+enum { PK_ARBUSTO, PK_ARVORE, PK_PEDRA, PK_N };
+static const float pk_slot[PK_N] = { PG_CELL / 5.0f, PG_CELL / 3.0f, PG_CELL / 4.0f };
+
+/* lugar livre para planta: longe das vilas, do cemiterio, das estradas, da agua, da neve, das encostas e das construcoes */
+static int plant_spot(float x, float z, float h, int kind)
+{
+    int i, tree = kind == PK_ARVORE;
     float pad = tree ? 1.0f : 0.0f;
+    if (tree && road_dist(x, z) < 5.6f) return 0;                              /* a copa nao fecha a estrada */
+    if (kind != PK_PEDRA) {
+        if (h < W_WATER + 0.6f + pad * 0.1f || h > 116.0f - pad * 4.0f || (z > 830.0f && z < 1000.0f && h < W_WATER + 4.2f)) return 0;      /* nem na areia da praia */
+        if (world_normal(x, z).y < (h > 13.0f ? 0.70f : 0.78f)) return 0;
+    }
+    if (road_dist(x, z) < 2.8f + pad) return 0;
+    if (x < 140.0f || z < 64.0f || x > 900.0f || z > 900.0f) return 1;                /* fora daqui nao ha nada construido */
     if (dist2d(x, z, VILLAGE_X, VILLAGE_Z + 6.0f) < 28.0f + pad * 4.0f) return 0;
-    for (i = 1; i < 4; i++) if (dist2d(x, z, vilas[i][0], vilas[i][1]) < 17.0f + pad * 4.0f) return 0;
+    for (i = 1; i < 4; i++) if (dist2d(x, z, vilas[i][0], vilas[i][1]) < (i == 1 ? 23.0f : 26.0f) + pad * 4.0f) return 0;
     if (dist2d(x, z, CEM_X, CEM_Z) < 18.5f + pad * 3.0f) return 0;
-    if (dist2d(x, z, 264.0f, 292.0f) < 4.0f) return 0;            /* bau escondido */
+    if (dist2d(x, z, CAST_X, CAST_Z) < CAST_R + 3.0f + pad) return 0;
+    if (dist2d(x, z, FAZ_X, FAZ_Z) < 15.0f + pad * 5.0f || trigo(x, z) > 0.05f) return 0;
+    if (kind != PK_PEDRA && dist2d(x, z, CAB_X - 3.0f, CAB_Z - 6.0f) < 10.0f + pad * 4.5f) return 0;      /* a clareira da cabana, aberta para a trilha */
     if (dist2d(x, z, qsite[0][0], qsite[0][1]) < 3.0f) return 0;   /* machado perdido (na mata, mas visivel) */
     if (dist2d(x, z, qsite[1][0], qsite[1][1]) < 9.0f + pad * 3.0f) return 0;    /* toca dos lobos */
     if (dist2d(x, z, qsite[2][0], qsite[2][1]) < 10.5f + pad * 3.0f) return 0;   /* cemiterio pequeno */
     for (i = 0; i < N_CAMPS; i++)
         if (dist2d(x, z, camps[i][0], camps[i][1]) < 9.0f + pad * 4.0f) return 0;      /* acampamentos */
-    if (h < W_WATER + 0.6f + pad * 0.1f || h > 13.0f - pad) return 0;
-    if (road_dist(x, z) < 2.8f + pad) return 0;
-    if (world_normal(x, z).y < 0.78f) return 0;
-    if (x > -20.0f && z > -20.0f && x < W_SIZE + 20.0f && z < W_SIZE + 20.0f)
     for (i = 0; i < w_nobjs; i++) {
         const Obj *o = &w_objs[i];
         float m = (o->type == OB_HOUSE || o->type == OB_TAVERN) ? (tree ? 9.0f : 6.5f) : o->radius + 1.0f + pad;
+        if (o->model == PM_HORTA && o->type == OB_PROP) m = 4.0f;
         if (fabsf(o->x - x) < m && fabsf(o->z - z) < m && dist2d(x, z, o->x, o->z) < m) return 0;
     }
+    for (i = 0; i < n_fixas; i++) if (fabsf(fixas[i].x - x) < 6.0f && fabsf(fixas[i].z - z) < 6.0f && dist2d(x, z, fixas[i].x, fixas[i].z) < (tree ? 6.0f : 1.6f)) return 0;
     return 1;
 }
 
@@ -352,40 +468,96 @@ static int floor_div(int a, int b) { int q = a / b; return (a % b != 0 && (a < 0
    planta existe naquele slot. E a fonte unica: a janela gera as plantas com ela e a sombra
    assada do chao consulta as plantas vizinhas com ela, entao sombra e planta nunca divergem. */
 static int plant_candidate_cached(int a, int b, int tree, float *ox, float *oz, float *os);
-static int plant_candidate(int a, int b, int tree, float *ox, float *oz, float *oy, float *os, int *omodel, float *oyaw)
+static int plant_candidate(int a, int b, int kind, float *ox, float *oz, float *oy, float *os, int *omodel, float *oyaw)
 {
-    float slot = tree ? PG_CELL / 3.0f : PG_CELL / 5.0f;
-    float off = tree ? 0.15f : 0.10f, span = tree ? 0.70f : 0.80f;
-    unsigned hh = phash(a, b, tree ? 1 : 2);
-    float x = ((float)a + off + span * prand(&hh)) * slot;
-    float z = ((float)b + off + span * prand(&hh)) * slot;
-    float f = forest_density(x, z), pr;
-    float y;
-    if (tree) pr = smooth(0.5f, 0.6f, f) * 0.92f + 0.015f;
-    else {
-        float edge = smooth(0.42f, 0.5f, f) * (1.0f - smooth(0.56f, 0.64f, f));
-        pr = edge * 0.38f + smooth(0.55f, 0.62f, f) * 0.12f + 0.025f;
-    }
-    if (prand(&hh) > pr) return 0;
-    if (!tree) {           /* arbusto nao nasce encostado numa arvore da mesma celula de 16 m */
-        int ci = floor_div(a, 5), cj = floor_div(b, 5), ta, tb;
-        for (ta = ci * 3; ta < ci * 3 + 3; ta++)
-            for (tb = cj * 3; tb < cj * 3 + 3; tb++) {
-                float tx, tz, ts, dx, dz;
-                if (!plant_candidate_cached(ta, tb, 1, &tx, &tz, &ts)) continue;
-                dx = x - tx; dz = z - tz;
-                if (dx * dx + dz * dz < 1.4f * 1.4f) return 0;
+    static const float off_[PK_N] = { 0.10f, 0.15f, 0.08f }, span_[PK_N] = { 0.80f, 0.70f, 0.84f };
+    float slot = pk_slot[kind];
+    unsigned hh = phash(a, b, 2 - kind + (kind == PK_PEDRA) * 5);
+    float x = ((float)a + off_[kind] + span_[kind] * prand(&hh)) * slot;
+    float z = ((float)b + off_[kind] + span_[kind] * prand(&hh)) * slot;
+    float f, pr, y, sc;
+    int model;
+    if (kind == PK_PEDRA) {
+        /* pedras: nas margens do rio, no pe das falesias e das encostas, na praia e soltas nos campos do leste e da serra */
+        float w, d = mapa_rio(x, z, &w), roll = prand(&hh), tam = prand(&hh);
+        y = world_height(x, z);
+        if (d < w + 3.4f && d > w - 2.2f && roll < 0.90f && z < 900.0f) {        /* margem: fileira de pedras roladas, deitada ao longo da beira da agua */
+            float u, gx = mapa_rio(x + 0.6f, z, &u) - mapa_rio(x - 0.6f, z, &u), gz = mapa_rio(x, z + 0.6f, &u) - mapa_rio(x, z - 0.6f, &u), l = sqrtf(gx * gx + gz * gz) + 1e-4f, e = d - w - 0.45f * tam;
+            gx /= l; gz /= l;
+            /* sem sair da celula de 16 m: e por ela que a janela gera e guarda as plantas */
+            x = clampf(x - gx * e, (float)floor_div(a, 4) * PG_CELL + 0.05f, (float)(floor_div(a, 4) + 1) * PG_CELL - 0.05f);
+            z = clampf(z - gz * e, (float)floor_div(b, 4) * PG_CELL + 0.05f, (float)(floor_div(b, 4) + 1) * PG_CELL - 0.05f);
+            y = world_height(x, z);
+            if (y < W_WATER - 0.75f || !plant_spot(x, z, y, kind)) return 0;
+            *ox = floorf(x * 64.0f + 0.5f) / 64.0f; *oz = floorf(z * 64.0f + 0.5f) / 64.0f; *oy = (float)(short)(fmaxf(y + 0.04f, W_WATER - 0.03f) * 64.0f) / 64.0f;
+            *omodel = TM_SEIXO1 + (int)(prand(&hh) * 1.99f);
+            *os = (float)(unsigned char)((0.95f + 0.50f * prand(&hh)) * 128.0f) / 128.0f;
+            *oyaw = fmodf((atan2f(-gx, -gz) + (prand(&hh) < 0.5f ? PI_F : 0.0f)) * (256.0f / 6.2831853f) + 512.0f, 256.0f);
+            return 1;
+        }
+        if (d < w + 6.0f) {
+            float e = d - w;
+            pr = e < -0.9f ? 0.15f : e < 2.6f ? 0.45f : 0.12f;
+            sc = 0.36f + 0.95f * tam * tam + (tam > 0.90f ? 0.45f : 0.0f);
+        } else {
+            V3 n = world_normal(x, z);
+            pr = 0.012f; sc = 0.35f + 0.8f * tam * tam;
+            if (y > 13.0f) pr = 0.05f + 0.10f * smooth(0.90f, 0.75f, n.y);
+            if (z > 830.0f && y < 4.5f && y > 0.7f) { pr = y < 2.7f ? 0.17f : 0.05f; sc = 0.45f + 1.1f * tam * tam; }      /* na praia e dentro da agua rasa */
+            if (x > 830.0f && z < 760.0f && y < 40.0f) {                   /* blocos claros nos campos do leste, em grupos */
+                float g = smooth(0.52f, 0.68f, vnoise(x * 0.043f + 3.0f, z * 0.043f));
+                pr = 0.02f + 0.34f * g; sc = 0.5f + 1.7f * tam * tam * g;
             }
+            if (mapa_falesia_perto(x - 14.0f, z - 14.0f, x + 14.0f, z + 14.0f) && n.y > 0.75f) { pr += 0.13f; sc += 0.4f * tam; }
+            if (n.y < 0.62f) return 0;
+        }
+        if (roll > pr || (y < W_WATER - 0.9f)) return 0;
+        model = TM_ROCK1 + (int)(prand(&hh) * 2.99f);
+        {   /* de vez em quando, uma das formacoes grandes, conforme o lugar */
+            static const unsigned char serra[4] = { TM_PEDRA1, TM_PEDRA3, TM_PEDRA4, TM_PEDRA6 }, campo[4] = { TM_PEDRA8, TM_PEDRA8, TM_PEDRA6, TM_PEDRA5 },
+                                       mata_[4] = { TM_PEDRA7, TM_PEDRA7, TM_PEDRA1, TM_PEDRA4 }, mar[4] = { TM_PEDRA8, TM_PEDRA4, TM_PEDRA1, TM_PEDRA6 };
+            const unsigned char *lista = x > 830.0f && z < 760.0f ? campo : z > 800.0f ? mar : y > 13.0f ? serra : mata_;
+            float q = prand(&hh);
+            if (q < (d < w + 6.0f ? 0.07f : x > 830.0f || y > 13.0f ? 0.42f : 0.30f)) { model = lista[(int)(prand(&hh) * 3.99f)]; sc = 0.62f + 0.75f * prand(&hh); }
+        }
+    } else {
+        f = forest_density(x, z);
+        if (kind == PK_ARVORE) {
+            float w, d = f < 0.5f ? mapa_rio(x, z, &w) : 99.0f;
+            pr = smooth(0.5f, 0.6f, f) * 0.92f + 0.012f;
+            if (d < 26.0f && d > w + 4.0f) pr += 0.34f * smooth(0.50f, 0.66f, vnoise(x * 0.034f + 60.0f, z * 0.034f)) * smooth(24.0f, 14.0f, d);      /* arvores grandes na beira do rio, em grupos */
+        }
+        else {
+            float edge = smooth(0.42f, 0.5f, f) * (1.0f - smooth(0.56f, 0.64f, f));
+            pr = edge * 0.38f + smooth(0.55f, 0.62f, f) * 0.12f + 0.025f;
+        }
+        if (prand(&hh) > pr) return 0;
+        if (kind == PK_ARBUSTO) {           /* arbusto nao nasce encostado numa arvore da mesma celula de 16 m */
+            int ci = floor_div(a, 5), cj = floor_div(b, 5), ta, tb;
+            for (ta = ci * 3; ta < ci * 3 + 3; ta++)
+                for (tb = cj * 3; tb < cj * 3 + 3; tb++) {
+                    float tx, tz, ts, dx, dz;
+                    if (!plant_candidate_cached(ta, tb, 1, &tx, &tz, &ts)) continue;
+                    dx = x - tx; dz = z - tz;
+                    if (dx * dx + dz * dz < 1.4f * 1.4f) return 0;
+                }
+        }
+        y = world_height(x, z);
+        if (kind == PK_ARVORE) {
+            int pinho = prand(&hh) < smooth(0.25f, 0.75f, mapa_grade(mapa_pinho, x, z));
+            model = pinho ? TM_PINE1 + (int)(prand(&hh) * 1.99f) : TM_FRONDE1 + (int)(prand(&hh) * 1.99f);
+            sc = 0.80f + 0.62f * prand(&hh) + (f < 0.45f ? 0.25f : 0.0f);         /* as que crescem sozinhas abrem mais a copa */
+            if (pinho) sc = 0.72f + 0.62f * prand(&hh);
+        } else { model = TM_BUSH1 + (int)(prand(&hh) * 2.99f); sc = 0.8f + 0.6f * prand(&hh); }
     }
-    y = world_height(x, z);
-    if (!plant_spot(x, z, y, tree)) return 0;
+    if (!plant_spot(x, z, y, kind)) return 0;
     *ox = floorf(x * 64.0f + 0.5f) / 64.0f;   /* a posicao guardada no registro de 10 bytes */
     *oz = floorf(z * 64.0f + 0.5f) / 64.0f;
     *oy = (float)(short)(y * 64.0f) / 64.0f;
-    *omodel = (tree ? TM_OAK1 : TM_BUSH1) + (int)(prand(&hh) * 2.99f);
-    *os = (float)(unsigned char)(128.0f * (tree ? 0.75f + 0.55f * prand(&hh)
-                                                : 0.8f + 0.6f * prand(&hh))) / 128.0f;
+    *omodel = model;
+    *os = (float)(unsigned char)(clampf(sc, 0.05f, 1.99f) * 128.0f) / 128.0f;
     *oyaw = prand(&hh) * 255.0f;
+    if (kind == PK_PEDRA) *oyaw = fmodf(*oyaw * 0.28f + 220.0f, 256.0f);          /* pedra: giro de 50 graus para cada lado, com a luz pintada nela do lado do sol */
     return 1;
 }
 
@@ -427,7 +599,7 @@ static float shade_at(float x, float z)
     int i, ci, cj;
     static const float vil[4][2] = { { VILLAGE_X, VILLAGE_Z }, { 200, 200 }, { 800, 300 }, { 300, 800 } };
     for (i = 0; i < 4; i++)
-        if (fabsf(x - vil[i][0]) < 17.0f && fabsf(z - vil[i][1]) < 17.0f) {
+        if (fabsf(x - vil[i][0]) < 38.0f && fabsf(z - vil[i][1]) < 40.0f) {
             int k;
             for (k = 0; k < w_nobjs; k++) {
                 float dx, dz, d, v;
@@ -441,6 +613,12 @@ static float shade_at(float x, float z)
             }
             break;
         }
+    for (i = 0; i < n_fixas; i++) {
+        float r = 3.6f * fixas[i].s, dx = x - fixas[i].x, dz = z - fixas[i].z, v;
+        if (fabsf(dx) > r || fabsf(dz) > r) continue;
+        v = 0.36f * (1.0f - smooth(r * 0.45f, r, sqrtf(dx * dx + dz * dz)));
+        if (v > cur) cur = floorf((cur + (v - cur) * 0.7f) * 255.0f + 0.5f) / 255.0f;
+    }
     for (ci = (int)floorf((x - 4.3f) / PG_CELL); ci <= (int)floorf((x + 4.3f) / PG_CELL); ci++)
         for (cj = (int)floorf((z - 4.3f) / PG_CELL); cj <= (int)floorf((z + 4.3f) / PG_CELL); cj++) {
             int tree;
@@ -472,11 +650,13 @@ static float shade_at(float x, float z)
 }
 
 /* ---------- lugares, missoes das vilas e placas ---------- */
-static const char *place_names[N_PLACES] = { "PEDRAFRIA", "FREIXAL", "VENTOALTO", "BRUMAFUNDA", "CEMITÉRIO DE VALDRUN" };
+static const char *place_names[N_PLACES] = { "PEDRAFRIA", "FREIXAL", "VENTOALTO", "BRUMAFUNDA", "CEMITÉRIO DE VALDRUN", "CASTELO DE VALDRUN", "FAZENDA DOS TRIGAIS" };
 const char *world_place_name(int i) { return i >= 0 && i < N_PLACES ? place_names[i] : ""; }
 void world_place_pos(int i, float *x, float *z)
 {
     if (i >= 0 && i < 4) { *x = vilas[i][0]; *z = vilas[i][1]; }
+    else if (i == 5) { *x = CAST_X; *z = CAST_Z; }
+    else if (i == 6) { *x = FAZ_X; *z = FAZ_Z; }
     else { *x = CEM_X; *z = CEM_Z; }
 }
 int world_place_at(float x, float z)
@@ -492,28 +672,10 @@ int world_place_at(float x, float z)
 
 void world_quest_site(int k, float *x, float *z) { *x = qsite[k][0]; *z = qsite[k][1]; }
 
-/* procura em volta da vila um lugar firme, longe das trilhas: na mata (machado) ou em campo aberto */
-static void pick_site(int k, int vila, int in_forest)
-{
-    float best = -1e9f, bx = vilas[vila][0] + 55.0f, bz = vilas[vila][1];
-    int a, r;
-    for (r = 0; r < 4; r++)
-        for (a = 0; a < 48; a++) {
-            float ang = (float)a * (6.2831853f / 48.0f), rad = 48.0f + (float)r * 7.0f;
-            float x = vilas[vila][0] + sinf(ang) * rad, z = vilas[vila][1] + cosf(ang) * rad, h, f, sc;
-            int i, ok = 1;
-            if (x < 24.0f || z < 24.0f || x > 1000.0f || z > 1000.0f) continue;
-            h = world_height(x, z);
-            if (h < W_WATER + 1.0f || h > 11.0f || world_normal(x, z).y < 0.88f || road_dist(x, z) < 10.0f) continue;
-            for (i = 0; i < 4; i++) if (i != vila && dist2d(x, z, vilas[i][0], vilas[i][1]) < 60.0f) ok = 0;
-            if (dist2d(x, z, CEM_X, CEM_Z) < 40.0f || !ok) continue;
-            f = forest_density(x, z);
-            sc = in_forest ? f : -f;
-            sc -= fabsf(rad - 55.0f) * 0.002f;
-            if (sc > best) { best = sc; bx = x; bz = z; }
-        }
-    qsite[k][0] = bx; qsite[k][1] = bz;
-}
+/* lugares das missoes: na mata perto de Freixal (machado), entre as pedras do campo de Ventoalto (toca) e no campo de Brumafunda (tumulo) */
+static const float sitios[3][2] = { { 186.0f, 118.0f }, { 846.0f, 352.0f }, { 354.7f, 758.0f } };
+/* acampamentos: longe das trilhas, uns 45 m para dentro do campo entre as vilas */
+static const float acamp[N_CAMPS][2] = { { 286.6f, 374.6f }, { 716.0f, 462.0f }, { 349.1f, 639.9f } };
 
 int world_camps(float (*out)[2])
 {
@@ -521,27 +683,11 @@ int world_camps(float (*out)[2])
     for (i = 0; i < N_CAMPS; i++) { out[i][0] = camps[i][0]; out[i][1] = camps[i][1]; }
     return N_CAMPS;
 }
-/* acampamentos: longe das trilhas (a uns 45 m do meio de cada estrada entre as vilas), em campo aberto */
 static void pick_camps(void)
 {
     int k;
-    for (k = 0; k < N_CAMPS; k++) {
-        float ax = VILLAGE_X, az = VILLAGE_Z, bx = vilas[k + 1][0], bz = vilas[k + 1][1];
-        float mx = (ax + bx) * 0.5f, mz = (az + bz) * 0.5f, dx = bx - ax, dz = bz - az, l = sqrtf(dx * dx + dz * dz);
-        float nx = dz / l, nz = -dx / l, best = -1e9f, cx = mx + nx * 45.0f, cz = mz + nz * 45.0f;
-        int a;
-        for (a = 0; a < 40; a++) {
-            float side = (a & 1) ? 1.0f : -1.0f, off = 38.0f + (float)(a / 2 % 5) * 5.0f, along = ((float)(a / 10) - 1.5f) * 18.0f;
-            float x = mx + nx * off * side + dx / l * along, z = mz + nz * off * side + dz / l * along, h, sc;
-            if (x < 30.0f || z < 30.0f || x > 994.0f || z > 994.0f) continue;
-            h = world_height(x, z);
-            if (h < W_WATER + 1.0f || h > 11.0f || world_normal(x, z).y < 0.9f || road_dist(x, z) < 14.0f) continue;
-            sc = -forest_density(x, z) - (h > 9.0f ? 1.0f : 0.0f);
-            if (sc > best) { best = sc; cx = x; cz = z; }
-        }
-        camps[k][0] = cx; camps[k][1] = cz;
-    }
-    for (k = 0; k < N_CAMPS; k++) camp_h[k] = base_height(camps[k][0], camps[k][1]);
+    for (k = 0; k < 3; k++) { qsite[k][0] = sitios[k][0]; qsite[k][1] = sitios[k][1]; }
+    for (k = 0; k < N_CAMPS; k++) { camps[k][0] = acamp[k][0]; camps[k][1] = acamp[k][1]; camp_h[k] = base_height(camps[k][0], camps[k][1]); }
     camps_flat = 1;
 }
 
@@ -552,7 +698,7 @@ int world_wolf_spots(float (*pts)[2], int max)
     for (k = 0; k < 6000 && n < max; k++) {
         unsigned int h = phash(k, 91, 13);
         float x = 95.0f + prand(&h) * 834.0f, z = 95.0f + prand(&h) * 834.0f, y;
-        int ok = forest_density(x, z) > 0.64f;
+        int ok = forest_density(x, z) > 0.62f;
         for (i = 0; i < 4 && ok; i++) if (dist2d(x, z, vilas[i][0], vilas[i][1]) < (i == 0 ? 175.0f : 100.0f)) ok = 0;
         for (i = 0; i < N_CAMPS && ok; i++) if (dist2d(x, z, camps[i][0], camps[i][1]) < 80.0f) ok = 0;
         for (i = 0; i < n && ok; i++) if (dist2d(x, z, pts[i][0], pts[i][1]) < 110.0f) ok = 0;
@@ -560,7 +706,7 @@ int world_wolf_spots(float (*pts)[2], int max)
         for (i = 0; i < 3 && ok; i++) if (dist2d(x, z, qsite[i][0], qsite[i][1]) < 50.0f) ok = 0;
         if (!ok) continue;
         y = world_height(x, z);
-        if (y < W_WATER + 1.0f || y > 11.0f || world_normal(x, z).y < 0.85f) continue;
+        if (y < W_WATER + 1.0f || y > 45.0f || world_normal(x, z).y < 0.85f) continue;
         pts[n][0] = x; pts[n][1] = z; n++;
     }
     return n;
@@ -702,7 +848,7 @@ void world_boss_lid(float t)
     o->tilt = 0.12f * a * (1.0f - b) + 0.45f * b * (0.35f + 0.65f * c);
 }
 
-#define MAX_SIGNS 16
+#define MAX_SIGNS 28
 static struct { float x, y, z; const char *text; } signs[MAX_SIGNS];
 static int nsigns;
 int world_sign_count(void) { return nsigns; }
@@ -753,7 +899,7 @@ static void entrance(int r, float s, float dir, int par)
                 }
             }
             beside(r, s + dir * (3.0f + 4.05f * (float)q), 3.5f * (float)k, &x, &z, &dx, &dz);
-            if (livre) add_prop(PM_FENCE, x, z, atan2f(-dz, dx), 1.0f);
+            if (livre) add_prop(PM_CERCA1 + r, x, z, atan2f(-dz, dx) + (k > 0 ? PI_F : 0.0f), 1.0f);      /* as estacas para o lado da estrada */
         }
 }
 
@@ -769,9 +915,6 @@ static void villages_extra(void)
     int i, k;
     float x, z, dx, dz, yaw;
     nsigns = 0;
-    pick_site(0, 1, 1);    /* machado: na mata perto de Freixal */
-    pick_site(1, 2, 0);    /* toca dos lobos: campo perto de Ventoalto */
-    pick_site(2, 3, 0);    /* tumulo: campo perto de Brumafunda */
     pick_camps();
 #ifdef HOST_BUILD
     if (getenv("SITES")) {
@@ -817,17 +960,198 @@ static void villages_extra(void)
     { float ax, az, ex, ez; road_at(1, 40.0f, &ax, &az, &ex, &ez); add_sign(x, z, yaw, place_names[4], atan2f(ex, ez), place_names[2]); }
 }
 
-/* encosta ingreme: textura projetada de lado (no plano vertical mais de frente para a face), sem esticar */
+/* ---------- o castelo, a fazenda, a cabana, a ponte e a praia ---------- */
+static Obj *cast_prop(int model, float lx, float lz, float yaw, float s)
+{
+    Obj *o = add_prop(model, CAST_X + lx, CAST_Z + lz, yaw, s);
+    o->y = CAST_Y;
+    return o;
+}
+
+/* cerca de (x0, z0) a (x1, z1) em lances de uns 4 m; as estacas ficam do lado direito de quem anda */
+static void cerca_linha(int model, float x0, float z0, float x1, float z1)
+{
+    float l = dist2d(x0, z0, x1, z1), dx = (x1 - x0) / l, dz = (z1 - z0) / l;
+    int n = (int)(l / 4.0f + 0.5f), k;
+    for (k = 0; k < n; k++) {
+        float t = ((float)k + 0.5f) * l / (float)n;
+        add_prop(model, x0 + dx * t, z0 + dz * t, atan2f(-dz, dx) + PI_F, 1.0f)->s = l / (4.0f * (float)n);
+    }
+}
+
+/* arvore posta a mao, com o tronco barrando a passagem */
+static void planta_fixa(float x, float z, int model, float esc)
+{
+    if (n_fixas >= MAX_FIXAS) return;
+    fixas[n_fixas].x = x; fixas[n_fixas].z = z; fixas[n_fixas].y = world_height(x, z); fixas[n_fixas].s = esc; fixas[n_fixas].model = (short)model;
+    fixas[n_fixas].yaw = (unsigned char)(hash2((int)x, (int)z) * 255.0f); n_fixas++;
+    add_block(x, z, 0.42f * esc);
+}
+
+/* o que cada vila tem alem das quatro casas da praca (posicoes a partir do meio dela): mais casas, hortas, lenha, feno, redes, cercas e arvores */
+typedef struct { unsigned char m; signed char mir; float x, z, yaw; } Peca;
+static const Peca vila_pecas[4][20] = {
+    {   /* Pedrafria: a maior, com o pasto e o celeiro a oeste da taverna */
+        { PM_HOUSE, 1, -18.0f, -14.0f, 0.91f }, { PM_HOUSE3, -1, 15.0f, -20.0f, -0.64f }, { PM_HOUSE2, 1, 21.5f, 12.0f, -2.08f }, { PM_CELEIRO, 1, -13.0f, 31.0f, -2.55f },
+        { PM_HORTA, 1, -26.0f, -8.5f, 0.91f }, { PM_HORTA, 1, 24.5f, 20.0f, 1.06f }, { PM_LENHA, 1, 20.8f, -17.2f, -0.64f }, { PM_LENHA, 1, -23.4f, -17.6f, 0.91f }, { PM_CARRO, 1, -10.5f, -19.0f, 0.5f },
+        { PM_PALHEIRO, 1, -3.5f, 31.5f, 0.0f }, { PM_FARDO, 1, -6.4f, 28.4f, 0.4f }, { PM_FARDO, 1, -5.6f, 26.9f, 1.3f }, { PM_TINA, 1, -14.2f, 6.4f, 0.0f }, { PM_BARREL, 1, 17.4f, 14.8f, 0.0f }, { PM_CRATE, 1, -14.6f, -10.6f, 0.4f } },
+    {   /* Freixal: cabanas de toras no meio da mata */
+        { PM_CABANA2, 1, -20.0f, -3.5f, 1.40f }, { PM_CABANA2, -1, -15.0f, 17.0f, 2.42f }, { PM_CABANA, 1, 17.5f, 18.0f, -2.37f }, { PM_LENHA, 1, -13.6f, 1.6f, 1.45f }, { PM_LENHA, 1, 13.4f, -10.8f, -0.25f }, { PM_LENHA, 1, 10.2f, 17.6f, -2.37f },
+        { PM_HORTA, 1, -22.0f, 7.0f, 1.45f }, { PM_TORA, 1, -6.0f, 14.6f, 0.4f }, { PM_TORA, 1, -5.2f, 15.6f, 0.55f }, { PM_BARREL, 1, 13.9f, 4.6f, 0.0f }, { PM_TINA, 1, -12.4f, -13.8f, 0.0f }, { PM_CARRO, 1, 20.5f, 10.4f, 2.0f } },
+    {   /* Ventoalto: lavoura, com o moinho de vento */
+        { PM_CELEIRO, 1, 22.0f, 14.5f, -2.10f }, { PM_MOINHO, 1, -16.5f, -21.0f, -0.62f }, { PM_CASA_BAIXA, -1, -17.5f, 17.5f, 2.36f }, { PM_PALHEIRO, 1, 26.5f, 3.0f, 0.0f }, { PM_PALHEIRO, 1, 15.5f, 22.0f, 0.0f }, { PM_FARDO, 1, 14.4f, 13.0f, 0.5f },
+        { PM_FARDO, 1, 13.2f, 14.6f, 1.6f }, { PM_FARDO, 1, 14.6f, 16.0f, 0.2f }, { PM_HORTA, 1, -19.0f, -6.5f, 1.35f }, { PM_HORTA, 1, -6.5f, 19.0f, 0.1f }, { PM_CARRO, 1, 15.6f, 7.8f, 0.7f }, { PM_LENHA, 1, 1.5f, -13.6f, 0.0f }, { PM_TINA, 1, 3.4f, 15.0f, 0.0f } },
+    {   /* Brumafunda: casas de tabua, botes e redes */
+        { PM_CASA_PRAIA, 1, 20.5f, -4.0f, -1.37f }, { PM_CASA_PRAIA, -1, -20.5f, -6.5f, 1.26f }, { PM_CASA_PRAIA, 1, 17.5f, 21.0f, -2.44f }, { PM_REDES, 1, 11.5f, 14.8f, 0.5f }, { PM_REDES, 1, -14.4f, 1.4f, 1.5f }, { PM_BARCO, 1, -9.0f, 20.5f, 0.7f },
+        { PM_LENHA, 1, 14.4f, -11.4f, -0.3f }, { PM_LENHA, 1, 22.6f, 4.0f, -1.5f }, { PM_HORTA, 1, -20.0f, 5.5f, 1.45f }, { PM_BARREL, 1, 12.8f, 11.8f, 0.0f }, { PM_BARREL, 1, 13.7f, 12.4f, 0.0f }, { PM_CRATE, 1, -13.2f, 4.6f, 0.5f }, { PM_CARRO, 1, 9.5f, -17.5f, 0.4f } } };
+static const float vila_cercas[][6] = {      /* vila, modelo, de, ate */
+    { 0, PM_CERCA2, -15.0f, 14.6f, -29.5f, 12.8f }, { 0, PM_CERCA2, -29.5f, 12.8f, -33.6f, 23.0f }, { 0, PM_CERCA2, -33.6f, 23.0f, -32.0f, 34.6f }, { 0, PM_CERCA2, -32.0f, 34.6f, -21.0f, 38.0f },
+    { 0, PM_CERCA1, -29.2f, -10.8f, -25.2f, -4.2f }, { 0, PM_CERCA1, 28.2f, 19.6f, 23.6f, 25.0f },
+    { 1, PM_CERCA3, -24.8f, 3.4f, -25.2f, 10.6f }, { 1, PM_CERCA3, -25.2f, 10.6f, -18.6f, 11.0f }, { 1, PM_CERCA3, 12.4f, -17.6f, 23.4f, -18.0f }, { 1, PM_CERCA3, 23.4f, -18.0f, 24.0f, -6.4f },
+    { 2, PM_CERCA2, 10.4f, -20.0f, 22.0f, -20.6f }, { 2, PM_CERCA2, 22.0f, -20.6f, 23.6f, -8.8f }, { 2, PM_CERCA2, -22.4f, -10.6f, -22.0f, -2.6f }, { 2, PM_CERCA2, -10.4f, 21.6f, -2.6f, 21.8f },
+    { 3, PM_CERCA3, -23.4f, 1.6f, -23.6f, 9.6f }, { 3, PM_CERCA3, -23.6f, 9.6f, -16.0f, 9.8f } };
+static const float vila_arvores[][5] = {     /* vila, x, z, modelo, escala */
+    { 0, -13.5f, -13.2f, TM_FRONDE2, 0.95f }, { 0, 8.6f, -17.4f, TM_FRONDE2, 0.90f }, { 0, 23.4f, -11.2f, TM_FRONDE1, 1.0f }, { 0, 15.4f, 21.5f, TM_FRONDE1, 1.0f }, { 0, -21.5f, 8.6f, TM_FRONDE1, 1.1f }, { 0, -27.0f, -20.5f, TM_PINE1, 1.0f }, { 0, 28.0f, 5.4f, TM_FRONDE2, 1.0f },
+    { 1, -12.6f, -9.4f, TM_PINE2, 1.1f }, { 1, 10.5f, -17.8f, TM_FRONDE2, 1.0f }, { 1, 25.6f, 3.4f, TM_PINE1, 1.05f }, { 1, -21.6f, -13.4f, TM_PINE1, 1.15f }, { 1, 2.0f, 17.6f, TM_FRONDE1, 1.0f }, { 1, -8.4f, 23.0f, TM_PINE1, 1.0f }, { 1, 9.6f, 25.6f, TM_PINE2, 1.2f }, { 1, -26.8f, 0.4f, TM_FRONDE1, 0.95f },
+    { 2, -8.0f, -17.2f, TM_FRONDE1, 1.0f }, { 2, 8.0f, 22.6f, TM_FRONDE2, 1.05f }, { 2, -26.0f, 13.6f, TM_FRONDE1, 1.1f }, { 2, 4.8f, -20.4f, TM_FRONDE2, 1.0f },
+    { 3, -9.6f, -17.0f, TM_FRONDE2, 0.95f }, { 3, 23.6f, 12.6f, TM_FRONDE1, 1.0f }, { 3, -17.4f, 15.6f, TM_PINE2, 1.0f }, { 3, 17.6f, -17.2f, TM_FRONDE2, 1.0f } };
+static void vilas_monta(void)
+{
+    int v, i;
+    for (v = 0; v < 4; v++)
+        for (i = 0; i < 20 && vila_pecas[v][i].mir; i++) {
+            const Peca *q = &vila_pecas[v][i];
+            Obj *o = add_prop(q->m, vilas[v][0] + q->x, vilas[v][1] + q->z, q->yaw, 1.0f);
+            o->mir = (float)q->mir;
+            if (q->m == PM_HORTA) o->y -= 0.02f;
+            if (q->m == PM_MOINHO) { V3 e = obj_point(o, 0.0f, 7.35f, 2.62f); add_prop(PM_PAS, e.x, e.z, q->yaw, 1.0f)->y = e.y; }
+        }
+    for (i = 0; i < (int)(sizeof(vila_cercas) / sizeof(vila_cercas[0])); i++) {
+        const float *c = vila_cercas[i];
+        v = (int)c[0];
+        cerca_linha((int)c[1], vilas[v][0] + c[2], vilas[v][1] + c[3], vilas[v][0] + c[4], vilas[v][1] + c[5]);
+    }
+    for (i = 0; i < (int)(sizeof(vila_arvores) / sizeof(vila_arvores[0])); i++) {
+        const float *a = vila_arvores[i];
+        planta_fixa(vilas[(int)a[0]][0] + a[1], vilas[(int)a[0]][1] + a[2], (int)a[3], a[4]);
+    }
+}
+
+static void lugares_monta(void)
+{
+    static const float bales[][3] = { { 641.8f, 375.8f, 0.35f }, { 642.4f, 377.6f, 0.45f }, { 643.6f, 376.2f, 1.7f }, { 633.0f, 392.5f, 0.9f }, { 631.2f, 386.6f, 2.3f } };
+    static const float pes[][4] = { { 673.5f, 377.0f, TM_FRONDE1, 1.05f }, { 627.0f, 371.0f, TM_FRONDE2, 1.2f }, { 645.5f, 368.5f, TM_FRONDE2, 0.9f }, { 681.5f, 364.5f, TM_FRONDE2, 1.0f }, { 697.0f, 357.0f, TM_FRONDE1, 0.9f },
+                                    { 609.0f, 356.0f, TM_FRONDE1, 1.1f }, { 598.5f, 341.0f, TM_FRONDE2, 1.0f }, { 617.0f, 364.0f, TM_PINE2, 1.0f }, { 592.0f, 318.0f, TM_PINE1, 0.95f }, { 598.0f, 303.0f, TM_PINE1, 1.1f }, { 603.5f, 290.0f, TM_PINE2, 1.2f },
+                                    { 666.0f, 283.0f, TM_FRONDE1, 1.0f }, { 684.0f, 296.0f, TM_FRONDE2, 1.1f }, { 655.5f, 357.5f, TM_FRONDE2, 0.85f } };
+    float x, z, dx, dz, ex, ez, a, b;
+    int i, k;
+    Obj *o;
+    /* o castelo no morro, com o portao para o leste (a mesma planta de castelo_longe em tools/build_lugares.py) */
+    for (i = 0; i < 4; i++) { static const float alt[4] = { 1.22f, 0.98f, 1.32f, 1.10f }; cast_prop(PM_CAST_TORRE, i & 1 ? 19.0f : -19.0f, i & 2 ? 15.1f : -15.1f, 0.0f, alt[i]); }
+    for (i = -1; i < 2; i += 2) cast_prop(PM_CAST_TORRE, 0.0f, 15.7f * (float)i, 0.0f, 0.82f);
+    for (i = 0; i < 4; i++) {
+        cast_prop(PM_CAST_MURO, -11.775f + 7.85f * (float)i, 15.1f, 0.0f, 1.0f);
+        cast_prop(PM_CAST_MURO, -11.775f + 7.85f * (float)i, -15.1f, PI_F, 1.0f);
+    }
+    for (i = -1; i < 2; i++) {
+        cast_prop(PM_CAST_MURO, -19.0f, 7.85f * (float)i, PI_F * -0.5f, 1.0f);
+        if (i) cast_prop(PM_CAST_MURO, 19.0f, 7.85f * (float)i, PI_F * 0.5f, 1.0f);
+    }
+    o = cast_prop(PM_CAST_PORTAO, 19.0f, 0.0f, PI_F * 0.5f, 1.0f);
+    for (i = -1; i < 2; i += 2) { V3 p = obj_point(o, 2.90f * (float)i, 0.0f, 0.80f); add_parede(PAREDE_PORTAO, p.x, CAST_Y, p.z, o->yaw); }
+    o = cast_prop(PM_CAST_TORREAO, -8.6f, 0.0f, 0.0f, 1.0f);
+    { V3 p = obj_point(o, 7.35f, 0.0f, 0.0f); add_block(p.x, p.z, 1.65f); }                  /* a escada da porta */
+    cast_prop(PM_CAST_PALACIO, 8.0f, 9.6f, PI_F, 1.0f);
+    cast_prop(PM_CAST_TORRINHA, 1.6f, 10.9f, 0.0f, 1.0f); cast_prop(PM_CAST_TORRINHA, -15.4f, -6.6f, 0.0f, 1.28f);
+    cast_prop(PM_CASTELO, 0.0f, 0.0f, 0.0f, 1.0f);
+    cast_prop(PM_CRATE, -5.0f, 11.6f, 0.4f, 1.0f); cast_prop(PM_CRATE, -3.9f, 12.1f, 1.1f, 1.0f); cast_prop(PM_BARREL, -7.6f, 12.2f, 0.0f, 1.0f); cast_prop(PM_BARREL, -0.4f, 8.6f, 1.0f, 1.0f);
+    cast_prop(PM_CARRO, 11.0f, -10.4f, 1.9f, 1.0f); cast_prop(PM_LENHA, -9.0f, -12.6f, 0.0f, 1.0f);
+    /* a mureta desce a subida pelo lado de fora, cada lance inclinado com o morro */
+    for (a = 12.0f; a < road_len(5) - 21.0f; a += 4.05f) {
+        beside(5, a, 3.4f, &x, &z, &dx, &dz);
+        if (world_normal(x, z).y < 0.70f) continue;
+        o = add_prop(PM_CAST_MURETA, x, z, atan2f(dz, -dx), 1.0f);
+        { float cy = cosf(o->yaw) * 2.0f, sy = sinf(o->yaw) * 2.0f, h0 = world_height(x - cy, z + sy), h1 = world_height(x + cy, z - sy); o->tilt = atan2f(h1 - h0, 4.0f); o->y = (h0 + h1) * 0.5f - 0.05f; }
+    }
+    /* casas de palha no pe do morro */
+    add_prop(PM_CASA_BAIXA, 688.0f, 352.5f, 0.75f, 1.0f); add_prop(PM_CASA_BAIXA, 676.0f, 361.0f, -0.25f, 1.0f)->mir = -1.0f;
+
+    /* a fazenda entre os trigais: celeiro, casa, carro de boi, feno e as cercas do patio */
+    add_prop(PM_CELEIRO, CEL_X, CEL_Z, 0.35f, 1.0f);
+    add_prop(PM_CASA_BAIXA, CBX_X, CBX_Z, -0.35f, 1.0f);
+    add_prop(PM_CARRO, 645.6f, 385.6f, 2.5f, 1.0f);
+    for (i = 0; i < (int)(sizeof(bales) / sizeof(bales[0])); i++) add_prop(PM_FARDO, bales[i][0], bales[i][1], bales[i][2], 1.0f);
+    add_prop(PM_TINA, 652.4f, 392.6f, 0.3f, 1.0f);
+    add_prop(PM_TABLE, 656.4f, 385.6f, -0.45f, 1.0f);
+    add_prop(PM_BARREL, 658.9f, 379.9f, 0.0f, 1.0f);
+    add_prop(PM_CRATE, 642.2f, 381.8f, 0.5f, 1.0f);
+    add_prop(PM_PALHEIRO, 628.6f, 383.4f, 0.0f, 1.0f); add_prop(PM_LENHA, 667.9f, 384.8f, -0.35f, 1.0f); add_prop(PM_HORTA, 665.6f, 392.0f, 1.20f, 1.0f);
+    cerca_linha(PM_CERCA2, 648.4f, 404.4f, 637.0f, 401.6f);
+    cerca_linha(PM_CERCA2, 637.0f, 401.6f, 629.4f, 390.4f);
+    cerca_linha(PM_CERCA3, 665.2f, 399.0f, 658.8f, 401.6f);
+    cerca_linha(PM_CERCA3, 671.2f, 386.0f, 665.2f, 399.0f);
+
+    /* arvores da fazenda e do pe do morro */
+    for (i = 0; i < (int)(sizeof(pes) / sizeof(pes[0])); i++) planta_fixa(pes[i][0], pes[i][1], (int)pes[i][2], pes[i][3]);
+
+    /* cabana da serra, com a varanda para a trilha */
+    add_prop(PM_CABANA, CAB_X, CAB_Z, atan2f(367.7f - CAB_X, 79.8f - CAB_Z), 1.0f)->mir = -1.0f;
+    {   /* os pinheiros em volta dela */
+        static const float pinhos[6][3] = { { 376.8f, 100.2f, 1.02f }, { 367.4f, 99.6f, 0.92f }, { 387.0f, 95.4f, 1.08f }, { 362.6f, 93.6f, 0.86f }, { 382.6f, 105.0f, 0.95f }, { 371.6f, 106.4f, 1.10f } };
+        for (i = 0; i < 6; i++) planta_fixa(pinhos[i][0], pinhos[i][1], i & 1 ? TM_PINE2 : TM_PINE1, pinhos[i][2]);
+    }
+    add_obj(OB_STUMP, CAB_X + 3.4f, CAB_Z - 7.2f, 0.8f, 1.0f);
+    add_prop(PM_BARREL, CAB_X + 5.0f, CAB_Z - 3.2f, 0.3f, 1.0f);
+    cerca_linha(PM_CERCA3, CAB_X + 9.5f, CAB_Z - 9.0f, CAB_X + 9.0f, CAB_Z + 3.0f);
+
+    /* ponte: o tabuleiro e chao (world_height); os corrimoes seguram quem passa */
+    if (ponte.y > 0.0f) {
+        add_prop(PM_PONTE, ponte.x, ponte.z, ponte.yaw, 1.0f)->y = ponte.y;
+        for (i = -1; i < 2; i += 2) add_parede(PAREDE_PONTE, ponte.x + ponte.c * 1.75f * (float)i, ponte.y, ponte.z - ponte.s * 1.75f * (float)i, ponte.yaw);
+    }
+
+    /* o trapiche no fim do caminho da praia: comeca onde a areia tem a altura do piso */
+    cais.y = 0.0f; x = 301.0f;
+    for (z = 862.0f; z < 900.0f && ground_height(x, z) > W_WATER + 0.72f; z += 0.25f) {}
+    cais.x = x; cais.z = z + CAIS_L - 0.6f; cais.y = W_WATER + 0.74f;
+    add_prop(PM_CAIS, cais.x, cais.z, 0.0f, 1.0f)->y = cais.y;
+    for (i = -1; i < 2; i += 2) add_parede(PAREDE_CAIS, cais.x + CAIS_W * (float)i, cais.y, cais.z + 0.5f, 0.0f);
+    add_parede(PAREDE_CAIS, cais.x, cais.y, cais.z + CAIS_L + 6.45f, 0.0f);
+    add_prop(PM_BARCO, cais.x + 2.35f, cais.z + 2.6f, 0.12f, 1.0f)->y = W_WATER - 0.16f;
+    add_prop(PM_BARCO, 289.0f, z - 4.5f, 2.5f, 1.0f); add_prop(PM_BARCO, 311.5f, z - 5.5f, -0.5f, 1.0f)->tilt = 0.16f;
+    add_prop(PM_REDES, 316.5f, z - 9.5f, 0.3f, 1.0f); add_prop(PM_REDES, 283.5f, z - 8.0f, -0.35f, 1.0f);
+    add_prop(PM_BARREL, 305.4f, z - 6.0f, 0.0f, 1.0f); add_prop(PM_CRATE, 306.3f, z - 7.0f, 0.5f, 1.0f);
+
+    /* troncos que o mar devolveu, na linha da agua */
+    for (k = 0; k < 6; k++) {
+        x = 262.0f + 17.0f * (float)k + 6.0f * hash2(k, 5);
+        for (z = 846.0f; z < 905.0f && world_height(x, z) > W_WATER + 0.30f + 0.5f * hash2(k, 8); z += 0.5f) {}
+        if (z >= 905.0f || world_normal(x, z).y < 0.93f || fabsf(x - cais.x) < 6.0f) continue;
+        o = add_prop(PM_TORA, x, z, 0.5f * (hash2(k, 9) - 0.5f) + (k & 1 ? PI_F : 0.0f), 0.75f + 0.45f * hash2(k, 3));
+        o->y -= 0.04f;
+    }
+
+    /* placas nas forquilhas novas */
+    for (k = 4; k < 6; k++) {
+        beside(1, road_def[k].fs - 4.5f, -3.4f, &x, &z, &dx, &dz); a = atan2f(dx, dz);
+        road_at(k, 13.0f, &b, &b, &ex, &ez);
+        add_sign(x, z, atan2f(ex, ez), place_names[k == 4 ? 6 : 5], a, place_names[2]);
+    }
+    beside(6, 19.0f, 2.7f, &x, &z, &dx, &dz); a = atan2f(dx, dz); add_sign(x, z, a, "SERRA DO NORTE", a + PI_F, place_names[1]);
+    beside(7, 18.5f, 2.7f, &x, &z, &dx, &dz); a = atan2f(dx, dz); add_sign(x, z, a, "PRAIA", a + PI_F, place_names[3]);
+}
+
+/* encosta ingreme: textura projetada de lado (no plano em pe mais de frente para a face), sem esticar */
 static const int ter_tri[6][2] = { {0,0}, {1,1}, {1,0}, {0,0}, {0,1}, {1,1} };
 static int steep_uv_pts(const V3 p[3], float uv[3][2])
 {
     V3 n;
-    int k;
+    int k, e;
     n = v3norm(v3cross(v3sub(p[1], p[0]), v3sub(p[2], p[0])));
-    if (fabsf(n.y) >= 0.72f) return 0;
+    if (!(e = encosta_eixo(n.x, n.y, n.z))) return 0;
     for (k = 0; k < 3; k++) {
-        uv[k][0] = (fabsf(n.x) > fabsf(n.z) ? p[k].z : p[k].x) * T_UV;
-        uv[k][1] = -p[k].y * T_UV;
+        uv[k][0] = encosta_u(e, p[k].x, p[k].z) * T_UV;
+        uv[k][1] = -p[k].y * (T_UV * T_ALTO);
     }
     return 1;
 }
@@ -842,45 +1166,82 @@ static int steep_uv(int x0, int z0, int t, float uv[3][2])
     return steep_uv_pts(p, uv);
 }
 
+/* pedra com faixas e manchas: cinza na serra, clara e quente nas mesas do leste, areia na falesia do mar */
+static Col rock_look(float x, float z, float h)
+{
+    float rv = fbm(x * 0.21f + 9.0f, z * 0.21f + h * 0.35f), rb = fbm(x * 0.07f + 3.0f, h * 0.5f + z * 0.05f);
+    float vb = vnoise(x * 0.36f + 2.0f, z * 0.36f), vk = 0.72f + 0.56f * vb;                    /* colunas: o mesmo valor do pe ao topo */
+    Col r = colmix(col(138, 136, 130), col(112, 105, 94), smooth(0.35f, 0.7f, rb));
+    if (x > 820.0f && z > 60.0f && z < 760.0f) {
+        float k = smooth(820.0f, 900.0f, x) * smooth(60.0f, 200.0f, z);
+        Col m = colmix(col(196, 166, 128), col(168, 122, 84), smooth(0.36f, 0.64f, rb));                  /* platos: bege e ferrugem, com cortes escuros em pe */
+        m = colmix(m, col(120, 92, 70), smooth(0.36f, 0.20f, vb) * 0.7f);
+        r = colmix(r, m, k * 0.92f);
+    }
+    if (z > 780.0f) {
+        float k = smooth(780.0f, 850.0f, z), v = vnoise((x + z * 0.6f) * 0.34f, h * 0.05f), w = 0.62f + 0.80f * rv;
+        r = colmix(r, colmix(col(232, 200, 146), col(196, 156, 106), smooth(0.35f, 0.65f, rb)), k);
+        return colscale(r, w + (0.62f + 0.46f * v - w) * k);
+    }
+    return colscale(r, (0.66f + 0.62f * rv) * vk);
+}
+/* chao por baixo da mata: folhas e sombra */
+static Col grass_look(float x, float z, float h, float *mata)
+{
+    float nz = fbm(x * 0.15f + 100.0f, z * 0.15f), big = vnoise(x * 0.021f + 5.0f, z * 0.021f + 8.0f), t, f = forest_density(x, z);
+    Col c = colmix(col(92, 128, 42), col(138, 158, 58), nz);
+    t = clampf(mapa_grade(mapa_seco, x, z) * 1.15f + (big - 0.5f) * 0.55f, 0.0f, 1.0f);
+    c = colmix(c, colmix(col(150, 146, 72), col(168, 150, 84), nz), t * 0.72f);                 /* capim seco */
+    if (h > 16.0f) c = colmix(c, colmix(col(92, 122, 56), col(124, 142, 70), nz), smooth(16.0f, 60.0f, h) * 0.8f);
+    *mata = smooth(0.46f, 0.62f, f);
+    return colmix(c, colmix(col(62, 78, 36), col(92, 84, 48), nz), *mata * 0.62f);
+}
+
 /* cor do solo sem a luz e a textura dele */
 static Col ground_look(float x, float z, float h, V3 n, int *tex)
 {
-    float nz = fbm(x * 0.15f + 100.0f, z * 0.15f), rd;
-    Col c = colmix(col(72, 104, 48), col(112, 118, 60), nz);   /* grama de tundra */
+    float rd, mata, t;
     int tx = TX_GRASS;
+    Col c = grass_look(x, z, h, &mata);
+    if ((t = trigo(x, z)) > 0.0f) c = colmix(c, colmix(col(196, 158, 70), col(168, 130, 56), vnoise(x * 0.5f, z * 0.5f)), t);
     if (n.y < 0.80f) {
-        /* pedra com faixas e manchas (mais escura nas fendas, castanha em veios, musgo embaixo) */
-        float rv = fbm(x * 0.21f + 9.0f, z * 0.21f + h * 0.35f), rb = fbm(x * 0.07f + 3.0f, h * 0.5f + z * 0.05f);
-        Col rock = colmix(col(118, 114, 108), col(96, 86, 74), smooth(0.35f, 0.7f, rb));
-        rock = colscale(rock, 0.6f + 0.85f * rv);
-        if (h < 9.0f) rock = colmix(rock, col(86, 98, 62), 0.35f * smooth(9.0f, 5.0f, h) * smooth(0.4f, 0.7f, rv));
-        c = colmix(c, rock, smooth(0.80f, 0.70f, n.y));
-        if (n.y < 0.76f) tx = TX_ROCK;
+        c = colmix(c, rock_look(x, z, h), smooth(0.80f, 0.70f, n.y));
+        if (n.y < 0.76f) tx = z > 830.0f && z < 1000.0f ? TX_SAND : TX_ROCK;
     }
-    if (h < W_WATER + 0.5f) { c = col(168, 152, 108); tx = TX_SAND; }
-    if (h > 14.5f + nz * 3.0f) {
-        float rv = fbm(x * 0.21f + 9.0f, z * 0.21f + h * 0.35f), rb = fbm(x * 0.07f + 3.0f, h * 0.5f + z * 0.05f);
-        Col rock = colscale(colmix(col(124, 120, 114), col(98, 82, 64), smooth(0.38f, 0.62f, rb)), 0.55f + 0.95f * rv);
-        /* neve so onde assenta (menos ingreme) e mais no alto; veios de pedra aparecem por baixo */
-        c = colmix(rock, col(236, 240, 246), smooth(0.62f, 0.86f, n.y + (h - 18.0f) * 0.02f - (rv - 0.5f) * 0.25f));
-        tx = n.y > 0.72f ? TX_SNOW : TX_ROCK;
+    if (h > 104.0f) {      /* neve so onde assenta (menos ingreme) e mais no alto; veios de pedra aparecem por baixo */
+        float rv = vnoise(x * 0.09f + 9.0f, z * 0.09f), k = smooth(0.60f, 0.84f, n.y + (h - 150.0f) * 0.0035f - (rv - 0.5f) * 0.25f) * smooth(104.0f, 138.0f, h + rv * 26.0f);
+        c = colmix(colmix(c, rock_look(x, z, h), smooth(104.0f, 126.0f, h)), col(238, 242, 248), k);
+        tx = k > 0.5f ? TX_SNOW : h > 118.0f ? TX_ROCK : tx;
+    }
+    if (h < W_WATER + 1.9f || (h < W_WATER + 6.0f && z > 830.0f && z < 1000.0f)) {
+        float w, d = mapa_rio(x, z, &w), praia = d > 60.0f ? 1.9f : 0.42f;                     /* a praia sobe mais que a margem do rio */
+        if (praia > 1.0f && z > 830.0f && mapa_falesia_perto(x - 9.0f, z - 9.0f, x + 9.0f, z + 9.0f)) praia = 4.6f + 2.0f * vnoise(x * 0.12f, z * 0.12f);      /* ate o pe da falesia */
+        if (h < W_WATER + praia && n.y > 0.72f) {
+            Col sand = d > 60.0f ? col(196, 176, 128) : colmix(col(122, 112, 92), col(150, 136, 108), vnoise(x * 0.4f, z * 0.4f));
+            c = colmix(c, sand, smooth(W_WATER + praia, W_WATER + praia * 0.62f, h));
+            if (h < W_WATER + praia * 0.8f) tx = TX_SAND;
+            c = colscale(c, 0.72f + 0.28f * smooth(W_WATER - 0.1f, W_WATER + 0.3f, h));        /* molhada na beira */
+        }
     }
     /* grama pisada na beira das estradas, da praca e no cemiterio (onde ela e seca e escura) */
     rd = road_dist(x, z);
-    if (rd < 5.0f) c = colmix(c, col(120, 108, 70), 0.5f * smooth(5.0f, 2.4f, rd));
+    if (rd < 5.0f) c = colmix(c, col(124, 112, 70), 0.5f * smooth(5.0f, 2.4f, rd));
+    if (x < 140.0f || z < 140.0f || x > 900.0f || z > 900.0f) { *tex = tx; return c; }
     rd = world_village_dist(x, z);
-    if (rd < 14.0f) c = colmix(c, col(120, 106, 70), 0.55f * smooth(14.0f, 9.0f, rd));
+    if (rd < 24.0f) c = colmix(c, col(124, 114, 70), 0.55f * smooth(14.0f, 9.0f, rd) + 0.22f * smooth(24.0f, 15.0f, rd) * vnoise(x * 0.2f, z * 0.2f));
+    if ((rd = dist2d(x, z, FAZ_X, FAZ_Z)) < 15.0f) c = colmix(c, col(140, 124, 78), 0.30f * smooth(14.0f, 8.0f, rd));
+    if ((rd = dist2d(x, z, CAST_X, CAST_Z)) < CAST_R + 1.0f) c = colmix(c, col(134, 124, 104), 0.8f * smooth(CAST_R + 1.0f, CAST_R - 4.0f, rd));
     { int k; for (k = 0; k < N_CAMPS; k++) if ((rd = dist2d(x, z, camps[k][0], camps[k][1])) < 8.0f) c = colmix(c, col(116, 102, 66), 0.6f * smooth(8.0f, 2.8f, rd)); }
     rd = dist2d(x, z, CEM_X, CEM_Z);
-    if (rd < 24.0f) c = colmix(c, colmix(col(74, 78, 50), col(92, 84, 60), nz), 0.8f * smooth(24.0f, 15.0f, rd));
+    if (rd < 24.0f) c = colmix(c, colmix(col(74, 78, 50), col(92, 84, 60), vnoise(x * 0.3f, z * 0.3f)), 0.8f * smooth(24.0f, 15.0f, rd));
     *tex = tx;
     return c;
 }
 
 static float sun_light(V3 n)
 {
-    float d = v3dot(n, v3norm(v3(0.45f, 0.8f, -0.35f)));
-    return 0.5f + 0.6f * (d > 0.0f ? d : 0.0f);
+    float d = v3dot(n, v3(SOL_X, SOL_Y, SOL_Z));
+    return 0.46f + 0.10f * n.y + 0.67f * (d > 0.0f ? d : 0.0f);         /* plano: 1 */
 }
 
 /* ---------- janela de terreno (streaming estilo GTA) ----------
@@ -899,7 +1260,7 @@ static float sun_light(V3 n)
 #define WIN_NV (WIN_CELLS + 1)
 #define WIN_CHUNKS (WIN_CELLS / CHUNK)      /* pedacos de 16 m, como os do nucleo */
 #define WIN_MAX_PLANTS 12288
-static unsigned char win_hgt[WIN_NV][WIN_NV];
+static unsigned short win_hgt[WIN_NV][WIN_NV];
 static unsigned short win_vcol[WIN_NV][WIN_NV];
 static unsigned char win_vtex[WIN_NV][(WIN_NV + 1) / 2];
 static Plant win_plants[WIN_MAX_PLANTS];
@@ -907,20 +1268,19 @@ static int win_nplants, win_plants_sorted, win_ready, win_regens;
 static unsigned short win_pg_start[WIN_CHUNKS * WIN_CHUNKS + 1];  /* plantas ordenadas por celula de 16 m */
 static float win_ox, win_oz;                /* origem (canto) da janela, em metros */
 static int win_vu[WIN_CHUNKS][WIN_CHUNKS];  /* malha da VU1 de cada pedaco da janela */
-static int win_wvu[WIN_CHUNKS][WIN_CHUNKS]; /* agua do pedaco */
 static float win_ch_minh[WIN_CHUNKS][WIN_CHUNKS], win_ch_maxh[WIN_CHUNKS][WIN_CHUNKS];
 static unsigned char win_ch_hok[WIN_CHUNKS][WIN_CHUNKS];
 static unsigned char win_ch_lamp[WIN_CHUNKS][WIN_CHUNKS];  /* pedaco com lampiao: 1 = luz fixa, 2 = reescrever */
 static int win_mesh_init;
-#define WIN_HGT(i,j) (hgt_lut[win_hgt[i][j]])
+#define WIN_HGT(i,j) HGT(win_hgt[i][j])
 static Col win_vcol_get(int i,int j){unsigned s=win_vcol[i][j];return col(((s>>11)&31)*255/31,((s>>5)&63)*255/63,(s&31)*255/31);}
 static int win_vtex_get(int i,int j){return (win_vtex[i][j/2] >> ((j&1)*4)) & 15;}
 static void win_vtex_set(int i,int j,int t){win_vtex[i][j/2] = (unsigned char)((win_vtex[i][j/2] & (j&1?15:240)) | (t << ((j&1)*4)));}
 
 /* fila de geracao: retangulos de vertices [i0,i1) x [j0,j1) em tres fases
-   (0 = terreno, 1 = arvores, 2 = arbustos); row = linha/slot onde parou */
+   (0 = terreno, 1 = arvores, 2 = arbustos, 3 = pedras); row = linha/slot onde parou */
 typedef struct { short i0, i1, j0, j1, row, col; short px0, px1, pz0, pz1; unsigned char phase; } WinJob;
-#define WIN_MAX_JOBS 24   /* recentrar com fila pendente nao pode descartar a faixa nova */
+#define WIN_MAX_JOBS 32   /* recentrar com fila pendente nao pode descartar a faixa nova */
 static WinJob win_jobs[WIN_MAX_JOBS];
 static int win_njobs;
 static float win_cam_x, win_cam_z;          /* camera, para gerar primeiro a faixa mais perto dela */
@@ -938,7 +1298,7 @@ static double win_gen_max_ms, win_gen_total_ms;   /* custo de geracao por quadro
 int world_window_bytes(void)
 {
     return (int)(sizeof(win_hgt) + sizeof(win_vcol) + sizeof(win_vtex) + sizeof(win_plants) +
-                 sizeof(win_pg_start) + sizeof(win_vu) + sizeof(win_wvu) +
+                 sizeof(win_pg_start) + sizeof(win_vu) +
                  sizeof(win_ch_minh) + sizeof(win_ch_maxh) + sizeof(win_ch_hok) +
                  sizeof(win_ch_lamp) + sizeof(win_jobs));
 }
@@ -960,7 +1320,7 @@ static void win_meshes_init(void)
     if (win_mesh_init) return;
     win_mesh_init = 1;
     for (i = 0; i < WIN_CHUNKS; i++)
-        for (j = 0; j < WIN_CHUNKS; j++) win_vu[i][j] = win_wvu[i][j] = -1;
+        for (j = 0; j < WIN_CHUNKS; j++) win_vu[i][j] = -1;
 }
 static void win_meshes_free_all(void)
 {
@@ -969,7 +1329,6 @@ static void win_meshes_free_all(void)
     for (i = 0; i < WIN_CHUNKS; i++)
         for (j = 0; j < WIN_CHUNKS; j++) {
             if (win_vu[i][j] >= 0) { vu1_mesh_free(win_vu[i][j]); win_vu[i][j] = -1; }
-            if (win_wvu[i][j] >= 0) { vu1_mesh_free(win_wvu[i][j]); win_wvu[i][j] = -1; }
             win_ch_hok[i][j] = 0;
             win_ch_lamp[i][j] = 0;
         }
@@ -979,8 +1338,8 @@ static void win_meshes_free_all(void)
    Dentro da janela e ja gerado: le a tabela. Fora dela ou numa faixa pendente: gera o
    mesmo valor proceduralmente (altura quantizada, cor com sol e sombra assada). */
 #define HGT_CACHE_N 8192
-static struct { int key; unsigned char enc; } hgt_cache[HGT_CACHE_N];
-static unsigned char qheight_enc(int i, int j)
+static struct { int key; unsigned short enc; } hgt_cache[HGT_CACHE_N];
+static unsigned short qheight_enc(int i, int j)
 {
     int key = ((i + 8192) << 16) | (j + 8192);
     int slot = (int)(((unsigned)key * 2654435761u >> 19) & (HGT_CACHE_N - 1));
@@ -988,14 +1347,14 @@ static unsigned char qheight_enc(int i, int j)
 #ifdef HOST_BUILD
     dbg_qheight++;
 #endif
-    {   unsigned char enc = hgt_enc(raw_height((float)i * W_CELL, (float)j * W_CELL));
+    {   unsigned short enc = hgt_enc(raw_height((float)i * W_CELL, (float)j * W_CELL));
         if (proc_cache_ready) { hgt_cache[slot].key = key + 1; hgt_cache[slot].enc = enc; }
         return enc;
     }
 }
 static float qheight_grid(int i, int j)
 {
-    return hgt_lut[qheight_enc(i, j)];
+    return HGT(qheight_enc(i, j));
 }
 static int win_vert_ready(int li, int lj)
 {
@@ -1031,7 +1390,8 @@ static V3 grid_normal(int i, int j)
 }
 static unsigned short rgb565(Col c)
 {
-    return (unsigned short)(((int)c.r * 31 / 255 << 11) | ((int)c.g * 63 / 255 << 5) | ((int)c.b * 31 / 255));
+    /* areia e pedra clara no sol passam de 255: sem o limite a cor dava a volta e virava verde-agua */
+    return (unsigned short)(((int)clampf(c.r, 0.0f, 255.0f) * 31 / 255 << 11) | ((int)clampf(c.g, 0.0f, 255.0f) * 63 / 255 << 5) | ((int)clampf(c.b, 0.0f, 255.0f) * 31 / 255));
 }
 static Col un565(unsigned short v)
 {
@@ -1115,11 +1475,12 @@ static int grid_cell_tex(int i, int j)
             liso_ci = ci; liso_cj = cj;
             liso_ok = road_dist(cx, cz) < 2.7f + 10.5f || world_village_dist(cx, cz) < 9.5f + 10.5f ||
                       (camps_flat && camp_dist(cx, cz) < CAMP_R + 0.35f + 10.5f) ||
-                      (cx > CEM_X - 35.0f && cx < CEM_X + 35.0f && cz > CEM_Z - 35.0f && cz < CEM_Z + 35.0f);
+                      (cx > CEM_X - 35.0f && cx < CEM_X + 35.0f && cz > CEM_Z - 35.0f && cz < CEM_Z + 35.0f) || dist2d(cx, cz, CAST_X, CAST_Z) < 40.0f;
         }
         if (!liso_ok) return best;
         if (road_dist(x, z) < 2.7f || world_village_dist(x, z) < 9.5f) return VT_LISO;
         if (camps_flat && camp_dist(x, z) < CAMP_R + 0.35f) return VT_LISO;
+        if (fabsf(x - CAST_X) < 20.0f && fabsf(z - CAST_Z) < 16.5f && hash2(i + 3, j) > 0.16f) return VT_LISO;
         if (x > CEM_X - 24.0f && x < CEM_X + 24.0f && z > CEM_Z - 24.0f && z < CEM_Z + 24.0f)
             for (q = 0; q < n_nog; q++)
                 if (nog_c[q][0] == i && nog_c[q][1] == j) return VT_LISO;
@@ -1131,8 +1492,8 @@ static void win_gen_vert(int i, int j)
 {
     int gi = i + (int)(win_ox / W_CELL), gj = j + (int)(win_oz / W_CELL), tx;
     unsigned short bits;
-    unsigned char enc = qheight_enc(gi, gj);
-    vert_color_h(gi, gj, hgt_lut[enc], &tx, &bits);
+    unsigned short enc = qheight_enc(gi, gj);
+    vert_color_h(gi, gj, HGT(enc), &tx, &bits);
     win_hgt[i][j] = enc;
     win_vtex_set(i, j, tx);
     win_vcol[i][j] = bits;
@@ -1142,8 +1503,8 @@ static void win_gen_vert(int i, int j)
    a planta em si vem de plant_candidate, a mesma conta do mundo inteiro */
 static void win_gen_plant_row(const WinJob *jb, int a, int b_from, int b_to)
 {
-    int tree = jb->phase == 1;
-    float slot = tree ? PG_CELL / 3.0f : PG_CELL / 5.0f;
+    int kind = jb->phase == 1 ? PK_ARVORE : jb->phase == 2 ? PK_ARBUSTO : PK_PEDRA;
+    float slot = pk_slot[kind];
     float x0 = win_ox + (float)jb->px0, x1 = win_ox + (float)jb->px1;
     float z0 = win_oz + (float)jb->pz0, z1 = win_oz + (float)jb->pz1;
     int b, b0 = (int)floorf(z0 / slot) - 1 + b_from, b1 = (int)floorf(z0 / slot) - 1 + b_to;
@@ -1153,7 +1514,7 @@ static void win_gen_plant_row(const WinJob *jb, int a, int b_from, int b_to)
         float x, z, y, sc, yaw;
         int model;
         Plant *p;
-        if (!plant_candidate(a, b, tree, &x, &z, &y, &sc, &model, &yaw)) continue;
+        if (!plant_candidate(a, b, kind, &x, &z, &y, &sc, &model, &yaw)) continue;
         if (x < x0 || x >= x1 || z < z0 || z >= z1) continue;
         if (x < win_ox || x >= win_ox + WIN_CELLS * W_CELL ||
             z < win_oz || z >= win_oz + WIN_CELLS * W_CELL) continue;
@@ -1164,7 +1525,7 @@ static void win_gen_plant_row(const WinJob *jb, int a, int b_from, int b_to)
         p->model = (unsigned char)model;
         p->s = (unsigned char)(sc * 128.0f + 0.5f);
         p->yaw = (unsigned char)yaw;
-        p->flags = tree ? 1 : 0;
+        p->flags = (unsigned char)(kind == PK_ARVORE ? 1 : kind == PK_PEDRA ? 2 : 0);
     }
 }
 
@@ -1219,7 +1580,7 @@ static void win_jobs_step(int vert_budget, int check_budget)
                 }
             }
         } else {
-            float slot = jb->phase == 1 ? PG_CELL / 3.0f : PG_CELL / 5.0f;
+            float slot = pk_slot[jb->phase == 1 ? PK_ARVORE : jb->phase == 2 ? PK_ARBUSTO : PK_PEDRA];
             float x1 = win_ox + (float)jb->px1;
             int a1 = (int)floorf(x1 / slot) + 1;
             int row_checks = (int)((float)(jb->pz1 - jb->pz0) / slot) + 3;
@@ -1304,7 +1665,8 @@ static void win_plants_sort(void)
 
 int world_plant_count(void) { return win_nplants; }
 
-/* arvores perto de (x, z): x, y, z e escala de cada uma (camera que nao atravessa a copa) */
+static float plant_radius(const Plant *p);
+/* arvores e pedras que seguram a camera e as flechas perto de (x, z): x, y, z e a escala da arvore, ou o raio da pedra com sinal trocado */
 int world_trees_near(float x, float z, float rad, float (*out)[4], int max)
 {
     int n = 0, k, ci, cj;
@@ -1315,23 +1677,20 @@ int world_trees_near(float x, float z, float rad, float (*out)[4], int max)
     if (cj0 < 0) cj0 = 0;
     if (ci1 > WIN_CHUNKS - 1) ci1 = WIN_CHUNKS - 1;
     if (cj1 > WIN_CHUNKS - 1) cj1 = WIN_CHUNKS - 1;
-    for (ci = ci0; ci <= ci1 && n < max; ci++)
-        for (cj = cj0; cj <= cj1 && n < max; cj++)
-            for (k = win_pg_start[ci * WIN_CHUNKS + cj];
-                 k < win_pg_start[ci * WIN_CHUNKS + cj + 1] && n < max; k++) {
+    for (ci = ci0; ci <= ci1 + 1 && n < max; ci++)
+        for (cj = cj0; cj <= cj1 && n < max; cj++) {
+            int k0, k1;
+            if (ci > ci1) { if (cj > cj0) break; k0 = win_plants_sorted; k1 = win_nplants; }        /* faixa ainda gerando */
+            else { k0 = win_pg_start[ci * WIN_CHUNKS + cj]; k1 = win_pg_start[ci * WIN_CHUNKS + cj + 1]; }
+            for (k = k0; k < k1 && n < max; k++) {
                 const Plant *p = &win_plants[k];
-                float px = win_ox + (float)p->x / 64.0f, pz = win_oz + (float)p->z / 64.0f;
-                if (!(p->flags & 1) || fabsf(px - x) > rad || fabsf(pz - z) > rad) continue;
-                out[n][0] = px; out[n][1] = (float)p->y / 64.0f; out[n][2] = pz; out[n][3] = (float)p->s / 128.0f;
+                float px = win_ox + (float)p->x / 64.0f, pz = win_oz + (float)p->z / 64.0f, r = 0.0f;
+                if (!(p->flags & 3) || fabsf(px - x) > rad || fabsf(pz - z) > rad) continue;
+                if ((p->flags & 2) && (r = plant_radius(p)) < 0.45f) continue;
+                out[n][0] = px; out[n][1] = (float)p->y / 64.0f; out[n][2] = pz; out[n][3] = p->flags & 2 ? -r : (float)p->s / 128.0f;
                 n++;
             }
-    for (k = win_plants_sorted; k < win_nplants && n < max; k++) {   /* faixa ainda gerando */
-        const Plant *p = &win_plants[k];
-        float px = win_ox + (float)p->x / 64.0f, pz = win_oz + (float)p->z / 64.0f;
-        if (!(p->flags & 1) || fabsf(px - x) > rad || fabsf(pz - z) > rad) continue;
-        out[n][0] = px; out[n][1] = (float)p->y / 64.0f; out[n][2] = pz; out[n][3] = (float)p->s / 128.0f;
-        n++;
-    }
+        }
     return n;
 }
 
@@ -1347,7 +1706,7 @@ static void win_job_add(int i0, int i1, int j0, int j1, const int *prect, int ph
     jb->col = 0;
     if (phase == 0) jb->row = 0;
     else {
-        float slot = phase == 1 ? PG_CELL / 3.0f : PG_CELL / 5.0f;
+        float slot = pk_slot[phase == 1 ? PK_ARVORE : phase == 2 ? PK_ARBUSTO : PK_PEDRA];
         jb->row = (short)((int)floorf((win_ox + (float)prect[0]) / slot) - 1);
     }
 }
@@ -1359,7 +1718,7 @@ static void win_job_add(int i0, int i1, int j0, int j1, const int *prect, int ph
 static void win_queue_rects(const int rects[][4], const int prects[][4], int n)
 {
     int k, phase;
-    for (phase = 0; phase < 3; phase++)
+    for (phase = 0; phase < 4; phase++)
         for (k = 0; k < n; k++)
             win_job_add(rects[k][0], rects[k][1], rects[k][2], rects[k][3], prects[k], phase);
 }
@@ -1445,7 +1804,7 @@ static void win_shift(float nox, float noz)
     /* tabelas: copia a sobreposicao (destino i,j vem da origem i+dx, j+dz) */
     for (k = 0; k < i1 - i0; k++) {
         int di = dx > 0 ? i0 + k : i1 - 1 - k, si = di + dx;
-        memmove(&win_hgt[di][j0], &win_hgt[si][j0 + dz], (size_t)(j1 - j0));
+        memmove(&win_hgt[di][j0], &win_hgt[si][j0 + dz], sizeof(unsigned short) * (size_t)(j1 - j0));
         memmove(&win_vcol[di][j0], &win_vcol[si][j0 + dz], sizeof(unsigned short) * (size_t)(j1 - j0));
         memmove(&win_vtex[di][j0 / 2], &win_vtex[si][(j0 + dz) / 2], (size_t)((j1 - j0 + 1) / 2));
     }
@@ -1468,27 +1827,26 @@ static void win_shift(float nox, float noz)
     {   int dcx = dx / CHUNK, dcz = dz / CHUNK;
         int ci0 = dcx > 0 ? 0 : -dcx, ci1 = dcx > 0 ? WIN_CHUNKS - dcx : WIN_CHUNKS;
         int cj0 = dcz > 0 ? 0 : -dcz, cj1 = dcz > 0 ? WIN_CHUNKS - dcz : WIN_CHUNKS;
-        static int tvu[WIN_CHUNKS][WIN_CHUNKS], twvu[WIN_CHUNKS][WIN_CHUNKS];
+        static int tvu[WIN_CHUNKS][WIN_CHUNKS];
         static float tmn[WIN_CHUNKS][WIN_CHUNKS], tmx[WIN_CHUNKS][WIN_CHUNKS];
         static unsigned char thok[WIN_CHUNKS][WIN_CHUNKS], tlamp[WIN_CHUNKS][WIN_CHUNKS];
         for (i = 0; i < WIN_CHUNKS; i++)
             for (j = 0; j < WIN_CHUNKS; j++) {
                 int si = i + dcx, sj = j + dcz;
                 if (i >= ci0 && i < ci1 && j >= cj0 && j < cj1) {
-                    tvu[i][j] = win_vu[si][sj]; twvu[i][j] = win_wvu[si][sj];
+                    tvu[i][j] = win_vu[si][sj];
                     tmn[i][j] = win_ch_minh[si][sj]; tmx[i][j] = win_ch_maxh[si][sj];
                     thok[i][j] = win_ch_hok[si][sj]; tlamp[i][j] = win_ch_lamp[si][sj];
-                } else { tvu[i][j] = twvu[i][j] = -1; thok[i][j] = 0; tlamp[i][j] = 0; }
+                } else { tvu[i][j] = -1; thok[i][j] = 0; tlamp[i][j] = 0; }
             }
         for (i = 0; i < WIN_CHUNKS; i++)
             for (j = 0; j < WIN_CHUNKS; j++) {
                 int di = i - dcx, dj = j - dcz;
                 if (di < 0 || di >= WIN_CHUNKS || dj < 0 || dj >= WIN_CHUNKS) {
                     if (win_vu[i][j] >= 0) vu1_mesh_free(win_vu[i][j]);
-                    if (win_wvu[i][j] >= 0) vu1_mesh_free(win_wvu[i][j]);
                 }
             }
-        memcpy(win_vu, tvu, sizeof(win_vu)); memcpy(win_wvu, twvu, sizeof(win_wvu));
+        memcpy(win_vu, tvu, sizeof(win_vu));
         memcpy(win_ch_minh, tmn, sizeof(win_ch_minh));
         memcpy(win_ch_maxh, tmx, sizeof(win_ch_maxh));
         memcpy(win_ch_hok, thok, sizeof(win_ch_hok));
@@ -1575,7 +1933,11 @@ static void win_ensure(float x, float z)
        ainda gerando, e ai a fila inteira terminava sincrona num quadro + faixa dobrada perto
        da camera -- era o pico de TER de 91 ms. Nao ha buraco: o que esta pendente e gerado
        proceduralmente (com cache) ate a faixa ficar pronta. */
-    win_shift(ox, oz);
+    {
+        int salto = fabsf(ox - win_ox) > 130.0f || fabsf(oz - win_oz) > 130.0f;      /* andando ela muda 128 m por vez: isto e um jogo carregado */
+        win_shift(ox, oz);
+        if (salto) { win_jobs_finish(); win_plants_sort(); }                         /* arvores e pedras prontas ja no primeiro quadro */
+    }
     win_step_for(x, z);
 }
 
@@ -1627,9 +1989,9 @@ static void list_lamps(void)
     nlamps = 0;
     for (i = 0; i < w_nobjs; i++) {
         const Obj *o = &w_objs[i];
-        if (nature(o->type) || o->type == OB_FIRE || o->type == OB_BLOCK) continue;
+        if (nature(o->type) || o->type == OB_FIRE || SEM_MODELO(o)) continue;
         for (k = 0; k < 4 && nlamps < MAX_LAMPS; k++) {
-            const float *l = prop_lamps[o->model][k];
+            const float *l = PROP_LAMP(o->model, k);
             V3 p;
             if (l[1] < 0.0f) break;
             p = obj_point(o, l[0], l[1], l[2]);
@@ -1706,13 +2068,21 @@ static const struct { float d0, d1, u0, u1, voff; } ruts[2] = {
 };
 #define ROAD_BASE  col(128, 104, 72)
 #define ROAD_GRAVEL col(126, 119, 108)
-static const float road_w[N_ROADS] = { 1.0f, 1.0f, 1.0f, 0.74f };
+/* terra clara e arenosa: caminhos da fazenda e do castelo, trilha da serra e o da praia */
+static float terra_clara(float x, float z)
+{
+    float k = smooth(96.0f, 60.0f, dist2d(x, z, 664.0f, 384.0f));
+    k = fmaxf(k, smooth(196.0f, 176.0f, z) * smooth(480.0f, 450.0f, x) * 0.85f);
+    return fmaxf(k, smooth(810.0f, 826.0f, z));
+}
+#define RAMAL(r) (road_def[r].pai >= 0)          /* sai de cima de outra estrada */
+#define PONTA(r) (road_def[r].p1 < 0)            /* termina redonda, sem praca */
 
-/* comeco e fim das faixas: debaixo do calcamento das pracas; o desvio nasce no meio da outra estrada */
+/* comeco e fim das faixas: debaixo do calcamento das pracas; o ramal nasce no meio da outra estrada */
 static void road_span(int r, float *s0, float *s1)
 {
-    *s0 = r == 3 ? 0.0f : 6.7f;
-    *s1 = road_len(r) - (r == 3 ? 0.4f : 5.7f);
+    *s0 = RAMAL(r) ? 0.0f : 6.7f;
+    *s1 = road_len(r) - (PONTA(r) ? 0.4f : 5.7f);
 }
 
 /* luz de cada vertice da grade: cor pronta sobre a cor sem luz (sol, sombra das arvores e das casas) */
@@ -1746,7 +2116,7 @@ static void emit_poly(const CV *p, int n, const Col *c, float lift, int tex, flo
     GVert q[12];
     int i;
     for (i = 0; i < n; i++) {
-        Col k = colmix(c[0], c[1], p[i].m);          /* terra e cascalho: a folha da beira e relativa a mesma cor */
+        Col k = colmix(colmix(c[0], c[1], p[i].m), colmix(col(184, 150, 106), col(168, 142, 108), p[i].m), terra_clara(p[i].x, p[i].z) * 0.9f);          /* terra e cascalho: a folha da beira e relativa a mesma cor */
         q[i].x = p[i].x; q[i].y = p[i].y + lift; q[i].z = p[i].z;
         q[i].r = k.r * p[i].l; q[i].g = k.g * p[i].l; q[i].b = k.b * p[i].l;
         if (tex == TX_DIRT) { q[i].u = p[i].x * T_UV; q[i].v = p[i].z * T_UV; }
@@ -1777,8 +2147,8 @@ static int chunk_lamps(int ci, int cj, V3 *L, int max)
 /* largura relativa da estrada r, ora mais larga, ora mais estreita; o desvio nasce com a largura da estrada de onde sai */
 static float road_ws(int r, float s)
 {
-    float w = road_w[r] * (0.92f + 0.18f * vnoise(s * 0.11f, (float)r * 7.0f));
-    if (r == 3 && s < 13.0f) w = lerpf(road_ws(1, s + ROAD_FORK), w, smooth(1.5f, 13.0f, s));
+    float w = road_def[r].larg * (0.92f + 0.18f * vnoise(s * 0.11f, (float)r * 7.0f));
+    if (RAMAL(r) && s < 13.0f) w = lerpf(road_ws(road_def[r].pai, s + road_def[r].fs), w, smooth(1.5f, 13.0f, s));
     return w;
 }
 
@@ -1820,8 +2190,8 @@ static float prim_f(int k, float d, float s)
 /* arredondado do canto entre a e b (a < b) neste ponto; entre a estrada e o desvio, so no bico de grama entre os dois */
 static float uni_k(int a, float da, int b, float db)
 {
-    if (b >= N_ROADS) return a < 3 ? UNI_K : 0.0f;             /* o desvio nao chega em nenhuma praca */
-    return a == 1 && b == 3 && da > 0.0f && db < 0.0f ? UNI_K : 0.0f;
+    if (b >= N_ROADS) return a < N_ROADS && (road_def[a].p0 == b - N_ROADS || road_def[a].p1 == b - N_ROADS) ? UNI_K : 0.0f;
+    return road_def[b].pai == a && da > 0.0f && db < 0.0f ? UNI_K : 0.0f;
 }
 
 /* textura ao longo da beira de cada estrada (0 direita, 1 esquerda) e praca: v = s * rep + c, crescendo sempre no mesmo sentido em
@@ -1831,7 +2201,7 @@ static float beira_v(int k, float d, float s) { int l = k < N_ROADS && d < 0.0f;
 
 /* cantos: a linha do meio da beira em volta de cada encontro, da beira de kx ate a de ky. A textura anda com o comprimento dela, para
    nao esticar na curva, e chega certa nas duas pontas. Dois por entrada de vila (direita e esquerda da estrada) e o bico do desvio */
-#define N_CANTOS 13
+#define N_CANTOS (N_ROADS * 4)          /* por estrada: praca do comeco (direita, esquerda) e do fim; o ramal usa o primeiro para o bico */
 #define CANTO_P  28
 #define BEIRA_M  (0.5f * (EDGE_D0 + EDGE_D1))
 typedef struct { int kx, ky, n; float x[CANTO_P], z[CANTO_P], l[CANTO_P], v0, rep, volta; } Canto;
@@ -1991,12 +2361,13 @@ static void beiras_init(void)
             beira[N_ROADS + v][l].rep = floorf(praca_r(v) * 6.2831853f * EDGE_REP + 0.5f) / 6.2831853f;      /* voltas inteiras */
             beira[N_ROADS + v][l].c = 0.0f;
         }
-    for (r = 0; r < 3; r++)
-        for (l = 0; l < 2; l++) {
+    for (r = 0; r < N_ROADS; r++)
+        for (l = 0; l < 2 && !RAMAL(r); l++) {
             float lado = l ? -1.0f : 1.0f;
             Canto *a = &cantos[r * 4 + l], *b = &cantos[r * 4 + 2 + l];
-            canto_build(a, r, lado, 6.0f, 0.25f, N_ROADS, l == 0);
-            canto_build(b, r, lado, road_len(r) - 6.0f, -0.25f, N_ROADS + 1 + r, l == 1);
+            canto_build(a, r, lado, 6.0f, 0.25f, N_ROADS + road_def[r].p0, l == 0);
+            if (PONTA(r)) { beira[r][l].c += canto_fit(a, r, &sa); canto_fit(a, r, &sa); continue; }
+            canto_build(b, r, lado, road_len(r) - 6.0f, -0.25f, N_ROADS + road_def[r].p1, l == 1);
             /* desloca a textura da estrada para casar com a primeira vila e estica um nada (menos de uma repeticao na estrada toda)
                para casar com a segunda */
             beira[r][l].c += canto_fit(a, r, &sa);
@@ -2004,17 +2375,23 @@ static void beiras_init(void)
             beira[r][l].rep += e; beira[r][l].c -= sa * e;
             canto_fit(a, r, &sa); canto_fit(b, r, &sb);
         }
-    for (l = 0; l < 2; l++) {                                /* o desvio continua as beiras da estrada de onde sai */
-        beira[3][l].rep = beira[1][l].rep;
-        beira[3][l].c = beira[1][l].c + ROAD_FORK * beira[1][l].rep;
+    for (r = 0; r < N_ROADS; r++) {
+        if (RAMAL(r)) {                                      /* o ramal continua as beiras da estrada de onde sai */
+            int pai = road_def[r].pai;
+            for (l = 0; l < 2; l++) {
+                beira[r][l].rep = beira[pai][l].rep;
+                beira[r][l].c = beira[pai][l].c + road_def[r].fs * beira[pai][l].rep;
+            }
+            canto_build(&cantos[r * 4], r, -1.0f, 4.0f, 0.25f, pai, 0);
+            beira[r][1].c += canto_fit(&cantos[r * 4], r, &sa);
+        } else if (PONTA(r)) canto_fit(&cantos[r * 4 + 1], r, &sa);
+        else continue;
+        road_span(r, &e, &sb);                               /* e chega certa na volta da ponta */
+        e = beira_v(r, -1.0f, sb) - beira_v(r, 1.0f, sb) + PI_F * BEIRA_M * road_ws(r, sb) * EDGE_REP;
+        e = (floorf(e + 0.5f) - e) / (sb - sa);
+        beira[r][1].rep += e; beira[r][1].c -= sa * e;
+        canto_fit(&cantos[RAMAL(r) ? r * 4 : r * 4 + 1], r, &sa);
     }
-    canto_build(&cantos[12], 3, -1.0f, 4.0f, 0.25f, 1, 0);
-    beira[3][1].c += canto_fit(&cantos[12], 3, &sa);
-    road_span(3, &e, &sb);                                   /* e chega certa na volta em frente ao tumulo */
-    e = beira_v(3, -1.0f, sb) - beira_v(3, 1.0f, sb) + PI_F * BEIRA_M * road_ws(3, sb) * EDGE_REP;
-    e = (floorf(e + 0.5f) - e) / (sb - sa);
-    beira[3][1].rep += e; beira[3][1].c -= sa * e;
-    canto_fit(&cantos[12], 3, &sa);
 }
 
 /* o que o chao tem em cada vertice da grade: altura, luz, lampioes e cascalho */
@@ -2070,7 +2447,7 @@ static void dirt_cell(const PrimGrid *g, int a, int b, int detail, GEmit emit)
         c[q].d = g->d[a + cell_v[q][0]][b + cell_v[q][1]]; c[q].s = g->s[a + cell_v[q][0]][b + cell_v[q][1]];
         smin = fminf(smin, c[q].s); smax = fmaxf(smax, c[q].s);
     }
-    if (road) { road_span(k, &s0, &s1); if (!detail && k == 3) s1 += 1.0f; }
+    if (road) { road_span(k, &s0, &s1); if (!detail && PONTA(k)) s1 += 1.0f; }
     else if (smax - smin > PI_F) for (q = 0; q < 4; q++) if (c[q].s < 0.0f) c[q].s += 2.0f * PI_F;       /* a volta do angulo */
     if (road && smax - smin > 12.0f) return;
     for (q = 0; q < 4; q++) mx = fmaxf(mx, road ? fabsf(c[q].d) : c[q].d);
@@ -2149,11 +2526,11 @@ static void union_cell(const PrimGrid *ga, const PrimGrid *gb, int a, int b, GEm
             if (kb >= 0) { fb = prim_f(kb, db, sb); vb = beira_v(kb, db, sb); }
             k = kb < 0 ? 0.0f : uni_k(ka, da, kb, db);
             t = k > 0.0f ? clampf(0.5f + 0.5f * (fb - fa) / k, 0.0f, 1.0f) : fa <= fb ? 1.0f : 0.0f;
-            if (kb == 3 && da < 0.0f) t = 1.0f;    /* do outro lado da estrada o desvio nao conta: ele nasce em cima dela */
+            if (kb >= 0 && kb < N_ROADS && road_def[kb].pai == ka && da < 0.0f) t = 1.0f;    /* do outro lado da estrada o ramal nao conta: ele nasce em cima dela */
             g[i][j].d = fb + (fa - fb) * t - k * t * (1.0f - t);
             g[i][j].s = t >= 0.5f ? va : vb;
             if (k > 0.0f && g[i][j].d > EDGE_D0 - 0.8f && g[i][j].d < EDGE_D1 + 0.8f) {
-                int ic = kb < N_ROADS ? 12 : ka * 4 + (kb > N_ROADS ? 2 : 0) + (da < 0.0f);
+                int ic = kb < N_ROADS ? kb * 4 : ka * 4 + (road_def[ka].p0 != kb - N_ROADS ? 2 : 0) + (da < 0.0f);
                 const Canto *cn = &cantos[ic];
                 float r, w = lerpf(kb < N_ROADS ? road_ws(kb, sb) : 1.0f, road_ws(ka, sa), t);
                 if (ic != mc) { mc = ic; m = canto_perto(cn, 0.5f * (c[0].x + c[2].x), 0.5f * (c[0].z + c[2].z)); }
@@ -2227,7 +2604,7 @@ static void chunk_roads(int ci, int cj, int detail, GEmit emit)
         for (i = 0; i < nn && manda < 0; i++) {              /* uma so vale na celula inteira? */
             const PrimGrid *g = &pg[near[i]];
             int ok = 1;
-            if (g->k == 3 && nn > 1) for (q = 0; q < 4; q++) if (g->s[a + cell_v[q][0]][b + cell_v[q][1]] < 0.0f) ok = 0;     /* ainda nao comecou ali */
+            if (g->k < N_ROADS && RAMAL(g->k) && nn > 1) for (q = 0; q < 4; q++) if (g->s[a + cell_v[q][0]][b + cell_v[q][1]] < 0.0f) ok = 0;     /* ainda nao comecou ali */
             for (j = 0; j < nn && ok; j++) {
                 const PrimGrid *o = &pg[near[j]];
                 if (j == i) continue;
@@ -2242,7 +2619,7 @@ static void chunk_roads(int ci, int cj, int detail, GEmit emit)
         if (manda >= 0) {
             const PrimGrid *g = &pg[manda];
             int ponta = 0;
-            if (g->k == 3) { float s0, s1; road_span(3, &s0, &s1); for (q = 0; q < 4; q++) if (g->s[a + cell_v[q][0]][b + cell_v[q][1]] > s1) ponta = 1; }
+            if (g->k < N_ROADS && PONTA(g->k)) { float s0, s1; road_span(g->k, &s0, &s1); for (q = 0; q < 4; q++) if (g->s[a + cell_v[q][0]][b + cell_v[q][1]] > s1) ponta = 1; }
             if (ponta) union_cell(g, NULL, a, b, emit); else dirt_cell(g, a, b, 1, emit);
         }
         else if (nn > 1) union_cell(&pg[near[0]], &pg[near[1]], a, b, emit);
@@ -2252,11 +2629,14 @@ static void chunk_roads(int ci, int cj, int detail, GEmit emit)
     for (i = 0; i < np; i++) {
         const PrimGrid *g = &pg[i];
         Col rut[2];
-        float s0, s1, vo = g->k == 3 ? ROAD_FORK * RUT_REP : 0.0f, lift = LIFT_RUT + (g->k == 3 ? 0.005f : 0.0f);
+        float s0, s1, vo, lift;
         if (g->k >= N_ROADS) break;
+        if (g->k == 6 || g->k == 7) continue;                /* trilhas de pe: sem sulcos de roda */
+        vo = RAMAL(g->k) ? road_def[g->k].fs * RUT_REP : 0.0f; lift = LIFT_RUT + (RAMAL(g->k) ? 0.005f : 0.0f);
         rut[0] = colscale(road_c[0], 0.94f); rut[1] = colscale(road_c[1], 0.94f);
         road_span(g->k, &s0, &s1);
         if (g->k == 3) s1 += 0.95f;                          /* ate debaixo das pedras do tumulo */
+        else if (PONTA(g->k)) s1 -= 2.0f;
         for (k = 0; k < CHUNK * CHUNK; k++) {
             a = cell_ord[k] / CHUNK; b = cell_ord[k] % CHUNK;
             for (t = 0; t < 2; t++) {
@@ -2369,6 +2749,8 @@ static void chunk_camp(int ci, int cj, int detail, GEmit emit)
     }
 }
 
+static int trigo_cell(int i, int j) { return trigo(((float)i + 0.5f) * W_CELL, ((float)j + 0.5f) * W_CELL) > 0.4f; }
+
 /* as celulas do proprio terreno */
 static void chunk_cells(int ci, int cj, GEmit emit)
 {
@@ -2388,25 +2770,35 @@ static void chunk_cells(int ci, int cj, GEmit emit)
     for (k = 0; k < CHUNK * CHUNK; k++) {
         int ca = cell_ord[k] / CHUNK, cb = cell_ord[k] % CHUNK;
         int x0 = ci * CHUNK + ca, z0 = cj * CHUNK + cb, tex = grid_cell_tex(x0, z0), st[2];
-        if (tex == VT_LISO) tex = TX_GRASS;
-        float suv[2][3][2];
         GVert f[4];
-        V3 p[3];
+        float k_uv;
+        if (tex == VT_LISO) tex = TX_GRASS;
+        k_uv = tex == TX_ROCK || tex == TX_SNOW ? T_ROCHA : T_UV;
         f[0] = gv[ca][cb]; f[1] = gv[ca + 1][cb]; f[2] = gv[ca + 1][cb + 1]; f[3] = gv[ca][cb + 1];
-        p[0] = v3(f[0].x, f[0].y, f[0].z); p[1] = v3(f[3].x, f[3].y, f[3].z); p[2] = v3(f[2].x, f[2].y, f[2].z);
-        st[0] = steep_uv_pts(p, suv[0]);
-        p[1] = v3(f[2].x, f[2].y, f[2].z); p[2] = v3(f[1].x, f[1].y, f[1].z);
-        st[1] = steep_uv_pts(p, suv[1]);     /* (0 1 2) e o triangulo 1 de ter_tri */
-        if (st[0] && st[1] && !memcmp(suv[0][0], suv[1][0], sizeof(suv[0][0])) && !memcmp(suv[0][2], suv[1][1], sizeof(suv[0][0]))) {
-            for (q = 0; q < 4; q++) { const float *w = q < 3 ? suv[0][q] : suv[1][2]; f[q].u = w[0]; f[q].v = w[1]; }
-            st[0] = st[1] = 0;
+        for (t = 0; t < 2; t++) {          /* encosta: textura projetada de lado, no plano vertical mais de frente para o triangulo */
+            const GVert *v1 = &f[1 + t], *v2 = &f[2 + t];
+            V3 n = v3norm(v3cross(v3(v1->x - f[0].x, v1->y - f[0].y, v1->z - f[0].z), v3(v2->x - f[0].x, v2->y - f[0].y, v2->z - f[0].z)));
+            st[t] = encosta_eixo(n.x, n.y, n.z);
         }
-        if (!st[0] && !st[1]) { emit(f, 4, tex); continue; }
         for (t = 0; t < 2; t++) {
-            GVert w[3];
-            w[0] = f[0]; w[1] = f[1 + t]; w[2] = f[2 + t];
-            if (st[t]) for (q = 0; q < 3; q++) { w[q].u = suv[t][q][0]; w[q].v = suv[t][q][1]; }
-            emit(w, 3, tex);
+            GVert w[4];
+            int junto = st[0] == st[1], nv = junto ? 4 : 3;
+            for (q = 0; q < nv; q++) {
+                w[q] = f[junto ? q : q ? q + t : 0];
+                w[q].u = (st[t] ? encosta_u(st[t], w[q].x, w[q].z) : w[q].x) * k_uv; w[q].v = (st[t] ? -w[q].y * T_ALTO : w[q].z) * k_uv;
+            }
+            emit(w, nv, tex);
+            if (junto) break;
+        }
+        if (trigo_cell(x0, z0)) {          /* de cima e de longe o trigal e um lencol de espigas, que desce ate o chao nas beiras; os pes de trigo furam ele */
+            for (q = 0; q < 4; q++) {
+                float w = smooth(0.35f, 0.65f, trigo(f[q].x, f[q].z)), k = 0.86f + 0.26f * vnoise(f[q].x * 0.7f, f[q].z * 0.7f);
+                f[q].y += 0.03f + 0.66f * w;
+                w *= w;
+                f[q].r = lerpf(118.0f, fminf(f[q].r * 1.16f * k, 255.0f), w); f[q].g = lerpf(76.0f, fminf(f[q].g * 1.16f * k, 255.0f), w); f[q].b = lerpf(30.0f, fminf(f[q].b * 1.12f * k, 255.0f), w);      /* a descida da beira tem a cor das hastes */
+                f[q].u = f[q].x * 0.9f; f[q].v = f[q].z * 0.9f;
+            }
+            emit(f, 4, TX_GRASS);
         }
     }
 }
@@ -2422,7 +2814,7 @@ static int pre_n, pre_ci = -1, pre_cj;
 static int ch_fail_pending;   /* um pedaco de terreno nao coube: encolhe o raio um pouco no proximo quadro */
 #ifdef HOST_BUILD
 /* medicao do TER no simulador (TERSTAT=1): separa varredura/desenho, montagem de malha e janela */
-static long ter_frames, ter_ee, ter_vu, ter_near, ter_miss;
+static long ter_frames, ter_vu, ter_near, ter_miss;
 static double ter_build_ms, ter_ensure_ms, ter_build_max, ter_ensure_max;
 static double ter_now(void) { return (double)clock() * 1000.0 / (double)CLOCKS_PER_SEC; }
 #endif
@@ -2461,6 +2853,11 @@ static int build_chunk(int i, int j)
     }
     pre_ci = -1;
     if (!vu1_mesh_begin2(pre_n * 2 + 2)) return -1;
+    {   float mn = 1e9f, mx = -1e9f;                         /* passos de 1/256 m a partir do meio do pedaco: +-128 m de altura bastam */
+        for (k = 0; k <= CHUNK; k += 2) for (m = 0; m <= CHUNK; m += 2) { float h = grid_h(i * CHUNK + k, j * CHUNK + m); mn = fminf(mn, h); mx = fmaxf(mx, h); }
+        vu1_mesh_compact(((float)i + 0.5f) * CHUNK * W_CELL, floorf((mn + mx) * 0.5f), ((float)j + 0.5f) * CHUNK * W_CELL, 1.0f / 256.0f);
+        vu1_mesh_density(128.0f * T_UV, 128.0f * T_ROCHA);
+    }
     for (k = 0; k < pre_n; k++) if (pre_face[k] & 0x80) vu1_mesh_quad(pre_face[k] & 0x7f); else vu1_mesh_tri(pre_face[k]);
     if (!vu1_mesh_layout()) return -1;
     mesh_lamp = 0.0f;
@@ -2470,140 +2867,154 @@ static int build_chunk(int i, int j)
     m = vu1_mesh_end();
     return m;
 }
-/* agua: cor pela profundidade (raso esverdeado, fundo azul escuro); na VU1 uma malha por pedaco */
-static Col water_col(int xi, int zi)
+/* ---------- agua ----------
+   Perto (uns 40 m) sao quadrados de 4 m presos no mundo; dali ate o horizonte, setores de um circulo em volta da camera, que so aparecem
+   onde o terreno fica por baixo. Tudo pela VU1 em modo imediato: a cor de cada vertice junta a do fundo (rasa ou funda) com a do ceu
+   refletido, conforme a camera olha mais de lado. Por cima, so perto, as nuvens espelhadas */
+static Col water_col(float fundo, float z)
 {
-    return colmix(col(104, 150, 140), col(34, 66, 100), smooth(0.1f, 1.8f, W_WATER - grid_h(xi, zi)));
+    float mar = smooth(800.0f, 900.0f, z);               /* rio e lago: agua escura e transparente, com o fundo pardo aparecendo na beira */
+    Col a = colmix(col(118, 104, 74), col(136, 142, 104), mar), b = colmix(col(58, 68, 50), col(74, 116, 106), mar), c = colmix(col(30, 50, 54), col(30, 78, 104), mar);
+    if (fundo < 0.9f) return colmix(a, b, smooth(0.02f, 0.75f, fundo));
+    return colmix(b, c, smooth(0.9f, 3.4f, fundo));
 }
 static int water_cell(int i, int j)   /* quadrado 2 x 2 celulas com agua */
 {
     float m = grid_h(i, j);
-    if (grid_h(i + 2, j) < m) m = grid_h(i + 2, j);
-    if (grid_h(i, j + 2) < m) m = grid_h(i, j + 2);
-    if (grid_h(i + 2, j + 2) < m) m = grid_h(i + 2, j + 2);
-    if (grid_h(i + 1, j + 1) < m) m = grid_h(i + 1, j + 1);
+    if (m >= W_WATER) m = fminf(fminf(grid_h(i + 2, j), grid_h(i, j + 2)), fminf(grid_h(i + 2, j + 2), grid_h(i + 1, j + 1)));
     return m < W_WATER;
 }
-static const int wq[6][2] = { {0,0}, {0,2}, {2,2}, {0,0}, {2,2}, {2,0} };
-/* monta a agua de um pedaco (junto com o terreno dele); longe, ela e solta com ele.
-   Devolve a malha da VU1, ou -1 se o pedaco nao tem agua ou nao coube. */
-static int build_water_chunk(int ci, int cj)
+static float agua_fres(float x, float z, V3 c)
 {
-    int a, b, t, n = 0;
-    if (!vu1_ready()) return -1;
-    for (a = 0; a < CHUNK; a += 2)
-        for (b = 0; b < CHUNK; b += 2) n += water_cell(ci * CHUNK + a, cj * CHUNK + b);
-    if (!n || !vu1_mesh_begin(n * 6)) return -1;
-    for (a = 0; a < CHUNK; a += 2)
-        for (b = 0; b < CHUNK; b += 2) {
-            int i = ci * CHUNK + a, j = cj * CHUNK + b;
-            if (!water_cell(i, j)) continue;
-            for (t = 0; t < 6; t++) {
-                int xi = i + wq[t][0], zi = j + wq[t][1];
-                float x = (float)xi * W_CELL, z = (float)zi * W_CELL;
-                Col c = water_col(xi, zi);
-                vu1_mesh_vertex_tex(x, W_WATER, z, c.r, c.g, c.b, x * 0.18f, z * 0.18f, TX_WATER);
-            }
-        }
-    return vu1_mesh_end();
+    float dx = x - c.x, dz = z - c.z, hy = c.y - W_WATER, d = sqrtf(dx * dx + dz * dz + hy * hy), f = 1.0f - (hy > 0.0f ? hy : 0.0f) / (d > 0.01f ? d : 0.01f);
+    return 0.04f + 0.96f * f * f * f * f * f;
 }
-
-/* ---- reflexo na agua ---- */
-/* vertice do reflexo: ceu (layer 0, sem textura) ou nuvens espelhadas (layer 1) */
-static void refl_vertex(VV *o, float x, float z, V3 cp, float t, int layer, Col sky)
+/* no rio os fios da agua correm com ele (z); no mar, as ondas ficam ao longo da praia (x) */
+#define NO_MAR(z) ((z) > 872.0f)
+static void agua_vert(float x, float z, V3 c, float fundo, Col ceu, float vel, float u0, float v0, int mar)
+{
+    Col k = colmix(water_col(fundo, z), ceu, agua_fres(x, z, c) * 0.74f);
+    if (mar) { float t = x; x = z; z = t; vu1_imm_vertex(t, W_WATER, x, k.r, k.g, k.b, x * 0.16f - u0 + vel, z * 0.16f - v0); return; }
+    vu1_imm_vertex(x, W_WATER, z, k.r, k.g, k.b, x * 0.16f - u0, z * 0.16f - vel - v0);
+}
+/* o ceu espelhado num vertice da agua de perto (az0: a direcao do meio do quadrado, para a volta nao partir ao meio) */
+static void refl_vertex(VV *o, float x, float z, V3 c, float t, float az0)
 {
     V3 p = r_to_view(v3(x, W_WATER + 0.03f, z));
-    float dx = x - cp.x, dz = z - cp.z, hy = cp.y - W_WATER, d = sqrtf(dx * dx + dz * dz + hy * hy);
-    float cs = hy / (d > 0.01f ? d : 0.01f), f1 = 1.0f - cs, fres, fog = r_fog_factor(p.z), al;
-    fres = 0.04f + 0.96f * f1 * f1 * f1 * f1 * f1;
+    float dx = x - c.x, dz = z - c.z, hy = c.y - W_WATER, d = sqrtf(dx * dx + dz * dz), az = atan2f(dx, dz) - az0, el, op;
+    if (az > PI_F) az -= 2.0f * PI_F;
+    if (az < -PI_F) az += 2.0f * PI_F;
+    el = atan2f(hy > 0.1f ? hy : 0.1f, d);
+    op = r_ceu_uv(az0 + az, el, t, &o->u, &o->v);
     o->x = p.x; o->y = p.y; o->z = p.z;
-    if (layer == 0) {
-        al = 128.0f * fres * 0.8f * (1.0f - fog);
-        o->r = al; o->g = (float)(sky.r + sky.g) * 0.5f; o->b = (float)sky.b;
-        o->u = o->v = 0.0f;
-    } else {
-        /* ponto da camada de nuvens (48 m acima da camera) que o raio refletido alcanca */
-        float k = (48.0f + hy) / (hy > 0.2f ? hy : 0.2f), cx = x + dx * k, cz = z + dz * k;
-        float ex = cx - cp.x, ez = cz - cp.z, c2 = (ex * ex + ez * ez) / (320.0f * 320.0f), ca = 1.0f - c2 * 1.6f;
-        if (ca < 0.0f) ca = 0.0f;
-        al = 128.0f * ca * (0.25f + 0.75f * fres) * 0.85f * (1.0f - fog);
-        o->r = al; o->g = 214.0f; o->b = 224.0f;
-        /* ondinhas: o reflexo treme um pouco */
-        o->u = (cx + t * 1.6f) / 150.0f + 0.004f * sinf(t * 1.7f + x * 0.9f + z * 0.4f);
-        o->v = (cz + t * 0.7f) / 150.0f + 0.004f * sinf(t * 1.3f + z * 0.8f - x * 0.3f);
-    }
+    o->r = 128.0f * op * (0.30f + 0.70f * agua_fres(x, z, c)) * smooth(34.0f, 22.0f, d);
+    o->g = 108.0f; o->b = 114.0f;
+    /* ondinhas: o reflexo treme um pouco */
+    o->u += 0.010f * sinf(t * 1.7f + x * 0.9f + z * 0.4f);
+    o->v += 0.012f * sinf(t * 1.3f + z * 0.8f - x * 0.3f);
     r_vv_prep(o);
 }
 
+static float w_tempo;                      /* relogio do jogo, para o que se mexe no cenario */
+#define AG_PERTO 40.0f
+#define AG_SET   48                       /* setores do circulo */
 void world_draw_water_fx(float time)
 {
-    V3 cp = r_cam_pos();
-    Col sky = r_fog_color();
-    int layer, cnt = 0, n = 0, i, j, k;
-    static short cell[1024][2];
-    static int vis[1024];
-    if (cp.y < W_WATER + 0.15f) return;
-#ifdef HOST_BUILD
-    if (getenv("NOREFL")) return;
-#endif
-    for (i = (int)floorf((cp.x - R_FOG_FAR) / W_CELL) & ~1; i < (int)((cp.x + R_FOG_FAR) / W_CELL) && n < 1024; i += 2)
-        for (j = (int)floorf((cp.z - R_FOG_FAR) / W_CELL) & ~1; j < (int)((cp.z + R_FOG_FAR) / W_CELL) && n < 1024; j += 2) {
-            float x = (float)(i + 1) * W_CELL, z = (float)(j + 1) * W_CELL;
-            if (!water_cell(i, j)) continue;
-            cell[n][0] = (short)i; cell[n][1] = (short)j;
-            vis[n] = r_sphere_visible(v3(x, W_WATER, z), 2.9f) && r_view_dist(v3(x, W_WATER, z)) < R_FOG_FAR;
-            cnt += vis[n];
-            n++;
+    static const float anel[] = { 36.0f, 52.0f, 76.0f, 112.0f, 170.0f, 270.0f, 450.0f, 800.0f, 1500.0f, 2900.0f };
+    static const unsigned char qo[4][2] = { { 0, 0 }, { 0, 2 }, { 2, 2 }, { 2, 0 } };
+    static short cell[640][2];
+    V3 c = r_cam_pos();
+    Col ceu = colscale(r_fog_color(), 0.94f);
+    float vel = fmodf(time * 0.055f, 1.0f);
+    int i, j, k, q, n = 0, bi, bj;
+    w_tempo = fmodf(time, 1142.397f);           /* 100 voltas das pas */
+    if (!vu1_active() || c.y < W_WATER + 0.1f) return;
+    if (!longe_agua() && c.y > 9.0f) return;
+    r_fog_at(0.0f);
+    for (bi = (int)floorf((c.x - AG_PERTO) / 16.0f); bi <= (int)floorf((c.x + AG_PERTO) / 16.0f); bi++)         /* blocos de 16 m, e dentro deles os quadrados de 4 m */
+        for (bj = (int)floorf((c.z - AG_PERTO) / 16.0f); bj <= (int)floorf((c.z + AG_PERTO) / 16.0f); bj++) {
+            float x0 = (float)bi * 16.0f, z0 = (float)bj * 16.0f;
+            if (!r_sphere_in_view(v3(x0 + 8.0f, W_WATER, z0 + 8.0f), 11.4f) || !mapa_tem_agua(x0, z0, x0 + 16.0f, z0 + 16.0f)) continue;
+            for (i = bi * 8; i < bi * 8 + 8; i += 2)
+                for (j = bj * 8; j < bj * 8 + 8 && n < 640; j += 2) {
+                    float x = (float)(i + 1) * W_CELL, z = (float)(j + 1) * W_CELL;
+                    if (fabsf(x - c.x) > AG_PERTO || fabsf(z - c.z) > AG_PERTO || !r_sphere_in_view(v3(x, W_WATER, z), 2.9f) || !water_cell(i, j)) continue;
+                    cell[n][0] = (short)i; cell[n++][1] = (short)j;
+                }
         }
-    if (!cnt) return;
-    r_blend = 2;
-    for (layer = 0; layer < 2; layer++)
+    if (n) {
+        for (k = 0; k < n; k++) {              /* encostando na camera: pelo EE, que recorta (a VU1 largaria a face inteira) */
+            float x = (float)(cell[k][0] + 1) * W_CELL, z = (float)(cell[k][1] + 1) * W_CELL;
+            VV w[4];
+            if (fabsf(x - c.x) > 9.0f || fabsf(z - c.z) > 9.0f) continue;
+            for (q = 0; q < 4; q++) {
+                int a = cell[k][0] + qo[q][0], b = cell[k][1] + qo[q][1];
+                float px = (float)a * W_CELL, pz = (float)b * W_CELL;
+                Col g = colmix(water_col(W_WATER - grid_h(a, b), pz), ceu, agua_fres(px, pz, c) * 0.74f);
+                V3 p = r_to_view(v3(px, W_WATER, pz));
+                w[q].x = p.x; w[q].y = p.y; w[q].z = p.z; w[q].r = g.r; w[q].g = g.g; w[q].b = g.b; w[q].u = NO_MAR(z) ? pz * 0.16f + vel : px * 0.16f; w[q].v = NO_MAR(z) ? px * 0.16f : pz * 0.16f - vel;
+                r_vv_prep(&w[q]);
+            }
+            if (w[0].oc & w[1].oc & w[2].oc & w[3].oc) continue;
+            r_tri_view_tex(&w[0], &w[1], &w[2], TX_WATER);
+            r_tri_view_tex(&w[0], &w[2], &w[3], TX_WATER);
+        }
+        vu1_imm_begin(TX_WATER, floorf(c.x), W_WATER, floorf(c.z), 1.0f / 256.0f);
         for (k = 0; k < n; k++) {
-            VV q[4];
-            if (!vis[k]) continue;
-            i = cell[k][0]; j = cell[k][1];
-            refl_vertex(&q[0], (float)i * W_CELL, (float)j * W_CELL, cp, time, layer, sky);
-            refl_vertex(&q[1], (float)i * W_CELL, (float)(j + 2) * W_CELL, cp, time, layer, sky);
-            refl_vertex(&q[2], (float)(i + 2) * W_CELL, (float)(j + 2) * W_CELL, cp, time, layer, sky);
-            refl_vertex(&q[3], (float)(i + 2) * W_CELL, (float)j * W_CELL, cp, time, layer, sky);
-            r_tri_view_tex(&q[0], &q[1], &q[2], layer ? TX_CLOUDS : TX_NONE);
-            r_tri_view_tex(&q[0], &q[2], &q[3], layer ? TX_CLOUDS : TX_NONE);
+            int mar = NO_MAR((float)(cell[k][1] + 1) * W_CELL);
+            float u0 = floorf((float)cell[k][mar ? 1 : 0] * W_CELL * 0.16f), v0 = floorf((float)cell[k][mar ? 0 : 1] * W_CELL * 0.16f - vel);
+            if (fabsf((float)(cell[k][0] + 1) * W_CELL - c.x) <= 9.0f && fabsf((float)(cell[k][1] + 1) * W_CELL - c.z) <= 9.0f) continue;
+            for (q = 0; q < 4; q++) {
+                int a = cell[k][0] + qo[q][0], b = cell[k][1] + qo[q][1];
+                agua_vert((float)a * W_CELL, (float)b * W_CELL, c, W_WATER - grid_h(a, b), ceu, vel, u0, v0, mar);
+            }
         }
+        vu1_imm_end();
+    }
+    if (longe_agua()) {
+        static float cs[AG_SET + 1], sn[AG_SET + 1];
+        int nr = (int)(sizeof(anel) / sizeof(anel[0]));
+        unsigned char vis[AG_SET];                       /* setores no angulo da camera */
+        float V[12], fl;
+        r_view_matrix(V);
+        fl = sqrtf(V[8] * V[8] + V[10] * V[10]);
+        if (cs[0] == 0.0f) for (k = 0; k <= AG_SET; k++) { cs[k] = cosf((float)k * 6.2831853f / AG_SET); sn[k] = sinf((float)k * 6.2831853f / AG_SET); }
+        for (k = 0; k < AG_SET; k++) vis[k] = fl < 0.62f || (sn[k] + sn[k + 1]) * V[8] + (cs[k] + cs[k + 1]) * V[10] > 1.24f * fl;
+        for (i = 0; i + 1 < nr; i++) {
+            float r0 = anel[i], r1 = anel[i + 1], rm = (r0 + r1) * 0.5f, esc = i < 4 ? 0.16f : i < 6 ? 0.04f : 0.01f;
+            r_fog_at(rm);
+            vu1_imm_begin(TX_WATER, floorf(c.x), W_WATER, floorf(c.z), r1 < 120.0f ? 1.0f / 256.0f : r1 < 480.0f ? 1.0f / 64.0f : 1.0f / 8.0f);
+            for (k = 0; k < AG_SET; k++) {
+                float u0, v0;
+                int mar = NO_MAR(c.z + (cs[k] + cs[k + 1]) * 0.5f * rm);
+                if (!vis[k]) continue;
+                {   float ax = c.x + sn[k] * r0, bx = c.x + sn[k + 1] * r0, dx = c.x + sn[k] * r1, ex = c.x + sn[k + 1] * r1;
+                    float az = c.z + cs[k] * r0, bz = c.z + cs[k + 1] * r0, dz = c.z + cs[k] * r1, ez = c.z + cs[k + 1] * r1;
+                    if (!mapa_tem_agua(fminf(fminf(ax, bx), fminf(dx, ex)), fminf(fminf(az, bz), fminf(dz, ez)), fmaxf(fmaxf(ax, bx), fmaxf(dx, ex)), fmaxf(fmaxf(az, bz), fmaxf(dz, ez)))) continue; }
+                if (!r_sphere_in_view(v3(c.x + (sn[k] + sn[k + 1]) * 0.5f * rm, W_WATER, c.z + (cs[k] + cs[k + 1]) * 0.5f * rm), (r1 - r0) * 0.5f + r1 * 0.07f)) continue;
+                u0 = floorf((c.x + sn[k] * r0) * esc); v0 = floorf((c.z + cs[k] * r0) * esc);
+                if (mar) { float t = u0; u0 = v0; v0 = t; }
+                for (q = 0; q < 4; q++) {
+                    float r = q == 0 || q == 3 ? r0 : r1, x = c.x + sn[k + (q >= 2)] * r, z = c.z + cs[k + (q >= 2)] * r, f = r < 115.0f ? W_WATER - ground_height(x, z) : 4.0f;
+                    Col w = colmix(water_col(f, z), ceu, agua_fres(x, z, c) * 0.74f);
+                    if (mar) vu1_imm_vertex(x, W_WATER - 0.02f, z, w.r, w.g, w.b, clampf(z * esc + (i < 4 ? vel : 0.0f) - u0, -7.9f, 7.9f), clampf(x * esc - v0, -7.9f, 7.9f));
+                    else vu1_imm_vertex(x, W_WATER - 0.02f, z, w.r, w.g, w.b, clampf(x * esc - u0, -7.9f, 7.9f), clampf(z * esc - (i < 4 ? vel : 0.0f) - v0, -7.9f, 7.9f));
+                }
+            }
+            vu1_imm_end();
+        }
+        r_fog_at(0.0f);
+    }
+    r_blend = 2;
+    for (k = 0; k < n; k++) {
+        VV w[4];
+        float x = (float)(cell[k][0] + 1) * W_CELL, z = (float)(cell[k][1] + 1) * W_CELL;
+        if (dist2d(x, z, c.x, c.z) > 27.0f) continue;
+        { float az0 = atan2f(x - c.x, z - c.z); for (q = 0; q < 4; q++) refl_vertex(&w[q], (float)(cell[k][0] + qo[q][0]) * W_CELL, (float)(cell[k][1] + qo[q][1]) * W_CELL, c, time, az0); }
+        r_tri_view_tex(&w[0], &w[1], &w[2], TX_CLOUDS);
+        r_tri_view_tex(&w[0], &w[2], &w[3], TX_CLOUDS);
+    }
     r_blend = 0;
-}
-
-/* cordilheira ao longe: um anel de paredes na crista das montanhas da borda, na cor da neblina e sem limite
-   de distancia. O terreno de verdade so e desenhado ate ~50 m; sem isto, os pedacos de montanha cortados
-   apareciam como blocos retos contra o ceu */
-#define SKY_STEP 16.0f
-#define SKY_PER  64
-static float sky_pt[SKY_PER * 4][3];
-static void skyline_build(void)
-{
-    int s, k, n = 0;
-    for (s = 0; s < 4; s++)
-        for (k = 0; k < SKY_PER; k++) {
-            float t = WORLD_MIN + 3.0f + (float)k * ((WORLD_SIZE - 6.0f) / SKY_PER), x, z, nx, nz, e, top = -2.0f;
-            switch (s) {               /* volta no sentido anti-horario visto de cima */
-            case 0:  x = t;            z = WORLD_MIN + 3.0f; nx = 0;  nz = 1;  break;
-            case 1:  x = WORLD_MAX - 3.0f; z = t;            nx = -1; nz = 0;  break;
-            case 2:  x = WORLD_MAX + WORLD_MIN - t; z = WORLD_MAX - 3.0f; nx = 0;  nz = -1; break;
-            default: x = WORLD_MIN + 3.0f; z = WORLD_MAX + WORLD_MIN - t; nx = 1;  nz = 0;  break;
-            }
-            for (e = 0.0f; e <= 14.0f; e += 2.0f) {     /* a crista: o mais alto logo para dentro da borda */
-                float h = raw_height(x + nx * e, z + nz * e);   /* procedural: nao arrasta a janela */
-                if (h > top) top = h;
-            }
-            sky_pt[n][0] = x - nx * 4.0f;               /* um pouco para fora: nao briga com o terreno de perto */
-            sky_pt[n][1] = top - 1.0f;
-            sky_pt[n][2] = z - nz * 4.0f;
-            n++;
-        }
-}
-
-void world_draw_skyline(void)
-{
-    r_skyline((const float (*)[3])sky_pt, SKY_PER * 4, 40.0f);
 }
 
 /* sem capim na celula do ponto (u, v) de um objeto em (x, z) */
@@ -2629,18 +3040,22 @@ void world_init(void)
 {
     int i, k;
 
-    hgt_lut_init();
+    mapa_init();
     cell_order();
     road_init();
+    { float a, b; faz_y = 0.0f; a = base_height(FAZ_X, FAZ_Z); b = base_height(CAB_X, CAB_Z); faz_y = a; cab_y = b; }
     road_set_height(base_height, flat_ground);
+    ponte_init();
     beiras_init();
     n_nog = 0;
 
     /* arvores: uma malha por modelo, desenhada em cada lugar com a matriz da instancia */
     for (i = 0; i < TREE_NMODELS * 2; i++) {
-        const TreeLod *t = &tree_lods[i];
+        const TreeLod *t = TREE_LOD(i);
         tree_vu[i] = -1;
+        if ((i >= TM_TRIGO1 * 2 || i == TM_SAMAMBAIA1 * 2 + 1 || i == TM_SAMAMBAIA2 * 2 + 1) && (i & 1)) { tree_vu[i] = tree_vu[i - 1]; continue; }      /* chao: a mesma malha perto e longe */
         if (!vu1_ready() || !vu1_mesh_begin(t->nverts)) continue;
+        vu1_mesh_compact(0.0f, 0.0f, 0.0f, 1.0f / 2048.0f);
         for (k = 0; k < t->nverts; k++) {
             const float *v = t->v + k * 8;
             vu1_mesh_vertex_tex(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], t->tex[k / 3]);
@@ -2648,11 +3063,11 @@ void world_init(void)
         tree_vu[i] = vu1_mesh_end();
     }
     for (i = 0; i < PM_COUNT * 2; i++) {        /* as versoes de longe ficam sempre na memoria */
-        prop_vu[i] = i & 1 ? prop_mesh(&prop_lods[i]) : -1;
+        prop_vu[i] = i & 1 || i == PM_CASTELO * 2 ? prop_mesh(i) : -1;
         prop_lit[i] = 1;
     }
 
-    w_nobjs = 0;
+    w_nobjs = 0; n_fixas = 0;
 
     /* vila */
     village_houses(VILLAGE_X, VILLAGE_Z, PM_HOUSE, PM_HOUSE3, PM_HOUSE2, PM_HOUSE2, 8);
@@ -2670,7 +3085,7 @@ void world_init(void)
         p = world_house_point(2, 1.9f, 4.4f);
         add_prop(PM_STALL, p.x, p.z, b.yaw, 1.0f);
     }
-    add_prop(PM_WELL, VILLAGE_X, VILLAGE_Z, 0.3f, 1.0f);
+    add_prop(PM_POCO, VILLAGE_X, VILLAGE_Z, 0.3f, 0.86f);
     {   /* taverna: esteios do alpendre e chamine tambem barram a passagem; mesas e barris */
         Obj t = *add_prop(PM_TAVERN, TAVERN_X, TAVERN_Z, PI_F, 1.0f);
         V3 p = obj_point(&t, 1.72f, 0.0f, 4.46f); add_block(p.x, p.z, 0.17f);
@@ -2682,17 +3097,19 @@ void world_init(void)
     add_prop(PM_BARREL, TAVERN_X - 5.5f, TAVERN_Z - 3.6f, 0.0f, 1.0f);
     add_prop(PM_BARREL, TAVERN_X - 4.6f, TAVERN_Z - 3.7f, 1.0f, 1.0f);
     add_prop(PM_BARREL, TAVERN_X + 5.5f, TAVERN_Z - 2.9f, 0.4f, 1.0f);
-    {   /* as outras vilas: as mesmas casas em outra ordem e espelhadas */
-        static const unsigned char ordem[3][5] = {
-            { PM_HOUSE, PM_HOUSE, PM_HOUSE2, PM_HOUSE3, 2 }, { PM_HOUSE3, PM_HOUSE3, PM_HOUSE, PM_HOUSE2, 2 }, { PM_HOUSE2, PM_HOUSE2, PM_HOUSE, PM_HOUSE3, 10 } };
-        for (i = 1; i < 4; i++) {
-            const unsigned char *h = ordem[i - 1];
-            float vx = vilas[i][0], vz = vilas[i][1];
-            village_houses(vx, vz, h[0], h[1], h[2], h[3], h[4]);
-            add_prop(PM_WELL, vx, vz, 0.3f, 1.0f);
-            add_prop(PM_CRATE, vx - 3.4f, vz + 2.6f, 0.4f, 1.0f);
-            add_prop(PM_BARREL, vx + 4.0f, vz - 2.0f, 0.0f, 1.0f);
-        }
+    /* as outras vilas, cada uma com o seu jeito: cabanas de toras em Freixal, casas de palha em Ventoalto e de tabua em Brumafunda */
+    {
+        float x = vilas[1][0], z = vilas[1][1];
+        add_prop(PM_CABANA, x - 8.0f, z - 8.0f, 0.35f, 1.0f); add_prop(PM_CABANA2, x + 8.0f, z - 7.8f, -0.45f, 1.0f)->mir = -1.0f;
+        add_prop(PM_CABANA2, x - 8.4f, z + 8.0f, PI_F - 0.45f, 1.0f); add_prop(PM_CABANA, x + 8.2f, z + 8.6f, PI_F + 0.40f, 1.0f)->mir = -1.0f;
+        village_houses(vilas[2][0], vilas[2][1], PM_CASA_BAIXA, PM_CASA_BAIXA, PM_CASA_BAIXA, PM_CASA_BAIXA, 6);
+        village_houses(vilas[3][0], vilas[3][1], PM_CASA_PRAIA, PM_CASA_PRAIA, PM_CASA_PRAIA, PM_CASA_PRAIA, 9);
+    }
+    for (i = 1; i < 4; i++) {
+        float vx = vilas[i][0], vz = vilas[i][1];
+        add_prop(PM_POCO, vx, vz, 0.3f + 0.5f * (float)i, 0.86f);
+        add_prop(PM_CRATE, vx - 3.4f, vz + 2.6f, 0.4f, 1.0f);
+        add_prop(PM_BARREL, vx + 4.0f, vz - 2.0f, 0.0f, 1.0f);
     }
     nmounds = 0;
     cemetery_build();
@@ -2700,71 +3117,97 @@ void world_init(void)
     /* nem capim nascendo dentro das covas e do tumulo do chefe */
     for (k = 0; k < nmounds; k++) for (i = 0; i < 9; i++) no_grass(mounds[k].x, mounds[k].z, mounds[k].c, mounds[k].s, (i % 3 - 1) * 0.45f, (i / 3 - 1) * 0.95f);
     { V3 t; float a; world_boss_tomb(&t, &a); for (i = 0; i < 25; i++) no_grass(t.x, t.z, cosf(a), sinf(a), (i % 5 - 2) * 0.55f, (i / 5 - 2) * 0.85f); }
-    add_prop(PM_FENCE, VILLAGE_X - 12.0f, VILLAGE_Z - 5.4f, PI_F * 0.5f, 1.0f);
-    add_prop(PM_FENCE, VILLAGE_X - 12.0f, VILLAGE_Z + 5.4f, PI_F * 0.5f, 1.0f);
-    add_prop(PM_FENCE, VILLAGE_X - 12.0f, VILLAGE_Z + 9.4f, PI_F * 0.5f, 1.0f);
+    add_prop(PM_CERCA1, VILLAGE_X - 12.0f, VILLAGE_Z - 5.4f, PI_F * -0.5f, 1.0f);
+    add_prop(PM_CERCA1, VILLAGE_X - 12.0f, VILLAGE_Z + 5.4f, PI_F * -0.5f, 1.0f);
+    add_prop(PM_CERCA1, VILLAGE_X - 12.0f, VILLAGE_Z + 9.4f, PI_F * -0.5f, 1.0f);
     add_obj(OB_STUMP, VILLAGE_X + 3.0f, VILLAGE_Z + 3.5f, 0.0f, 1.0f);
     add_prop(PM_CRATE, VILLAGE_X - 2.9f, VILLAGE_Z - 7.6f, 0.3f, 1.0f);
     add_prop(PM_CRATE, VILLAGE_X - 1.9f, VILLAGE_Z - 7.9f, 0.9f, 0.8f);
     add_prop(PM_CRATE, VILLAGE_X + 11.3f, VILLAGE_Z + 5.4f, -0.4f, 1.0f);
 
-    /* pedras */
-    rng_state = 777u;
-    for (k = 0; k < 3200 && w_nobjs < 200; k++) {
-        float x = 8.0f + frand() * 1000.0f, z = 8.0f + frand() * 1000.0f, s = 0.6f + frand() * 1.0f;
-        float h = world_height(x, z);
-        if (dist2d(x, z, VILLAGE_X, VILLAGE_Z) < 16.0f) continue;
-        if (dist2d(x, z, CEM_X, CEM_Z) < 19.0f) continue;
-        if (road_dist(x, z) < 3.0f || h < W_WATER + 0.3f) continue;
-        if (!spot_free(x, z, s)) continue;
-        add_obj(OB_ROCK, x, z, frand() * 6.28f, s);
-        w_objs[w_nobjs - 1].model = TM_ROCK1 + (k % 3);
+    vilas_monta();
+    lugares_monta();
+#ifdef HOST_BUILD
+    if (getenv("OBJLISTA")) for (i = 0; i < w_nobjs; i++) {      /* para conferir se nada ficou um em cima do outro */
+        const Obj *o = &w_objs[i];
+        int casa = !nature(o->type) && !(o->type == OB_BLOCK) && !(o->type == OB_FIRE);
+        fprintf(stderr, "obj %d tipo %d modelo %d x %.2f z %.2f giro %.3f esc %.2f raio %.2f hx %.2f hz %.2f alt %.2f chao %.2f estrada %.1f\n", i, o->type, o->model, o->x, o->z, o->yaw, o->s, o->radius, casa ? prop_info[o->model].hx * o->s : 0.0f,
+                casa ? prop_info[o->model].hz * o->s : 0.0f, o->y, ground_height(o->x, o->z), road_dist(o->x, o->z));
     }
+    if (getenv("OBJLISTA")) fprintf(stderr, "%d objetos, %d arvores postas a mao\n", w_nobjs, n_fixas);
+#endif
 
     list_lamps();
-    skyline_build();
+#ifdef HOST_BUILD
+    if (getenv("OBJLISTA")) fprintf(stderr, "%d lampioes de %d\n", nlamps, MAX_LAMPS);
+#endif
+    longe_init();
     proc_cache_ready = 1;   /* objetos e locais prontos: os valores procedurais nao mudam mais */
     win_ensure(VILLAGE_X, VILLAGE_Z);   /* a janela nasce em Pedrafria, ja com vegetacao e sombra */
 
 }
 
 /* capim perto da camera: cada celula e uma malha de 2 x 2 m, inclinada no plano do terreno */
-#define CLUTTER_R 11.0f
+#define CLUTTER_R 14.0f
+#define TRIGO_R   21.0f
 void world_draw_clutter(void)
 {
     V3 cp = r_cam_pos();
-    int i0 = (int)floorf((cp.x - CLUTTER_R) / W_CELL), i1 = (int)floorf((cp.x + CLUTTER_R) / W_CELL);
-    int j0 = (int)floorf((cp.z - CLUTTER_R) / W_CELL), j1 = (int)floorf((cp.z + CLUTTER_R) / W_CELL), i, j;
-    float V[12];
+    float V[12], raio = trigo_perto(cp.x, cp.z) ? TRIGO_R : CLUTTER_R;
+    int i0 = (int)floorf((cp.x - raio) / W_CELL), i1 = (int)floorf((cp.x + raio) / W_CELL);
+    int j0 = (int)floorf((cp.z - raio) / W_CELL), j1 = (int)floorf((cp.z + raio) / W_CELL), i, j;
     r_view_matrix(V);
     for (i = i0; i <= i1; i++)
         for (j = j0; j <= j1; j++) {
-            int cl = (hash2(i * 7 + 1, j * 13 + 3) > 0.45f && grid_cell_tex(i, j) == TX_GRASS) ? 1 + (int)(hash2(i, j) * 4.0f) + ((i + j) & 3) * 16 : 0, idx, vu, rot, a, b;
-            float bx = ((float)i + 0.5f) * W_CELL, bz = ((float)j + 0.5f) * W_CELL, by, sx, sz, c, sn;
+            int cl, idx, vu, rot, a, b;
+            float alt, bx = ((float)i + 0.5f) * W_CELL, bz = ((float)j + 0.5f) * W_CELL, by, sx, sz, c, sn, dq = dist2d(bx, bz, cp.x, cp.z);
             float M[12], MV[12];
             const TreeLod *t;
-            if (!cl || dist2d(bx, bz, cp.x, cp.z) > CLUTTER_R) continue;
+            if (dq > raio) continue;
+            if (V[8] * V[8] + V[10] * V[10] > 0.55f) {       /* antes de tudo, o que nem esta na frente da camera */
+                float zc = (bx - cp.x) * V[8] + (bz - cp.z) * V[10], xc = (bx - cp.x) * V[0] + (bz - cp.z) * V[2];
+                if (zc < -2.6f || fabsf(xc) > zc * 0.80f + 3.4f) continue;
+            }
+            if (raio > CLUTTER_R && trigo_cell(i, j)) cl = TM_TRIGO1 + ((i ^ j) & 1);
+            else if (dq > CLUTTER_R || grid_cell_tex(i, j) != TX_GRASS) continue;
+            else {
+                float fl = florido(bx, bz), h1 = hash2(i * 7 + 1, j * 13 + 3);
+                if (h1 < fl * 0.9f) cl = TM_FLOR1 + (h1 > fl * 0.5f);
+                else if (h1 > 0.16f) {                        /* na mata, samambaias; no campo, capim com uma flor ou outra */
+                    float h2 = hash2(i, j);
+                    if (forest_density(bx, bz) > 0.55f) cl = h2 < 0.45f ? TM_SAMAMBAIA1 + (h2 < 0.2f) : TM_CAPIM1 + (h2 > 0.72f);
+                    else cl = TM_CAPIM1 + (int)(h2 * 2.99f);
+                } else continue;
+            }
+            alt = 1.0f;
+            if (cl != TM_TRIGO1 && cl != TM_TRIGO2) {     /* capim alto na beira do rio e no campo de flores */
+                float w, d = mapa_rio(bx, bz, &w);
+                if (d < w + 9.0f) alt = 1.0f + 0.9f * smooth(w + 8.0f, w + 2.0f, d);
+                else if (cl == TM_FLOR1 || cl == TM_FLOR2) alt = 1.35f;
+            }
+            rot = (i + j) & 3;
             by = (grid_h(i, j) + grid_h(i + 1, j) + grid_h(i, j + 1) + grid_h(i + 1, j + 1)) * 0.25f;
-            if (!r_sphere_visible(v3(bx, by + 0.3f, bz), 1.6f)) continue;
-            idx = (TM_GRASS1 + (cl & 15) - 1) * 2;
-            t = &tree_lods[idx];
+            if (!r_sphere_in_view(v3(bx, by + 0.3f, bz), 1.6f)) continue;
+            idx = cl * 2;
+            t = TREE_LOD(idx);
             vu = tree_vu[idx];
             sx = (grid_h(i + 1, j) + grid_h(i + 1, j + 1) - grid_h(i, j) - grid_h(i, j + 1)) / (2.0f * W_CELL);
             sz = (grid_h(i, j + 1) + grid_h(i + 1, j + 1) - grid_h(i, j) - grid_h(i + 1, j)) / (2.0f * W_CELL);
-            rot = cl >> 4;
             c = rot == 0 ? 1.0f : rot == 2 ? -1.0f : 0.0f;
             sn = rot == 1 ? 1.0f : rot == 3 ? -1.0f : 0.0f;
             /* local -> giro em y -> deslocado; a altura segue a inclinacao (sx, sz) do terreno */
             M[0] = c;              M[1] = 0; M[2] = sn;             M[3] = bx;
-            M[4] = sx * c - sz * sn; M[5] = 1; M[6] = sx * sn + sz * c; M[7] = by;
+            M[4] = sx * c - sz * sn; M[5] = alt; M[6] = sx * sn + sz * c; M[7] = by;
             M[8] = -sn;            M[9] = 0; M[10] = c;             M[11] = bz;
             if (vu1_active() && vu >= 0) {
                 for (a = 0; a < 3; a++)
                     for (b = 0; b < 4; b++)
                         MV[a * 4 + b] = V[a * 4] * M[b] + V[a * 4 + 1] * M[4 + b] + V[a * 4 + 2] * M[8 + b] +
                                         (b == 3 ? V[a * 4 + 3] : 0.0f);
+                Col gc = grid_col(i, j);                      /* a cor do chao ali, para o tufo nao parecer colado */
+                float am = cl == TM_TRIGO1 || cl == TM_TRIGO2 ? 0.0f : (cl == TM_FLOR1 || cl == TM_FLOR2 ? 0.06f : 0.30f) + 0.42f * smooth(6.0f, 14.0f, dq);
                 if (r_view_dist(v3(bx, by, bz)) > 3.2f) {
-                    vu1_begin_skinned((const float (*)[12])MV, 1, 0.0f, 0, 0, 0, 0);
+                    vu1_begin_skinned((const float (*)[12])MV, 1, 0.0f, gc.r, gc.g, gc.b, am);
                     vu1_draw_skinned(vu);
                     continue;
                 }
@@ -2775,14 +3218,14 @@ void world_draw_clutter(void)
                             const float *sp = vu1_batch_sphere(vu, bb);
                             float vx, vy, vz, r = sp[3] * 1.2f;
                             float wx = M[0] * sp[0] + M[2] * sp[2] + M[3];
-                            float wy = M[4] * sp[0] + sp[1] + M[6] * sp[2] + M[7];
+                            float wy = M[4] * sp[0] + alt * sp[1] + M[6] * sp[2] + M[7];
                             float wz = M[8] * sp[0] + M[10] * sp[2] + M[11];
                             vx = V[0] * wx + V[1] * wy + V[2] * wz + V[3];
                             vy = V[4] * wx + V[5] * wy + V[6] * wz + V[7];
                             vz = V[8] * wx + V[9] * wy + V[10] * wz + V[11];
                             if (vz - r <= R_NEAR * 1.6f) continue;
                             if (fabsf(vx) + r > 3.6f * (vz - r) || fabsf(vy) + r > 3.6f * (vz - r)) continue;
-                            if (!begun) { vu1_begin_skinned((const float (*)[12])MV, 1, 0.0f, 0, 0, 0, 0); begun = 1; }
+                            if (!begun) { vu1_begin_skinned((const float (*)[12])MV, 1, 0.0f, gc.r, gc.g, gc.b, am); begun = 1; }
                             vu1_draw_batch(vu, bb);
                         }
                         continue;
@@ -2795,7 +3238,7 @@ void world_draw_clutter(void)
                 int q;
                 for (q = 0; q < 3; q++) {
                     const float *v = t->v + (a + q) * 8;
-                    V3 p = r_to_view(v3(M[0] * v[0] + M[2] * v[2] + M[3], M[4] * v[0] + v[1] + M[6] * v[2] + M[7],
+                    V3 p = r_to_view(v3(M[0] * v[0] + M[2] * v[2] + M[3], M[4] * v[0] + alt * v[1] + M[6] * v[2] + M[7],
                                         M[8] * v[0] + M[10] * v[2] + M[11]));
                     vv[q].x = p.x; vv[q].y = p.y; vv[q].z = p.z;
                     vv[q].r = v[3]; vv[q].g = v[4]; vv[q].b = v[5];
@@ -2808,6 +3251,18 @@ void world_draw_clutter(void)
 }
 
 /* ---------- colisao ---------- */
+
+static const float pedra_raio[8] = { 1.35f, 1.30f, 1.05f, 1.70f, 1.45f, 1.45f, 1.00f, 1.60f };     /* colisao das formacoes, escala 1 */
+/* raio de colisao de uma planta (0 = nao segura) */
+static float plant_radius(const Plant *p)
+{
+    float sc = (float)p->s / 128.0f;
+    if (p->flags & 1) return 0.42f * sc;
+    if (!(p->flags & 2)) return 0.0f;
+    if (p->model >= TM_SEIXO1) return 0.0f;                                         /* baixas: da para passar por cima */
+    if (p->model >= TM_PEDRA1) return pedra_raio[p->model - TM_PEDRA1] * sc;
+    return sc > 0.5f ? 0.72f * sc : 0.0f;
+}
 
 static int push_circle(float *x, float *z, float r, float cx, float cz, float cr)
 {
@@ -2850,39 +3305,70 @@ V3 world_house_point(int n, float lx, float lz)
 
 float world_house_yaw(int n) { return w_objs[n].yaw; }
 
+/* bau (0 cintas de ferro, 1 nordico com cabecas de dragao, 2 latao): base e tampa em w_objs. Devolve a tampa, para world_chest_open */
+int world_chest(int est, float x, float z, float yaw)
+{
+    static const float hb[3] = { 0.46f, 0.52f, 0.44f };      /* altura da dobradica */
+    Obj *o = add_prop(PM_BAU_FERRO + est * 2, x, z, yaw, 1.0f), *t;
+    o->y += 0.02f;
+    t = new_obj(OB_PROP, x - sinf(yaw) * 0.35f, z - cosf(yaw) * 0.35f, yaw - PI_F * 0.5f, 1.0f, PM_BAU_FERRO_T + est * 2, 0.0f);
+    t->y = o->y + hb[est];
+    return (int)(t - w_objs);
+}
+void world_chest_open(int i, float t) { if (i > 0 && i < w_nobjs) w_objs[i].tilt = 1.9f * t; }
+
+/* o ponto esta dentro de uma parede, casa, cerca ou bau? (flechas) */
+int world_solid(float x, float y, float z)
+{
+    int i;
+    for (i = 0; i < w_nobjs; i++) {
+        const Obj *o = &w_objs[i];
+        const PropInfo *p;
+        float dx = x - o->x, dz = z - o->z, top;
+        if (fabsf(dx) > 9.5f || fabsf(dz) > 9.5f || nature(o->type) || o->type == OB_BLOCK || o->type == OB_FIRE) continue;
+        p = &prop_info[o->model];
+        if (p->hx <= 0.0f) continue;
+        top = (p->camtop > 0.0f ? p->camtop : 0.85f) * o->s;
+        if (y > o->y + top || y < o->y - 1.0f) continue;
+        if (p->hz > 0.0f) {
+            float c = cosf(o->yaw), s = sinf(o->yaw);
+            if (fabsf(dx * c - dz * s) < p->hx * o->s && fabsf(dx * s + dz * c) < p->hz * o->s) return 1;
+        } else if (dx * dx + dz * dz < p->hx * p->hx * o->s * o->s) return 1;
+    }
+    return 0;
+}
+
 int world_collide(float *x, float *z, float r)
 {
     int i, hit = 0;
     for (i = 0; i < w_nobjs; i++) {
         const Obj *o = &w_objs[i];
-        if (fabsf(*x - o->x) > 7.0f || fabsf(*z - o->z) > 7.0f) continue;
+        if (fabsf(*x - o->x) > 9.5f || fabsf(*z - o->z) > 9.5f) continue;
         if (!nature(o->type) && o->type != OB_BLOCK && o->type != OB_FIRE && prop_info[o->model].hz > 0.0f)
             hit |= push_obb(x, z, r, o, prop_info[o->model].hx * o->s, prop_info[o->model].hz * o->s);
         else if (o->radius > 0.0f) hit |= push_circle(x, z, r, o->x, o->z, o->radius);
     }
-    if (win_ready) {   /* troncos das arvores (grade da vegetacao da janela) */
-        int i0 = (int)floorf((*x - 2.0f - win_ox) / PG_CELL), i1 = (int)floorf((*x + 2.0f - win_ox) / PG_CELL);
-        int j0 = (int)floorf((*z - 2.0f - win_oz) / PG_CELL), j1 = (int)floorf((*z + 2.0f - win_oz) / PG_CELL), j, k;
+    if (win_ready) {   /* troncos das arvores e pedras (grade da vegetacao da janela) */
+        int i0 = (int)floorf((*x - 3.4f - win_ox) / PG_CELL), i1 = (int)floorf((*x + 3.4f - win_ox) / PG_CELL);
+        int j0 = (int)floorf((*z - 3.4f - win_oz) / PG_CELL), j1 = (int)floorf((*z + 3.4f - win_oz) / PG_CELL), j, k;
         if (i0 < 0) i0 = 0;
         if (j0 < 0) j0 = 0;
         if (i1 > WIN_CHUNKS - 1) i1 = WIN_CHUNKS - 1;
         if (j1 > WIN_CHUNKS - 1) j1 = WIN_CHUNKS - 1;
-        for (i = i0; i <= i1; i++)
-            for (j = j0; j <= j1; j++)
-                for (k = win_pg_start[i * WIN_CHUNKS + j]; k < win_pg_start[i * WIN_CHUNKS + j + 1]; k++) {
+        for (i = i0; i <= i1 + 1; i++)
+            for (j = j0; j <= j1; j++) {
+                int k0, k1;
+                if (i > i1) { if (j > j0) break; k0 = win_plants_sorted; k1 = win_nplants; }        /* por fim, a faixa ainda gerando */
+                else { k0 = win_pg_start[i * WIN_CHUNKS + j]; k1 = win_pg_start[i * WIN_CHUNKS + j + 1]; }
+                for (k = k0; k < k1; k++) {
                     const Plant *p = &win_plants[k];
-                    float px = win_ox + (float)p->x / 64.0f, pz = win_oz + (float)p->z / 64.0f;
-                    if (!(p->flags & 1) || fabsf(px - *x) > 2.0f || fabsf(pz - *z) > 2.0f) continue;
-                    hit |= push_circle(x, z, r, px, pz, 0.4f * (float)p->s / 128.0f);
+                    float px, pz, pr;
+                    if (!(p->flags & 3)) continue;
+                    px = win_ox + (float)p->x / 64.0f; pz = win_oz + (float)p->z / 64.0f;
+                    if (fabsf(px - *x) > 3.4f || fabsf(pz - *z) > 3.4f || (pr = plant_radius(p)) <= 0.0f) continue;
+                    hit |= push_circle(x, z, r, px, pz, pr);
                 }
-        for (k = win_plants_sorted; k < win_nplants; k++) {   /* faixa ainda gerando */
-            const Plant *p = &win_plants[k];
-            float px, pz;
-            if (!(p->flags & 1)) continue;
-            px = win_ox + (float)p->x / 64.0f; pz = win_oz + (float)p->z / 64.0f;
-            if (fabsf(px - *x) > 2.0f || fabsf(pz - *z) > 2.0f) continue;
-            hit |= push_circle(x, z, r, px, pz, 0.4f * (float)p->s / 128.0f);
-        }
+            }
     }
     return hit;
 }
@@ -2995,7 +3481,7 @@ static int batch_back(int mesh, int b, const float *MV, int mir)
 
 /* um lote de cenario que encosta na camera (MV = modelo -> camera): a VU1 desenha as faces que estao todas na frente e o EE so as
    que ela larga, recortadas */
-static void near_batch(int mesh, int b, const float *MV, int mir, int *begun)
+static void near_batch(int mesh, int b, const float *MV, int mir, int *begun, int chao)
 {
     static VV vv[60];
     static unsigned char fora[60];
@@ -3010,7 +3496,7 @@ static void near_batch(int mesh, int b, const float *MV, int mir, int *begun)
         nf += fora[i];
     }
     if (nf < n) {
-        if (!*begun) { vu1_begin_skinned((const float (*)[12])MV, 1, 0.0f, 0, 0, 0, 0); *begun = 1; }
+        if (!*begun) { if (chao) vu1_begin_static(); else vu1_begin_skinned((const float (*)[12])MV, 1, 0.0f, 0, 0, 0, 0); *begun = 1; }
         vu1_draw_batch(mesh, b);
     }
     if (!nf) return;
@@ -3071,36 +3557,102 @@ static void emit_ee(const GVert *q, int n, int tex)
     if (n == 4) r_tri_view_tex(&vv[0], &vv[2], &vv[3], tex);
 }
 
-void world_draw_terrain(void)
+/* o que o terreno de longe precisa daqui (longe.h) */
+float world_grid_h(int i, int j) { return grid_h(i, j); }
+Col world_look(float x, float z, float h, V3 n, int *tex) { return colscale(ground_look(x, z, h, n, tex), sun_light(n)); }
+float world_mata(float x, float z) { return forest_density(x, z); }
+float world_pinho(float x, float z) { return mapa_grade(mapa_pinho, x, z); }
+#define PED0 ((int)(WORLD_MIN / (CHUNK * W_CELL)))      /* pedaco do canto do mundo */
+int world_tem_praca(float x0, float z0, float S)
+{
+    int i;
+    for (i = 0; i < 4; i++) {
+        float x = vilas[i][0], z = vilas[i][1], dx = x < x0 ? x0 - x : x > x0 + S ? x - x0 - S : 0.0f, dz = z < z0 ? z0 - z : z > z0 + S ? z - z0 - S : 0.0f;
+        if (dx * dx + dz * dz < 9.0f * 9.0f) return 1;
+    }
+    return 0;
+}
+int world_ped_pronto(int gi, int gj)
+{
+    int ci, cj;
+    if (!win_ready || !vu1_active()) return 0;
+    ci = gi + PED0 - (int)(win_ox / (CHUNK * W_CELL)); cj = gj + PED0 - (int)(win_oz / (CHUNK * W_CELL));
+    return ci >= 0 && cj >= 0 && ci < WIN_CHUNKS && cj < WIN_CHUNKS && win_vu[ci][cj] >= 0;
+}
+
+/* um pedaco inteiro pelo EE: so sem a VU1 */
+static void ped_ee(int gci, int gcj, const float *V, int nlights, float linv, float dc)
 {
     static VV vv[CHUNK + 1][CHUNK + 1];
-    float V[12];
-    int ci, cj, a, b, miss = 0, vmiss = 0, bi[2] = { -1, -1 }, bj[2] = { -1, -1 };
-    int vi[2] = { -1, -1 }, vj[2] = { -1, -1 };
-    float bd[2] = { 1e9f, 1e9f }, vd[2] = { 1e9f, 1e9f }, ch_r;
-    V3 cp0 = r_cam_pos();
-    int nlights = r_light_count();
-    float linv = inv_night();
     static const V3 up_n = { 0.0f, 1.0f, 0.0f };
+    int a, b;
+    for (a = 0; a <= CHUNK; a++)
+        for (b = 0; b <= CHUNK; b++) {
+            int i = gci * CHUNK + a, j = gcj * CHUNK + b;
+            VV *v = &vv[a][b];
+            Col cc = grid_col(i, j);
+            view_pt(v, V, (float)i * W_CELL, grid_h(i, j), (float)j * W_CELL);
+            v->r = cc.r; v->g = cc.g; v->b = cc.b;
+            if (nlights) {        /* fogueiras: luz somada depois da tinta da noite (por isso o linv) */
+                float lt[3];
+                r_light_point(v3((float)i * W_CELL, grid_h(i, j), (float)j * W_CELL), &up_n, lt);
+                v->r += lt[0] * linv; v->g += lt[1] * linv; v->b += lt[2] * linv;
+            }
+            v->u = (float)i * W_CELL * T_UV; v->v = (float)j * W_CELL * T_UV;
+            r_vv_prep(v);
+        }
+    for (a = 0; a < CHUNK; a++)
+        for (b = 0; b < CHUNK; b++) {
+            int i = gci * CHUNK + a, j = gcj * CHUNK + b, t, tex;
+            if (vv[a][b].oc & vv[a + 1][b].oc & vv[a][b + 1].oc & vv[a + 1][b + 1].oc) continue;
+            tex = grid_cell_tex(i, j);
+            if (tex == VT_LISO) tex = TX_GRASS;
+            for (t = 0; t < 2; t++) {
+                VV q[3];
+                float suv[3][2];
+                int k;
+                for (k = 0; k < 3; k++) q[k] = vv[a + ter_tri[t * 3 + k][0]][b + ter_tri[t * 3 + k][1]];
+                if (steep_uv(i, j, t, suv)) for (k = 0; k < 3; k++) { q[k].u = suv[k][0]; q[k].v = suv[k][1]; r_vv_prep(&q[k]); }
+                r_tri_view_tex(&q[0], &q[1], &q[2], tex);
+            }
+        }
+    chunk_plaza(gci, gcj, dc < 34.0f, emit_ee);
+    chunk_camp(gci, gcj, dc < 34.0f, emit_ee);
+    chunk_roads(gci, gcj, dc < 34.0f, emit_ee);
+}
+
+/* monta a malha do pedaco (ci, cj) da janela; 0 = falta a segunda passada (pedaco pesado) ou nao coube */
+static int ped_monta(int ci, int cj)
+{
+    win_vu[ci][cj] = build_chunk((int)(win_ox / (CHUNK * W_CELL)) + ci, (int)(win_oz / (CHUNK * W_CELL)) + cj);
+    if (win_vu[ci][cj] >= 0) { if (mesh_lamp > 1.0f) win_ch_lamp[ci][cj] = 1; return 1; }
+    if (pre_ci < 0) ch_fail_pending = 1;
+    return 0;
+}
+
+void world_draw_terrain(void)
+{
+    float V[12], bd[2] = { 1e9f, 1e9f }, ch_r;
+    int ci, cj, a, miss = 0, bi[2] = { -1, -1 }, bj[2] = { -1, -1 }, wci, wcj, salto = 0;
+    V3 cp0 = r_cam_pos();
+    int nlights = r_light_count(), vu = vu1_active();
+    float linv = inv_night();
+    static V3 antes;
+    static int comecou;
 #ifdef HOST_BUILD
-    double dbg_t0 = ter_now(), dbg_ensure = 0, dbg_build = 0;
-    long dbg_vc0 = dbg_vert_color, dbg_qh0 = dbg_qheight, dbg_ee0 = ter_ee;
+    double dbg_t0 = ter_now(), dbg_ensure = 0, dbg_build = 0, dbg_esc = 0;
+    long dbg_vc0 = dbg_vert_color, dbg_qh0 = dbg_qheight;
     dbg_frame_no++; dbg_gen_verts_frame = dbg_gen_checks_frame = dbg_finish_frame = 0;
 #endif
     r_view_matrix(V);
     memcpy(ee_V, V, sizeof(V));
     ee_linv = linv;
     ee_lampk = world_lamp_k() * linv;
-    {   /* ate onde o chao vai pela VU1: com folga, tudo o que aparece (leva ~1,2 MB); com a memoria apertada (ou uma malha que nao
-           coube) o chao de longe e o primeiro a ceder o lugar, aos poucos. O que fica de fora o EE desenha, bem mais devagar */
+    {   /* ate onde o chao vai em pedacos de 16 m (com o capim, as estradas e as pracas de verdade): com a memoria apertada ele cede o
+           lugar aos poucos, e os quadrados do terreno de longe (longe.c) tapam o que faltar. No host mb = 0 (sem medida): nao encolhe */
         static float raio = CH_FAR_R;
         static int hold;
         float mb = plat_free_mb();
-        /* Antes qualquer malha que nao coubesse (um animal, uma roupa) encolhia o raio 8 m e ele so
-           voltava com 1,9 MB livres: com os animais cheios sobravam 1,6 MB, o raio ficava no minimo e
-           o terreno de 30-56 m caia para o EE todo quadro (TER 23 ms na praca). Agora so encolhe se um
-           pedaco de terreno nao couber ou a memoria apertar de verdade (<1,05 MB), e volta a crescer
-           devagar ja com 1,35 MB livres, ate o equilibrio. No host mb = 0 (sem medida): nao encolhe. */
         if (ch_fail_pending) { ch_fail_pending = 0; raio -= 4.0f; hold = 180; }
         else if (mb > 0.0f && mb < 1.05f) { raio -= 0.5f; hold = 300; }
         else if (hold > 0) hold--;
@@ -3121,221 +3673,131 @@ void world_draw_terrain(void)
 #ifdef HOST_BUILD
     { double t0_ = ter_now(), dt_; win_ensure(cp0.x, cp0.z); dt_ = ter_now() - t0_; dbg_ensure = dt_; ter_ensure_ms += dt_; if (dt_ > ter_ensure_max) ter_ensure_max = dt_; }
 #else
-    win_ensure(cp0.x, cp0.z);   /* a janela e o terreno inteiro, em qualquer lugar do mundo */
+    win_ensure(cp0.x, cp0.z);   /* a janela com as alturas e as plantas em volta da camera */
 #endif
     terrain_lights();
-    {   int wci = (int)floorf((cp0.x - win_ox) / (CHUNK * W_CELL));
-        int wcj = (int)floorf((cp0.z - win_oz) / (CHUNK * W_CELL));
-        static int wpci = -99, wpcj = -99;
-        /* salto (acordar na vila, carregar o jogo salvo): solta as malhas do lugar antigo */
-        if (wci - wpci > 1 || wpci - wci > 1 || wcj - wpcj > 1 || wpcj - wcj > 1)
-            for (ci = 0; ci < WIN_CHUNKS; ci++)
-                for (cj = 0; cj < WIN_CHUNKS; cj++)
-                    if (win_vu[ci][cj] >= 0 && (ci < wci - 6 || ci > wci + 6 || cj < wcj - 6 || cj > wcj + 6)) {
-                        vu1_mesh_free(win_vu[ci][cj]); win_vu[ci][cj] = -1;
-                        if (win_wvu[ci][cj] >= 0) { vu1_mesh_free(win_wvu[ci][cj]); win_wvu[ci][cj] = -1; }
-                    }
-        wpci = wci; wpcj = wcj;
-        for (ci = wci - 6 < 0 ? 0 : wci - 6; ci < WIN_CHUNKS && ci <= wci + 6; ci++)
-            for (cj = wcj - 6 < 0 ? 0 : wcj - 6; cj < WIN_CHUNKS && cj <= wcj + 6; cj++) {
-                int gci = (int)(win_ox / (CHUNK * W_CELL)) + ci;
-                int gcj = (int)(win_oz / (CHUNK * W_CELL)) + cj;
-                float mn, mx, dc, rad, dxc, dzc, dc2, keep_r, far_r;
-                V3 c;
-                win_chunk_bounds(ci, cj, &mn, &mx);
-                c = v3(((float)(gci * CHUNK) + CHUNK * 0.5f) * W_CELL, (mn + mx) * 0.5f,
-                       ((float)(gcj * CHUNK) + CHUNK * 0.5f) * W_CELL);
-                rad = 11.8f + (mx - mn) * 0.5f;
-                dxc = cp0.x - c.x; dzc = cp0.z - c.z; dc2 = dxc * dxc + dzc * dzc;
-                keep_r = ch_r + CH_KEEP; far_r = 56.0f + rad;
-                /* streaming: solta os de longe; dos que faltam, os dois mais perto sao montados
-                   no fim do quadro. Distancia ao quadrado na varredura: raiz so no alcance. */
-                if (win_vu[ci][cj] >= 0 && dc2 > keep_r * keep_r) {
-                    vu1_mesh_free(win_vu[ci][cj]); win_vu[ci][cj] = -1;
-                    if (win_wvu[ci][cj] >= 0) { vu1_mesh_free(win_wvu[ci][cj]); win_wvu[ci][cj] = -1; }
-                }
-                if (dc2 > far_r * far_r && dc2 >= ch_r * ch_r) continue;   /* alem da neblina e fora do streaming */
-                dc = sqrtf(dc2);
-                {   int vis = dc - rad <= 56.0f && r_sphere_visible(c, rad);
-                    if (win_vu[ci][cj] < 0 && dc < ch_r && win_chunk_ready(ci, cj) && vu1_ready()) {
-                        miss++;
-                        if (dc < bd[0]) { bd[1] = bd[0]; bi[1] = bi[0]; bj[1] = bj[0]; bd[0] = dc; bi[0] = ci; bj[0] = cj; }
-                        else if (dc < bd[1]) { bd[1] = dc; bi[1] = ci; bj[1] = cj; }
-                        /* visivel sem malha e desenhado pelo EE todo quadro: monta esses primeiro */
-                        if (vis) {
-                            vmiss++;
-                            if (dc < vd[0]) { vd[1] = vd[0]; vi[1] = vi[0]; vj[1] = vj[0]; vd[0] = dc; vi[0] = ci; vj[0] = cj; }
-                            else if (dc < vd[1]) { vd[1] = dc; vi[1] = ci; vj[1] = cj; }
-                        }
-                    }
-                    if (!vis) continue;   /* fora da tela ou inteiro alem da neblina */
-                }
-
-                if (vu1_active() && win_vu[ci][cj] >= 0) {
-                    int mesh = win_vu[ci][cj], nb = vu1_mesh_batches(mesh);
-                    /* distancia ate a beirada do pedaco (nao ate o centro): a VU1 larga o triangulo que passa por tras da camera, e
-                       perto da divisa sobrava um buraco no chao, no canto de baixo da tela */
-                    float ex = fabsf(cp0.x - c.x) - 8.0f, ez = fabsf(cp0.z - c.z) - 8.0f;
-                    if (win_ch_lamp[ci][cj] == 1) { vu1_mesh_lamps(mesh, world_lamp_k(), LAMP_K); win_ch_lamp[ci][cj] = 2; }
-                    if (ex > 6.0f || ez > 6.0f) {
-#ifdef HOST_BUILD
-                        ter_vu++;
-#endif
-                        vu1_draw_static(mesh);
-                        if (win_wvu[ci][cj] >= 0) vu1_draw_static(win_wvu[ci][cj]);
-                        continue;
-                    }
-                    /* perto da camera: cada lote que fica bem na frente do plano de perto vai pela VU1; so os que encostam na
-                       camera ou saem muito pelos lados vao pelo EE (que recorta) */
-                    if (nb > 0 && vu1_room(nb * 3)) {
-                        int bb, begun = 0;
-#ifdef HOST_BUILD
-                        ter_near++;
-#endif
-                        for (bb = 0; bb < nb; bb++) {
-                            const float *sp = vu1_batch_sphere(mesh, bb);
-                            float r = sp[3] * 1.05f;
-                            float vx = V[0] * sp[0] + V[1] * sp[1] + V[2] * sp[2] + V[3];
-                            float vy = V[4] * sp[0] + V[5] * sp[1] + V[6] * sp[2] + V[7];
-                            float vz = V[8] * sp[0] + V[9] * sp[1] + V[10] * sp[2] + V[11];
-                            if (!r_view_sphere_visible(vx, vy, vz, r)) continue;        /* fora da tela */
-                            if (vz - r > 1.2f && fabsf(vx) + r < 3.0f * (vz - r) && fabsf(vy) + r < 3.0f * (vz - r)) {
-                                if (!begun) { vu1_begin_skinned((const float (*)[12])V, 1, 0.0f, 0, 0, 0, 0); begun = 1; }
-                                vu1_draw_batch(mesh, bb);
-                            } else near_batch(mesh, bb, V, 0, &begun);
-                        }
-                        goto water_ee;
-                    }
-                }
-
-#ifdef HOST_BUILD
-                ter_ee++;
-#endif
-                /* sem malha ainda (ou perto demais da camera): o EE desenha o pedaco inteiro,
-                   com estradas, pracas, lampioes e fogueiras */
-                for (a = 0; a <= CHUNK; a++)
-                    for (b = 0; b <= CHUNK; b++) {
-                        int i = gci * CHUNK + a, j = gcj * CHUNK + b;
-                        VV *v = &vv[a][b];
-                        view_pt(v, V, (float)i * W_CELL, grid_h(i, j), (float)j * W_CELL);
-                        /* com textura a neblina e do GS: cor sem neblina */
-                        { Col cc = grid_col(i, j); v->r = cc.r; v->g = cc.g; v->b = cc.b; }
-                        if (nlights) {        /* fogueiras: luz somada depois da tinta da noite (por isso o linv) */
-                            float lt[3];
-                            r_light_point(v3((float)i * W_CELL, grid_h(i, j), (float)j * W_CELL), &up_n, lt);
-                            v->r += lt[0] * linv; v->g += lt[1] * linv; v->b += lt[2] * linv;
-                        }
-                        v->u = (float)i * W_CELL * T_UV; v->v = (float)j * W_CELL * T_UV;
-                    }
-                if (lamp_lv) {
-                    V3 L[12];
-                    int nl = chunk_lamps(gci, gcj, L, 12);
-                    if (nl)
-                        for (a = 0; a <= CHUNK; a++)
-                            for (b = 0; b <= CHUNK; b++) {
-                                int i = gci * CHUNK + a, j = gcj * CHUNK + b;
-                                add_lamp(&vv[a][b], lamp_ground(v3((float)i * W_CELL, grid_h(i, j), (float)j * W_CELL), L, nl), ee_lampk);
-                            }
-                }
-                for (a = 0; a <= CHUNK; a++) for (b = 0; b <= CHUNK; b++) r_vv_prep(&vv[a][b]);
-                for (a = 0; a < CHUNK; a++)
-                    for (b = 0; b < CHUNK; b++) {
-                        int i = gci * CHUNK + a, j = gcj * CHUNK + b, t, tex;
-                        /* celula inteira fora da tela (mesmo plano para os 4 cantos): nem steep_uv nem triangulos */
-                        if (vv[a][b].oc & vv[a + 1][b].oc & vv[a][b + 1].oc & vv[a + 1][b + 1].oc) continue;
-                        tex = grid_cell_tex(i, j);
-                        if (tex == VT_LISO) tex = TX_GRASS;
-                        for (t = 0; t < 2; t++) {
-                            VV q[3];
-                            float suv[3][2];
-                            int k;
-                            for (k = 0; k < 3; k++) q[k] = vv[a + ter_tri[t * 3 + k][0]][b + ter_tri[t * 3 + k][1]];
-                            if (steep_uv(i, j, t, suv))
-                                for (k = 0; k < 3; k++) { q[k].u = suv[k][0]; q[k].v = suv[k][1]; r_vv_prep(&q[k]); }
-                            r_tri_view_tex(&q[0], &q[1], &q[2], tex);
-                        }
-                    }
-                /* estradas e pracas: completas so perto (no PC sempre passam por aqui). Medir a estrada custa caro: num pedaco de longe
-                   que ja vai ganhar a malha da VU1 (um por quadro), ela espera a malha */
-                if (!vu1_active() || dc < 34.0f || dc >= ch_r) {
-                    chunk_plaza(gci, gcj, dc < 34.0f, emit_ee);
-                    chunk_camp(gci, gcj, dc < 34.0f, emit_ee);
-                    chunk_roads(gci, gcj, dc < 34.0f, emit_ee);
-                }
-
-                /* agua perto da camera: pelo EE (recorta), com a mesma cor por profundidade */
-              water_ee:
-                if (mn < W_WATER)
-                    for (a = 0; a < CHUNK; a += 2)
-                        for (b = 0; b < CHUNK; b += 2) {
-                            int i = gci * CHUNK + a, j = gcj * CHUNK + b, t;
-                            VV q[6];
-                            if (!water_cell(i, j)) continue;
-                            for (t = 0; t < 6; t++) {
-                                int xi = i + wq[t][0], zi = j + wq[t][1];
-                                float x = (float)xi * W_CELL, z = (float)zi * W_CELL;
-                                V3 p = r_to_view(v3(x, W_WATER, z));
-                                Col cw = water_col(xi, zi);
-                                q[t].x = p.x; q[t].y = p.y; q[t].z = p.z;
-                                q[t].r = cw.r; q[t].g = cw.g; q[t].b = cw.b;
-                                q[t].u = x * 0.18f; q[t].v = z * 0.18f;
-                                r_vv_prep(&q[t]);
-                            }
-                            if (!(q[0].oc & q[1].oc & q[2].oc)) r_tri_view_tex(&q[0], &q[1], &q[2], TX_WATER);
-                            if (!(q[3].oc & q[4].oc & q[5].oc)) r_tri_view_tex(&q[3], &q[4], &q[5], TX_WATER);
-                        }
-            }
-        /* um pedaco por quadro; dois depois de um salto, quando faltam muitos. Os mais perto primeiro. */
-#ifdef HOST_BUILD
-        ter_miss += miss;
-        { double t0_ = ter_now();
-#endif
-        if (vu1_ready()) {
-            int budget;
-            if (vmiss > 0) {   /* o que esta na tela sem malha custa EE todo quadro: sai da fila primeiro */
-                if (vi[0] != bi[0] || vj[0] != bj[0]) {
-                    if (vi[0] != bi[1] || vj[0] != bj[1]) { bi[1] = bi[0]; bj[1] = bj[0]; }
-                    bi[0] = vi[0]; bj[0] = vj[0];
-                }
-                if (vmiss >= 3 && pre_ci < 0) { bi[1] = vi[1]; bj[1] = vj[1]; }
-            }
-            budget = (vmiss >= 3 || miss > 12) && pre_ci < 0 ? 2 : 1;
-            for (a = 0; a < budget && bi[a] >= 0; a++) {
-                int gci = (int)(win_ox / (CHUNK * W_CELL)) + bi[a];
-                int gcj = (int)(win_oz / (CHUNK * W_CELL)) + bj[a];
-                win_vu[bi[a]][bj[a]] = build_chunk(gci, gcj);
-                if (win_wvu[bi[a]][bj[a]] < 0) win_wvu[bi[a]][bj[a]] = build_water_chunk(gci, gcj);
-                if (win_vu[bi[a]][bj[a]] >= 0 && mesh_lamp > 1.0f) win_ch_lamp[bi[a]][bj[a]] = 1;
-                if (win_vu[bi[a]][bj[a]] < 0 && pre_ci < 0) ch_fail_pending = 1;
-                if (pre_ci >= 0) break;   /* 1a passada de pedaco pesado: a 2a e no proximo quadro */
-            }
-        }
-#ifdef HOST_BUILD
-        { double dt_ = ter_now() - t0_; dbg_build = dt_; ter_build_ms += dt_; if (dt_ > ter_build_max) ter_build_max = dt_; } }
-        if (getenv("TERSTAT") && ++ter_frames % 600 == 0) {
-            fprintf(stderr, "TERSTAT 600q: ee %.1f vu %.1f perto %.1f pedacos/q, faltando %.1f/q, "
-                            "montagem %.3f (pico %.3f) ms/q, janela %.3f (pico %.3f) ms/q, raio %.0f\n",
-                    ter_ee / 600.0, ter_vu / 600.0, ter_near / 600.0, ter_miss / 600.0,
-                    ter_build_ms / 600.0, ter_build_max, ter_ensure_ms / 600.0, ter_ensure_max, ch_r);
-            ter_ee = ter_vu = ter_near = ter_miss = 0; ter_build_ms = ter_ensure_ms = ter_build_max = ter_ensure_max = 0;
-        }
-        if (getenv("TERWORST")) {
-            double tot = ter_now() - dbg_t0, lim = atof(getenv("TERWORST"));
-            static double worst;
-            if (tot > worst) worst = tot;
-            if (tot > lim)
-                fprintf(stderr, "TERWORST q%ld tot %.3f ensure %.3f build %.3f resto %.3f cam %.0f,%.0f win %.0f,%.0f "
-                                "ee_ped %ld miss %d vmiss %d jobs %d genv %d genc %d vertcol %ld qheight %ld "
-                                "shift %ld reset %ld finish %d pior %.3f\n",
-                        dbg_frame_no, tot, dbg_ensure, dbg_build, tot - dbg_ensure - dbg_build,
-                        cp0.x, cp0.z, win_ox, win_oz, ter_ee - dbg_ee0, miss, vmiss, win_njobs,
-                        dbg_gen_verts_frame, dbg_gen_checks_frame,
-                        dbg_vert_color - dbg_vc0, dbg_qheight - dbg_qh0,
-                        dbg_frame_no - dbg_shift_frame, dbg_frame_no - dbg_reset_frame,
-                        dbg_finish_frame, worst);
-        }
-#endif
+    wci = (int)floorf((cp0.x - win_ox) / (CHUNK * W_CELL)); wcj = (int)floorf((cp0.z - win_oz) / (CHUNK * W_CELL));
+    if (!comecou || dist2d(cp0.x, cp0.z, antes.x, antes.z) > 40.0f) {
+        /* comeco do jogo ou salto (acordar na vila, carregar): solta as malhas do lugar antigo e monta logo as de perto */
+        salto = 1; comecou = 1;
+        for (ci = 0; ci < WIN_CHUNKS; ci++)
+            for (cj = 0; cj < WIN_CHUNKS; cj++)
+                if (win_vu[ci][cj] >= 0 && (ci < wci - 5 || ci > wci + 5 || cj < wcj - 5 || cj > wcj + 5)) { vu1_mesh_free(win_vu[ci][cj]); win_vu[ci][cj] = -1; }
+        for (ci = wci - 2 < 0 ? 0 : wci - 2; vu && ci < WIN_CHUNKS && ci <= wci + 2; ci++)
+            for (cj = wcj - 2 < 0 ? 0 : wcj - 2; cj < WIN_CHUNKS && cj <= wcj + 2; cj++)
+                if (win_vu[ci][cj] < 0 && !ped_monta(ci, cj)) ped_monta(ci, cj);
     }
+    antes = cp0;
+    /* entrada e saida das malhas: solta as de longe; das que faltam, as duas mais perto sao montadas no fim do quadro */
+    for (ci = wci - 6 < 0 ? 0 : wci - 6; vu && ci < WIN_CHUNKS && ci <= wci + 6; ci++)
+        for (cj = wcj - 6 < 0 ? 0 : wcj - 6; cj < WIN_CHUNKS && cj <= wcj + 6; cj++) {
+            float dx = win_ox + ((float)ci + 0.5f) * CHUNK * W_CELL - cp0.x, dz = win_oz + ((float)cj + 0.5f) * CHUNK * W_CELL - cp0.z, d2 = dx * dx + dz * dz, mn, mx, cr = ch_r;
+            if (d2 > ch_r * ch_r && d2 < 104.0f * 104.0f && ch_r >= CH_FAR_R &&          /* as pracas ficam prontas de mais longe (ver anda em longe.c) */
+                world_tem_praca(floorf((cp0.x + dx - WORLD_MIN) / 32.0f) * 32.0f + WORLD_MIN, floorf((cp0.z + dz - WORLD_MIN) / 32.0f) * 32.0f + WORLD_MIN, 32.0f)) cr = 92.0f;
+            if (win_vu[ci][cj] >= 0) {
+                if (d2 > (cr + CH_KEEP) * (cr + CH_KEEP)) { vu1_mesh_free(win_vu[ci][cj]); win_vu[ci][cj] = -1; }
+                continue;
+            }
+            if (d2 >= cr * cr || !win_chunk_ready(ci, cj)) continue;
+            miss++;
+            win_chunk_bounds(ci, cj, &mn, &mx);
+            d2 = sqrtf(d2);
+            if (!r_sphere_in_view(v3(cp0.x + dx, (mn + mx) * 0.5f, cp0.z + dz), 11.8f + (mx - mn) * 0.5f)) d2 += 26.0f;       /* os que aparecem primeiro */
+            if (d2 < bd[0]) { bd[1] = bd[0]; bi[1] = bi[0]; bj[1] = bj[0]; bd[0] = d2; bi[0] = ci; bj[0] = cj; }
+            else if (d2 < bd[1]) { bd[1] = d2; bi[1] = ci; bj[1] = cj; }
+        }
+#ifdef HOST_BUILD
+    { double t0_ = ter_now();
+#endif
+    longe_escolhe(cp0, vu);
+    if (salto && vu) longe_monta(0, 1);
+#ifdef HOST_BUILD
+    dbg_esc = ter_now() - t0_; }
+#endif
+    /* os pedacos escolhidos */
+    for (ci = wci - 6 < 0 ? 0 : wci - 6; ci < WIN_CHUNKS && ci <= wci + 6; ci++)
+        for (cj = wcj - 6 < 0 ? 0 : wcj - 6; cj < WIN_CHUNKS && cj <= wcj + 6; cj++) {
+            int gci = (int)(win_ox / (CHUNK * W_CELL)) + ci, gcj = (int)(win_oz / (CHUNK * W_CELL)) + cj, mesh, nb;
+            float mn, mx, rad, ex, ez;
+            V3 c;
+            if (vu && (win_vu[ci][cj] < 0 || longe_ped(gci - PED0, gcj - PED0) != 1)) continue;
+            win_chunk_bounds(ci, cj, &mn, &mx);
+            c = v3(((float)(gci * CHUNK) + CHUNK * 0.5f) * W_CELL, (mn + mx) * 0.5f, ((float)(gcj * CHUNK) + CHUNK * 0.5f) * W_CELL);
+            rad = 11.8f + (mx - mn) * 0.5f;
+            if (!r_sphere_in_view(c, rad)) continue;
+            if (!vu) {
+                float d = dist2d(cp0.x, cp0.z, c.x, c.z);
+                if (d - rad <= 56.0f) ped_ee(gci, gcj, V, nlights, linv, d);
+                continue;
+            }
+            mesh = win_vu[ci][cj]; nb = vu1_mesh_batches(mesh);
+            if (win_ch_lamp[ci][cj] == 1) { vu1_mesh_lamps(mesh, world_lamp_k(), LAMP_K); win_ch_lamp[ci][cj] = 2; }
+            /* distancia ate a beirada do pedaco (nao ate o centro): a VU1 larga o triangulo que passa por tras da camera, e perto da divisa
+               sobrava um buraco no chao, no canto de baixo da tela */
+            ex = fabsf(cp0.x - c.x) - 8.0f; ez = fabsf(cp0.z - c.z) - 8.0f;
+            if (ex > 6.0f || ez > 6.0f || nb <= 0 || !vu1_room(nb * 3)) {
+#ifdef HOST_BUILD
+                ter_vu++;
+#endif
+                vu1_draw_static(mesh);
+                continue;
+            }
+            /* perto da camera: cada lote que fica bem na frente do plano de perto vai pela VU1; so os que encostam na camera ou saem muito
+               pelos lados vao pelo EE (que recorta) */
+            {
+                int bb, begun = 0;
+#ifdef HOST_BUILD
+                ter_near++;
+#endif
+                for (bb = 0; bb < nb; bb++) {
+                    const float *sp = vu1_batch_sphere(mesh, bb);
+                    float r = sp[3] * 1.05f;
+                    float vx = V[0] * sp[0] + V[1] * sp[1] + V[2] * sp[2] + V[3];
+                    float vy = V[4] * sp[0] + V[5] * sp[1] + V[6] * sp[2] + V[7];
+                    float vz = V[8] * sp[0] + V[9] * sp[1] + V[10] * sp[2] + V[11];
+                    if (!r_view_sphere_visible(vx, vy, vz, r)) continue;        /* fora da tela */
+                    if (vz - r > 1.2f && fabsf(vx) + r < 3.0f * (vz - r) && fabsf(vy) + r < 3.0f * (vz - r)) {
+                        if (!begun) { vu1_begin_static(); begun = 1; }
+                        vu1_draw_batch(mesh, bb);
+                    } else near_batch(mesh, bb, V, 0, &begun, 1);
+                }
+            }
+        }
+    longe_desenha();
+    if (!vu) return;
+    /* um pedaco e um quadrado de longe por quadro; dois quando faltam muitos. Os mais perto primeiro */
+#ifdef HOST_BUILD
+    ter_miss += miss;
+    { double t0_ = ter_now();
+#endif
+    {   int budget = miss > 12 && pre_ci < 0 ? 2 : 1, feitos = 0, nn, nd, nf;
+        for (a = 0; a < budget && bi[a] >= 0; a++) {
+            ped_monta(bi[a], bj[a]); feitos++;
+            if (pre_ci >= 0) break;                         /* 1a passada de pedaco pesado: a 2a e no proximo quadro */
+        }
+        longe_numeros(&nn, &nd, &nf);
+        longe_monta(nf > 10 ? 3 : feitos ? 1 : 2, 0);
+    }
+#ifdef HOST_BUILD
+    { double dt_ = ter_now() - t0_; dbg_build = dt_; ter_build_ms += dt_; if (dt_ > ter_build_max) ter_build_max = dt_; } }
+    if (getenv("TERSTAT") && ++ter_frames % 300 == 0) {
+        int nn, nd, nf; longe_numeros(&nn, &nd, &nf);
+        fprintf(stderr, "TERSTAT 300q: pedacos %.1f perto %.1f, faltando %.1f/q, montagem %.3f (pico %.3f) ms/q, janela %.3f (pico %.3f) ms/q, raio %.0f, longe %d nos, %d desenhados, faltam %d\n",
+                ter_vu / 300.0, ter_near / 300.0, ter_miss / 300.0, ter_build_ms / 300.0, ter_build_max, ter_ensure_ms / 300.0, ter_ensure_max, ch_r, nn, nd, nf);
+        ter_vu = ter_near = ter_miss = 0; ter_build_ms = ter_ensure_ms = ter_build_max = ter_ensure_max = 0;
+    }
+    if (getenv("TERWORST")) {
+        double tot = ter_now() - dbg_t0, lim = atof(getenv("TERWORST"));
+        static double worst;
+        if (tot > worst) worst = tot;
+        if (tot > lim)
+            fprintf(stderr, "TERWORST q%ld tot %.3f ensure %.3f build %.3f escolha %.3f cam %.0f,%.0f win %.0f,%.0f miss %d jobs %d genv %d genc %d "
+                            "vertcol %ld qheight %ld shift %ld reset %ld finish %d pior %.3f\n",
+                    dbg_frame_no, tot, dbg_ensure, dbg_build, dbg_esc, cp0.x, cp0.z, win_ox, win_oz, miss, win_njobs,
+                    dbg_gen_verts_frame, dbg_gen_checks_frame, dbg_vert_color - dbg_vc0, dbg_qheight - dbg_qh0,
+                    dbg_frame_no - dbg_shift_frame, dbg_frame_no - dbg_reset_frame, dbg_finish_frame, worst);
+    }
+#endif
 }
 
 /* ---------- modelos importados ---------- */
@@ -3389,9 +3851,9 @@ static int vu_model(int vu, const float *MV, float s, float d, float radius, int
         } else {
             int n, quad, tex;
             vu1_batch_verts(vu, b, &n, &quad, &tex);
-            /* folhas encostando na camera somem (como entrar na moita): nada de recortar no EE */
-            if (tex >= TX_LEAVES && tex <= TX_BUSHLEAF && z0 <= R_NEAR * 1.6f) continue;
-            if (dentro) ee_batch(vu, b, MV, mir); else near_batch(vu, b, MV, mir, &begun);
+            /* folhas encostando na camera somem (como entrar na moita); a copa por cima dela continua */
+            if (tex >= TX_LEAVES && tex <= TX_BUSHLEAF && z0 <= R_NEAR * 1.6f && vx * vx + vy * vy + vz * vz < (r + 0.3f) * (r + 0.3f)) continue;
+            if (dentro) ee_batch(vu, b, MV, mir); else near_batch(vu, b, MV, mir, &begun, 0);
         }
     }
     return 1;
@@ -3401,7 +3863,7 @@ static int vu_model(int vu, const float *MV, float s, float d, float radius, int
 static void draw_nature(int type, int model, float ox, float oy, float oz, float yaw, float s, float d, float lodd)
 {
     int idx = model * 2 + (d > lodd), k, q;
-    const TreeLod *t = &tree_lods[idx];
+    const TreeLod *t = TREE_LOD(idx);
     float M[12], MV[12];
     inst_matrix(M, ox, oy + (type == OB_PINE ? -0.15f : type == OB_ROCK ? -0.25f * s : -0.03f), oz, yaw, 0.0f, s, 1.0f);
     inst_view(MV, M);
@@ -3419,8 +3881,10 @@ static void draw_nature(int type, int model, float ox, float oy, float oz, float
 }
 
 /* casa ou objeto inteiro pelo EE (PC, ou a malha da VU1 que ainda nao veio) */
-static void ee_prop(const PropLod *t, const float *MV, int mir)
+static void ee_prop(int idx, const float *MV, int mir)
 {
+    const PropLod *t = PROP_LOD(idx);
+    float esc = PROP_ESC(idx >> 1);
     int f, k, i = 0, n = t->nq + t->nt;
     float lk = world_lamp_k() * inv_night(), lg = LAMP_K * inv_night();
     for (f = 0; f < n; f++) {
@@ -3429,7 +3893,7 @@ static void ee_prop(const PropLod *t, const float *MV, int mir)
         for (k = 0; k < nv; k++, i++) {
             const short *p = t->pos + i * 3, *u = t->uv + i * 2;
             const unsigned char *c = t->col + i * 4;
-            view_pt(&vv[k], MV, (float)p[0] * PROP_SCALE, (float)p[1] * PROP_SCALE, (float)p[2] * PROP_SCALE);
+            view_pt(&vv[k], MV, (float)p[0] * esc, (float)p[1] * esc, (float)p[2] * esc);
             vv[k].r = c[0]; vv[k].g = c[1]; vv[k].b = c[2];
             if (c[3]) add_lamp(&vv[k], PROP_LUZ(t->tex[f], c[3]), t->tex[f] & 0x80 ? lg : lk);
             vv[k].u = (float)u[0] * PROP_SCALE; vv[k].v = (float)u[1] * PROP_SCALE;
@@ -3441,11 +3905,14 @@ static void ee_prop(const PropLod *t, const float *MV, int mir)
 }
 
 /* malha compacta -> VU1 */
-static int prop_mesh(const PropLod *t)
+static int prop_mesh(int idx)
 {
     static const unsigned char two[6] = { 0, 1, 2, 0, 2, 3 };
+    const PropLod *t = PROP_LOD(idx);
+    float esc = PROP_ESC(idx >> 1);
     int f, k, base = 0, n = t->nq + t->nt;
     if (!n || !vu1_ready() || !vu1_mesh_begin2(t->nq * 2 + t->nt)) return -1;
+    vu1_mesh_compact(0.0f, 0.0f, 0.0f, esc);
     for (f = 0; f < n; f++) {
         int kind = vu1_tex_static(PROP_TEX(t->tex[f]));
         if (f >= t->nq) vu1_mesh_tri(kind);
@@ -3459,7 +3926,7 @@ static int prop_mesh(const PropLod *t)
             int i = base + (m == 6 ? two[k] : k);
             const short *p = t->pos + i * 3, *u = t->uv + i * 2;
             const unsigned char *c = t->col + i * 4;
-            vu1_mesh_vertex_lamp((float)p[0] * PROP_SCALE, (float)p[1] * PROP_SCALE, (float)p[2] * PROP_SCALE, c[0], c[1], c[2],
+            vu1_mesh_vertex_lamp((float)p[0] * esc, (float)p[1] * esc, (float)p[2] * esc, c[0], c[1], c[2],
                                  (float)u[0] * PROP_SCALE, (float)u[1] * PROP_SCALE, tex, PROP_LUZ(t->tex[f], c[3]));
         }
         base += nv;
@@ -3482,19 +3949,19 @@ static void prop_stream(V3 cp)
     for (i = 0; i < w_nobjs; i++) {
         const Obj *o = &w_objs[i];
         float d;
-        if (nature(o->type) || (o->type == OB_FIRE && !IS_CAMPFIRE(o)) || o->type == OB_BLOCK || fabsf(o->x - cp.x) > 60.0f || fabsf(o->z - cp.z) > 60.0f) continue;
+        if (nature(o->type) || (o->type == OB_FIRE && !IS_CAMPFIRE(o)) || SEM_MODELO(o) || fabsf(o->x - cp.x) > 60.0f || fabsf(o->z - cp.z) > 60.0f) continue;
         d = dist2d(o->x, o->z, cp.x, cp.z) - prop_info[o->model].lod;
         if (d < best[o->model]) best[o->model] = d;
     }
     for (k = 0; k < PM_COUNT; k++)
-        if (prop_vu[k * 2] >= 0 && best[k] > PROP_OUT) { vu1_mesh_free(prop_vu[k * 2]); prop_vu[k * 2] = -1; }
+        if (prop_vu[k * 2] >= 0 && best[k] > PROP_OUT && k != PM_CASTELO) { vu1_mesh_free(prop_vu[k * 2]); prop_vu[k * 2] = -1; }
     if (wait_ > 0) { wait_--; return; }
     for (; n > 0; n--) {
         int w = -1;
         for (k = 0; k < PM_COUNT; k++)
-            if (prop_vu[k * 2] < 0 && prop_lods[k * 2].nq + prop_lods[k * 2].nt > 0 && best[k] < PROP_IN && (w < 0 || best[k] < best[w])) w = k;
+            if (prop_vu[k * 2] < 0 && PROP_LOD(k * 2)->nq + PROP_LOD(k * 2)->nt > 0 && best[k] < PROP_IN && (w < 0 || best[k] < best[w])) w = k;
         if (w < 0) return;
-        prop_vu[w * 2] = prop_mesh(&prop_lods[w * 2]);
+        prop_vu[w * 2] = prop_mesh(w * 2);
         prop_lit[w * 2] = 1;
         if (prop_vu[w * 2] < 0) { wait_ = 90; return; }       /* nao coube: tenta de novo daqui a 3 s */
         best[w] = 1e9f;
@@ -3513,19 +3980,20 @@ static int cam_inside(const Obj *o)
     return fabsf(dx * cs - dz * sn) < p->hx * o->s + 0.7f && fabsf(dx * sn + dz * cs) < p->hz * o->s + 0.7f;
 }
 
+#define CAST_BLOCOS 190.0f
 static void draw_prop(const Obj *o, float d)
 {
-    int far_ = d > prop_info[o->model].lod, idx, vu;
+    int far_ = o->model == PM_CASTELO ? d < CAST_BLOCOS : d > prop_info[o->model].lod, idx, vu;      /* o castelo inteiro: "perto" e o de poucos blocos, para muito longe */
     float M[12], MV[12];
     if (!far_ && vu1_active() && prop_vu[o->model * 2] < 0) far_ = 1;           /* a de perto ainda nao veio */
     idx = o->model * 2 + far_;
-    if (!prop_lods[idx].nq && !prop_lods[idx].nt) return;                      /* nao aparece de longe */
+    if (!PROP_LOD(idx)->nq && !PROP_LOD(idx)->nt) return;                      /* nao aparece de longe */
     inst_matrix(M, o->x, o->y, o->z, o->yaw, o->tilt, o->s, o->mir);
     inst_view(MV, M);
     vu = prop_vu[idx];
     if (vu >= 0 && prop_lit[idx] == 1) { vu1_mesh_lamps(vu, world_lamp_k(), LAMP_K); prop_lit[idx] = 2; }
-    if (vu_model(vu, MV, o->s, d, prop_lods[idx].radius, o->mir < 0.0f, cam_inside(o))) return;
-    ee_prop(&prop_lods[idx], MV, o->mir < 0.0f);
+    if (vu_model(vu, MV, o->s, d, PROP_LOD(idx)->radius, o->mir < 0.0f, cam_inside(o))) return;
+    ee_prop(idx, MV, o->mir < 0.0f);
 }
 
 void world_set_campfires(int lit) { camp_lit = lit; }
@@ -3551,7 +4019,7 @@ int world_chimneys(float px, float pz, float range, V3 *pos, int max)
         const Obj *o = &w_objs[i];
         const float *ch;
         if ((o->type != OB_HOUSE && o->type != OB_TAVERN) || dist2d(o->x, o->z, px, pz) > range) continue;
-        ch = prop_chimney[o->model];
+        ch = PROP_CHAMINE(o->model);
         if (ch[1] >= 0.0f) pos[n++] = obj_point(o, ch[0], ch[1], ch[2]);
     }
     return n;
@@ -3576,9 +4044,9 @@ float world_cam_lamps(int i, V3 p, V3 dir, float dist)
 {
     const Obj *o = &w_objs[i];
     int k;
-    if (nature(o->type) || o->type == OB_FIRE || o->type == OB_BLOCK) return dist;
-    for (k = 0; k < 4 && prop_lamps[o->model][k][1] >= 0.0f; k++) {
-        const float *l = prop_lamps[o->model][k];
+    if (nature(o->type) || o->type == OB_FIRE || SEM_MODELO(o)) return dist;
+    for (k = 0; k < 4 && PROP_LAMP(o->model, k)[1] >= 0.0f; k++) {
+        const float *l = PROP_LAMP(o->model, k);
         V3 e = v3sub(obj_point(o, l[0], l[1], l[2]), p);
         float t = v3dot(e, dir), d2 = v3dot(e, e) - t * t, r2 = LAMP_CAM_R * LAMP_CAM_R - d2, r;
         if (t < 0.0f || r2 <= 0.0f) continue;
@@ -3623,73 +4091,100 @@ static int cam_under(const Obj *o, V3 cp)
     return fabsf(ex * c - ez * s) < hx * o->s && fabsf(ex * s + ez * c) < hz * o->s;
 }
 
+#define CAST_INTEIRO 105.0f
 void world_draw_objects(void)
 {
-    int i;
+    int i, inteiro;
+    float fx, fz;
     V3 cp = r_cam_pos();
     prop_stream(cp);
+    inteiro = dist2d(cp.x, cp.z, CAST_X, CAST_Z) > CAST_INTEIRO;
+    { float V[12]; r_view_matrix(V); fx = V[8]; fz = V[10]; }
     for (i = 0; i < w_nobjs; i++) {
         const Obj *o = &w_objs[i];
         float bound, d;
         V3 c;
         int lit;
-        if (o->type == OB_BLOCK || (o->type == OB_FIRE && !IS_CAMPFIRE(o)) || fabsf(o->x - cp.x) > 52.0f || fabsf(o->z - cp.z) > 52.0f) continue;   /* alem da neblina (48 m) so sobra silhueta da cor dela */
+        if (SEM_MODELO(o) || (o->type == OB_FIRE && !IS_CAMPFIRE(o))) continue;
+        if (o->type == OB_PROP && o->model >= PM_CAST_TORRE) { if ((o->model == PM_CASTELO) != inteiro) continue; }      /* o castelo: peca por peca ou, de longe, inteiro */
+        else {
+            float dx = o->x - cp.x, dz = o->z - cp.z, lim = o->type == OB_HOUSE || o->type == OB_TAVERN ? 500.0f : 190.0f;       /* nenhum objeto solto passa disso */
+            if (fabsf(dx) > lim || fabsf(dz) > lim || dx * fx + dz * fz < -14.0f) continue;
+        }
         if (nature(o->type)) {
             bound = 1.2f * (o->s > 1.0f ? o->s : 1.0f);
             c = v3(o->x, o->y + bound * 0.6f, o->z);
         } else {    /* esfera em volta do modelo */
-            const PropLod *t = &prop_lods[o->model * 2];
+            const PropLod *t = PROP_LOD(o->model * 2 + (o->model == PM_CASTELO));      /* o castelo inteiro so tem a versao de longe */
             float h = t->height * o->s * 0.5f, r = t->radius * o->s;
             bound = sqrtf(h * h + r * r);
             c = v3(o->x, o->y + h, o->z);
+            if (o->model == PM_PAS) { w_objs[i].tilt = w_tempo * 0.55f; c = v3(o->x, o->y, o->z); bound = r; }      /* as pas giram em volta do eixo */
         }
-        if (!r_sphere_visible(c, bound) || cam_under(o, cp)) continue;
         d = r_view_dist(c);
+        if ((o->type != OB_PROP || o->model != PM_CASTELO) && d - bound > (o->type == OB_HOUSE || o->type == OB_TAVERN ? 420.0f : 34.0f + bound * 30.0f)) continue;      /* o que ficaria com poucos pixels */
+        if (!r_sphere_in_view(c, bound) || cam_under(o, cp)) continue;
+        r_fog_at(d);
         /* casas, taverna e lampioes ja tem a propria luz por vertice */
-        lit = !nature(o->type) && prop_lamps[o->model][0][1] >= 0.0f ? 0 : r_firelight_begin(c, bound);
+        lit = !nature(o->type) && PROP_LAMP(o->model, 0)[1] >= 0.0f ? 0 : r_firelight_begin(c, bound);
         if (nature(o->type)) draw_nature(o->type, o->model, o->x, o->y, o->z, o->yaw, o->s, d, 15.0f);
         else draw_prop(o, d);
         if (lit) r_firelight_end();
     }
+    r_fog_at(0.0f);
 }
 
-/* arvores e arbustos: modelo 3D perto da camera, impostor (sprite do atlas) mais longe.
-   A distancia do modelo se ajusta sozinha: no meio da mata fechada ela encolhe para o quadro
-   nao pesar; no campo aberto ela cresce */
+/* arvores, arbustos e pedras: modelo 3D perto da camera, impostor (sprite do atlas) mais longe. A distancia do modelo se ajusta sozinha: no
+   meio da mata fechada ela encolhe para o quadro nao pesar; no campo aberto ela cresce. Uma a uma so onde o chao vai em pedacos ou em
+   quadrados de 32 m; dali em diante sao conjuntos de arvores guardados em cada quadrado do terreno de longe */
+#define PL_LONGE 135.0f
+#define MAX_LISTA 90
 static float plant_model_d = 26.0f;
 static int plants_models, plants_sprites;
-static void draw_one_plant(const Plant *p, V3 cp, float reach, int *models, int *sprites)
+static float pl_longe = PL_LONGE;
+static void draw_one_plant(const Plant *p, V3 cp, int *models, int *sprites)
 {
-    float sc = (float)p->s / 128.0f, x = win_ox + (float)p->x / 64.0f;
-    float y = (float)p->y / 64.0f, z = win_oz + (float)p->z / 64.0f;
-    int tree = p->flags & 1, cell = tree ? p->model - TM_OAK1 : 3;
-    float S = tex_imp_info[cell][0] * sc, d;
-    V3 c = v3(x, y + S * 0.5f, z);
-    if (fabsf(x - cp.x) > reach || fabsf(z - cp.z) > reach) return;
-    if (!r_sphere_visible(c, S * 0.62f)) return;
+    float sc = (float)p->s / 128.0f, x = win_ox + (float)p->x / 64.0f, y = (float)p->y / 64.0f, z = win_oz + (float)p->z / 64.0f, S, d;
+    int tree = p->flags & 1, cell, lit;
+    V3 c;
+    if (fabsf(x - cp.x) > pl_longe || fabsf(z - cp.z) > pl_longe) return;
+    if (p->flags & 2) {                                  /* pedra: sempre o modelo */
+        const TreeLod *t = TREE_LOD(p->model * 2);
+        float r = fmaxf(t->radius, t->height) * sc;
+        c = v3(x, y + t->height * sc * 0.4f, z);
+        d = r_view_dist(c);
+        if (d - r > (p->model >= TM_SEIXO1 ? 44.0f : 12.0f + r * 38.0f) || !r_sphere_in_view(c, r)) return;
+        r_fog_at(d);
+        lit = r_firelight_begin(c, r);
+        draw_nature(OB_ROCK, p->model, x, y, z, (float)p->yaw * (6.2831853f / 256.0f), sc, d, p->model >= TM_SEIXO1 ? 12.0f : p->model >= TM_PEDRA1 ? 26.0f : 11.0f);
+        if (lit) r_firelight_end();
+        return;
+    }
+    cell = !tree ? 3 : p->model >= TM_FRONDE1 ? p->model - TM_FRONDE1 : 2;
+    S = tex_imp_info[cell][0] * sc * (p->model == TM_PINE2 ? 0.80f : 1.0f);
+    c = v3(x, y + S * 0.5f, z);
     d = r_view_dist(c);
+    if (!tree && d > 46.0f) return;
+    if (!r_sphere_in_view(c, S * 0.62f)) return;
     if (tree ? d < plant_model_d : d < 10.0f) {
-        int lit = r_firelight_begin(c, S * 0.5f);
-        draw_nature(tree ? OB_PINE : OB_BUSH, p->model, x, y, z,
-                    (float)p->yaw * (6.2831853f / 256.0f), sc, d, tree ? 10.0f : 7.0f);
+        r_fog_at(d);
+        lit = r_firelight_begin(c, S * 0.5f);
+        draw_nature(tree ? OB_PINE : OB_BUSH, p->model, x, y, z, (float)p->yaw * (6.2831853f / 256.0f), sc, d, tree ? 12.0f : 7.0f);
         if (lit) r_firelight_end();
         *models += tree;
-    } else if (tree || d < 40.0f) {
-        float sx, sy, hw, hh, q, fog;
-        float by = y + (tree ? -0.15f : -0.03f) + tex_imp_info[cell][1] * sc;
+    } else {
+        float sx, sy, hw, hh, q, fog, by = y + (tree ? -0.15f : -0.03f) + tex_imp_info[cell][1] * sc;
         if (!r_billboard(v3(x, by + S * 0.5f, z), S * 0.5f, S * 0.5f, &sx, &sy, &hw, &hh, &q, &fog)) return;
-        plat_tree_sprite(sx, sy, hw, hh, q, cell, (int)((float)tex_imp_shade * (1.0f - 0.8f * r_night_amount())),
-                         fog, hh < 20.0f);
+        plat_tree_sprite(sx, sy, hw, hh, q, cell | (p->yaw & 1 ? 8 : 0), (int)((float)tex_imp_shade * (1.0f - 0.8f * r_night_amount())), fog, hh < 20.0f);
         (*sprites)++;
     }
 }
 void world_draw_plants(void)
 {
     V3 cp = r_cam_pos();
-    float reach = R_DRAW_FAR + 6.0f;
-    int i0 = (int)floorf((cp.x - reach - win_ox) / PG_CELL), i1 = (int)floorf((cp.x + reach - win_ox) / PG_CELL);
-    int j0 = (int)floorf((cp.z - reach - win_oz) / PG_CELL), j1 = (int)floorf((cp.z + reach - win_oz) / PG_CELL), i, j, k;
-    int models = 0, sprites = 0;
+    int i0 = (int)floorf((cp.x - PL_LONGE - win_ox) / PG_CELL), i1 = (int)floorf((cp.x + PL_LONGE - win_ox) / PG_CELL);
+    int j0 = (int)floorf((cp.z - PL_LONGE - win_oz) / PG_CELL), j1 = (int)floorf((cp.z + PL_LONGE - win_oz) / PG_CELL), i, j, k;
+    int models = 0, sprites = 0, pi0 = (int)((win_ox - WORLD_MIN) / PG_CELL), pj0 = (int)((win_oz - WORLD_MIN) / PG_CELL), vu = vu1_active();
     if (!win_ready) return;
     if (i0 < 0) i0 = 0;
     if (j0 < 0) j0 = 0;
@@ -3699,23 +4194,57 @@ void world_draw_plants(void)
         for (j = j0; j <= j1; j++) {
             int c0 = win_pg_start[i * WIN_CHUNKS + j], c1 = win_pg_start[i * WIN_CHUNKS + j + 1];
             float mn, mx;
-            if (c0 == c1) continue;
+            if (c0 == c1 || (vu && !longe_ped(pi0 + i, pj0 + j))) continue;
             win_chunk_bounds(i, j, &mn, &mx);
-            if (!r_sphere_visible(v3(win_ox + ((float)i + 0.5f) * PG_CELL, (mn + mx) * 0.5f + 3.5f,
-                                     win_oz + ((float)j + 0.5f) * PG_CELL),
-                                  11.4f + (mx - mn) * 0.5f + 5.0f))
-                continue;
-            for (k = c0; k < c1; k++) draw_one_plant(&win_plants[k], cp, reach, &models, &sprites);
+            if (!r_sphere_in_view(v3(win_ox + ((float)i + 0.5f) * PG_CELL, (mn + mx) * 0.5f + 4.5f, win_oz + ((float)j + 0.5f) * PG_CELL), 11.4f + (mx - mn) * 0.5f + 7.0f)) continue;
+            for (k = c0; k < c1; k++) draw_one_plant(&win_plants[k], cp, &models, &sprites);
         }
     for (k = win_plants_sorted; k < win_nplants; k++)   /* faixa ainda gerando */
-        draw_one_plant(&win_plants[k], cp, reach, &models, &sprites);
+        if (!vu || longe_ped(pi0 + win_plants[k].x / 1024, pj0 + win_plants[k].z / 1024)) draw_one_plant(&win_plants[k], cp, &models, &sprites);
+    pl_longe = 280.0f;
+    for (k = 0; k < n_fixas; k++) {
+        Plant q;
+        float dx = fixas[k].x - win_ox, dz = fixas[k].z - win_oz;
+        if (dx < 0.0f || dz < 0.0f || dx > 1000.0f || dz > 1000.0f) continue;
+        memset(&q, 0, sizeof(q));
+        q.x = (unsigned short)(dx * 64.0f); q.z = (unsigned short)(dz * 64.0f); q.y = (short)(fixas[k].y * 64.0f);
+        q.s = (unsigned char)(fixas[k].s * 128.0f); q.model = (unsigned char)fixas[k].model; q.yaw = fixas[k].yaw; q.flags = 1;
+        draw_one_plant(&q, cp, &models, &sprites);
+    }
+    pl_longe = PL_LONGE;
+    r_fog_at(0.0f);
     /* mata fechada: menos arvores em 3D; campo aberto: mais */
     if (models > 22 && plant_model_d > 14.0f) plant_model_d -= 0.15f;
     else if (models < 14 && plant_model_d < 24.0f) plant_model_d += 0.15f;
+    if (vu) {                                           /* os conjuntos */
+        static const Conj *lista[MAX_LISTA];
+        static int qt[MAX_LISTA];
+        int n = longe_conjuntos(lista, qt, MAX_LISTA), sombra = (int)((float)tex_imp_shade * (1.0f - 0.8f * r_night_amount()));
+        for (i = 0; i < n; i++)
+            for (k = 0; k < qt[i]; k++) {
+                const Conj *t = &lista[i][k];
+                float hh = (float)t->s * (0.5f / 8.0f), hw = (float)(t->t >> 2) * 0.5f, sx, sy, w, h, q, fog;
+                V3 c = v3(WORLD_MIN + (float)t->x / 16.0f, (float)t->y / 16.0f + hh - 0.7f, WORLD_MIN + (float)t->z / 16.0f);
+                if (!r_sphere_in_view(c, hw + hh * 0.3f) || !r_billboard(c, hw, hh, &sx, &sy, &w, &h, &q, &fog)) continue;
+                plat_tree_sprite(sx, sy, w, h, q, 4 | (t->t & 1) | (t->t & 2 ? 8 : 0), sombra, fog, h < 24.0f);
+                sprites++;
+            }
+    }
     plants_models = models;
     plants_sprites = sprites;
 #ifdef HOST_BUILD
-    if (getenv("PLANTSTAT")) fprintf(stderr, "arvores: %d em 3D, %d impostores, 3D ate %.1f m\n", models, sprites, plant_model_d);
+    if (getenv("PEDRAS")) {                               /* x0,z0,x1,z1: as pedras que nasceram ali */
+        float r[4];
+        static int ja;
+        if (!ja && sscanf(getenv("PEDRAS"), "%f,%f,%f,%f", &r[0], &r[1], &r[2], &r[3]) == 4)
+            for (k = 0; k < win_nplants; k++) {
+                const Plant *p = &win_plants[k];
+                float x = win_ox + (float)p->x / 64.0f, z = win_oz + (float)p->z / 64.0f;
+                if (!(p->flags & 2) || x < r[0] || z < r[1] || x > r[2] || z > r[3]) continue;
+                ja = 1; fprintf(stderr, "pedra %.1f %.1f y %.2f esc %.2f modelo %d\n", x, z, (float)p->y / 64.0f, (float)p->s / 128.0f, p->model);
+            }
+    }
+    if (getenv("PLANTSTAT")) fprintf(stderr, "arvores: %d em 3D, %d impostores, 3D ate %.1f m; %d plantas na janela\n", models, sprites, plant_model_d, win_nplants);
 #endif
 }
 

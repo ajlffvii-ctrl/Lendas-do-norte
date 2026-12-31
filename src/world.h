@@ -21,9 +21,10 @@
 #define VILLAGE_Z 518.0f
 /* distancia ate a vila mais perto (musica da vila) */
 float world_village_dist(float x, float z);
+float world_wheat(float x, float z);            /* dentro de um trigal: 1 */
 float world_forest_density(float x, float z);   /* manchas de floresta 0..1 (animais ambientes) */
-/* lugares com nome: 0 Pedrafria, 1 Freixal, 2 Ventoalto, 3 Brumafunda, 4 cemiterio de Valdrun */
-#define N_PLACES 5
+/* lugares com nome: 0 Pedrafria, 1 Freixal, 2 Ventoalto, 3 Brumafunda, 4 cemiterio de Valdrun, 5 o castelo, 6 a fazenda */
+#define N_PLACES 7
 const char *world_place_name(int i);
 void  world_place_pos(int i, float *x, float *z);
 int   world_place_at(float x, float z);          /* lugar onde o jogador esta (-1 = estrada/mata) */
@@ -42,6 +43,8 @@ const char *world_sign_label(int i, V3 *p);
 #define CEM_HZ    13.5f
 #define TAVERN_X  488.0f
 #define TAVERN_Z  532.5f
+#define FAZ_X     651.0f       /* patio da fazenda, entre os trigais, no pe do morro do castelo */
+#define FAZ_Z     389.0f
 #define LAKE_X    534.0f
 #define LAKE_Z    540.0f
 
@@ -49,7 +52,8 @@ enum {
     OB_PINE, OB_ROCK, OB_STUMP, OB_BUSH,      /* natureza (trees.h) */
     OB_HOUSE, OB_TAVERN, OB_PROP,             /* construcoes e objetos (props.h) */
     OB_FIRE,
-    OB_BLOCK                                  /* nao aparece: so barra a passagem */
+    OB_BLOCK,                                 /* nao aparece: so barra a passagem (circulo) */
+    OB_PAREDE                                 /* o mesmo, retangular (prop_info em world.c) */
 };
 
 typedef struct {
@@ -77,8 +81,10 @@ int   world_cam_block(int i, float *r, float *top);
 float world_cam_lamps(int i, V3 p, V3 dir, float dist);
 float world_cam_wall(int i, float x, float z, float dx, float dz);
 float world_house_yaw(int n);
+int   world_chest(int est, float x, float z, float yaw);    /* bau: 0 ferro, 1 nordico, 2 latao; devolve o indice da tampa */
+void  world_chest_open(int i, float t);                     /* 0 fechado ... 1 aberto */
+int   world_solid(float x, float y, float z);               /* o ponto esta dentro de uma parede, casa ou cerca? */
 void  world_draw_terrain(void);
-void  world_draw_skyline(void);
 /* reflexo do ceu e das nuvens no lago (depois do terreno e dos objetos) */
 void  world_draw_water_fx(float time);
 void  world_draw_objects(void);

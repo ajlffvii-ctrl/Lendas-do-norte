@@ -8,6 +8,11 @@
 int  vu1_init(void);                 /* 1 se a VU1 esta disponivel */
 int  vu1_ready(void);                /* microprograma carregado */
 int  vu1_active(void);               /* disponivel e ligada pelo jogador */
+#ifdef HOST_BUILD
+int  vu1_skin_ready(void);           /* no PC os personagens vao pelo EE (a VU1 de mentira so desenha cenario) */
+#else
+#define vu1_skin_ready vu1_ready
+#endif
 void vu1_set_enabled(int on);
 int  vu1_enabled(void);
 
@@ -17,6 +22,10 @@ int  vu1_mesh_begin(int max_verts);   /* montagem com copia: vertices e vu1_mesh
 /* montagem em duas passadas, sem copia: vu1_mesh_begin2, um vu1_mesh_tri por triangulo (0, vu1_tex_metal ou vu1_tex_fit),
    vu1_mesh_layout (0 = nao coube) e entao os vertices, na mesma ordem, e vu1_mesh_end */
 int  vu1_mesh_begin2(int max_tris);
+/* logo depois de um dos dois: os lotes com textura vao em vertices compactos (18 bytes em vez de 64). Posicoes em unidades de esc
+   metros a partir de (x, y, z), ate 32767 para cada lado; u e v de cada face entre -8 e 8. So para cenario */
+void vu1_mesh_compact(float x, float y, float z, float esc);
+void vu1_mesh_density(float chao, float rocha);      /* texels por metro da textura do chao e da pedra nesta malha compacta (mipmap) */
 void vu1_mesh_tri(int kind);
 void vu1_mesh_quad(int kind);         /* quadrilatero de cenario: 4 vertices em volta em vez de 6; kind = vu1_tex_static(tex), nao 0 */
 int  vu1_tex_static(int tex);
@@ -72,8 +81,16 @@ void vu1_frame_begin(void);
 void vu1_set_camera(const float view[12], float fx, float fy, float cx, float cy,
                     float near_, float fog_near, float fog_far, const float fog_rgb[3],
                     const float light_view[3]);
+void vu1_set_cam_pos(float x, float y, float z);
+/* neblina do que for desenhado a seguir: a + b * z, entre 0 (sem) e 1 */
+void vu1_set_fog(float a, float b);
 /* geometria estatica (terreno, cenario) ja iluminada: matriz = camera */
 void vu1_draw_static(int mesh);
+void vu1_begin_static(void);         /* depois dele, vu1_draw_batch desenha lotes de malhas compactas do mundo */
+/* modo imediato: quadrilateros com textura montados neste quadro, 4 vertices em volta de cada um (como numa malha compacta) */
+void vu1_imm_begin(int tex, float x, float y, float z, float esc);
+void vu1_imm_vertex(float x, float y, float z, float r, float g, float b, float u, float v);
+void vu1_imm_end(void);
 /* matrizes do ultimo vu1_begin_skinned (valem ate o fim do quadro) e a volta a elas, para desenhar mais tarde outra parte do mesmo
    personagem sem refazer a pose (as cabecas, ver skin.c) */
 const float *vu1_skin_prepare(const float (*bone_view)[12], int nbones, float kd, float tint_r, float tint_g, float tint_b, float tint_amt, int *qw);

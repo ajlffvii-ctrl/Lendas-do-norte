@@ -3,6 +3,8 @@ Texturas do cenario (todas CC0 - dominio publico), reduzidas para 256x256 (madei
 grass.png    ambientCG Grass007         https://ambientcg.com/view?id=Grass007
 dirt.png     ambientCG Ground015        https://ambientcg.com/view?id=Ground015
 rock.png     ambientCG Rock026          https://ambientcg.com/view?id=Rock026
+             (a pedra do jogo junta Rock003, Rock021, Rock024 e Rock026, em tools/build_natureza.py: https://ambientcg.com/view?id=Rock003,
+             ...id=Rock021 e ...id=Rock024; os originais de 1K ficam fora do repositorio, na pasta indicada por ACG)
 snow.png     ambientCG Snow013          https://ambientcg.com/view?id=Snow013
 sand.png     ambientCG Ground025        https://ambientcg.com/view?id=Ground025
 bark.png     ambientCG Bark001          https://ambientcg.com/view?id=Bark001

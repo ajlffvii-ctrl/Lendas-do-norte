@@ -4,7 +4,9 @@ RPG de ação em 3D para PlayStation 2 (homebrew), inspirado nos RPGs nórdicos 
 
 ## Conteúdo da demo
 
-- Mapa aberto de 1 x 1 km: vila de Pedrafria e mais três vilas, florestas densas (cerca de 10 mil árvores e 19 mil arbustos), lago, estradas de terra com sulcos de carroça e o cemitério de Valdrun, cercado por uma cordilheira nevada
+- Mundo aberto de 4 x 4 km cercado de serras nevadas. No meio, 1 x 1 km de vilas e missões: Pedrafria e mais três vilas, o Castelo de Valdrun no
+  morro, a Fazenda dos Trigais, o rio que desce da serra até o mar, a trilha da serra com a cabana e o campo de flores, os platôs do leste, a praia
+  com a falésia e o trapiche, o cemitério de Valdrun e matas de carvalho e de pinheiro (mais de 12 mil árvores só nessa parte)
 - Câmera em terceira pessoa e combate com golpes próprios para espada, machado, maça e punhos, arco e flecha, defesa, aparar, empurrão,
   esquiva e bola de fogo, além de corrida, pulo e poções
 - Vida, magia e vigor, com subida de nível pela experiência
@@ -142,41 +144,40 @@ sangue, aditiva para fogo e faíscas).
 
 ## Cenário
 
-**Árvores, pedras, toco e arbustos** vêm do **low poly nature pack** de
-[flo-bit](https://github.com/flo-bit/low-poly-asset-packs), licença CC0 — obrigado! Cada modelo tem uma versão
-perto e uma longe, feitas por `tools/build_trees.py` (redução QEM, cor já iluminada por face e coordenadas de
-textura): `python3 tools/build_trees.py PASTA/nature-pack/obj src` e depois
-`python3 tools/build_textures.py`, que redesenha os impostores.
+**Árvores e pedras grandes** são próprias do jogo, feitas por `python3 tools/build_natureza.py` (malhas em `src/natureza_data.c`, texturas em
+`src/tex_data.c`): carvalhos de três hastes com a copa em tufos, pinheiros com os galhos em espiral, oito formações de pedra, as pedras roladas da
+margem do rio, o trigo, o capim alto e as flores da serra. As **pedras soltas, o toco, os arbustos e as samambaias** vêm do **low poly nature pack** de
+[flo-bit](https://github.com/flo-bit/low-poly-asset-packs), licença CC0 (obrigado!), convertidos por `tools/build_trees.py`. Cada modelo tem uma versão
+de perto e uma de longe com o mesmo contorno, para a troca não aparecer: nos carvalhos de longe cada tufo são duas folhas em cruz, e as pedras de
+longe são os mesmos blocos com menos cantos.
 
 **Florestas densas sem pesar:** as árvores e os arbustos não são objetos comuns (72 bytes cada), e sim registros
-de 10 bytes numa grade de 16 m (cerca de 300 KB para 30 mil plantas), gerados na carga em manchas grandes de floresta
-com borda recortada. Perto da câmera cada um é o modelo 3D (versão perto até 10 m, longe até onde der); mais longe vira
-um **impostor**: um sprite do GS com a própria árvore vista de lado, desenhada na hora de compilar por
-`tools/build_textures.py` a partir dos modelos e texturas do jogo (atlas `treeimp` 128 x 128, 4 quadros), com recorte
-pelo alfa, neblina e Z gravado. Um sprite custa 2 vértices em vez de ~220 triângulos. A distância do 3D se ajusta
+de 10 bytes numa grade de 16 m, gerados em volta do herói em manchas grandes de floresta com borda recortada (pinheiros na serra e no leste,
+carvalhos no resto). Perto da câmera cada um é o modelo 3D; mais longe vira um **impostor**: um sprite do GS com a própria árvore vista de lado,
+desenhada por `tools/build_natureza.py` a partir dos modelos e texturas do jogo (atlas `treeimp`, 128 x 128, 4 quadros), com recorte
+pelo alfa, neblina e Z gravado. Um sprite custa 2 vértices em vez de ~220 triângulos. Mais longe ainda, um sprite só (atlas `conj`) é um grupo inteiro
+de árvores, até onde a mata aparece na serra. A distância do 3D se ajusta
 sozinha (mata fechada: menos árvores em 3D; campo aberto: mais), e o HUD de desempenho mostra `ARV 3D+impostores` e
 essa distância. A sombra das copas no chão é carimbada por árvore na carga, e os troncos colidem pela mesma grade.
 
-As copas são só de árvores de copa (os pinheiros saíram). As copas dos carvalhos e os arbustos são **planos com
-textura recortada** (cachos de folhas, folhas miúdas com frutinhas, desenhados por `tools/make_textures.py`, com alfa): o GS descarta os pixels transparentes pelo
-teste de alfa, então não precisa ordenar nada. Cada cacho fica no meio de um pedaço igual da copa, para nenhum galho
-ficar sem folha, e a copa original do pacote fica por dentro, afundada, mais escura e com as mesmas folhas, dando
-volume. Na versão longe o tronco e a copa são reduzidos separados, senão os galhos sumiam e a copa ficava solta no ar.
+Copas, galhos de pinheiro, arbustos, capim, trigo e flores são **planos com textura recortada**: o GS descarta os pixels transparentes pelo
+teste de alfa, então não precisa ordenar nada. O alfa da beirada guarda quanto a folha cobre do ponto (`paleta_lisa`), e o recorte sai liso
+em vez de em degraus.
 Perto da câmera o chão ganha **tufos de capim (baixo e alto), flores do campo, pedrinhas e, na floresta,
 samambaias** (uma malha de 2 x 2 m
 por célula de grama, inclinada no plano do terreno e desenhada só até 16 m). As pedras têm musgo nas faces de cima. As bordas da terra batida e dos
 caminhos são irregulares, com manchas de cascalho e grama pisada.
 
-Os troncos dos carvalhos são afinados abaixo da copa e cada modelo tem uma cor de casca. Nas encostas íngremes a
-textura do chão é projetada de lado (sem esticar a pedra). O céu tem uma **camada de nuvens** (textura que repete sem
-emenda, feita por FFT) misturada ao fundo e andando com o vento; some perto do horizonte. Os personagens têm
+Nas encostas íngremes a textura do chão é projetada de lado, numa de quatro direções (a que menos estica a pedra). O **céu** é um anel de nuvens
+vistas de lado (`r_clouds` em `src/render.c`), que anda com o vento, fica dourado no nascer e no pôr do sol e se reflete na água. O sol vem do
+sudoeste, então a serra, o castelo e os paredões ficam no claro. Os personagens têm
 **sombra macia no chão** (o disco do atlas de partículas numa grade que segue o terreno, escurecendo a cena depois
 da VU1). As janelas têm vidraça em quatro quadros com cruz de madeira, e a bainha da espada é de couro afunilada,
 com bocal, cinta e ponteira de metal. Folhas e capim que encostam na câmera somem em vez de ir para o EE.
 
 O chão tem sombra assada nas cores (debaixo das copas, dos arbustos e rente às casas). As encostas de pedra têm
-faixas castanhas, fendas escuras e musgo embaixo; a neve só assenta onde a encosta é mais suave. O lago tem cor pela
-profundidade (raso esverdeado, fundo azul escuro) e vai pela VU1, um pedaço por trecho de terreno. Os lobos também
+faixas castanhas, fendas escuras e musgo embaixo; a neve só assenta onde a encosta é mais suave. A água tem cor pela
+profundidade (escura no rio e no lago, verde-azulada no mar) e vai pela VU1, só nos trechos onde há água. Os lobos também
 vão pela VU1: cada peça do modelo feito por código vira um osso e o EE só calcula as matrizes.
 
 **Rostos, cabelos e barbas** (`src/cabeca_data.c` e `src/cabelo_data.c`, feitos por `tools/build_cabecas.py`): a cabeça vem do corpo de
@@ -218,7 +219,7 @@ eram 2,6 MB.
 a madeira e a pedra usam as texturas do kit de Quaternius): casa de toras, casa de tábuas, casa de pedra e a taverna de dois pisos, com alicerce, degraus, portas entalhadas,
 janelas com venezianas, tábuas entalhadas nos oitões, cabeças de dragão ou de cavalo na cumeeira, chaminé, lenha
 empilhada e lampiões. O telhado é de **tabuinhas de madeira** em fileiras. A luz do dia e as sombras dos cantos são assadas na
-cor dos vértices. O poço, a banca, a forja, a mesa e os caixotes ainda usam peças do **Medieval Village MegaKit** de
+cor dos vértices. A banca, a forja, a mesa e os caixotes ainda usam peças do **Medieval Village MegaKit** de
 [Quaternius](https://quaternius.com) (CC0; cópia só com glTF em
 [J-Ponzo/gltf-medieval-village-megakit](https://github.com/J-Ponzo/gltf-medieval-village-megakit)).
 
@@ -233,6 +234,12 @@ cor dos vértices. O poço, a banca, a forja, a mesa e os caixotes ainda usam pe
   `tools/vu_check_quads.py`): 52 ciclos por triângulo em vez de 80 e um terço a menos de memória. Por isso as casas novas têm
   muito mais detalhe e a vila continua com quase o mesmo tempo de desenho de antes.
 
+**Castelo, fazenda, cabana e casas das outras vilas** também são modelados por código, em `python3 tools/build_lugares.py` (`src/lugar_data.c`): o
+castelo em peças (torres, muros, portão com grade, torreão com bandeira, salão, torrinhas, mureta da subida) e inteiro numa malha só para ver de longe,
+celeiro, casa de telhado de palha, cabana de toras com varanda e alicerce de pedra, casa de tábuas da praia, moinho com as pás girando, três cercas, carro
+de boi, poço de degraus com sarilho, ponte, trapiche, barcos, redes, hortas, lenha, feno e os três baús. As imagens de referência são do autor do jogo e
+não estão no repositório.
+
 **Estradas** (`src/road.c`): o traçado são curvas suaves (Catmull-Rom) entre as vilas. O leito de terra batida, os dois sulcos de
 carroça e as beiras irregulares com cascalho são faixas recortadas nos próprios triângulos do terreno, com textura própria
 (`tex_estrada` em `tools/make_textures.py`), e vão na mesma malha da VU1 do pedaço de chão. O relevo é alisado debaixo da
@@ -241,7 +248,7 @@ se encontram, ou uma estrada entra na praça, a terra batida é desenhada como u
 a borda mais próxima, com o canto arredondado, e a beira com capim e pedrinhas dá a volta no contorno sem atravessar o caminho.
 O desvio do cemitério sai da estrada de Ventoalto em curva, com os sulcos se separando aos poucos.
 
-**Texturas**: fotos do [ambientCG](https://ambientcg.com) (CC0: grama Grass007, terra Ground015, rocha Rock026,
+**Texturas**: fotos do [ambientCG](https://ambientcg.com) (CC0: grama Grass007, terra Ground015, rochas Rock003/021/024/026,
 neve Snow013, areia Ground025, casca Bark001/Bark002, tábuas Planks004/Planks023B), texturas do kit de
 Quaternius (madeira, pedra, tijolo, reboco) e outras procedurais (folhas, água, tabuinhas e entalhes, estrada e calçamento,
 lápides e runas). Os originais reduzidos ficam
@@ -280,7 +287,8 @@ Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
   - Taverna do Javali Dourado: hidromel (vigor), ensopado (vida) e quarto para descansar (tudo cheio).
 - Construções novas: taverna (casa comprida com duas chaminés, mesas e barris), ferraria com forja ao ar
   livre (lareira com brasas e fogo, coifa, bigorna e suporte de armas), banca do armazém com toldo e
-  frascos, placas penduradas com o símbolo de cada loja e poço novo de pedra com água.
+  frascos, placas penduradas com o símbolo de cada loja e o poço de degraus no meio da praça. Em volta ficam mais casas, um celeiro com feno,
+  hortas cercadas, um curral, carro de boi e árvores.
 - Os moradores usam o rosto do herói ou da heroína, com cabelos, barbas, olhos e tons de pele próprios, e as roupas de tecido, cada um com as suas cores; as malhas ficam
   prontas na VU1 (`skin_variant` em `src/skin.c`) e quem usa a mesma peça com a mesma cor divide a malha.
 - Lojas: a câmera recua com suavidade e deixa o vendedor à esquerda; a lista fica no canto inferior direito.
@@ -289,16 +297,16 @@ Cada personagem tem uma versão detalhada (perto) e uma leve (a mais de 10 m):
 
 ## Vilas novas: Freixal, Ventoalto e Brumafunda
 
-O mapa de 1 km tem mais três vilas, ligadas a Pedrafria por trilhas, cada uma com **placas de estrada** (poste de
+Há mais três vilas, ligadas a Pedrafria por estradas, cada uma com **placas de estrada** (poste de
 madeira com tábuas apontando para onde a trilha leva; o nome aparece na tábua quando o herói chega perto) e com o
 **nome na tela** ao entrar. Cada vila tem dois moradores com rotina pela praça (poço, lenha, casas) e falas
 próprias, e **uma missão**:
 
-- **Freixal** (noroeste, vila de lenhadores na beira da mata): Erik perdeu o machado do avô fugindo dos lobos. O
+- **Freixal** (noroeste, vila de lenhadores na beira da mata, de cabanas de toras com alicerce de pedra): Erik perdeu o machado do avô fugindo dos lobos. O
   machado fica no chão da mata (brilha de leve); X pega, e Erik paga na volta.
-- **Ventoalto** (nordeste, vila de pastores): Leif pede para acabar com a matilha de 4 lobos que fez toca entre as pedras
+- **Ventoalto** (nordeste, vila de pastores, de casas de palha com celeiro, moinho de vento e trigais): Leif pede para acabar com a matilha de 4 lobos que fez toca entre as pedras
   perto do pasto.
-- **Brumafunda** (sudoeste, vila da névoa): Yrsa, a curandeira, pede para destruir os 3 mortos que acordaram no túmulo
+- **Brumafunda** (sudoeste, vila de pescadores, de casas de tábuas; a estrada segue até a praia, com o trapiche e os barcos): Yrsa, a curandeira, pede para destruir os 3 mortos que acordaram no túmulo
   antigo (seis covas em volta de uma pedra com runas); eles saem da terra quando o herói chega perto.
 
 Os inimigos das missões aparecem quando o morador pede ajuda e não renascem. A bússola marca as missões das vilas em
@@ -333,19 +341,30 @@ fogo recebem uma luz só, no meio deles: menos "noite" e um tom laranja. Não h�
 chama: só a chama, as faíscas, a fumaça e a luz que ela joga em volta. A pausa mostra a hora
 e o jogo salvo guarda a hora.
 
-## Fim do mapa: cordilheira nevada
+## O mapa
 
-O mapa não dá mais a volta (antes, ao passar da borda, o herói aparecia do outro lado). Agora uma cordilheira cerca
-o mundo inteiro: nos últimos 75 m o chão sobe até 35-60 m de altura, com pedra e neve no alto, e a encosta fica
-íngreme demais para subir, então o herói (e os bichos) param no pé da montanha. Os inimigos nascem só do lado de
-dentro (de 85 m a 939 m).
+O relevo, o rio, as falésias e as matas são desenhados por `python3 tools/build_mapa.py`, que gera `src/mapa_data.c`: uma grade de alturas de 16 m para
+o mundo de 4 x 4 km, outra de 8 m para a parte das vilas, as linhas do rio e dos paredões e as manchas de mata, pinheiro e campo seco. O `src/mapa.c`
+junta tudo na hora e põe o miúdo que a grade não tem: calombos, cristas, sulcos nos paredões, as margens do rio e o morro do castelo.
 
-- **Altura em 1 byte**: até 10 m de altura a precisão é a mesma de antes (1/16 m); acima disso (só as montanhas da
-  borda) o passo cresce até ~1,2 m, por uma tabela de 256 valores. O mapa de alturas continua com 263 KB.
-- **Cordilheira ao longe**: o terreno de verdade só é desenhado até ~50 m, então as montanhas cortadas apareciam
-  como blocos retos contra o céu. Um anel de 256 paredes na crista das montanhas, sem limite de distância, fecha o
-  horizonte: perto tem a cor exata da neblina (casa com o terreno), longe fica azulado com o topo claro, e de
-  qualquer ponto do mapa dá para ver a serra em volta. São no máximo 512 triângulos, e só os que ficam na frente da câmera são desenhados.
+| Lugar | Onde | O que tem |
+|---|---|---|
+| Castelo de Valdrun | nordeste de Pedrafria, no alto do morro | tomado por bandidos; torreão, salão e um baú de latão no pátio |
+| Fazenda dos Trigais | no pé do morro, depois da ponte | celeiro, casa, carro de boi e trigais dos dois lados da estrada |
+| Rio | da serra do norte até o mar, passando pelo lago | margens com pedras roladas e capim alto; dá para atravessar nos trechos rasos |
+| Trilha da serra | sai de Freixal para o nordeste | cabana de toras e, no fim, o campo de flores entre os paredões |
+| Platôs | leste | mesas de pedra e blocos claros |
+| Praia | sul de Brumafunda | falésia de areia, trapiche, barcos e troncos |
+
+- **De longe** (`src/longe.c`): perto da câmera o chão são pedaços de 16 m, com estradas, praças e capim; dali até o fim do mundo, quadrados de 32 a
+  1024 m, cada um uma malha de 8 x 8 faces, que se dividem conforme o herói chega. São uns 30 a 50 quadrados por quadro, e dá para ver o castelo e a serra
+  de qualquer lugar. Uma saia pendurada na beira de cada quadrado tapa as frestas entre um tamanho e outro.
+- **Malha compacta** (`src/vu1_comp.h`): posição, cor, luz e textura em 18 bytes por vértice, em vez de 64, desempacotados pelo VIF1. O cenário
+  novo tem perto do dobro de triângulos do antigo e, no pior lugar (a praça de Pedrafria), ocupa menos memória.
+- **Sem beco sem saída** (`preso_confere` em `src/game.c`): descer uma encosta sempre dá, subir nem sempre. Se uma encosta segura o herói por uns segundos, o
+  jogo percorre os arredores com as mesmas regras de andar e, se não houver mesmo saída, deixa escalar. Jogos salvos em mapas antigos acordam no chão
+  bom mais perto (`chao_perto`).
+- **Fim do mundo**: serras nevadas cercam os 4 x 4 km.
 
 ## Combate
 
@@ -504,6 +523,9 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
 - `src/render.c`: pipeline 3D no EE (transformação, recorte, luz, neblina)
 - `src/world.c`: terreno procedural, cenário e colisão
 - `src/road.c`: traçado das estradas
+- `src/mapa.c`, `src/mapa_data.c`: relevo, rio e falésias (dados gerados por `tools/build_mapa.py`); `src/longe.c`: o terreno de longe
+- `src/lugar_data.c`, `src/natureza_data.c`: castelo, fazenda, casas das vilas e baús; árvores, pedras, trigo e flores (gerados por `tools/build_lugares.py` e
+  `tools/build_natureza.py`)
 - `src/prop_data.c`, `src/tree_data.c`, `src/tex_data.c`: modelos e texturas (gerados por `tools/`)
 - `src/clip_data.c`, `src/combat_data.h`: animações e tempos dos golpes (gerados por `tools/build_combat.py`)
 - `src/game.c`: jogador, inimigos e missão
@@ -527,6 +549,8 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
   pelo mapa e depois fica parado no cemitério, para conferir que os mortos continuam atacando (a vida tem de cair). Para fotos: `SEMCUT=1` pula a cena da chegada, `SEMINIM=1` tira os inimigos,
   `HORA=22` escolhe a hora, `CAMVIL` e `CAMFOGO` põem a câmera num personagem ou numa fogueira, `FOGUEIRA=0` a `2` escolhe o modelo e
   `PELOFIXO=1` desliga o balanço do cabelo. `BICHO=5,1,6` põe um bicho (tipo, clipe, distância) na frente do herói e `CAMEN` põe a câmera nele.
+  `CAMREL=x,altura,z,giro,inclinação` põe a câmera em qualquer ponto do mapa (altura acima do chão, ângulos em radianos) e `CAM` faz o mesmo com a altura
+  absoluta. `PLPOS=30` escreve a posição do herói a cada 30 quadros, `OBJLISTA=1` lista os objetos do cenário e `NOSTAT=1` conta os quadrados do terreno de longe.
   Com `VUPROF=1` o simulador desconta as malhas da memória como o PS2 (`MEMMAX=1` mostra o pico, `MEMMB` muda o total)
 
 ## Telas

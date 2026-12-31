@@ -19236,7 +19236,7 @@ static const unsigned char pr_fire_panela_far_t[135] = {
     3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,
 };
 
-const PropLod prop_lods[PM_COUNT * 2] = {
+const PropLod prop_lods[PM_COUNT0 * 2] = {
     { 1056, 538, pr_house_near_p, pr_house_near_u, pr_house_near_c, pr_house_near_t, 6.208f, 4.468f },
     { 86, 2, pr_house_far_p, pr_house_far_u, pr_house_far_c, pr_house_far_t, 5.885f, 4.331f },
     { 1012, 59, pr_house2_near_p, pr_house2_near_u, pr_house2_near_c, pr_house2_near_t, 6.392f, 4.480f },
@@ -19307,7 +19307,7 @@ const PropLod prop_lods[PM_COUNT * 2] = {
     { 95, 40, pr_fire_panela_far_p, pr_fire_panela_far_u, pr_fire_panela_far_c, pr_fire_panela_far_t, 1.725f, 0.915f },
 };
 /* topo da chamine de cada modelo (x, y, z; y < 0 = sem chamine): sai fumaca dali */
-const float prop_chimney[PM_COUNT][3] = {
+const float prop_chimney[PM_COUNT0][3] = {
     { 1.750f, 6.170f, -0.750f },
     { -1.750f, 6.350f, -0.800f },
     { 1.750f, 6.330f, -0.700f },
@@ -19343,7 +19343,7 @@ const float prop_chimney[PM_COUNT][3] = {
     { 0.000f, -1.000f, 0.000f },
     { 0.000f, -1.000f, 0.000f },
 };
-const float prop_lamps[PM_COUNT][4][3] = {
+const float prop_lamps[PM_COUNT0][4][3] = {
     { { -0.700f, 2.000f, 2.670f }, { 0.000f, -1.000f, 0.000f }, { 0.000f, -1.000f, 0.000f }, { 0.000f, -1.000f, 0.000f } },
     { { -0.720f, 1.960f, 2.690f }, { 0.000f, -1.000f, 0.000f }, { 0.000f, -1.000f, 0.000f }, { 0.000f, -1.000f, 0.000f } },
     { { 0.720f, 1.960f, 2.690f }, { 0.000f, -1.000f, 0.000f }, { 0.000f, -1.000f, 0.000f }, { 0.000f, -1.000f, 0.000f } },

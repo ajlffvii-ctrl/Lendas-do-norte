@@ -5,7 +5,7 @@
 #include "road.h"
 
 #define STEP   2.5f          /* m entre os pontos do eixo */
-#define MAXP   760
+#define MAXP   1000
 #define GN     64            /* grade de 1024 m / 16 m */
 
 /* pontos de controle (metros); a curva passa por todos. As estradas saem do meio de uma vila e entram na outra pelos vaos entre as
@@ -20,9 +20,21 @@ static const float cp2[][2] = { { 488, 518 }, { 475, 518 }, { 462, 520 }, { 449,
    portao do cemiterio (527, 489) e vai reto ate o tumulo do fundo */
 static float cp3[][2] = { { 0, 0 }, { 0, 0 }, { 513.4f, 515.17f }, { 515.98f, 512.44f }, { 517.27f, 508.97f }, { 517.84f, 505.02f }, { 518.29f, 500.88f },
     { 519.31f, 496.53f }, { 521.6f, 492.6f }, { 527.0f, 489.0f }, { 535.5f, 483.6f }, { 543.5f, 478.5f } };
+/* a fazenda, entre os trigais, e a subida do castelo: os dois primeiros pontos tambem sao da estrada 1 */
+static float cp4[][2] = { { 0, 0 }, { 0, 0 }, { 653.5f, 414.0f }, { 653.6f, 406.0f }, { 656.0f, 397.5f }, { 660.0f, 390.5f }, { 662.0f, 384.9f } };
+static float cp5[][2] = { { 0, 0 }, { 0, 0 }, { 706.5f, 362.0f }, { 708.5f, 352.0f }, { 705.0f, 341.0f }, { 696.5f, 331.5f }, { 684.0f, 325.5f }, { 671.0f, 321.5f }, { 661.0f, 319.0f }, { 651.0f, 318.0f }, { 639.5f, 318.0f } };
+/* e o caminho do celeiro, que sai do da casa */
+static float cp8[][2] = { { 0, 0 }, { 0, 0 }, { 650.4f, 398.6f }, { 646.2f, 392.4f }, { 639.8f, 387.2f } };
+static const float cp6[][2] = { { 200, 200 }, { 200, 187 }, { 205, 174 }, { 220, 162 }, { 243, 150 }, { 266, 139 }, { 291, 129 }, { 317, 113 }, { 340, 97 }, { 364, 82 },
+    { 391, 67 }, { 415, 55 }, { 434, 43 } };
+static const float cp7[][2] = { { 300, 800 }, { 300, 813 }, { 303, 826 }, { 308, 840 }, { 306, 852 }, { 301, 862 } };
 #define NCP(a) ((int)(sizeof(a) / sizeof(a[0])))
 static const struct { const float (*p)[2]; int n; } ctrl[N_ROADS] = { { cp0, NCP(cp0) }, { cp1, NCP(cp1) }, { cp2, NCP(cp2) },
-    { (const float (*)[2])cp3, NCP(cp3) } };
+    { (const float (*)[2])cp3, NCP(cp3) }, { (const float (*)[2])cp4, NCP(cp4) }, { (const float (*)[2])cp5, NCP(cp5) }, { cp6, NCP(cp6) }, { cp7, NCP(cp7) }, { (const float (*)[2])cp8, NCP(cp8) } };
+RoadDef road_def[N_ROADS] = { { -1, 0, 1, 0.0f, 1.0f }, { -1, 0, 2, 0.0f, 1.0f }, { -1, 0, 3, 0.0f, 1.0f }, { 1, -1, -1, 18.0f, 0.74f },
+    { 1, -1, -1, 0.0f, 0.86f }, { 1, -1, -1, 0.0f, 0.95f }, { -1, 1, -1, 0.0f, 0.62f }, { -1, 3, -1, 0.0f, 0.62f }, { 4, -1, -1, 0.0f, 0.86f } };
+/* de onde cada ramal se separa da estrada dele (0 = ja marcado em road_def) */
+static const float ramal_pt[N_ROADS][2] = { [4] = { 645.0f, 423.0f }, [5] = { 697.0f, 372.5f }, [8] = { 653.6f, 407.5f } };
 
 typedef struct { float x, z, s, y; } RoadPt;
 static RoadPt rp[MAXP];
@@ -52,9 +64,20 @@ void road_init(void)
     int r, i, k, n = 0, pass, cx, cz;
     if (cell_seg) return;
     for (r = 0; r < N_ROADS; r++) {
-        float lx, lz, acc = 0.0f, s = 0.0f, ex, ez, step = r == 3 ? STEP * 0.5f : STEP;       /* o desvio tem curvas mais fechadas */
+        float lx, lz, acc = 0.0f, s = 0.0f, ex, ez, step = road_def[r].pai >= 0 ? STEP * 0.5f : STEP;       /* os ramais tem curvas mais fechadas */
         r0[r] = n;
-        if (r == 3) for (k = 0; k < 2; k++) road_at(1, ROAD_FORK + 3.0f * (float)k, &cp3[k][0], &cp3[k][1], &ex, &ez);
+        if (road_def[r].pai >= 0) {
+            float (*cp)[2] = r == 3 ? cp3 : r == 4 ? cp4 : r == 5 ? cp5 : cp8;
+            int pai = road_def[r].pai;
+            if (ramal_pt[r][0] > 0.0f) {                        /* o ponto da estrada mais perto do lugar marcado */
+                float b2 = 1e9f;
+                for (k = r0[pai]; k < r0[pai + 1]; k++) {
+                    float d = dist2d(rp[k].x, rp[k].z, ramal_pt[r][0], ramal_pt[r][1]);
+                    if (d < b2) { b2 = d; road_def[r].fs = rp[k].s; }
+                }
+            }
+            for (k = 0; k < 2; k++) road_at(road_def[r].pai, road_def[r].fs + 3.0f * (float)k, &cp[k][0], &cp[k][1], &ex, &ez);
+        }
         lx = ctrl[r].p[0][0]; lz = ctrl[r].p[0][1];
         rp[n].x = lx; rp[n].z = lz; rp[n].s = 0.0f; n++;
         for (i = 0; i + 1 < ctrl[r].n; i++)
@@ -235,15 +258,15 @@ void road_set_height(float (*base)(float x, float z), int (*flat)(float x, float
     for (i = 0; i < r0[N_ROADS]; i++) rp[i].y = base(rp[i].x, rp[i].z);
     for (r = 0; r < N_ROADS; r++) {
         int i0 = r0[r];
-        if (r == 3)                              /* enquanto esta em cima da estrada 1 o desvio tem a altura dela */
+        if (road_def[r].pai >= 0)                /* enquanto esta em cima da outra estrada o ramal tem a altura dela */
             for (i = i0; i + 1 < r0[r + 1]; i++) {
                 float d, t;
-                k = nearest(rp[i].x, rp[i].z, r0[1], r0[2] - 1, &d, &t);
+                k = nearest(rp[i].x, rp[i].z, r0[road_def[r].pai], r0[road_def[r].pai + 1] - 1, &d, &t);
                 if (k < 0 || d > 2.5f) break;
                 rp[i].y = rp[k].y + (rp[k + 1].y - rp[k].y) * t;
                 i0 = i;
             }
-        for (k = 0; k < 60; k++) {               /* alisa ao longo de uns 15 m: a estrada nao sobe e desce cada calombo */
+        for (k = 0; k < (r == 5 ? 400 : 60); k++) {   /* alisa ao longo de uns 15 m: a estrada nao sobe e desce cada calombo (a do castelo sobe por igual) */
             float prev = rp[i0].y;
             for (i = i0 + 1; i + 1 < r0[r + 1]; i++) {
                 float y = rp[i].y;

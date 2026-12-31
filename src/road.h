@@ -2,11 +2,15 @@
 #ifndef ROAD_H
 #define ROAD_H
 
-/* 0 Pedrafria - Freixal, 1 Pedrafria - Ventoalto, 2 Pedrafria - Brumafunda, 3 desvio ate o tumulo do cemiterio de Valdrun */
-#define N_ROADS   4
+/* 0 Pedrafria - Freixal, 1 Pedrafria - Ventoalto, 2 Pedrafria - Brumafunda; ramais que saem da 1: 3 ate o tumulo do cemiterio de
+   Valdrun, 4 a casa da fazenda, 5 a subida do castelo; 6 a trilha de Freixal ao campo de altitude; 7 de Brumafunda a praia; 8 sai da 4 ate o celeiro */
+#define N_ROADS   9
+/* pai: estrada de onde o ramal sai (-1 = nao e ramal), fs: a quantos metros do comeco dela; p0 e p1: vila (0 a 3) em cada ponta, -1 = ponta
+   livre, arredondada */
+typedef struct { signed char pai, p0, p1; float fs, larg; } RoadDef;
+extern RoadDef road_def[N_ROADS];
 #define ROAD_FAR  14.5f      /* road_dist nao procura mais longe que isto */
 #define ROAD_CELL 16.0f      /* lado da celula da grade de busca */
-#define ROAD_FORK 18.0f      /* o desvio (3) nasce em cima da estrada 1, a estes metros do comeco dela e no mesmo rumo */
 
 void  road_init(void);
 float road_dist(float x, float z);                 /* distancia ao eixo da estrada mais perto (ate ROAD_FAR) */

@@ -247,11 +247,11 @@ def log_wall(m, A, B, out, y0, n, p, holes=(), ext=0.24, tint=(1, 1, 1), half=0.
                         e = (0, q, q + 1)
                     else:
                         e = (0, q + 1, q)
-                    m.tri([pr[w] for w in e], [uvr[w] for w in e], "wood", V(0.84, 0.78, 0.70) * k)
+                    m.tri([pr[w] for w in e], [uvr[w] for w in e], "wood", V(0.84, 0.78, 0.70) * k * (np.mean(tint) * 0.70 if np.mean(tint) > 1.3 else 1))
 
 
-def plank_wall(m, A, B, out, ylo, yhi, w=0.3, holes=(), tint=(1, 1, 1), strip=LIGHT, nv=3, batten=True, bt=None, apex=None, off=0.0):
-    """tabuas verticais com mata-juntas. yhi: numero ou funcao de s (oitao); apex: s do bico do oitao"""
+def plank_wall(m, A, B, out, ylo, yhi, w=0.3, holes=(), tint=(1, 1, 1), strip=LIGHT, nv=3, batten=True, bt=None, apex=None, off=0.0, sombra=True):
+    """tabuas verticais com mata-juntas. yhi: numero ou funcao de s (oitao); apex: s do bico do oitao; sombra: as mata-juntas escurecem as tabuas"""
     A, B, o = V(A[0], 0, A[1]), V(B[0], 0, B[1]), V(out[0], 0, out[1])
     L = np.linalg.norm(B - A)
     d = (B - A) / L
@@ -264,11 +264,11 @@ def plank_wall(m, A, B, out, ylo, yhi, w=0.3, holes=(), tint=(1, 1, 1), strip=LI
     bt = np.asarray(tint) * 0.8 if bt is None else bt
     P = lambda s, h, oo=0.0: A + d * s + o * (oo + off) + V(0, h, 0)
 
-    def face(s0, s1, h0, h1a, h1b, oo, uv, tn, seg):
+    def face(s0, s1, h0, h1a, h1b, oo, uv, tn, seg, cast=True):
         q = [P(s0, h0, oo), P(s1, h0, oo), P(s1, h1b, oo), P(s0, h1a, oo)]
         if flip:
             q = [q[1], q[0], q[3], q[2]]; uv = [uv[1], uv[0], uv[3], uv[2]]
-        m.quad(*q, *uv, "wood", tn, nv=seg)
+        m.quad(*q, *uv, "wood", tn, nv=seg, cast=cast)
     for i in range(len(gs) - 1):
         s0, s1 = gs[i], gs[i + 1]
         sc = (s0 + s1) / 2
@@ -291,7 +291,7 @@ def plank_wall(m, A, B, out, ylo, yhi, w=0.3, holes=(), tint=(1, 1, 1), strip=LI
                 hh = min(top(s0), ha) if len(segs) == 1 else ha
                 v0 = DARK[0] + 0.05 + 0.15 * m.r.rand()
                 uv = [(u0 + h0 * WU, v0), (u0 + h0 * WU, v0 + 0.035), (u0 + hh * WU, v0 + 0.035), (u0 + hh * WU, v0)]
-                face(s0 - 0.035, s0 + 0.035, h0, hh, hh, 0.035, uv, bt * m.r.uniform(0.9, 1.15), max(1, sg - 1))
+                face(s0 - 0.035, s0 + 0.035, h0, hh, hh, 0.035, uv, bt * m.r.uniform(0.9, 1.15), max(1, sg - 1), sombra)
 
 
 def carve(m, a, b, out, w, th, tint=(1, 1, 1), back=True, ends=True, up=None, seg=None):

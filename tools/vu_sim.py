@@ -166,6 +166,11 @@ def exec_upper(vu, s, vf, acc, q):
                 iv = max(-2 ** 31, min(2 ** 31 - 1, iv))
                 raw[k] = iv & 0xffffffff
         return
+    if base.startswith("itof"):
+        sh = int(base[4:])
+        raw = src(a[1]).view(np.uint32)
+        write(a[0], [F32(np.int32(np.uint32(raw[k]))) / F32(1 << sh) for k in range(4)])
+        return
     m = re.match(r"(madda|msuba|mula|adda|suba|madd|msub|mul|add|sub|max|mini)([xyzwq]?)$", base)
     if not m:
         raise ValueError("op superior: " + s)

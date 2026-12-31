@@ -4,9 +4,11 @@
 #define TEX_H
 
 enum {
-    TX_NONE, TX_GRASS, TX_DIRT, TX_ROCK, TX_SNOW, TX_SAND, TX_BARK, TX_NEEDLES,
+    TX_NONE, TX_GRASS, TX_DIRT, TX_ROCK, TX_SNOW, TX_SAND, TX_BARK,
+    TX_TRIGO,    /* trigo em pe, com recorte (tools/build_natureza.py) */
     TX_ESTRADA,  /* estradas: beira, sulcos e pedras do calcamento, com recorte (faixas em world.c, tools/make_textures.py) */
-    TX_PLANK, TX_SHINGLE, TX_MASONRY,
+    TX_CONJ,     /* conjuntos de arvores vistos de longe: em cima a mata de copas largas, embaixo pinheiros; com recorte */
+    TX_SHINGLE, TX_MASONRY,
     TX_LAPIDE,   /* cemiterio: runas, lapides, grade de ferro, com recorte; o canto cinza serve as pecas de cor chapada */
     TX_WATER,
     TX_KWOOD, TX_NORDICO, TX_KROCK, TX_KPLASTER,   /* cor propria: madeira do kit de Quaternius, taubilhas e entalhes, pedra */

@@ -426,11 +426,11 @@ def main():
             if lod == "near":
                 chims.append(d["chim"][0] if d["chim"] else None)
                 lamps.append(d["lamps"][:4])
-    lines += ["", "const PropLod prop_lods[PM_COUNT * 2] = {"] + table + ["};"]
+    lines += ["", "const PropLod prop_lods[PM_COUNT0 * 2] = {"] + table + ["};"]
     lines.append("/* topo da chamine de cada modelo (x, y, z; y < 0 = sem chamine): sai fumaca dali */")
-    lines.append("const float prop_chimney[PM_COUNT][3] = {")
+    lines.append("const float prop_chimney[PM_COUNT0][3] = {")
     lines += ["    { %.3ff, %.3ff, %.3ff }," % tuple(c if c is not None else (0.0, -1.0, 0.0)) for c in chims]
-    lines += ["};", "const float prop_lamps[PM_COUNT][4][3] = {"]
+    lines += ["};", "const float prop_lamps[PM_COUNT0][4][3] = {"]
     for l in lamps:
         q = [tuple(x) for x in l] + [(0.0, -1.0, 0.0)] * (4 - len(l))
         lines.append("    { %s }," % ", ".join("{ %.3ff, %.3ff, %.3ff }" % x for x in q))

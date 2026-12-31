@@ -54,7 +54,7 @@ class Op:
                 self.writes.add("CF")
                 self.kind = "clip"
                 return
-            if name.startswith("ftoi"):
+            if name.startswith(("ftoi", "itof")):
                 d, _ = _regf(args[0])
                 s, _ = _regf(args[1])
                 for c in dest:
@@ -267,7 +267,15 @@ def emit(ops, rows):
 
 
 # ---------------------------------------------------------------- lacos
-def tex_loop():
+def compacto(U, P, C, T, K, L, i):
+    """abre um vertice compacto (inteiros que o VIF espalhou nos 4 qwords): a posicao fica em unidades da malha (a matriz do lote ja tem
+    a escala e a origem), a cor em 0..255 e u v em 1/4096"""
+    U("itof0.xyz     %s,%s" % (P, P))
+    U("itof0.xyzw    %s,%s" % (C, C))
+    U("itof12.xy     %s,%s" % (T, T))
+
+
+def tex_loop(comp=False):
     ops = []
     regs = [("VF10", "VF11", "VF12", "VF13", "VF18", "VF19"),
             ("VF20", "VF21", "VF22", "VF23", "VF24", "VF25"),
@@ -278,6 +286,8 @@ def tex_loop():
         L("lq          %s,%d(VI04)" % (P, 4 * i))
         L("lq          %s,%d(VI04)" % (C, 4 * i + 2))
         L("lq          %s,%d(VI04)" % (T, 4 * i + 3))
+        if comp:
+            compacto(U, P, C, T, K, L, i)
         U("mulax         ACC,VF14,%sx" % P)
         U("madday        ACC,VF15,%sy" % P)
         U("maddaz        ACC,VF16,%sz" % P)
@@ -293,6 +303,8 @@ def tex_loop():
         # luz das fogueiras (qword 1 do vertice, zero sem luz): somada depois da tinta, para a noite nao apagar;
         # o EE ja limita a soma em 255
         L("lq.xyz      %s,%d(VI04)" % (K, 4 * i + 1))
+        if comp:
+            U("itof0.xyz     %s,%s" % (K, K))
         U("add.xyz       %s,%s,%s" % (C, C, K))
         L("div         Q,VF00w,%sz" % V)
         U("mul.xy        %s,%s,VF06" % (R, V))
@@ -302,7 +314,11 @@ def tex_loop():
         U("maxx.w        %s,%s,VF00x" % (R, R))
         U("miniz.w       %s,%s,VF03z" % (R, R))
         U("mulq.xyz      %s,%s,Q" % (R, R))
-        U("mulq.xyz      %s,%s,Q" % (T, T))
+        if comp:                                           # (u, v, 1) * q
+            U("mulq.xy       %s,%s,Q" % (T, T))
+            U("addq.z        %s,VF00,Q" % T)
+        else:
+            U("mulq.xyz      %s,%s,Q" % (T, T))
         U("add.xy        %s,%s,VF08" % (R, R))
         U("ftoi4.xyzw    %s,%s" % (R, R))
         U("ftoi0.xyzw    %s,%s" % (C, C))
@@ -319,11 +335,11 @@ def tex_loop():
     L("iaddiu      VI04,VI04,12")
     L("iaddiu      VI05,VI05,9")
     L("isubiu      VI03,VI03,3")
-    L("ibne        VI03,VI00,texLoop")
+    L("ibne        VI03,VI00,%s" % ("texLoopC" if comp else "texLoop"))
     return ops
 
 
-def quad_loop():
+def quad_loop(comp=False):
     """o mesmo laco para quadrilateros: 4 vertices por volta, em vez de 6, saindo como faixa de triangulos (1 0 2 3 do
     quadrilatero = triangulos 0 1 2 e 0 2 3). Os dois primeiros vertices nunca disparam desenho (ADC), o 3o e o 4o levam o
     recorte do seu triangulo. Cinco registradores por vertice (a posicao da o lugar ao resultado; luz e cor da neblina nao
@@ -338,6 +354,8 @@ def quad_loop():
         L("lq          %s,%d(VI04)" % (P, 4 * i))
         L("lq          %s,%d(VI04)" % (C, 4 * i + 2))
         L("lq          %s,%d(VI04)" % (T, 4 * i + 3))
+        if comp:
+            compacto(U, P, C, T, K, L, i)
         U("mulax         ACC,VF14,%sx" % P)
         U("madday        ACC,VF15,%sy" % P)
         U("maddaz        ACC,VF16,%sz" % P)
@@ -350,6 +368,8 @@ def quad_loop():
         U("mulw.xyz      %s,%s,VF09w" % (K, K))
         U("add.xyz       %s,%s,%s" % (C, C, K))
         L("lq.xyz      %s,%d(VI04)" % (K, 4 * i + 1))
+        if comp:
+            U("itof0.xyz     %s,%s" % (K, K))
         U("add.xyz       %s,%s,%s" % (C, C, K))
         L("div         Q,VF00w,%sz" % V)
         U("mul.xy        %s,%s,VF06" % (R, V))
@@ -359,7 +379,11 @@ def quad_loop():
         U("maxx.w        %s,%s,VF00x" % (R, R))
         U("miniz.w       %s,%s,VF03z" % (R, R))
         U("mulq.xyz      %s,%s,Q" % (R, R))
-        U("mulq.xyz      %s,%s,Q" % (T, T))
+        if comp:                                           # (u, v, 1) * q
+            U("mulq.xy       %s,%s,Q" % (T, T))
+            U("addq.z        %s,VF00,Q" % T)
+        else:
+            U("mulq.xyz      %s,%s,Q" % (T, T))
         U("add.xy        %s,%s,VF08" % (R, R))
         U("ftoi4.xyzw    %s,%s" % (R, R))
         U("ftoi0.xyzw    %s,%s" % (C, C))
@@ -381,7 +405,41 @@ def quad_loop():
     L("iaddiu      VI04,VI04,16")
     L("iaddiu      VI05,VI05,12")
     L("isubiu      VI03,VI03,4")
-    L("ibne        VI03,VI00,quadLoop")
+    L("ibne        VI03,VI00,%s" % ("quadLoopC" if comp else "quadLoop"))
+    return ops
+
+
+def comp_setup():
+    """preparacao do lote compacto: tags da saida e a matriz do lote. O +6 traz (origem, escala) da malha e o qword 13 a posicao da
+    camera (zero quando a matriz ja e a do modelo): colunas * escala e deslocamento = M * (origem - camera) + coluna 3"""
+    ops = []
+    U = lambda s, **k: ops.append(Op("U", s, **k))
+    L = lambda s, **k: ops.append(Op("L", s, **k))
+    for k, r in enumerate((10, 26, 27, 28, 29)):
+        L("lq          VF%d,%d(VI02)" % (r, 1 + k))
+    L("lq          VF18,6(VI02)")
+    L("lq          VF19,13(VI00)")
+    for k in range(4):
+        L("lq          VF%d,%d(VI00)" % (14 + k, 9 + k))
+    L("iaddiu      VI04,VI02,7")
+    L("iadd        VI10,VI03,VI03")
+    L("iadd        VI10,VI10,VI10")
+    L("iadd        VI05,VI04,VI10")
+    L("iaddiu      VI06,VI05,0")
+    for k, r in enumerate((10, 26, 27, 28, 29)):
+        L("sq          VF%d,%d(VI05)" % (r, k))
+    L("iaddiu      VI05,VI05,5")
+    L("iaddiu      VI13,VI00,0x7fff")
+    L("iaddiu      VI14,VI13,1")
+    L("iaddiu      VI12,VI00,6")
+    U("sub.xyz       VF19,VF18,VF19")
+    U("mulax         ACC,VF14,VF19x")
+    U("madday        ACC,VF15,VF19y")
+    U("maddaz        ACC,VF16,VF19z")
+    U("maddw         VF17,VF17,VF00w")
+    U("mulw          VF14,VF14,VF18w")
+    U("mulw          VF15,VF15,VF18w")
+    U("mulw          VF16,VF16,VF18w")
     return ops
 
 
@@ -584,6 +642,9 @@ HEADER = """; Lendas do Norte - microprograma da VU1 (gerado por tools/vu_gen.py
 ;     saida por vertice: ST (s t q) + RGBAQ + XYZF2 (neblina feita pelo GS: F = 255 sem neblina)
 ;   lote de quadrilateros com textura (cabecalho y = 4): igual, com 4 vertices por quadrilatero na ordem 1 0 2 3 e PRIM =
 ;     faixa de triangulos (o ADC dos dois primeiros vertices separa um quadrilatero do outro)
+;   lote compacto (cabecalho y = 5: triangulos, 6: quadrilateros): igual ao de textura, com +6 (origem xyz, escala) e +7 vertices em
+;     inteiros que o VIF espalha (posicao em 16 bits, luz e cor em 8, u v em 1/4096); o qword 13 (no lugar do osso 1) e a posicao da
+;     camera no mundo, ou zero quando a matriz e a do modelo
 ;   lote de skinning com reflexo (cabecalho y = 2): +1..+5 como o de textura, +6 (0.5, -0.5, 0.5, -),
 ;     +7 vertices como os de skinning (4 qwords); saida como a do lote com textura
 ;   lote de skinning com textura propria (cabecalho y = 3): +1..+5 como o de textura, +6 vertices
@@ -612,7 +673,10 @@ PROLOGUE = [
 ]
 
 TEXSETUP = [
-    ("NOP", "iaddiu      VI09,VI00,2"), ("NOP", "iaddiu      VI10,VI00,3"), ("NOP", "NOP"), ("NOP", "NOP"),
+    ("NOP", "iaddiu      VI09,VI00,2"), ("NOP", "iaddiu      VI10,VI00,3"),
+    ("NOP", "iaddiu      VI07,VI00,5"), ("NOP", "iaddiu      VI08,VI00,6"), ("NOP", "NOP"),
+    ("NOP", "ibeq        VI11,VI07,compSetup"), ("NOP", "NOP"),
+    ("NOP", "ibeq        VI11,VI08,compSetup"), ("NOP", "NOP"),
     ("NOP", "ibeq        VI11,VI09,skinTexSetup"), ("NOP", "NOP"),
     ("NOP", "ibeq        VI11,VI10,skinUvSetup"), ("NOP", "NOP"),
     ("NOP", "lq          VF10,1(VI02)"), ("NOP", "lq          VF26,2(VI02)"),
@@ -708,6 +772,24 @@ def main():
     text.append("skinUvLoop:")
     text += emit(su, rows_su)
     text += lines(TAIL)
+    cs = comp_setup()
+    rows_c, _ = search(cs, 300)
+    text.append("")
+    text.append("; ---------- lote compacto (triangulos ou quadrilateros com textura, 18 bytes por vertice na memoria) ----------")
+    text.append("compSetup:")
+    text += emit(cs, rows_c)
+    # a ultima escrita das colunas so vale 4 ciclos depois: o desvio e o primeiro uso ficam longe dela
+    text += lines([("NOP", "NOP"), ("NOP", "NOP"), ("NOP", "ibeq        VI11,VI12,quadLoopC"), ("NOP", "NOP")])
+    tc = tex_loop(True)
+    rows_tc, _ = search(tc, 400)
+    text.append("texLoopC:")
+    text += emit(tc, rows_tc)
+    text += lines(TAIL)
+    qc = quad_loop(True)
+    rows_qc, _ = search(qc)
+    text.append("quadLoopC:")
+    text += emit(qc, rows_qc)
+    text += lines(TAIL)
     text.append("        .align 4")
     text.append("VU1Lendas_CodeEnd:")
     open(out, "w").write("\n".join(text) + "\n")
@@ -720,6 +802,7 @@ def main():
     print("textura:  %d ciclos por triangulo (%d de cima, %d de baixo)" %
           (len(rows_t) + 1, sum(1 for o in tx if o.pipe == "U"), sum(1 for o in tx if o.pipe == "L")))
     print("quadrilatero: %d ciclos (%.1f por triangulo)" % (len(rows_q) + 1, (len(rows_q) + 1) / 2.0))
+    print("compacto: %d ciclos por triangulo, quadrilatero %d, preparacao %d" % (len(rows_tc) + 1, len(rows_qc) + 1, len(rows_c)))
 
 
 if __name__ == "__main__":

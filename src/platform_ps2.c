@@ -652,7 +652,7 @@ int plat_tex_init(void)
         /* TCC=0 (so RGB; folhagem: TCC=1, usa o alfa da paleta para o recorte), TFX=0 (modula a cor do vertice);
            CLD=1 carrega a paleta junto */
         tex0v[i] = GS_SETREG_TEX0(lv[0] / 256, tbw[0], GS_PSM_T8, ilog2(w), ilog2(w),
-                                  ((i >= TX_LEAVES && i <= TX_TREEIMP) || i == TX_NORDICO || i == TX_ESTRADA || i == TX_LAPIDE) ? 1 : 0, 0,
+                                  ((i >= TX_LEAVES && i <= TX_TREEIMP) || i == TX_NORDICO || i == TX_ESTRADA || i == TX_LAPIDE || i == TX_TRIGO || i == TX_CONJ) ? 1 : 0, 0,
                                   vclut / 256, GS_PSM_CT32, 0, 0, GS_CLUT_STOREMODE_LOAD);
         mipv[i] = GS_SETREG_MIPTBP1(lv[1] / 256, tbw[1], lv[2] / 256, tbw[2], lv[3] / 256, tbw[3]);
         /* +0,25 nivel no chao (visto de lado ele encolhe mais do que a distancia diz).
@@ -748,7 +748,11 @@ static u64 fbits(float f)
     return c.u;
 }
 
-/* triangulo com textura misturado ao fundo (nuvens): cor fixa, opacidade = textura * v->r / 128 */
+static u32 ceu_cor[3] = { 128, 128, 128 };
+void plat_ceu_cor(unsigned char r, unsigned char g, unsigned char b) { ceu_cor[0] = r; ceu_cor[1] = g; ceu_cor[2] = b; }
+
+/* nuvens: a folha (com a cor dela) misturada ao fundo, opacidade = textura * v->r / 128. Nao grava a profundidade: as serras do horizonte
+   vem depois e ficam na frente */
 void plat_tri_tex_blend(const SV *a, const SV *b, const SV *c, int tex)
 {
     const SV *v[3];
@@ -758,25 +762,27 @@ void plat_tri_tex_blend(const SV *a, const SV *b, const SV *c, int tex)
     if (tex <= 0 || tex >= TX_COUNT || !tex0v[tex] || !queue_room()) return;
     v[0] = a; v[1] = b; v[2] = c;
     ou = floorf(fminf(a->u, fminf(b->u, c->u))); ov = floorf(fminf(a->v, fminf(b->v, c->v)));
-    nq = 1 + 9 + 4;
+    nq = 1 + 9 + 6;
     p = p0 = gsKit_heap_alloc(gs, nq, nq * 16, GIF_AD);
     if (p0 == gs->CurQueue->last_tag) { *p++ = GIF_TAG_AD(nq); *p++ = GIF_AD; }
     *p++ = tex0v[tex]; *p++ = GS_TEX0_1;
     *p++ = tex1v[tex]; *p++ = GS_TEX1_1;
     *p++ = mipv[tex]; *p++ = GS_MIPTBP1_1;
     *p++ = GS_SETREG_ALPHA(0, 1, 0, 1, 0); *p++ = GS_ALPHA_1;     /* (Cs - Cd) * As + Cd */
+    *p++ = GS_SETREG_ZBUF(gs->ZBuffer / 8192, gs->PSMZ, 1); *p++ = GS_ZBUF_1;
     cur_tex = tex;
     *p++ = GS_SETREG_PRIM(GS_PRIM_PRIM_TRIANGLE, 1, 1, 0, 1, 0, 0, 0, 0);
     *p++ = GS_PRIM;
     for (k = 0; k < 3; k++) {
         float q = v[k]->q > 1e-5f ? v[k]->q : 1e-5f;
-        *p++ = GS_SETREG_RGBAQ(v[k]->g, v[k]->g, v[k]->b, v[k]->r, 0) | (fbits(q) << 32);
+        *p++ = GS_SETREG_RGBAQ(ceu_cor[0], ceu_cor[1], ceu_cor[2], v[k]->r, 0) | (fbits(q) << 32);
         *p++ = GS_RGBAQ;
         *p++ = fbits((v[k]->u - ou) * q) | (fbits((v[k]->v - ov) * q) << 32);
         *p++ = GS_ST;
         *p++ = GS_SETREG_XYZ2((int)(v[k]->x * 16.0f) + gs->OffsetX, (int)(v[k]->y * 16.0f) + gs->OffsetY, zq(v[k]->q));
         *p++ = GS_XYZ2;
     }
+    *p++ = GS_SETREG_ZBUF(gs->ZBuffer / 8192, gs->PSMZ, 0); *p++ = GS_ZBUF_1;
     ad_close(p0, p, nq);
     count_prim();
 }
@@ -963,8 +969,8 @@ static void flm_flush(void)
 
 /* arvores de longe: sprites do atlas de impostores, com recorte (teste de alfa), neblina e Z gravado.
    Ordenadas so pelo nivel de mipmap (o Z resolve o resto); vao antes das particulas */
-#define MAX_TSPR 800
-typedef struct { short x0, y0, x1, y1; int z; unsigned char cell, shade, f, mip; } TSpr;
+#define MAX_TSPR 1100
+typedef struct { short x0, y0, x1, y1; int z; unsigned char cell, shade, f, mip; } TSpr;      /* mip: bit 0 nivel, bit 1 folha dos conjuntos */
 static TSpr tspr[MAX_TSPR];
 static int ntspr;
 
@@ -980,49 +986,51 @@ void plat_tree_sprite(float sx, float sy, float hw, float hh, float q, int cell,
     t->y0 = (short)clampi((int)((sy - hh) * 16.0f), -8000, 15000);
     t->y1 = (short)clampi((int)((sy + hh) * 16.0f), -8000, 15000);
     t->z = zq(q);
-    t->cell = (unsigned char)(cell & 3);
+    t->cell = (unsigned char)cell;
     t->shade = (unsigned char)clampi(shade, 0, 255);
     t->f = (unsigned char)clampi((int)(255.0f * (1.0f - fog)), 0, 255);
-    t->mip = (unsigned char)(mip > 0);
+    t->mip = (unsigned char)((mip > 0) | ((cell & 4) ? 2 : 0));
 }
 
 static void tspr_flush(void)
 {
     u64 *p, *p0;
-    int i, nq, band, nb = 0, cnt[2] = { 0, 0 };
+    int i, nq, band, nb = 0, cnt[4] = { 0, 0, 0, 0 };
     if (ntspr == 0) return;
-    if (!tex0v[TX_TREEIMP] || !queue_room()) { ntspr = 0; return; }
+    if (!tex0v[TX_TREEIMP] || !tex0v[TX_CONJ] || !queue_room()) { ntspr = 0; return; }
     for (i = 0; i < ntspr; i++) cnt[tspr[i].mip]++;
-    nb = (cnt[0] > 0) + (cnt[1] > 0);
-    nq = 4 + 2 * nb + 5 * ntspr;
+    for (i = 0; i < 4; i++) nb += cnt[i] > 0;
+    nq = 2 + 4 * nb + 5 * ntspr;
     p = p0 = gsKit_heap_alloc(gs, nq, nq * 16, GIF_AD);
     if (p0 == gs->CurQueue->last_tag) { *p++ = GIF_TAG_AD(nq); *p++ = GIF_AD; }
     *p++ = GS_SETREG_ZBUF(gs->ZBuffer / 8192, gs->PSMZ, 0);       /* testa e grava a profundidade */
     *p++ = GS_ZBUF_1;
-    *p++ = tex0v[TX_TREEIMP];
-    *p++ = GS_TEX0_1;
-    *p++ = mipv[TX_TREEIMP];
-    *p++ = GS_MIPTBP1_1;
     *p++ = GS_SETREG_CLAMP(GS_CMODE_CLAMP, GS_CMODE_CLAMP, 0, 0, 0, 0);
     *p++ = GS_CLAMP_1;
-    for (band = 0; band < 2; band++) {
+    for (band = 0; band < 4; band++) {
         if (!cnt[band]) continue;
+        *p++ = tex0v[band & 2 ? TX_CONJ : TX_TREEIMP];
+        *p++ = GS_TEX0_1;
+        *p++ = mipv[band & 2 ? TX_CONJ : TX_TREEIMP];
+        *p++ = GS_MIPTBP1_1;
         /* LOD fixo: nivel 0 (perto) ou 1 (longe), filtro bilinear */
-        *p++ = GS_SETREG_TEX1(1, 3, 1, 4, 0, 0, band * 16);
+        *p++ = GS_SETREG_TEX1(1, 3, 1, 4, 0, 0, (band & 1) * 16);
         *p++ = GS_TEX1_1;
         *p++ = GS_SETREG_PRIM(GS_PRIM_PRIM_SPRITE, 0, 1, 1, 0, 0, 1, 0, 0);   /* textura, neblina, UV */
         *p++ = GS_PRIM;
         for (i = 0; i < ntspr; i++) {
             const TSpr *t = &tspr[i];
-            int u0 = (t->cell & 1) * 64, v0 = (t->cell >> 1) * 64;
+            int cj = t->cell & 4, u0 = cj ? 0 : (t->cell & 1) * 64, v0 = (cj ? t->cell & 1 : t->cell >> 1 & 1) * 64, u1 = u0 + (cj ? 127 : 63);
             if (t->mip != band) continue;
+            u0++;
+            if (t->cell & 8) { int w = u0; u0 = u1; u1 = w; }               /* espelhado */
             *p++ = GS_SETREG_RGBAQ(t->shade, t->shade, t->shade, 0x80, fbits(1.0f));
             *p++ = GS_RGBAQ;
-            *p++ = GS_SETREG_UV((u0 + 1) * 16, (v0 + 1) * 16);
+            *p++ = GS_SETREG_UV(u0 * 16, (v0 + 1) * 16);
             *p++ = GS_UV;
             *p++ = GS_SETREG_XYZF2(t->x0 + gs->OffsetX, t->y0 + gs->OffsetY, t->z, t->f);
             *p++ = GS_XYZF2;
-            *p++ = GS_SETREG_UV((u0 + 63) * 16, (v0 + 63) * 16);
+            *p++ = GS_SETREG_UV(u1 * 16, (v0 + 63) * 16);
             *p++ = GS_UV;
             *p++ = GS_SETREG_XYZF2(t->x1 + gs->OffsetX, t->y1 + gs->OffsetY, t->z, t->f);
             *p++ = GS_XYZF2;
@@ -1069,7 +1077,9 @@ void plat_refl_tri(const SV *a, const SV *b, const SV *c, int tex)
     for (k = 0; k < 3; k++) {
         RflV *d = &rfl[nrfl * 3 + k];
         d->x = v[k]->x; d->y = v[k]->y; d->q = v[k]->q; d->u = v[k]->u; d->v = v[k]->v;
-        d->r = v[k]->g; d->g = v[k]->g; d->b = v[k]->b; d->a = v[k]->r;
+        if (tex) { d->r = (unsigned char)(ceu_cor[0] * v[k]->g >> 7); d->g = (unsigned char)(ceu_cor[1] * v[k]->g >> 7); d->b = (unsigned char)(ceu_cor[2] * v[k]->b >> 7); }
+        else { d->r = v[k]->g; d->g = v[k]->g; d->b = v[k]->b; }
+        d->a = v[k]->r;
     }
     rfl_tex[nrfl++] = (unsigned char)tex;
 }
