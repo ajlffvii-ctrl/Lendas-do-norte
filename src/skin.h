@@ -165,7 +165,8 @@ int skin_stat_ee(void);
 int skin_stat_full(void);
 int skin_stat_part(void);    /* indice da ultima parte desenhada pelo EE */
 
-extern const SkinModel skin_hero_m, skin_hero_f, skin_draugr, skin_wolf, skin_bear;
+extern const SkinModel skin_hero_m, skin_hero_f, skin_draugr, skin_wolf;
+extern const SkinModel skin_fox, skin_deer, skin_stag, skin_husky, skin_cow, skin_bull;   /* animais (tools/build_animais.py) */
 #define SKIN_ALL_PARTS 0xFFFFFFFFu
 
 void skin_init(SkinAnim *a, int clip);
@@ -192,6 +193,10 @@ void skin_vu_prepare(const SkinModel *m, const SkinLook *look);
 
 /* aparencia fixa de um morador (modelo + cores + partes), com malhas proprias na VU1; -1 se nao couber */
 void skin_vu_prepare_lazy(const SkinModel *m, const SkinLook *look);
+/* streaming de um modelo inteiro (bichos): pronta?, monta as partes que faltam, solta todas */
+int  skin_vu_model_ready(const SkinModel *m);
+int  skin_vu_model_build(const SkinModel *m);
+void skin_vu_model_free(const SkinModel *m);
 int  skin_variant(const SkinModel *m, const SkinLook *look, unsigned parts);
 /* roupa com textura propria desta aparencia: malhas de perto e de longe no lugar da parte part, e a imagem (TexImage).
    A malha do modelo naquela parte nao muda (o heroi usa a mesma vaga) */

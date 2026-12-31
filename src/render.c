@@ -640,13 +640,8 @@ void r_sky(void)
         plat_tri(&a, &b, &c);
         plat_tri(&a, &c, &d);
     }
-    if (hy < H) {
-        float y0 = hy < 0.0f ? 0.0f : hy;
-        a.x = 0; a.y = y0; b.x = W; b.y = y0; c.x = W; c.y = H; d.x = 0; d.y = H;
-        a.r = b.r = c.r = d.r = fr; a.g = b.g = c.g = d.g = fg; a.b = b.b = c.b = d.b = fb;
-        plat_tri(&a, &b, &c);
-        plat_tri(&a, &c, &d);
-    }
+    /* abaixo do horizonte nao desenha: a limpeza da tela ja e a cor da neblina (plat_begin),
+       e esse quad de tela cheia era so overdraw por baixo do terreno e das casas */
 }
 
 /* paredes de horizonte (anel fechado de n pontos no chao com a altura do topo): cor da neblina, sem tinta
@@ -662,8 +657,13 @@ void r_skyline(const float (*pt)[3], int n, float near_skip)
         V3 b = r_to_view(v3(pt[i][0], -4.0f, pt[i][2]));
         top[i].x = a.x; top[i].y = a.y; top[i].z = a.z;
         bot[i].x = b.x; bot[i].y = b.y; bot[i].z = b.z;
-        {   /* perto: cor exata da neblina (casa com o terreno cortado); longe: base azulada e topo claro */
-            float k = clampf((dist2d(cam_pos.x, cam_pos.z, pt[i][0], pt[i][2]) - 70.0f) / 180.0f, 0.0f, 1.0f);
+        {   /* perto: cor exata da neblina (casa com o terreno cortado); a meia distancia,
+               base azulada e topo claro (a silhueta das montanhas da borda); muito longe
+               volta para a cor da neblina: com o perimetro a mais de 1 km, o contraste
+               maximo virava uma faixa cinzenta fina no horizonte */
+            float d = dist2d(cam_pos.x, cam_pos.z, pt[i][0], pt[i][2]);
+            float k = clampf((d - 70.0f) / 180.0f, 0.0f, 1.0f) *
+                      (1.0f - smooth(450.0f, 950.0f, d));
             float fr = fog_col.r, fg = fog_col.g, fb = fog_col.b;
             top[i].r = fr + (fminf(255.0f, fr * 1.15f + 14.0f) - fr) * k;
             top[i].g = fg + (fminf(255.0f, fg * 1.15f + 14.0f) - fg) * k;
@@ -679,8 +679,10 @@ void r_skyline(const float (*pt)[3], int n, float near_skip)
     emis_draw = 1;
     for (i = 0; i < n; i++) {
         int j = i + 1 < n ? i + 1 : 0;
-        if (dist2d(cam_pos.x, cam_pos.z, pt[i][0], pt[i][2]) < near_skip &&
-            dist2d(cam_pos.x, cam_pos.z, pt[j][0], pt[j][2]) < near_skip) continue;
+        float d0 = dist2d(cam_pos.x, cam_pos.z, pt[i][0], pt[i][2]);
+        float d1 = dist2d(cam_pos.x, cam_pos.z, pt[j][0], pt[j][2]);
+        if (d0 < near_skip && d1 < near_skip) continue;
+        if (d0 > 900.0f && d1 > 900.0f) continue;   /* perimetro longe demais: so virava faixa no horizonte */
         r_tri_view(&bot[i], &top[j], &top[i]);
         r_tri_view(&bot[i], &bot[j], &top[j]);
     }
@@ -951,9 +953,11 @@ void r_clouds(float t)
     r_blend = 1;
     for (i = 0; i < N; i++)
         for (j = 0; j < N; j++) {
-            /* visto de baixo */
-            r_tri_view_tex(&g[i][j], &g[i + 1][j], &g[i + 1][j + 1], TX_CLOUDS);
-            r_tri_view_tex(&g[i][j], &g[i + 1][j + 1], &g[i][j + 1], TX_CLOUDS);
+            /* visto de baixo; triangulo com opacidade zero nos tres cantos nem vai ao GS */
+            if (g[i][j].r > 0.0f || g[i + 1][j].r > 0.0f || g[i + 1][j + 1].r > 0.0f)
+                r_tri_view_tex(&g[i][j], &g[i + 1][j], &g[i + 1][j + 1], TX_CLOUDS);
+            if (g[i][j].r > 0.0f || g[i + 1][j + 1].r > 0.0f || g[i][j + 1].r > 0.0f)
+                r_tri_view_tex(&g[i][j], &g[i + 1][j + 1], &g[i][j + 1], TX_CLOUDS);
         }
     r_blend = 0;
 }

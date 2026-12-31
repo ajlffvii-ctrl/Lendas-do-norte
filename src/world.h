@@ -5,7 +5,15 @@
 
 #define W_CELLS   512
 #define W_CELL    2.0f
-#define W_SIZE    (W_CELLS * W_CELL)   /* 1024 m */
+#define W_SIZE    (W_CELLS * W_CELL)   /* regiao das vilas/missoes: 1024 m (o terreno mora na janela de streaming) */
+/* Streaming por janela (estilo GTA): mundo logico de 4096 x 4096 m centrado na regiao
+   das vilas/missoes (coordenadas de sempre). O terreno inteiro mora numa janela de
+   tabelas de 512 x 512 m ao redor do jogador: ao recentrar, a sobreposicao e reciclada
+   e so as faixas novas sao geradas, algumas linhas por quadro; os pedacos de 16 m
+   montam na VU1 em streaming. Nenhuma tabela do mapa inteiro fica residente. */
+#define WORLD_MIN (-1536.0f)
+#define WORLD_MAX 2560.0f
+#define WORLD_SIZE (WORLD_MAX - WORLD_MIN)   /* 4096 m */
 #define W_WATER   2.0f
 
 /* locais importantes */
@@ -13,6 +21,7 @@
 #define VILLAGE_Z 518.0f
 /* distancia ate a vila mais perto (musica da vila) */
 float world_village_dist(float x, float z);
+float world_forest_density(float x, float z);   /* manchas de floresta 0..1 (animais ambientes) */
 /* lugares com nome: 0 Pedrafria, 1 Freixal, 2 Ventoalto, 3 Brumafunda, 4 cemiterio de Valdrun */
 #define N_PLACES 5
 const char *world_place_name(int i);
@@ -24,7 +33,6 @@ void  world_quest_site(int k, float *x, float *z);
 /* placas: texto de cada tabua e o ponto dela no mundo */
 int   world_sign_count(void);
 int   world_camps(float (*out)[2]);   /* acampamentos de bandidos (3) */
-int   world_dens(float (*out)[2]);    /* tocas dos ursos (8, na mata fechada) */
 const char *world_sign_label(int i, V3 *p);
 #define CEM_X     538.0f       /* cemiterio de Valdrun: centro, altura do chao, giro (o portao fica no lado +z local) e meias-medidas */
 #define CEM_Z     482.0f
@@ -77,6 +85,9 @@ void  world_draw_objects(void);
 void  world_draw_clutter(void);      /* capim, flores e pedrinhas perto da camera */
 void  world_draw_plants(void);       /* arvores e arbustos (modelo perto, impostor longe) */
 int   world_plant_count(void);
+int   world_window_bytes(void);   /* bytes das tabelas da janela (terreno + vegetacao) */
+int   world_window_regens(void);  /* quantas vezes a janela foi gerada/recentrada */
+void  world_window_stats(int *pending, int *max_verts_frame, int *meshes);
 void  world_plants_stats(int *models, int *sprites, float *model_d);
 int   world_trees_near(float x, float z, float rad, float (*out)[4], int max);
 

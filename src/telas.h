@@ -202,12 +202,12 @@ static void hud_atalhos(float cx, float cy, int escolhe)
 
 /* vida que acabou de sair: fica clara na barra por um instante */
 static float fant[4];
-static float fantasma(int i, float v) { fant[i] = v >= fant[i] ? v : fmaxf(v, fant[i] - 0.45f * tela_dt); return fant[i]; }
+static float barra_rastro(int i, float v) { fant[i] = v >= fant[i] ? v : fmaxf(v, fant[i] - 0.45f * tela_dt); return fant[i]; }
 
 static void hud_barras(void)
 {
     ui_leque(1280, 896, 520, 300, 180, 270, cor(0, 0, 0, 110));
-    ui_barra(948, 784, 270, 11, pl.hp / pl.maxhp, fantasma(0, pl.hp / pl.maxhp), UC_VIDA);
+    ui_barra(948, 784, 270, 11, pl.hp / pl.maxhp, barra_rastro(0, pl.hp / pl.maxhp), UC_VIDA);
     ui_barra(948, 811, 270, 11, pl.sp / pl.maxsp, -1.0f, UC_VIGOR);
     ui_barra(948, 838, 270, 11, pl.mp / pl.maxmp, -1.0f, UC_MAGIA);
 }
@@ -220,7 +220,7 @@ static void hud_chefe(void)
         float v = e->hp / e->maxhp;
         if (!e->boss || !e->alive || !e->aggro || dist2d(pl.x, pl.z, e->x, e->z) > 30.0f) continue;
         ui_texto(640, 124, 27, "SENHOR DRAUGR", UC_TINTA, 1, 0.24f);
-        ui_barra(310, 158, 660, 9, v, fantasma(1, v), UC_CHEFE);
+        ui_barra(310, 158, 660, 9, v, barra_rastro(1, v), UC_CHEFE);
         ui_losango(300, 158, 7, UC_TINTA); ui_losango(980, 158, 7, UC_TINTA);
         return;
     }
