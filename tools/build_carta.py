@@ -14,7 +14,7 @@ import tempfile
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw
-from scipy.ndimage import distance_transform_edt, gaussian_filter
+from scipy.ndimage import distance_transform_edt, gaussian_filter, gaussian_filter1d
 from scipy.spatial import cKDTree
 
 HERE = os.path.dirname(os.path.abspath(__file__)); RAIZ = os.path.dirname(HERE)
@@ -61,7 +61,11 @@ def pinta(h, cor, pl, ob, est):
     R = np.random.default_rng(3); mar = h < 2.0                                     # W_WATER
     gz, gx = np.gradient(gaussian_filter(h, 2.0) * 1.35, PX); n = np.stack([-gx, np.ones_like(h), -gz], -1); n /= np.linalg.norm(n, axis=-1, keepdims=True)
     L = np.array([-0.55, 0.70, -0.50]); L /= np.linalg.norm(L); s = np.clip(n @ L, 0, 1) / L[1]
-    C = cor * (0.36 + 0.68 * np.clip(s, 0, 1.5))[..., None] * 1.06 + 3
+    # a camera olha do sul: os paredoes que ela ve estao na sombra, entao ganham pedra mais clara e uma luz de frente
+    ing = sst(0.10, 0.42, 1 - n[..., 1]); f = np.array([0.22, 0.42, 0.88]); f /= np.linalg.norm(f)
+    pedra = gaussian_filter(R.normal(size=h.shape), (7, 2.5)); pedra /= pedra.std(); pedra = 1 + 0.10 * np.clip(pedra, -2, 2)
+    cor = mist(cor, (134, 126, 114), ing * 0.62) * (1 + (pedra - 1) * ing)[..., None]
+    C = cor * (0.36 + 0.68 * np.clip(s, 0, 1.5) + 0.42 * ing * np.clip(n @ f, 0, 1))[..., None] * 1.06 + 3
     de = distance_transform_edt(mar) * PX; C = mist(C, (40, 92, 112), mar * (0.35 + 0.45 * sst(2, 26, de))); C = mist(C, (226, 238, 232), mar * np.exp(-((de - 1.2) / 1.0) ** 2) * 0.55)
     im = Image.fromarray(np.uint8(np.clip(C, 0, 255))); D = ImageDraw.Draw(im, "RGBA")
     for lar, c in ((15, (84, 62, 40, 150)), (9, (206, 178, 130, 255))):
@@ -109,11 +113,13 @@ def pinta(h, cor, pl, ob, est):
     return np.array(im).astype(np.float32)
 
 
-def nevoa(a):
-    """a beira do mapa some na nevoa, em rolos"""
-    n = len(a); x = (np.arange(n) + 0.5) / n * 1024.0; X, Z = np.meshgrid(x, x); d = np.minimum.reduce([X, 1024 - X, Z, 1024 - Z])
+def nevoa(a, h):
+    """a beira do mapa some na nevoa, em rolos; ao norte ela comeca antes (fica longe da camera) e os picos altos saem por cima dela"""
+    n = len(a); x = (np.arange(n) + 0.5) / n * 1024.0; X, Z = np.meshgrid(x, x)
     r = np.random.default_rng(4); f = sum(cv2.resize(r.uniform(-1, 1, (int(1024 / e) + 3,) * 2).astype(np.float32), (int((int(1024 / e) + 3) * e * n / 1024),) * 2, interpolation=cv2.INTER_CUBIC)[:n, :n] * w for e, w in ((110, 0.55), (52, 0.3), (25, 0.15)))
-    k = np.maximum(np.clip(1 - (d + 34 * f) / 92, 0, 1) ** 1.5, sst(30, 7, d))      # na ultima fileira so ha a cor do fundo: a beira nao aparece
+    beira = lambda d: np.maximum(np.clip(1 - (d + 34 * f) / 92, 0, 1) ** 1.3, sst(44, 7, d))      # na ultima fileira so ha a cor do fundo: o corte nao aparece
+    lado = np.minimum(X, 1024 - X); pico = sst(46, 84, h + 16 * f) * sst(40, 150, lado)
+    k = np.maximum(beira(np.minimum(lado, 1024 - Z)), beira(Z * 0.72) * (1 - pico))
     return a * (1 - k[..., None]) + (NEVOA + 40 * (np.clip(f, 0, 1) * (1 - k))[..., None]) * k[..., None]
 
 
@@ -143,12 +149,15 @@ def main():
     g = pinta(h, cor, pl, ob, est)
     # cada ponto da imagem pronta fica num no da grade de 1024 m / 510: o primeiro em cima da beirada, o ultimo tambem
     b = gaussian_filter(g, (1.55, 1.55, 0)); u = np.linspace(0, N - 1, T); U, V = np.meshgrid(u, u); a = cv2.remap(b, U.astype(np.float32), V.astype(np.float32), cv2.INTER_LINEAR)
-    a = np.clip(a + (a - cv2.GaussianBlur(a, (0, 0), 1.0)) * 0.75, 0, 255); a = np.clip(nevoa(a), 0, 255)
+    a = np.clip(a + (a - cv2.GaussianBlur(a, (0, 0), 1.0)) * 0.75, 0, 255); a = np.clip(nevoa(a, cv2.remap(gaussian_filter(h, 4), U.astype(np.float32), V.astype(np.float32), cv2.INTER_LINEAR)), 0, 255)
     idx, pal = paleta(a)
     if len(sys.argv) > 1:
         Image.fromarray(pal[idx]).save(sys.argv[1])
     k = np.linspace(0, N - 1, G + 1).astype(int); alt = np.maximum(gaussian_filter(h, 5)[np.ix_(k, k)], 1.4)
-    d = np.minimum(np.arange(G + 1), G - np.arange(G + 1)) * 1024.0 / G; d = np.minimum.outer(d, d); alt = 6.0 + (alt - 6.0) * sst(0, 72, d)      # a beira desce para dentro da nevoa: nao se ve o corte
+    d = np.minimum(np.arange(G + 1), G - np.arange(G + 1)) * 1024.0 / G; dn = np.where(np.arange(G + 1) < G / 2, 999.0, d)      # a beira desce para dentro da nevoa: nao se ve o corte. Ao norte nao: a descida ficaria escondida atras da serra
+    alt = 6.0 + (alt - 6.0) * sst(0, 72, np.minimum.outer(dn, d))
+    for j in range(2):                                                              # no fundo, ou a serra passa bem acima das nuvens (70 m) ou fica embaixo delas: sem lascas
+        v = alt[j]; alt[j] = np.where(gaussian_filter1d(v, 1.2) > 71, np.maximum(v, 76), np.minimum(v, 62))
     alt = np.uint16(np.round(alt * 64))
     q = np.arange(256); c = np.zeros((256, 4), np.uint8); c[(q & ~0x18) | ((q & 0x08) << 1) | ((q & 0x10) >> 1)] = np.c_[pal, np.full(256, 0x80, np.uint8)]; z = np.zeros(CAB, np.uint8)
     v = pal[:, 0].astype(int) | pal[:, 1].astype(int) << 8 | pal[:, 2].astype(int) << 16 | 0x80000000

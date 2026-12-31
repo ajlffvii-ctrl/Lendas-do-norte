@@ -69,6 +69,7 @@ static int carta_projeta(float x, float y, float z, float *sx, float *sy, float 
     return 1;
 }
 static int carta_ponto(float x, float z, float *sx, float *sy) { return carta_projeta(x, carta_altura(x, z), z, sx, sy, 0); }
+static int carta_marca(float x, float z, float *sx, float *sy) { return carta_ponto(x, z, sx, sy) && *sy > 150.0f && *sy < 806.0f; }      /* fora do titulo e dos botoes */
 
 /* onde a camera olha para este ponto ficar no meio da tela: o que esta no alto aparece mais acima */
 static float carta_alvo_z(float x, float z) { return z - carta_altura(x, z) * CARTA_COS / CARTA_SEN; }
@@ -108,46 +109,91 @@ static Camera carta_camera(void)
     return c;
 }
 
-/* depois de r_begin com essa camera: os quatro pedacos e as nuvens */
-static void carta_relevo(void)
+/* nuvens em volta do mapa e uns farrapos por cima dele, andando devagar. A folha cobre a tela inteira em qualquer zoom: o pedaco que passa
+   por tras da camera, ou longe demais do lado, e cortado na divisa em vez de sumir inteiro */
+typedef struct { float x, y, z, u, v, a; } Nuvem;        /* no espaco da camera do mapa */
+static float nuvem_plano(const Nuvem *n, int p)
 {
-    float W = (float)plat_width(), H = (float)plat_height(), d = CARTA_F / carta_zoom_v;
-    int n, i, j, k;
-    r_lente(CARTA_F * W / 1280.0f, CARTA_F * H / 896.0f, -0.444f, 0.423f / d);       /* o fundo do mapa some um pouco na nevoa */
-    for (n = 0; n < 4; n++)
-        if (carta_vu[n] >= 0) { plat_carta_tex(&carta_tex[n]); vu1_draw_static(carta_vu[n]); }
-    {   /* nuvens em volta do mapa e uns farrapos por cima dele, andando devagar */
-        enum { NX = 16, NZ = 11 };
-        static SV g[NZ + 1][NX + 1];
-        static unsigned char ok[NZ + 1][NX + 1];
-        const float passo = 112.0f, y = 96.0f;
-        float an = tela_t * 0.0035f, bx = (floorf(carta_cx / passo) - 7.5f) * passo, bz = (floorf(carta_cz / passo) - 6.5f) * passo;
-        for (j = 0; j <= NZ; j++)
-            for (i = 0; i <= NX; i++) {
-                float x = bx + passo * (float)i, z = bz + passo * (float)j, sx, sy, zc, b;
-                SV *q = &g[j][i];
-                ok[j][i] = 0;
-                if (!carta_projeta(x, y, z, &sx, &sy, &zc) || fabsf(sx - 640.0f) > 3400.0f || fabsf(sy - 448.0f) > 3400.0f) continue;
-                b = fminf(fminf(x - CARTA_X0, CARTA_X0 + CARTA_L - x), fminf(z - CARTA_Z0, CARTA_Z0 + CARTA_L - z));      /* para dentro da beirada */
-                b = clampf(1.0f - (b + 40.0f) / 190.0f, 0.0f, 1.0f);
-                q->x = sx * W / 1280.0f; q->y = sy * H / 896.0f; q->q = R_NEAR / zc;
-                q->u = x / 620.0f + an; q->v = z / 470.0f + an * 0.4f; q->f = 255;
-                q->r = (unsigned char)(10.0f + 104.0f * b); q->g = 150; q->b = 152;
-                ok[j][i] = 1;
-            }
-        plat_ceu_cor(128, 128, 128);
-        for (j = 0; j < NZ; j++)
-            for (i = 0; i < NX; i++) {
+    switch (p) { case 0: return n->z - 40.0f; case 1: return 3.0f * n->z - n->x; case 2: return 3.0f * n->z + n->x; case 3: return 3.0f * n->z - n->y; default: return 3.0f * n->z + n->y; }
+}
+static void nuvem_sv(const Nuvem *n, SV *s, float W, float H)
+{
+    float iz = 1.0f / n->z;
+    s->x = (640.0f + n->x * CARTA_F * iz) * W / 1280.0f; s->y = (448.0f - n->y * CARTA_F * iz) * H / 896.0f; s->q = R_NEAR * iz;
+    s->u = n->u; s->v = n->v; s->f = 255; s->r = (unsigned char)n->a; s->g = 150; s->b = 152;
+}
+static void carta_nuvens(float W, float H)
+{
+    enum { NX = 16, NZ = 11 };
+    static Nuvem g[NZ + 1][NX + 1];
+    static SV s[NZ + 1][NX + 1];
+    static unsigned char fora[NZ + 1][NX + 1];
+    const float passo = 112.0f, y = 96.0f, d = CARTA_F / carta_zoom_v;
+    float an = tela_t * 0.0035f, bx = (floorf(carta_cx / passo) - 7.5f) * passo, bz = (floorf(carta_cz / passo) - 6.0f) * passo;
+    float ralo = clampf(1.3f - 0.2f * carta_zoom_v, 0.4f, 1.0f);      /* de perto elas ficam mais finas */
+    int i, j, k, p;
+    for (j = 0; j <= NZ; j++)
+        for (i = 0; i <= NX; i++) {
+            float x = bx + passo * (float)i, z = bz + passo * (float)j, b, dy = y - d * CARTA_SEN, dz = z - carta_cz - d * CARTA_COS;
+            Nuvem *n = &g[j][i];
+            b = fminf(fminf(x - CARTA_X0, CARTA_X0 + CARTA_L - x), fminf(z - CARTA_Z0, CARTA_Z0 + CARTA_L - z));      /* para dentro da beirada */
+            b = clampf(1.0f - (b + 40.0f) / 190.0f, 0.0f, 1.0f);
+            n->x = x - carta_cx; n->y = dy * CARTA_COS - dz * CARTA_SEN; n->z = -dy * CARTA_SEN - dz * CARTA_COS;
+            n->u = x / 620.0f + an; n->v = z / 470.0f + an * 0.4f; n->a = (10.0f + 104.0f * b) * ralo;
+            for (p = k = 0; p < 5; p++) if (nuvem_plano(n, p) < 0.0f) k |= 1 << p;
+            fora[j][i] = (unsigned char)k;
+            if (!k) nuvem_sv(n, &s[j][i], W, H);
+        }
+    plat_ceu_cor(128, 128, 128);
+    for (j = 0; j < NZ; j++)
+        for (i = 0; i < NX; i++) {
+            int f0 = fora[j][i], f1 = fora[j][i + 1], f2 = fora[j + 1][i + 1], f3 = fora[j + 1][i];
+            if (f0 & f1 & f2 & f3) continue;
+            if (!(f0 | f1 | f2 | f3)) {
                 const SV *q[4];
                 float lo, hi, te, ba;
-                q[0] = &g[j][i]; q[1] = &g[j][i + 1]; q[2] = &g[j + 1][i + 1]; q[3] = &g[j + 1][i];
-                if (!ok[j][i] || !ok[j][i + 1] || !ok[j + 1][i + 1] || !ok[j + 1][i]) continue;
+                q[0] = &s[j][i]; q[1] = &s[j][i + 1]; q[2] = &s[j + 1][i + 1]; q[3] = &s[j + 1][i];
                 lo = hi = q[0]->x; te = ba = q[0]->y;
                 for (k = 1; k < 4; k++) { lo = fminf(lo, q[k]->x); hi = fmaxf(hi, q[k]->x); te = fminf(te, q[k]->y); ba = fmaxf(ba, q[k]->y); }
                 if (hi < 0.0f || lo > W || ba < 0.0f || te > H) continue;
                 plat_refl_tri(q[0], q[1], q[2], TX_CLOUDS); plat_refl_tri(q[0], q[2], q[3], TX_CLOUDS);
+            } else {
+                Nuvem A[12], B[12], *de = A, *pa = B, *t;
+                SV c[12];
+                int n = 4;
+                A[0] = g[j][i]; A[1] = g[j][i + 1]; A[2] = g[j + 1][i + 1]; A[3] = g[j + 1][i];
+                for (p = 0; p < 5 && n >= 3; p++) {
+                    int m = 0;
+                    if (!((f0 | f1 | f2 | f3) >> p & 1)) continue;
+                    for (k = 0; k < n; k++) {
+                        const Nuvem *a = &de[k], *b = &de[(k + 1) % n];
+                        float da = nuvem_plano(a, p), db = nuvem_plano(b, p);
+                        if (da >= 0.0f) pa[m++] = *a;
+                        if ((da >= 0.0f) != (db >= 0.0f)) {
+                            float w = da / (da - db);
+                            Nuvem *o = &pa[m++];
+                            o->x = lerpf(a->x, b->x, w); o->y = lerpf(a->y, b->y, w); o->z = lerpf(a->z, b->z, w);
+                            o->u = lerpf(a->u, b->u, w); o->v = lerpf(a->v, b->v, w); o->a = lerpf(a->a, b->a, w);
+                        }
+                    }
+                    n = m; t = de; de = pa; pa = t;
+                }
+                if (n < 3) continue;
+                for (k = 0; k < n; k++) nuvem_sv(&de[k], &c[k], W, H);
+                for (k = 1; k + 1 < n; k++) plat_refl_tri(&c[0], &c[k], &c[k + 1], TX_CLOUDS);
             }
-    }
+        }
+}
+
+/* depois de r_begin com essa camera: os quatro pedacos e as nuvens */
+static void carta_relevo(void)
+{
+    float W = (float)plat_width(), H = (float)plat_height(), d = CARTA_F / carta_zoom_v;
+    int n;
+    r_lente(CARTA_F * W / 1280.0f, CARTA_F * H / 896.0f, -0.444f, 0.423f / d);       /* o fundo do mapa some um pouco na nevoa */
+    for (n = 0; n < 4; n++)
+        if (carta_vu[n] >= 0) { plat_carta_tex(&carta_tex[n]); vu1_draw_static(carta_vu[n]); }
+    carta_nuvens(W, H);
 }
 
 /* ---------- abrir, fechar e viajar ---------- */
@@ -249,7 +295,7 @@ static void draw_viagem(void)
 
 static void update_carta(const Input *in, unsigned pressed, float dt)
 {
-    float mx = in->lx, mz = in->ly, v, bd = 34.0f, sx, sy;
+    float mx = in->lx, mz = in->ly, v, bd = 52.0f, sx, sy;
     int i;
     if (carta_aviso_t > 0.0f) carta_aviso_t -= dt;
     if (carta_fase == 2) { carta_ft += dt; if (carta_ft > 0.38f) viaja(carta_sel); return; }
@@ -375,21 +421,25 @@ static void draw_carta(void)
     static const char *const ps[] = { "X", "VIAJAR", "O", "CANCELAR", 0 };
     const Cor tinta = UC_TINTA, halo = cor(8, 11, 16, 214), borda = cor_a(UC_TINTA, 0.85f);
     float k = suave(tela_t / 0.3f), sx, sy, ox, oz;
-    int i, h, m, ido = carta_sel >= 0 && (lugar_ido >> carta_sel & 1);
+    int i, n, h, m, ido = carta_sel >= 0 && (lugar_ido >> carta_sel & 1);
     char b[80];
     if (k < 1.0f) { Cor e = cor(9, 12, 18, (int)(255.0f * (1.0f - k))); ui_modo(1, 0, 0); ui_grad(0, 0, 1280, 896, e, e, e, e); }      /* aparece aos poucos */
     ui_modo(k, 0, 0);
     ui_grad(0, 0, 1280, 190, cor(6, 9, 14, 200), cor(6, 9, 14, 200), cor(6, 9, 14, 0), cor(6, 9, 14, 0));
     ui_grad(0, 700, 1280, 196, cor(6, 9, 14, 0), cor(6, 9, 14, 0), cor(6, 9, 14, 230), cor(6, 9, 14, 230));
-    for (i = 0; i < N_LUGARES; i++) {
-        const Lugar *l = &lugares[i];
-        int sel = i == carta_sel, vila = l->tipo == LG_VILA;
-        float e = (vila || l->tipo == LG_CASTELO ? 1.0f : 0.82f) * (sel ? 1.18f : 1.0f), c;
+    for (n = 0; n <= N_LUGARES; n++) {                   /* o que esta debaixo da mira fica por cima dos outros */
+        const Lugar *l;
+        int sel = n == N_LUGARES, vila;
+        float e, c;
+        i = sel ? carta_sel : n;
+        if (i < 0 || (!sel && i == carta_sel)) continue;
+        l = &lugares[i]; vila = l->tipo == LG_VILA;
+        e = (vila || l->tipo == LG_CASTELO ? 1.0f : 0.82f) * (sel ? 1.18f : 1.0f);
         if (!lugar_aparece(i) || !carta_ponto(l->x, l->z, &sx, &sy) || sx < -80 || sx > 1360 || sy < 134 || sy > 790) continue;
         circulo(sx, sy, 24.5f * e, sel ? UC_OURO2 : borda);
         circulo(sx, sy, 22.0f * e, halo);
         lugar_icone(l->tipo, sx, sy + 0.5f, e * 0.98f, sel ? UC_OURO : cor_a(tinta, (lugar_ido >> i & 1) ? 1.0f : 0.62f));
-        if (!l->longe && !sel && carta_zoom_v < 2.0f) continue;
+        if (!l->longe && carta_zoom_v < 2.0f) continue;      /* de longe so o desenho: o nome do escolhido esta no painel */
         c = vila ? 25.0f : 20.0f;
         {
             float w = ui_largura(c, l->nome, 0.09f);
@@ -399,12 +449,12 @@ static void draw_carta(void)
             ui_texto(sx, yn, c, l->nome, sel ? UC_OURO : tinta, 1, 0.09f);
         }
     }
-    for (i = 0; i < N_SQ; i++) if (sq_target(i, &ox, &oz) && carta_ponto(ox, oz, &sx, &sy)) { ui_losango(sx, sy - 34, 12, cor(8, 14, 24, 240)); ui_losango(sx, sy - 34, 9, cor(143, 190, 242, 255)); }
-    if (objective_pos(&ox, &oz) && carta_ponto(ox, oz, &sx, &sy)) {
+    for (i = 0; i < N_SQ; i++) if (sq_target(i, &ox, &oz) && carta_marca(ox, oz, &sx, &sy)) { ui_losango(sx, sy - 34, 12, cor(8, 14, 24, 240)); ui_losango(sx, sy - 34, 9, cor(143, 190, 242, 255)); }
+    if (objective_pos(&ox, &oz) && carta_marca(ox, oz, &sx, &sy)) {
         float p = 1.0f + 0.12f * sinf(tela_t * 4.0f);
         ui_losango(sx, sy - 40, 16.0f * p, cor(26, 18, 6, 240)); ui_losango(sx, sy - 40, 12.5f * p, UC_OURO2); ui_losango(sx, sy - 40, 5.0f * p, cor(26, 18, 6, 255));
     }
-    if (destino_on && carta_ponto(destino_x, destino_z, &sx, &sy)) {
+    if (destino_on && carta_marca(destino_x, destino_z, &sx, &sy)) {
         static const float bd[3][2] = { { 0, -36 }, { 24, -28 }, { 0, -19 } };
         ui_traco(sx, sy, sx, sy - 34, 4.4f, cor(20, 12, 8, 240)); ui_traco(sx, sy, sx, sy - 34, 2.4f, cor(245, 236, 214, 255));
         poli4(sx, sy, bd, 3, 1.12f, cor(20, 12, 8, 240)); poli4(sx, sy, bd, 3, 1.0f, cor(206, 62, 46, 255));
