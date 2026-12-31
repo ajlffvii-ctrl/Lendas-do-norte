@@ -32,6 +32,7 @@ typedef struct {
     const struct PeloRig_ *rig;  /* cabelo ou barba de perto: ossos proprios, que balancam (pelo.h), e a folha dos fios como imagem */
     int rosto;                   /* acompanha os ajustes de rosto (rosto.h): 0 nao, 1 pele e olhos, 2 barba, 3 cabelo */
     const signed char *mus;      /* nverts*6 (corpo sem roupa): quanto o vertice anda (1/8 mm) e a normal muda (x127) com os musculos no maximo */
+    const struct SaiaRig_ *saia; /* saia de vestido: ossos proprios, que balancam (saia.h) */
 } SkinMesh;
 
 /* Clipe de animacao. Dois formatos:
@@ -159,7 +160,7 @@ enum { HP_HAIR = 1, HP_BEARD, HP_MARCAS,                      /* HP_MARCAS: dese
        HP_UNDER, HP_ARROW,                                     /* ARROW = flecha na mao ou na corda */
        HP_SHE_IRON, HP_SHE_STEEL, HP_SHE_AXE, HP_SHE_MACE,     /* armas embainhadas no quadril */
        HP_SCAB_IRON, HP_SCAB_STEEL, HP_SHB_WOOD, HP_SHB_IRON,  /* bainhas e escudos nas costas */
-       HP_HEAD, HP_OF_P1, HP_OF_P2, HP_OF_R,                   /* moradores: cabeca + roupa inteira */
+       HP_HEAD, HP_SAIA, HP_OF_P2, HP_OF_R,                    /* cabeca, saia do vestido (saia.h) e a roupa inteira */
        HP_BODY_IRON, HP_BODY_STEEL,                            /* corpo sem o que a armadura de ferro/aco esconde */
        HP_LIDS,                                                /* palpebras fechadas (so quando pisca) */
        HP_MOUTH };                                             /* boca aberta (so enquanto fala) */

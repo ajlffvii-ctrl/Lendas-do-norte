@@ -69,7 +69,7 @@ static float build_org[3], build_esc, build_inv;
 #define NBUF 2
 #endif
 static packet2_t *frame_pks[NBUF], *frame_pk;
-#define ARENA_FLOATS ((CONST_QW + 4 * VU1_MAX_BONES) * 4 * 32)
+#define ARENA_FLOATS (VU1_ARENA_QW * 4)
 static float arenas[NBUF][ARENA_FLOATS] __attribute__((aligned(64)));
 static float *arena = arenas[0];
 static int cur_buf, in_flight;

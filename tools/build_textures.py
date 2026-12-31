@@ -45,14 +45,14 @@ TEXTURES = [
     ("nordico", 128, "alpha", 1.0, 80),   # taubilhas dos telhados e faixa entalhada, com recorte
     ("krock", 128, "col", 1.0, 45),
     ("kplaster", 128, "col", 1.0, 64),
-    ("metal", 128, "proc", 1.0, 114),     # reflexo das armaduras e armas (matcap)
+    ("metal", 64, "proc", 1.0, 57),     # reflexo das armaduras e armas (matcap)
     ("leaves", 128, "alpha", 1.0, 90),    # cacho de folhas com recorte (copas e arbustos)
     ("pinebr", 128, "alpha", 1.0, 90),    # galho de pinheiro com recorte
     ("tuft", 64, "alpha", 1.0, 120),      # tufo de capim (chao perto da camera)
     ("flowers", 64, "alpha", 1.0, 120),   # capim com flores do campo
     ("bushleaf", 64, "alpha", 1.0, 100),  # folhas miudas dos arbustos, com frutinhas
     ("ivy", 64, "alpha", 1.0, 110),       # hera que repete sem emenda e musgo
-    ("clouds", 128, "cloud", 1.0, 0),     # nuvens (indice = opacidade; paleta branca com alfa)
+    # nuvens (TX_CLOUDS): tools/build_nuvens.py
     ("treeimp", 128, "imp", 1.0, 0),      # arvores e arbusto de longe: a propria arvore vista de lado (4 quadros 64x64)
 ]
 SEM_USO = {"plank", "shingle", "kplaster"}     # nada no jogo usa mais: a vaga fica vazia e a memoria de video vai para a roupa do heroi

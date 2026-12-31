@@ -2,6 +2,7 @@
 #include "skin.h"
 #include "tex.h"
 #include "cabeca.h"
+#include "saia.h"
 #include "rosto.h"
 #include "marcas.h"
 #include <stdio.h>
@@ -2131,6 +2132,253 @@ static int pelo_ossos(const PeloRig *r, const SkinModel *m, const SkinAnim *a, c
     return PELO_OSSO + r->nt;
 }
 
+/* ---------- saia dos vestidos (saia.h) ---------- */
+
+typedef struct {
+    const SkinAnim *a; const SaiaRig *r; int fid;
+    V3 pos, vm, bal, vbal;                    /* onde estava, velocidade alisada, balanco (rad, no mundo) */
+    float yaw, giro, vgiro, roda, vroda;      /* para onde a cintura olha; atraso no giro; quanto abre girando e caindo */
+    float comp[SAIA_NC][SAIA_NS], rep[SAIA_NC][SAIA_NS], sr[SAIA_NC][SAIA_NS], cr[SAIA_NC][SAIA_NS];      /* cada trecho em repouso: comprimento, angulo, seno e cosseno */
+    float an[SAIA_NC][SAIA_NS], va[SAIA_NC][SAIA_NS];         /* angulo com o prumo, para fora, e a velocidade dele */
+    unsigned char quem[SAIA_NC][SAIA_NS];                     /* esfera que mais empurrou cada trecho */
+} SaiaEstado;
+static SaiaEstado saias[3];
+static float sv[SAIA_OSSOS][12];
+
+/* seno e cosseno (de -1,7 a 1,7 rad) e arco tangente (b > 0) por polinomio: a saia faz centenas dessas contas por quadro */
+static inline float sen_r(float x) { float q = x * x; return x * (1.0f + q * (-0.16666667f + q * (0.0083333310f + q * (-0.00019840874f + q * 2.7525562e-6f)))); }
+static inline float cos_r(float x) { float q = x * x; return 1.0f + q * (-0.5f + q * (0.041666642f + q * (-0.0013888397f + q * (2.4760495e-5f - q * 2.6051e-7f)))); }
+static inline float atg_r(float a, float b)
+{
+    float m = fabsf(a), x = m <= b ? m / b : b / m, q = x * x, r;
+    r = x * (0.99997726f + q * (-0.33262347f + q * (0.19354346f + q * (-0.11643287f + q * (0.05265332f - q * 0.01172120f)))));
+    if (m > b) r = 1.5707963f - r;
+    return a < 0.0f ? -r : r;
+}
+
+static float mola(float *x, float *v, float alvo, float w, float z, float dt)
+{
+    *v = (*v + w * w * (alvo - *x) * dt) / (1.0f + 2.0f * z * w * dt);
+    return *x += *v * dt;
+}
+
+#ifdef HOST_BUILD
+static V3 saia_no[SAIA_NC][SAIA_NS], saia_topo[SAIA_NC];
+static const SkinMesh *saia_perna;
+/* SAIAMEDE=1: quanto a perna passa para fora do poligono da saia, por quadro (so vertices acima da barra) */
+static void saia_mede(const SkinMesh *s)
+{
+    int i, k, j, n = 0; float pior = 0.0f, pa = 0, py = 0; static int fid = -1; V3 pp = { 0, 0, 0 }; int po = 0;
+    if (fid == pelo_fid) return;
+    fid = pelo_fid;
+    for (i = 0; i < s->nverts; i++) {
+        int b0 = s->wb[i * 2], b1 = s->wb[i * 2 + 1], dentro = 0, tem = 0; float w = s->ww[i] / 255.0f, d2 = 1e9f; V3 p, q;
+        if (b0 < 55 || b0 > 63) continue;
+        p = m34pt(bm[b0], s->pos + i * 3); q = m34pt(bm[b1], s->pos + i * 3); p = v3lerp(q, p, w);
+        for (k = 0; k < SAIA_NC; k++) {      /* corte da saia na altura do vertice */
+            V3 e[2]; int c, ok = 1;
+            for (c = 0; c < 2; c++) {
+                int kk = (k + c) % SAIA_NC, a = 0; V3 u = saia_topo[kk], v;
+                for (j = 0; j < SAIA_NS; j++) { v = saia_no[kk][j]; if ((u.y - p.y) * (v.y - p.y) <= 0.0f && u.y != v.y) { e[c] = v3lerp(u, v, (p.y - u.y) / (v.y - u.y)); a = 1; break; } u = v; }
+                if (!a) ok = 0;
+            }
+            if (!ok) { tem = -1; break; }
+            tem = 1;
+            if ((e[0].z > p.z) != (e[1].z > p.z) && p.x < e[0].x + (p.z - e[0].z) / (e[1].z - e[0].z) * (e[1].x - e[0].x)) dentro = !dentro;
+            { float ex = e[1].x - e[0].x, ez = e[1].z - e[0].z, t = ((p.x - e[0].x) * ex + (p.z - e[0].z) * ez) / (ex * ex + ez * ez + 1e-9f), dx, dz; t = clampf(t, 0.0f, 1.0f); dx = e[0].x + ex * t - p.x; dz = e[0].z + ez * t - p.z; if (dx * dx + dz * dz < d2) d2 = dx * dx + dz * dz; }
+        }
+        if (tem != 1 || dentro) continue;
+        n++; d2 = sqrtf(d2); if (d2 > pior) { pior = d2; pa = atan2f(p.x, p.z); py = p.y; pp = p; po = b0; }
+    }
+    printf("M %d fora %.0f mm n %d az %.2f y %.2f osso %d em %.3f %.3f %.3f\n", pelo_fid, pior * 1000.0f, n, pa, py, po, pp.x, pp.y, pp.z);
+}
+#endif
+
+/* ossos da saia para a camera em sv. C: personagem -> camera; W: personagem -> mundo. A conta e no espaco do personagem.
+   Cada cadeia fica no plano do prumo com a direcao dela em volta da cintura e e so uma sequencia de angulos: molas levam cada trecho ao angulo
+   em que a saia foi costurada, mais o balanco; as esferas das pernas dao o menor angulo que deixa o pano por fora delas (a reta da cintura ate o
+   joelho, e dali para baixo). Deitado ou rolando o prumo da lugar ao eixo do corpo */
+static void saia_ossos(const SaiaRig *r, const SkinModel *m, const SkinAnim *a, const float *C, const float *W, V3 pos, float scale)
+{
+    static const float peso[SAIA_NS] = { 0.10f, 0.36f, 0.70f, 1.0f };
+    static float cs[SAIA_NC][2];
+    static float dd[SAIA_NC][SAIA_NE], rq[SAIA_NC][SAIA_NE], lado[SAIA_NC][SAIA_NE], am[SAIA_NC], dc[SAIA_NE];
+    static unsigned char toca[SAIA_NC][SAIA_NE + 1];          /* esferas que podem chegar ate a cadeia (a primeira casa: quantas) */
+    static V3 O[SAIA_NC], S[SAIA_NC], x0[SAIA_NC], x[SAIA_NC];
+    static float od[SAIA_NC], oo[SAIA_NC], resto[SAIA_NC], gO[SAIA_NC], fO[SAIA_NC], fS[SAIA_NC];
+    SaiaEstado *e = 0;
+    float M0[12], w, t, dt = pelo_dt, yaw, mn0, mc0;
+    V3 g, pd, D, c[SAIA_NE], f, eixo;
+    int i, j, k, velho = 0, novo;
+    if (cs[0][1] == 0.0f) for (k = 0; k < SAIA_NC; k++) { cs[k][0] = sinf((float)k * (6.2831853f / SAIA_NC)); cs[k][1] = cosf((float)k * (6.2831853f / SAIA_NC)); }
+    mul34(M0, bm[2], r->base);
+    mul34(sv[0], C, M0);
+    t = -1.0f / scale;
+    g = v3(W[4] * t, W[5] * t, W[6] * t);
+    pd = v3norm(m34dir(bm[1], r->pel));
+    w = 1.0f - smooth(0.35f, 0.80f, v3dot(pd, g));
+    D = v3norm(v3lerp(v3lerp(g, pd, 0.25f), pd, w));
+    f = v3(M0[2], M0[6], M0[10]);                             /* para onde a cintura olha, no mundo */
+    yaw = atan2f(W[0] * f.x + W[1] * f.y + W[2] * f.z, W[8] * f.x + W[9] * f.y + W[10] * f.z);
+
+    for (i = 0; i < 3; i++) {
+        if (saias[i].a == a && saias[i].r == r) { e = &saias[i]; break; }
+        if (saias[i].fid < saias[velho].fid) velho = i;
+    }
+    novo = !e;
+    if (novo) {
+        e = &saias[velho]; e->a = a; e->r = r;
+        for (k = 0; k < SAIA_NC; k++)
+            for (j = 0; j < SAIA_NS; j++) {
+                float h = r->y[j] - r->y[j + 1], q = r->r[k][j + 1] - r->r[k][j];
+                e->comp[k][j] = sqrtf(h * h + q * q); e->rep[k][j] = atan2f(q, h); e->sr[k][j] = q / e->comp[k][j]; e->cr[k][j] = h / e->comp[k][j];
+            }
+    }
+    if (novo || pelo_fid - e->fid > 4 || v3len(v3sub(pos, e->pos)) > 1.5f) {      /* apareceu agora ou foi para outro lugar: parada */
+        e->pos = pos; e->yaw = yaw; e->vm = e->bal = e->vbal = v3(0, 0, 0); e->giro = e->vgiro = e->roda = e->vroda = 0.0f;
+        memcpy(e->an, e->rep, sizeof e->an); memset(e->va, 0, sizeof e->va);
+    } else if (pelo_fid != e->fid && dt > 0.001f) {
+        V3 v = v3scale(v3sub(pos, e->pos), 1.0f / dt), va = e->vm, b;
+        float dy = clampf(wrap_angle(yaw - e->yaw) / dt, -9.0f, 9.0f) * (1.0f - w), q = dt * 7.0f;
+        e->vm = v3lerp(e->vm, v, q > 1.0f ? 1.0f : q);
+        /* o ar e o arranque seguram o pano */
+        b = v3sub(v3scale(v3sub(v3scale(pelo_ar, 0.6f), e->vm), 0.046f), v3scale(v3sub(e->vm, va), 0.030f / dt));
+        b.y = 0.0f; q = v3len(b); if (q > 0.40f) b = v3scale(b, 0.40f / q);
+        b = v3scale(b, 1.0f - w);
+        mola(&e->bal.x, &e->vbal.x, b.x, 7.5f, 0.42f, dt); mola(&e->bal.z, &e->vbal.z, b.z, 7.5f, 0.42f, dt);
+        mola(&e->giro, &e->vgiro, clampf(dy * 0.050f, -0.40f, 0.40f), 9.0f, 0.45f, dt);
+        q = clampf(dy * dy * 0.0075f, 0.0f, 0.30f) + (e->vm.y < -1.0f ? clampf((-1.0f - e->vm.y) * 0.075f, 0.0f, 0.42f) : 0.0f);      /* roda girando e abre na queda */
+        mola(&e->roda, &e->vroda, q, 8.0f, 0.60f, dt);
+        e->pos = pos; e->yaw = yaw;
+    } else { e->pos = pos; e->yaw = yaw; dt = 0.0f; }
+    if (pelo_fid == e->fid) dt = 0.0f;                        /* desenhada de novo no mesmo quadro */
+    e->fid = pelo_fid;
+
+    t = 1.0f / (scale * scale);
+    f = v3(e->bal.x * scale * t, 0.0f, e->bal.z * scale * t);      /* balanco no espaco do personagem */
+    f = v3(W[0] * f.x + W[8] * f.z, W[1] * f.x + W[9] * f.z, W[2] * f.x + W[10] * f.z);
+    { float p[3]; p[0] = 0.0f; p[1] = r->y[0]; p[2] = r->zc; eixo = m34pt(M0, p); }
+    for (i = 0; i < SAIA_NE; i++) c[i] = v3sub(m34pt(bm[r->e[i].osso], r->e[i].p), eixo);
+    for (k = 0; k < SAIA_NC; k++) {
+        float p[3], o[3];
+        V3 q;
+        p[0] = cs[k][0] * r->r[k][0]; p[1] = r->y[0]; p[2] = r->zc + cs[k][1] * r->r[k][0];
+        o[0] = cs[k][0]; o[1] = 0.0f; o[2] = cs[k][1];
+        x0[k] = x[k] = m34pt(M0, p);
+        q = m34dir(M0, o);
+        O[k] = v3norm(v3sub(q, v3scale(D, v3dot(q, D))));
+        S[k] = v3cross(D, O[k]);
+        gO[k] = w * 1.1f * v3dot(g, O[k]); fO[k] = v3dot(f, O[k]); fS[k] = v3dot(f, S[k]);
+        od[k] = oo[k] = 0.0f;
+        for (resto[k] = 0.06f, j = 0; j < SAIA_NS; j++) resto[k] += e->comp[k][j];
+    }
+    /* entre duas cadeias o pano e reto: cada face do poligono tem que passar por fora das pernas (1.0196 = 1/cos, 0.1989 = tan de meia face) */
+    for (k = 0; k < SAIA_NC; k++) {
+        V3 n = v3norm(v3add(O[k], O[(k + 1) % SAIA_NC])), l = v3cross(D, n);
+        for (i = 0; i < SAIA_NE; i++) {
+            float pn = v3dot(c[i], n), s = fabsf(v3dot(c[i], l)) - (pn > 0.0f ? 0.1989f * pn : 0.0f);
+            lado[k][i] = pn * 1.0196f - (s > 0.0f ? 1.10f * s : 0.0f);
+        }
+    }
+    for (i = 0; i < SAIA_NE; i++) dc[i] = v3dot(c[i], D);
+    mn0 = sen_r(-0.25f - w); mc0 = cos_r(-0.25f - w);         /* sem perna por perto */
+    for (k = 0; k < SAIA_NC; k++) {
+        const float *l0 = lado[(k + SAIA_NC - 1) % SAIA_NC], *l1 = lado[k];
+        V3 q = v3sub(x0[k], eixo);
+        float q0 = v3dot(q, O[k]), qd = v3dot(q, D), lim = -0.05f - r->folga[k][0];
+        int n = 0;
+        for (i = 0; i < SAIA_NE; i++) {
+            float h = (l0[i] > l1[i] ? l0[i] : l1[i]) - q0 - r->solta[k][i];
+            dd[k][i] = dc[i] - qd; rq[k][i] = h;
+            if (h + r->e[i].raio > lim) toca[k][++n] = (unsigned char)i;
+        }
+        toca[k][0] = (unsigned char)n;
+    }
+    for (j = 0; j < SAIA_NS; j++) {
+        for (k = 0; k < SAIA_NC; k++) {                       /* o menor angulo que passa por fora das pernas */
+            float sb = mn0, cb = mc0, fo = r->folga[k][j] - 0.002f, R2 = resto[k] * resto[k];      /* seno e cosseno do maior angulo ate aqui */
+            int n, g0 = e->quem[k][j];
+            for (n = 0; n <= toca[k][0]; n++) {
+                float h, d, l, ro, s, c0, qh, qd;
+                i = n ? toca[k][n] : g0;                      /* primeiro a esfera que mandou no quadro passado: quase todas as outras saem na conta barata */
+                if (n && i == g0) continue;
+                ro = r->e[i].raio * 1.0196f + fo; h = rq[k][i] - oo[k]; d = dd[k][i] - od[k];
+                if (d < -0.02f || h * cb - d * sb + ro <= 0.0f) continue;      /* ja passa por fora dela */
+                l = d * d + h * h;
+                if (l > R2) {                                 /* a barra acaba antes: vale a altura da perna onde ela acaba */
+                    float ph, pd, pl;
+                    if (i % (SAIA_NE / 2) == 0) continue;
+                    ph = rq[k][i - 1] - oo[k]; pd = dd[k][i - 1] - od[k]; pl = pd * pd + ph * ph;
+                    if (pl > R2) continue;
+                    pl = sqrtf(pl); s = (resto[k] - pl) / (sqrtf(l) - pl);
+                    h = ph + (h - ph) * s; d = pd + (d - pd) * s; l = R2;
+                    if (d < -0.02f || h * cb - d * sb + ro <= 0.0f) continue;
+                }
+                l = 1.0f / sqrtf(l + 1e-9f); s = ro * l; if (s > 1.0f) s = 1.0f;
+                c0 = sqrtf(1.0f - s * s);                     /* a reta que passa rente a esfera, por fora */
+                qh = (h * c0 + d * s) * l; qd = (d * c0 - h * s) * l;
+                if (qd < 0.02f) { qd = 0.02f; qh = 0.9998f; }
+                if (qh * cb > sb * qd) { sb = qh; cb = qd; e->quem[k][j] = (unsigned char)i; }
+            }
+            am[k] = atg_r(sb, cb);
+        }
+        for (k = 0; k < SAIA_NC; k++) {
+            const float *s0 = cs[k];
+            float viz = 0.46f * (am[(k + 1) % SAIA_NC] + am[(k + SAIA_NC - 1) % SAIA_NC]), mn = am[k] > viz ? am[k] : viz, L = e->comp[k][j], an = e->an[k][j], alvo, ca, sa, r0, c0, be;
+            float x0z, x0x, dx, dz, ox, oz, y0 = r->y[j], uo, ud, *m = sv[1 + k * SAIA_NS + j];
+            V3 u, o, l, xn;
+            alvo = e->rep[k][j] * (1.0f - w) + gO[k] + (fO[k] + e->roda) * peso[j];
+            if (j) {
+                float q = e->an[k][j - 1];
+                if (q > e->rep[k][j - 1] && 0.42f * (1.0f - w) * q > mn) mn = 0.42f * (1.0f - w) * q;      /* o pano dobra aos poucos embaixo do joelho */
+                if (q > 0.5f) alvo -= w * (q - 0.5f);         /* na rolagem ele fecha em volta das canelas */
+            }
+            if (dt > 0.0f) mola(&an, &e->va[k][j], alvo, 12.0f, 0.55f, dt);
+            if (an < mn) {                                    /* a perna leva o pano, e ele segue um pouco no embalo */
+                if (dt > 0.0f) e->va[k][j] = clampf((mn - e->an[k][j]) / dt * 0.35f, 0.0f, 3.5f);
+                an = mn;
+            }
+            e->an[k][j] = an = clampf(an, -0.30f - 0.9f * w, 1.60f);
+            be = (fS[k] + e->giro) * peso[j];
+            c0 = sqrtf(1.0f + be * be); r0 = 1.0f / c0;       /* u: a direcao do trecho; l: o lado dele */
+            ca = cos_r(an) * r0; sa = sen_r(an) * r0; be *= r0;
+            u.x = D.x * ca + O[k].x * sa + S[k].x * be; u.y = D.y * ca + O[k].y * sa + S[k].y * be; u.z = D.z * ca + O[k].z * sa + S[k].z * be;
+            l.x = (S[k].x - u.x * be) * c0; l.y = (S[k].y - u.y * be) * c0; l.z = (S[k].z - u.z * be) * c0;
+            ud = ca; uo = sa;
+            xn.x = x[k].x + u.x * L; xn.y = x[k].y + u.y * L; xn.z = x[k].z + u.z * L;
+            if (xn.y < 0.012f) {                              /* chao: o que sobra do pano se espalha para fora, deitado */
+                float h = clampf((x[k].y - 0.012f) / L, 0.0f, 1.0f), hx = O[k].x, hz = O[k].z, p, q = hx * hx + hz * hz;
+                if (q < 0.04f) { hx = x[k].x - eixo.x; hz = x[k].z - eixo.z; q = hx * hx + hz * hz + 1e-6f; }
+                q = 1.0f / sqrtf(q); hx *= q; hz *= q; p = u.x * hx + u.z * hz;
+                q = p * p + 1.0f - h * h - u.x * u.x - u.z * u.z;
+                q = (q > 0.0f ? sqrtf(q) : 0.0f) - p;
+                u = v3norm(v3(u.x + q * hx, -h, u.z + q * hz));
+                xn = v3add(x[k], v3scale(u, L));
+                l = v3sub(S[k], v3scale(u, v3dot(S[k], u)));
+                l = v3dot(l, l) > 1e-4f ? v3norm(l) : S[k];
+                ud = v3dot(u, D); uo = v3dot(u, O[k]);
+            }
+            o = v3cross(l, u);
+            /* o trecho em repouso (direcao, lado e frente) levado para o novo, ja na camera */
+            r0 = e->sr[k][j]; c0 = e->cr[k][j]; dx = s0[0] * r0; dz = s0[1] * r0; ox = s0[0] * c0; oz = s0[1] * c0;
+            x0x = s0[0] * r->r[k][j]; x0z = r->zc + s0[1] * r->r[k][j];
+            for (i = 0; i < 12; i += 4) {
+                float cu = C[i] * u.x + C[i + 1] * u.y + C[i + 2] * u.z, cl = C[i] * l.x + C[i + 1] * l.y + C[i + 2] * l.z, co = C[i] * o.x + C[i + 1] * o.y + C[i + 2] * o.z;
+                float a0 = cu * dx - cl * s0[1] + co * ox, a1 = co * r0 - cu * c0, a2 = cu * dz + cl * s0[0] + co * oz;
+                m[i] = a0; m[i + 1] = a1; m[i + 2] = a2;
+                m[i + 3] = C[i] * x[k].x + C[i + 1] * x[k].y + C[i + 2] * x[k].z + C[i + 3] - a0 * x0x - a1 * y0 - a2 * x0z;
+            }
+            x[k] = xn; od[k] += ud * L; oo[k] += uo * L; resto[k] -= L;
+#ifdef HOST_BUILD
+            saia_no[k][j] = xn; if (!j) saia_topo[k] = x0[k];
+#endif
+        }
+    }
+#ifdef HOST_BUILD
+    { static int mede = -1; if (mede < 0) mede = getenv("SAIAMEDE") != 0; if (mede && saia_perna) saia_mede(saia_perna); }
+#endif
+}
+
 static float tilt_p, tilt_r;             /* inclinacao do proximo desenho */
 void skin_tilt(float sobe, float tomba) { tilt_p = sobe; tilt_r = tomba; }
 
@@ -2162,6 +2410,15 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
     }
     mul34(C, V, W);
     for (b = 0; b < m->nbones; b++) mul34(bv[b], C, bm[b]);
+    for (k = 0; k < m->nparts && k < 32; k++)
+        if ((parts & (1u << k)) && PART(k)->saia) {      /* de vestido, coxa e canela vao 9 cm mais para o fundo sem mudar de lugar na tela: */
+            float d = r_view_dist(pos), f = 1.0f + 0.09f * scale / (d > 0.6f ? d : 0.6f);      /* a perna que encosta no pano nao aparece por ele */
+            for (b = 0; b < 12; b++) { bv[55][b] *= f; bv[56][b] *= f; bv[60][b] *= f; bv[61][b] *= f; }
+#ifdef HOST_BUILD
+            for (saia_perna = 0, b = 0; b < m->nparts; b++) if ((parts & (1u << b)) && b != k && PART(b)->nverts > 1500 && !PART(b)->rig) { saia_perna = PART(b); break; }
+#endif
+            break;
+        }
 
     /* VU1, mesmo colado na camera: ela larga sozinha as faces que passam por tras dela (recortar o corpo inteiro no EE levava 6 ms
        quando um morador parava ao lado da camera). Cada parte sem malha pronta vai pelo EE */
@@ -2184,11 +2441,13 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
         }
         if (nvu) {
             unsigned cab = 0;
+            int saia = -1;
             if (var && var->fit >= 0 && id[var->fit] >= 0) plat_outfit_npc(var->fitt, lod);
             vu1_begin_char((const float (*)[12])bv, m->nbones, 0.62f / scale, tint.r, tint.g, tint.b, amt);
             for (k = 0; k < m->nparts && k < 32; k++) {
                 if (id[k] < 0 || usa[k]->nanc) continue;
-                if (usa[k]->rig) {                                                           /* cabelo: os ossos dele, no fim de tudo */
+                if (usa[k]->saia) saia = k;                                                  /* os ossos dela, depois das outras partes */
+                else if (usa[k]->rig) {                                                           /* cabelo: os ossos dele, no fim de tudo */
                     int nb = pelo_ossos(usa[k]->rig, m, a, V, W, pos, scale);
                     if (nfios == (int)(sizeof fios / sizeof fios[0])) skin_heads_flush();
                     fios[nfios].blk = vu1_skin_prepare((const float (*)[12])hv, nb, 0.62f / scale, tint.r, tint.g, tint.b, amt, &fios[nfios].qw);
@@ -2202,6 +2461,13 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
                 else vu1_draw_skinned(id[k]);
             }
             if (cab) heads_add(head_img(m), id, cab);
+            if (saia >= 0) {
+                int qw = 0;
+                const float *blk;
+                saia_ossos(usa[saia]->saia, m, a, C, W, pos, scale);
+                blk = vu1_skin_prepare((const float (*)[12])sv, SAIA_OSSOS, 0.62f / scale, tint.r, tint.g, tint.b, amt, &qw);
+                if (blk) { vu1_skin_again(blk, qw); vu1_draw_skinned(id[saia]); }
+            }
         }
         if (ndyn) {
             vu1_begin_skinned(ident, 1, 0.62f, tint.r, tint.g, tint.b, amt);
@@ -2218,7 +2484,9 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
                 st_ee++;
                 st_part = k;
                 /* cabelo sem lugar na VU1: o EE nao tem a folha dos fios, entao vai a versao de longe, que dispensa a imagem */
+                if (PART(k)->saia) { saia_ossos(PART(k)->saia, m, a, C, W, pos, scale); bvu = sv; }
                 draw_mesh(!PART(k)->rig ? PART(k) : var ? var_mesh(var, k, 1) : m->parts[k].lod[1], scale, tint, amt, look);
+                bvu = bv;
             }
         fit_tex = TX_OUTFIT;
         return;
@@ -2228,7 +2496,11 @@ static void draw_common(const SkinModel *m, const SkinAnim *a, V3 pos, float yaw
     if (var && var->fit >= 0) plat_outfit_npc(var->fitt, lod);      /* no PC tudo passa por aqui */
 #endif
     for (k = 0; k < m->nparts; k++)
-        if ((parts & ~HP_CABECA) & (1u << k)) draw_mesh(PART(k), scale, tint, amt, look);
+        if ((parts & ~HP_CABECA) & (1u << k)) {
+            if (PART(k)->saia) { saia_ossos(PART(k)->saia, m, a, C, W, pos, scale); bvu = sv; }
+            draw_mesh(PART(k), scale, tint, amt, look);
+            bvu = bv;
+        }
 #ifdef HOST_BUILD
     if (lod == 0 && (parts & HP_CABECA)) plat_outfit_npc(head_img(m), head_tex == TX_HEADFAR);
 #endif

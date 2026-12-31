@@ -30,7 +30,7 @@ static float atalho_t[4];          /* piscada curta de quando e usado */
 
 static const signed char item_icone[N_ITEMS] = {
     IC_TR_VIAJANTE, IC_TR_COURO, IC_TR_MALHA, IC_TR_ACO, -1, -1, -1, -1, IC_ESP_FERRO, IC_ESP_ACO, IC_MACHADO, IC_MACA,
-    IC_ESC_MADEIRA, IC_ESC_FERRO, IC_ARCO_CACA, IC_ARCO_LONGO, IC_TR_CACADOR, IC_TR_LINHO, IC_TR_LA, IC_CAPUZ
+    IC_ESC_MADEIRA, IC_ESC_FERRO, IC_ARCO_CACA, IC_ARCO_LONGO, IC_TR_CACADOR, IC_TR_LINHO, IC_TR_LA, IC_CAPUZ, IC_TR_AZUL, IC_TR_CAMPO
 };
 static int at_icone(int s) { return s == SC_CURA ? IC_POC_CURA : s == SC_VIGOR ? IC_POC_VIGOR : s == SC_MAGIA ? IC_POC_MAGIA : s >= 0 && s < N_ITEMS ? item_icone[s] : -1; }
 static const char *at_nome(int s) { return s == SC_CURA ? "POÇÃO DE CURA" : s == SC_VIGOR ? "POÇÃO DE VIGOR" : s == SC_MAGIA ? "POÇÃO DE MAGIA" : items[s].name; }
@@ -422,7 +422,7 @@ static int eq_list(int ab, int *out)
     for (c = 0; c < EQ_NCAT; c++) {
         int de = c == EQ_ARMOR || c == EQ_HOOD || c == EQ_CAPE ? AB_TRAJES : c == EQ_SHIELD ? AB_ESCUDOS : AB_ARMAS;
         if (de != ab || (c == EQ_CAPE && !CAPES)) continue;
-        for (i = 0; i < N_ITEMS; i++) if (owned[i] && items[i].cat == c) out[n++] = i;
+        for (i = 0; i < N_ITEMS; i++) if (owned[i] && items[i].cat == c && (hero_sex || !item_dela(i))) out[n++] = i;
     }
     return n;
 }

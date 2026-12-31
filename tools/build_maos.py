@@ -518,12 +518,16 @@ def main():
     base = os.path.join(src, "base_data.c"); tb = open(base).read()
     for key, arq in (("m", "outfit_data.c"), ("f", "outfit_data_f.c")):
         arq = os.path.join(src, arq); t = open(arq).read()
-        if MARCA in t:
-            log(arq, "ja tem as maos novas"); continue
+        falta = MARCA not in t                                      # (o corpo sem roupa pode ter sido refeito sozinho)
+        if not falta:
+            log(arq, "ja tem as maos novas")
+            if MARCA in tb:
+                continue
         M = Corpo(key); pal = dobras(M, key); ms = [mao(M, l, pal) for l in (0, 1)]; niveis = [(*acerta(m), m.w) for m, _ in ms]
-        for r in ROUPAS:
-            t = troca_roupa(t, "of_%s_%s" % (key, r), M, niveis, r == "aco", log)
-        open(arq, "w").write(MARCA + t)
+        if falta:
+            for r in ROUPAS:
+                t = troca_roupa(t, "of_%s_%s" % (key, r), M, niveis, r == "aco", log)
+            open(arq, "w").write(MARCA + t)
         if MARCA not in tb:
             tb = troca_corpo(tb, key, M, ms[0], log)
     if MARCA not in tb:

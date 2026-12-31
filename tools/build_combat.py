@@ -570,9 +570,9 @@ FASE_CORRE = {'anim_2': 2, 'anim_34': 2, 'anim_7': 2, 'anim_39': 2}      # quadr
 
 def ciclo(vaga):
     """um ciclo de andar (WALK), trotar (TROTE), correr (RUN) ou disparar (SPRINT) -> quadros (n, 65, 4, 4), duracao"""
-    if vaga == 'TROTE':
+    if vaga in ('TROTE', 'RUN', 'SPRINT'):                       # feitos para o jogo (tools/passada.py)
         import passada
-        return passada.trote(rig_de('m'))[0], passada.CICLO
+        return passada.corrida(vaga, dict(TROTE=24, RUN=22, SPRINT=18)[vaga])[0], passada.CORRE[vaga]['ciclo']
     _, tab, _ = _legado(); a, n, fps, _ = tab['m'][vagas().index(vaga)]
     return quadros(a)[:n].copy(), n / fps
 
@@ -606,10 +606,10 @@ def correr_arco(): return _anda_arco('SPRINT', (0.15, -0.31, 0.15), (0.4, 0.5, 0
 def meio_trote_arco(): return _anda_arco('TROTE', (0.13, -0.37, 0.15), (0.45, 0.5, 0.40), (11, 29), (0.75, -0.2, -0.75), (2, 6))
 
 
-def trotar():
-    """o trote de uma mao: os dedos sao os da corrida"""
+def solto(vaga):
+    """trotar, correr e disparar com uma mao na arma (ou sem nada nas maos); os dedos sao os da corrida da biblioteca"""
     import clipc
-    S, dur = ciclo('TROTE'); F = clipc.dedos(ciclo('RUN')[0])[:1]
+    S, dur = ciclo(vaga); F = clipc.dedos(quadros('anim_2'))[:1]
     return _fecha(S, dur, np.repeat(F, len(S), 0))
 
 
@@ -627,7 +627,7 @@ def _anda_duas(vaga):
     return _fecha(passada.duas_maos(rig_de('t'), S, dur, vaga)[0], dur)
 
 
-BIB = dict(RL=rolamento, KD=queda, W1=andar_arco, W2=trotar_arco, W3=correr_arco, W4=meio_trote_arco, JG=trotar,
+BIB = dict(RL=rolamento, KD=queda, W1=andar_arco, W2=trotar_arco, W3=correr_arco, W4=meio_trote_arco, JG=lambda: solto('TROTE'), JR=lambda: solto('RUN'), JS=lambda: solto('SPRINT'),
            T1=lambda: _anda_duas('WALK'), T2=lambda: _anda_duas('TROTE'), T3=lambda: _anda_duas('RUN'), T4=lambda: _anda_duas('SPRINT'))
 _pronto = {}
 
@@ -692,7 +692,7 @@ HEROI = dict(IDLE='ID', ATTACK='E1', ATTACK2='E2', ATTACK3='E3', POWER='EP', HIT
              SWDASH='ED', SWTHRUST='EE', AX1='A1', AX2='A2', AX3='A3', AXPOWER='AP', MC1='M1', MC2='M2', MC3='M3', MCPOWER='MP', KICK='CH', SHBASH='GB',
              BLOCK_HIT='GH', PARRY='PA', WGUARD='WI', WGUARD_HIT='WH', WPARRY='WP', FGUARD='FI', FGUARD_HIT='FH', ROLL='RL', HOP_L='SL', HOP_R='SR', HOP_B='SB',
              HIT_R='HR', STAGGER='ST', PARRIED='PD', DOWN='KD', DG_IDLE='B0', DG1='B1', DG2='B2', DG3='B3',
-             BW_IDLE='W0', BW_WALK='W1', BW_RUN='W2', BW_SPRINT='W3', BW_DRAW='WS', BW_STOW='WG', BW_RELAX='WD', JOG='JG', BW_JOG='W4',
+             BW_IDLE='W0', BW_WALK='W1', BW_RUN='W2', BW_SPRINT='W3', BW_DRAW='WS', BW_STOW='WG', BW_RELAX='WD', JOG='JG', RUN='JR', SPRINT='JS', BW_JOG='W4',
              TW_IDLE='TI', TW_WALK='T1', TW_JOG='T2', TW_RUN='T3', TW_SPRINT='T4', TW_GUARD='TG', TW_GUARD_HIT='TH', TW_PARRY='TP',
              TW_HOP='TB', TW_HIT='TL', TW_HIT_R='TR', TW_STAGGER='TQ', TW_KICK='TK', TW_JUMP='TJ', TW_FALL='TF', TW_LAND='TN', TW_RELAX='TD',
              TW1='S1', TW2='S2', TW3='S3', TWPOWER='SP', TWDASH='SD', TWTHRUST='SE', TH1='H1', TH2='H2', TH3='H3', THPOWER='HP')

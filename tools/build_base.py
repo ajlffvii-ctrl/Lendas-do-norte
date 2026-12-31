@@ -186,15 +186,10 @@ def pele_mat(pele, fem, relevo, marca):
         hemi = lambda N: 0.60 + 0.40 * (0.5 + 0.5 * N[:, 1]) + 0.05 * np.abs(N[:, 2])
         luz = np.clip((hemi(Nd) / hemi(c.Nl)) ** 1.9, 0.62, 1.30)
         nm = np.array(pc.islands)[c.isl]; corpo_ = ~np.isin(nm, ("palma", "sola", "dorso", "pe"))
-        if mk > 0:                                                                 # vale escuro, crista clara, e a luz que vem de cima
-            h, lz = relevo.ve(c.lig); f_ = mk * corpo_ * (0.12 + 0.88 * sst(0.003, 0.026, relevo.costura.query(c.lig)[0]))      # some na emenda das ilhas, senao ela aparece
-            if fem:                                                                # junto com o relevo dela mesma; a barriga e desenhada aqui (a do homem, encolhida, virava manchas)
-                x_, y_ = np.abs(c.lig[:, 0]), c.lig[:, 1]; xl = 0.055 + 0.16 * (y_ - 1.10); g_ = lambda a, l: np.exp(-(a / l) ** 2)
-                b_ = -3.4 * g_(x_, 0.0060) - 2.9 * g_(x_ - xl, 0.0105) - 1.9 * g_(y_ - 1.128, 0.0070) * sst(xl, xl - 0.012, x_) + 1.5 * g_(x_ - 0.030, 0.014) * (1 - g_(y_ - 1.128, 0.014)) + 1.0 * g_(x_ - 0.088, 0.018)
-                q_ = sst(-0.01, 0.03, c.lig[:, 2]) * sst(0.125, 0.105, x_) * sst(1.22, 1.17, y_) * (nm == "tronco"); h = h * (1 - q_) + b_ * q_; lz = 1 + (lz - 1) * (1 - q_)
-                h = 0.88 * h + 1.0 * cp.amostra(ms.altura(True)[0][..., None], c.mu)[:, 0]
-            marcado = np.exp(np.clip(h, -6.0, 3.5) * 0.112) * np.clip(lz, 0.5, 1.6) ** 1.5; marcado = np.where(marcado > 1, 1 + (marcado - 1) * 0.40, marcado)      # brilho fraco: pele, nao metal
-            luz = luz * np.clip(marcado, 0.48, 1.20) ** f_
+        if mk > 0:                                                                 # os musculos: a pele iluminada com o relevo deles
+            Nm, vale = relevo.ve(c.lig, c.N, (nm == "tronco") * 1.0, 1.10 if fem else 1.35)
+            f_ = mk * corpo_ * (0.55 + 0.45 * sst(0.0, 0.010, relevo.costura.query(c.lig)[0]))      # mais fraco na emenda das ilhas, senao ela aparece
+            luz = luz * np.clip(np.clip(ms.luz(Nm, c.N), 0.5, 1.5) * np.exp(-0.16 * vale), 0.60, 1.22) ** f_
         r = cp.amostra(R, c.mu); l = r.mean(1)
         S = np.ones((len(c.P), 3)) * (np.clip(l, 0.6, 1.15) ** (0.42 if fem else 0.50))[:, None]
         amb = (0.52 + 0.48 * np.clip(c.ao, 0, 1)) * (0.90 + 0.10 * c.sky) * np.clip(1 + 0.9 * c.cur, 0.80, 1.12)
@@ -563,7 +558,7 @@ def monta(key, log=print):
     sd = acima_da_base(cb, corpo.ligacao); _, d, a, _ = pele.cor(corpo.ligacao)
     off = np.interp(sd, [-0.03, 0.0, 0.010, 0.024], [0.0, 0.0006, 0.0002, -0.0030]) * (d < 0.03)      # (o colo da cabeca nao aparece junto: REG_COLO)
     corpo.P = corpo.P + corpo.N * off[:, None]; corpo.N = geo.vnormals(corpo.P, corpo.T); corpo.mat = "corpo"; corpo.juntas = J
-    BM = gm.Posed("m") if fem else None; relevo = ms.Relevo(B, BW, BM); marca = [0.0]
+    BM = gm.Posed("m") if fem else None; relevo = ms.Relevo(B, BW, J, BM); marca = [0.0]
     usa = np.zeros((len(corpo.ligacao), len(corpo.islands)), bool); usa[corpo.T.ravel(), np.repeat(corpo.isl, 3)] = True; relevo.costura = cKDTree(corpo.ligacao[usa.sum(1) > 1])
     ps = [corpo]; mats = dict(corpo=pele_mat(pele, fem, relevo, marca)); mats["marca"] = marca
 

@@ -81,6 +81,7 @@ static void cria_troca_sexo(void)
     cria_rosto = hero_rosto; hero_rosto = r;
     memcpy(m, cria_marca, sizeof m); memcpy(cria_marca, hero_marca, sizeof m); memcpy(hero_marca, m, sizeof m);
     hero_sex ^= 1;
+    vestidos_dela();
     hero_rosto_muda();
 }
 
@@ -178,7 +179,12 @@ static void update_create(const Input *in, unsigned pressed, float dt)
     if (pressed & BTN_R1) cria_vai_aba(1);
     if (pressed & BTN_SQUARE) cria_sorteia();
     if (pressed & BTN_TRIANGLE) cria_zera();
-    if (pressed & BTN_SELECT) cria_veste ^= 1;
+    if (pressed & BTN_SELECT) {                          /* roupa de baixo, de viajante e, num jogo novo com a heroina, os vestidos */
+        int t = equipped[EQ_ARMOR];
+        if (!cria_veste) { cria_veste = 1; if (!cria_volta) equip_item(IT_TRAVEL); }
+        else if (cria_volta || !hero_sex || t == IT_VESTIDO_CAMPO) cria_veste = 0;
+        else equip_item(t == IT_VESTIDO_AZUL ? IT_VESTIDO_CAMPO : IT_VESTIDO_AZUL);
+    }
     a = &cr_aba[cria_aba];
     /* o rosto vira sozinho nos ajustes que so aparecem de lado; o giro da mao soma */
     {

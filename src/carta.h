@@ -139,12 +139,12 @@ static void carta_nuvens(float W, float H)
             b = fminf(fminf(x - CARTA_X0, CARTA_X0 + CARTA_L - x), fminf(z - CARTA_Z0, CARTA_Z0 + CARTA_L - z));      /* para dentro da beirada */
             b = clampf(1.0f - (b + 40.0f) / 190.0f, 0.0f, 1.0f);
             n->x = x - carta_cx; n->y = dy * CARTA_COS - dz * CARTA_SEN; n->z = -dy * CARTA_SEN - dz * CARTA_COS;
-            n->u = x / 620.0f + an; n->v = z / 470.0f + an * 0.4f; n->a = (10.0f + 104.0f * b) * ralo;
+            n->u = x / 600.0f + an; n->v = z / 300.0f + an * 0.8f; n->a = (10.0f + 104.0f * b) * ralo;
             for (p = k = 0; p < 5; p++) if (nuvem_plano(n, p) < 0.0f) k |= 1 << p;
             fora[j][i] = (unsigned char)k;
             if (!k) nuvem_sv(n, &s[j][i], W, H);
         }
-    plat_ceu_cor(128, 128, 128);
+    if (plat_ceu_folha(nuvem_mar_idx, 128)) plat_ceu_paleta(nuvem_mar_pal);
     for (j = 0; j < NZ; j++)
         for (i = 0; i < NX; i++) {
             int f0 = fora[j][i], f1 = fora[j][i + 1], f2 = fora[j + 1][i + 1], f3 = fora[j + 1][i];

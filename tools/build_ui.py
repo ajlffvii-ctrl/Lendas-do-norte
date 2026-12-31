@@ -30,7 +30,7 @@ FONTES = [("P", 23, 540, MAIUSC + MINUSC + NUMSIN), ("M", 28, 520, MAIUSC + MINU
 # letras fora do Latin-1 usam os codigos 128 a 159
 EXTRA = {"‹": 128, "›": 129, "–": 130, "—": 131, "•": 132}
 ICONES = ["poc_cura", "poc_vigor", "poc_magia", "arco_caca", "arco_longo", "flechas", "esp_ferro", "esp_aco", "machado", "maca",
-          "esc_madeira", "esc_ferro", "tr_viajante", "tr_couro", "tr_malha", "tr_aco", "tr_cacador", "tr_linho", "tr_la", "capuz"]
+          "esc_madeira", "esc_ferro", "tr_viajante", "tr_couro", "tr_malha", "tr_aco", "tr_cacador", "tr_linho", "tr_la", "capuz", "tr_azul", "tr_campo"]
 CLARO = {"arco_caca": 1.35, "arco_longo": 1.35, "flechas": 1.1}      # escuros demais sobre o losango
 
 

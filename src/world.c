@@ -2985,11 +2985,11 @@ static void refl_vertex(VV *o, float x, float z, V3 c, float t, float az0)
     el = atan2f(hy > 0.1f ? hy : 0.1f, d);
     op = r_ceu_uv(az0 + az, el, t, &o->u, &o->v);
     o->x = p.x; o->y = p.y; o->z = p.z;
-    o->r = 128.0f * op * (0.30f + 0.70f * agua_fres(x, z, c)) * smooth(34.0f, 22.0f, d);
+    o->r = 128.0f * op * (0.20f + 0.56f * agua_fres(x, z, c)) * smooth(27.0f, 17.0f, d);
     o->g = 108.0f; o->b = 114.0f;
     /* ondinhas: o reflexo treme um pouco */
-    o->u += 0.010f * sinf(t * 1.7f + x * 0.9f + z * 0.4f);
-    o->v += 0.012f * sinf(t * 1.3f + z * 0.8f - x * 0.3f);
+    o->u += 0.006f * sinf(t * 1.7f + x * 0.31f + z * 0.14f);
+    o->v += 0.008f * sinf(t * 1.3f + z * 0.27f - x * 0.10f) * smooth(0.12f, 0.20f, el) * smooth(0.49f, 0.40f, el);
     r_vv_prep(o);
 }
 

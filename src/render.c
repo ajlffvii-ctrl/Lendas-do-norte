@@ -449,7 +449,7 @@ static unsigned char fogf(float z)
 }
 
 int r_shadow_alpha;   /* > 0: os triangulos viram sombra no chao (plat_shadow_tri) */
-int r_blend;          /* 1: triangulos com textura misturados ao fundo (nuvens) */
+int r_blend;          /* 2: reflexo na agua, misturado ao fundo */
 
 /* cor do vertice com a noite por cima (menos nas nuvens, sombras e no que brilha) */
 static void sv_color(const VV *v, SV *s)
@@ -487,7 +487,6 @@ static int draw_tex;   /* textura do triangulo sendo desenhado (0 = sem) */
 static void emit(const SV *a, const SV *b, const SV *c)
 {
     if (r_blend == 2) { plat_refl_tri(a, b, c, draw_tex); return; }
-    if (r_blend) { plat_tri_tex_blend(a, b, c, draw_tex); return; }
     if (r_shadow_alpha) { plat_shadow_tri(a, b, c, (unsigned char)r_shadow_alpha); return; }
     if (draw_tex) plat_tri_tex(a, b, c, draw_tex);
     else plat_tri(a, b, c);
@@ -998,42 +997,7 @@ int r_captured_to_vu(int vstart, int vcount, int tstart, int tcount)
     return vu1_mesh_end();
 }
 
-/* nuvens: um anel em volta da camera, visto de lado. A folha TX_CLOUDS cobre CEU_VOLTA de volta (repete na volta toda) por CEU_ALTO de altura,
-   com o horizonte embaixo, e gira devagar com o vento; perto do horizonte some na neblina */
-float r_ceu_uv(float az, float el, float t, float *u, float *v)
-{
-    *u = az * (1.0f / CEU_VOLTA) + t * 0.00050f;
-    *v = 1.0f - el * (1.0f / CEU_ALTO);
-    return smooth(-0.02f, 0.20f, el) * smooth(CEU_ALTO, CEU_ALTO * 0.80f, el);       /* opacidade */
-}
-void r_clouds(float t, Col cor)
-{
-    enum { NA = 24, NE = 5 };
-    static const float el[NE + 1] = { 0.0f, 0.07f, 0.17f, 0.32f, 0.56f, CEU_ALTO };
-    static VV g[NA + 1][NE + 1];
-    float fx = cam_f.x, fz = cam_f.z, l = sqrtf(fx * fx + fz * fz), da = 6.2831853f / NA, a0 = 0.0f;
-    int i, j, n = NA;
-    if (l > 0.55f) { n = 10; a0 = floorf(atan2f(fx, fz) / da + 0.5f - 5.0f) * da; }       /* olhando para baixo ou para o alto, a volta toda */
-    for (i = 0; i <= n; i++) {
-        float a = a0 + (float)i * da, sa = sinf(a), ca = cosf(a);
-        for (j = 0; j <= NE; j++) {
-            VV *q = &g[i][j];
-            float c = cosf(el[j]) * 60.0f;
-            V3 p = v3(sa * c, sinf(el[j]) * 60.0f, ca * c);
-            q->x = v3dot(p, cam_r); q->y = v3dot(p, cam_u); q->z = v3dot(p, cam_f);
-            q->r = 128.0f * r_ceu_uv(a, el[j], t, &q->u, &q->v); q->g = q->b = 128.0f;
-            r_vv_prep(q);
-        }
-    }
-    plat_ceu_cor(cb(cor.r), cb(cor.g), cb(cor.b));
-    r_blend = 1;
-    for (i = 0; i < n; i++)
-        for (j = 0; j < NE; j++) {
-            r_tri_view_tex(&g[i][j], &g[i + 1][j + 1], &g[i + 1][j], TX_CLOUDS);
-            r_tri_view_tex(&g[i][j], &g[i][j + 1], &g[i + 1][j + 1], TX_CLOUDS);
-        }
-    r_blend = 0;
-}
+#include "ceu.h"
 
 /* ---------- modelo articulado na VU1 ---------- */
 

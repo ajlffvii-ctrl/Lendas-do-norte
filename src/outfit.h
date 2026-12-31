@@ -1,4 +1,4 @@
-/* Lendas do Norte - roupas de tecido (geradas por tools/build_clothes.py): heroi, moradores e bandidos */
+/* Lendas do Norte - roupas de tecido (geradas por tools/build_clothes.py; os vestidos, por tools/vestidos.py): heroi, moradores e bandidos */
 #ifndef OUTFIT_H
 #define OUTFIT_H
 
@@ -14,9 +14,12 @@ enum { FITM_HERO, FITM_NEAR, FITM_FAR, FITM_HOOD };      /* heroi, morador perto
 typedef struct {
     const SkinMesh *mesh;    /* [FITM_*] */
     const TexImage *tex;     /* 256x256: vaga TX_OUTFIT (heroi) ou TX_NPC / TX_NPCFAR (moradores) */
+    const SkinMesh *saia;    /* vestidos: a saia, com ossos proprios (saia.h); usa a mesma textura */
 } OutfitDef;
 
 extern const OutfitDef outfit_def[2][OUTFIT_COUNT];    /* [0 homem, 1 mulher][roupa] */
+enum { N_VESTIDOS = 2 };
+extern const OutfitDef vestido_def[N_VESTIDOS];        /* da heroina: o azul e o de camponesa (so FITM_HERO e FITM_HOOD); roupa OUTFIT_COUNT + 1 + n */
 extern const OutfitDef outfit_base[2];                 /* [0 homem, 1 mulher] roupa de baixo com o corpo a mostra (so FITM_HERO; tools/build_base.py) */
 /* a textura dela tem duas versoes com a mesma paleta: a de outfit_base e a pele lisa e esta a dos musculos bem marcados. lut: cor de 5 bits por
    canal (azul nos bits altos) -> cor da paleta, para misturar as duas */

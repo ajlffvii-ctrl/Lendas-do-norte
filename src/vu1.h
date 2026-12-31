@@ -4,6 +4,7 @@
 #define VU1_H
 
 #define VU1_MAX_BONES 65
+#define VU1_ARENA_QW ((9 + 4 * VU1_MAX_BONES) * 32)      /* matrizes de tudo o que tem matriz propria num quadro: 14 qwords por objeto, 269 por pessoa */
 
 int  vu1_init(void);                 /* 1 se a VU1 esta disponivel */
 int  vu1_ready(void);                /* microprograma carregado */

@@ -41,12 +41,11 @@ void r_draw_captured(int vstart, int vcount, int tstart, int tcount);
 /* converte geometria capturada em malha da VU1 (-1 se nao houver VU1) */
 int  r_captured_to_vu(int vstart, int vcount, int tstart, int tcount);
 V3   r_cam_pos(void);
-/* nuvens (logo depois de r_sky); cor: 128 = a da folha */
-#define CEU_VOLTA (6.2831853f / 4.0f)
-#define CEU_ALTO  0.9076f                /* 52 graus */
-void r_clouds(float t, Col cor);
+/* nuvens e lua (logo depois de r_sky; ver ceu.h) */
+void r_clouds(float t, Col sol, Col baixo, Col ceu, float fechado, float lua, float ang);
+float r_nuvem_em(float sx, float sy);    /* quanto de nuvem ha na frente de um ponto do ceu na tela (0 a 1) */
 float r_ceu_uv(float az, float el, float t, float *u, float *v);      /* ponto da folha para uma direcao do ceu; devolve a opacidade (0 a 1) */
-extern int r_blend;          /* 1 nuvens; 2 reflexo na agua (plat_refl_tri) */
+extern int r_blend;          /* 2: reflexo na agua (plat_refl_tri) */
 extern int r_shadow_alpha;   /* > 0: r_tri_view_tex desenha sombra (alfa 0..128) */
 
 typedef struct {

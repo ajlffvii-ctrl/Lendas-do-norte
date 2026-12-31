@@ -60,12 +60,14 @@ void plat_rect(float x, float y, float w, float h, unsigned char r, unsigned cha
 #define FX_SMOKE 1
 #define FX_GLOW 2
 #define FX_BLOOD 3
-/* nuvens: textura misturada ao fundo; v->r = opacidade (0..128), v->g = brilho, v->b = brilho do azul */
-void plat_tri_tex_blend(const SV *a, const SV *b, const SV *c, int tex);
-/* cor que multiplica a folha das nuvens (128 = como ela e), no ceu e no reflexo da agua */
-void plat_ceu_cor(unsigned char r, unsigned char g, unsigned char b);
-/* reflexo na agua: como plat_tri_tex_blend (r = opacidade, cor = g,g,b; tex 0 = sem textura), mas fica para
-   depois da VU1 (a agua e desenhada por ela) e testa a profundidade sem gravar */
+/* nuvens: tiras de triangulos ja na tela com a folha TX_CLOUDS. a: opacidade (0 a 128), f: neblina (255 = sem). Nao gravam a profundidade */
+typedef struct { float x, y, q, u, v; unsigned char a, f; } CeuV;
+void plat_ceu_tira(const CeuV *v, int n);
+void plat_ceu_paleta(const unsigned int *pal);     /* as 256 cores da folha (RGBA, A ate 0x80); vale para o que for desenhado depois */
+/* troca a imagem de TX_CLOUDS: 256 x linhas (192: o ceu; 128: o tapete do mapa, que repete). So envia quando muda; depois dela, a paleta */
+int plat_ceu_folha(const unsigned char *idx, int linhas);
+/* reflexo na agua: misturado ao fundo (r = opacidade 0 a 128, cor = g,g,b; tex 0 = sem textura); fica para depois da VU1 (a agua e desenhada
+   por ela) e testa a profundidade sem gravar */
 void plat_refl_tri(const SV *a, const SV *b, const SV *c, int tex);
 /* sombra no chao: triangulo ja projetado (u, v no atlas de particulas), escurece o fundo com alfa */
 void plat_shadow_tri(const SV *a, const SV *b, const SV *c, unsigned char alpha);

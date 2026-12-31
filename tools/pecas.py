@@ -498,7 +498,8 @@ def subdivide(pc, sel=None):
 
 
 def boots_piece(B, key, style="alta"):
-    """botas do pacote. alta: cano dobrado (cacador); mole: sem a dobra, enrugada (la); baixa: so o pe e o tornozelo"""
+    """botas do pacote. alta: cano dobrado (cacador); mole: sem a dobra, enrugada (la); media: como a mole, ate o meio da canela; baixa: so o pe e o
+    tornozelo; sapato: so o pe"""
     name, mat, d = pl.part(B.sk, ("Male" if key == "m" else "Female") + "_Peasant_Feet.gltf")[0]
     P, T, UV, N = d["P"], d["T"], d["UV"], d["N"]
     m = P[T][:, :, 0].mean(1) > 0
@@ -548,7 +549,7 @@ def boots_piece(B, key, style="alta"):
     Wr = np.zeros_like(Wd); np.add.at(Wr.T, mir, Wd.T)
     pc.W = np.vstack([Wd, Wr])
     pc.side = np.r_[np.ones(len(Tw), int), -np.ones(len(Tw), int)]
-    drop = [i for i, nm in enumerate(names) if (style != "alta" and nm.startswith("canhao")) or (style == "baixa" and nm.startswith("presilha"))]
+    drop = [i for i, nm in enumerate(names) if (style != "alta" and nm.startswith("canhao")) or (style in ("baixa", "sapato") and nm.startswith("presilha")) or (style == "sapato" and (nm == "cano" or nm.startswith("pe_")))]
     def keep(k):
         pc.T, pc.A, pc.isl, pc.side = pc.T[k], pc.A[k], pc.isl[k], pc.side[k]
     keep(~np.isin(pc.isl, drop))
@@ -561,7 +562,7 @@ def boots_piece(B, key, style="alta"):
         pc.P[ids, 0] = cx + (pc.P[ids, 0] - cx) * k
         pc.P[ids, 2] = -0.058 + (pc.P[ids, 2] + 0.058) * k
         pc.P[ids, 1] = top - (top - y) * 1.14
-    cut = {"mole": 0.372, "baixa": 0.160}.get(style)
+    cut = {"mole": 0.372, "media": 0.330, "baixa": 0.160, "sapato": 0.092}.get(style)
     if cut:
         a = pc.P[pc.T][:, :, 1]
         # corte reto do cano (por vertice de canto: desfaz a solda, corta e solda de novo)
@@ -583,14 +584,14 @@ def boots_piece(B, key, style="alta"):
         pc.isl, pc.side = l[:, 0], l[:, 1]
         ok = drop_small(pc.P, pc.T); keep(ok)
         pc.cut = cut
-    if style == "mole":                             # couro mole: rugas em volta do tornozelo e do cano
+    if style in ("mole", "media"):                             # couro mole: rugas em volta do tornozelo e do cano
         for _ in range(2):
             subdivide(pc)
         y = pc.P[:, 1]
         cx = np.where(pc.P[:, 0] > 0, 0.1175, -0.1175)
         dx, dz = (pc.P[:, 0] - cx) * np.sign(cx), pc.P[:, 2] + 0.058
         th = np.arctan2(dx, dz)
-        env = sst(0.075, 0.12, y) * sst(0.372, 0.330, y)
+        env = sst(0.075, 0.12, y) * sst(cut, cut - 0.042, y)
         w1 = np.sin(y / 0.043 * 2 * np.pi + 1.5 * np.sin(th + 0.6) + 0.9 * np.sin(2 * th))
         w2 = np.sin(y / 0.027 * 2 * np.pi + 2.2 * np.sin(th - 1.0))
         rug = env * (0.0066 * np.sign(w1) * np.abs(w1) ** 0.8 * (0.55 + 0.45 * np.cos(th * 1.5 + 0.4)) + 0.0018 * w2 + 0.0030)

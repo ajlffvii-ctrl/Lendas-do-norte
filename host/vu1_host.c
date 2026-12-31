@@ -64,9 +64,11 @@ static int vm_put(int id)
 }
 static void vm_drop(int id) { if (id >= 0 && id < VM_MAX && vm_b[id]) { vm_total -= vm_b[id]; vm_tipo[vm_t[id]] -= vm_b[id]; vm_b[id] = 0; vm_n--; } }
 static void vm_fim(void) __attribute__((destructor));
+static int bloco_max;
 static void vm_fim(void)
 {
     int i;
+    if (getenv("MEMMAX")) fprintf(stderr, "MATRIZES pico %d de %d qwords\n", bloco_max, VU1_ARENA_QW);
     if (getenv("MEMMAX")) fprintf(stderr, "MALHAS %d  %.2f MB  pico %.2f MB  falhas %d  (personagens %.2f, cenario %.2f, outras %.2f)\n", vm_n, vm_total / 1048576.0,
                                   vm_peak / 1048576.0, vu1_fail_count, vm_tipo[0] / 1048576.0, vm_tipo[1] / 1048576.0, vm_tipo[2] / 1048576.0);
     if (getenv("MEMLISTA")) for (i = 0; i < VM_MAX; i++) if (vm_b[i]) fprintf(stderr, "M %d %d %d\n", i, vm_t[i], vm_b[i]);
@@ -511,16 +513,21 @@ void vu1_draw_batch(int mesh, int b)
 }
 /* bloco com a luz, a tinta e os ossos de um personagem (vale ate o fim do quadro) */
 typedef struct { int n; float kd, t[4], noite[4]; float m[VU1_MAX_BONES][12]; } HBloco;      /* noite: a tinta na hora em que o bloco foi feito, com a luz dos lampioes na pessoa */
-static HBloco blocos[160];
-static int n_blocos;
+static HBloco blocos[VU1_ARENA_QW / 14 + 1];
+static int n_blocos, bloco_qw;               /* a mesma memoria por quadro do console (arena_alloc em vu1.c) */
 static const HBloco *bloco;
 static float cam_luz[3];
 static const HBloco *bloco_novo(const float (*bone_view)[12], int nbones, float kd, float tr, float tg, float tb, float ta)
 {
     HBloco *k;
-    if (!bone_view || n_blocos >= (int)(sizeof blocos / sizeof blocos[0])) return 0;
+    int qw;
+    if (nbones > VU1_MAX_BONES) nbones = VU1_MAX_BONES;
+    qw = 9 + 4 * nbones + (nbones == 1);
+    if (!bone_view || bloco_qw + qw > VU1_ARENA_QW) return 0;
+    bloco_qw += qw;
+    if (bloco_qw > bloco_max) bloco_max = bloco_qw;
     k = &blocos[n_blocos++];
-    k->n = nbones > VU1_MAX_BONES ? VU1_MAX_BONES : nbones; k->kd = kd;
+    k->n = nbones; k->kd = kd;
     k->t[0] = tr; k->t[1] = tg; k->t[2] = tb; k->t[3] = ta;
     r_night_get(k->noite);
     memcpy(k->m, bone_view, (size_t)k->n * sizeof(k->m[0]));
@@ -583,7 +590,7 @@ void vu1_begin_skinned(const float (*bone_view)[12], int nbones, float kd, float
     bloco = bloco_novo(bone_view, nbones, kd, tr, tg, tb, ta);
 }
 void vu1_begin_char(const float (*bone_view)[12], int nbones, float kd, float tr, float tg, float tb, float ta) { vu1_begin_skinned(bone_view, nbones, kd, tr, tg, tb, ta); }
-void vu1_frame_begin(void) { vp_fid++; begin_ok = 0; n_blocos = 0; bloco = 0; }
+void vu1_frame_begin(void) { vp_fid++; begin_ok = 0; n_blocos = bloco_qw = 0; bloco = 0; }
 void vu1_set_camera(const float view[12], float fx, float fy, float cx, float cy, float near_,
                     float fog_near, float fog_far, const float fog_rgb[3], const float light_view[3])
 {

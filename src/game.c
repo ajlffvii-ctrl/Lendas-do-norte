@@ -9,6 +9,7 @@
 #include "game.h"
 #include "mathx.h"
 #include "render.h"
+#include "nuvem.h"
 #include "tex.h"
 #include "world.h"
 #include "road.h"
@@ -90,6 +91,8 @@ static const float passada[EN_COUNT][3] = {
     { 1.09f, 3.30f, 0.42f }, { 0, 0, 0 }, { 0, 0, 0 },
     { 0.69f, 2.05f, 0.28f }, { 0.84f, 4.05f, 0.45f }, { 0.88f, 4.20f, 0.52f }, { 0.74f, 2.10f, 0.30f }, { 0.83f, 3.80f, 0.78f }, { 0.84f, 3.90f, 0.80f },
 };
+/* gente: m/s em que os pes nao patinam andando, trotando, correndo e disparando (tools/passada.py) */
+static const float passo_nat[4] = { 1.25f, 3.2f, 5.4f, 9.0f };
 static int is_animal(int type) { return type >= EN_FOX; }
 static int is_passive(int type) { return type >= EN_FOX && type != EN_BULL; }
 
@@ -142,7 +145,7 @@ typedef struct {
        ligeiro: troca pedida por R2, R1 ou L1 (uma arma da lugar a outra mais depressa) */
     int bow_mode, bow_in, bow_to, bow_q, arrows, ligeiro;
     float aim_t, shot_t, bow_t, bow_el, bow_v;      /* bow_el: instante do clipe de sacar ou guardar; bow_v: ritmo dele */
-    int rearma;                   /* trocou de arma armado: guardada uma, saca a outra (2 = e ja ataca) */
+    int rearma;                   /* trocou de arma armado: guardada uma, saca a outra */
     float bow_mira, bow_some;     /* 0..1: arco de pe para a mira; nas costas enquanto a mao faz magia */
 } Player;
 
@@ -321,7 +324,9 @@ enum { IT_TRAVEL, IT_LEATHER, IT_IRON, IT_STEEL,
        IT_CAPE_BROWN, IT_CAPE_RED, IT_CAPE_BLUE, IT_CAPE_FUR,
        IT_SWORD_IRON, IT_SWORD_STEEL, IT_AXE, IT_MACE,
        IT_SHIELD_WOOD, IT_SHIELD_IRON, IT_BOW_HUNT, IT_BOW_LONG,
-       IT_HUNTER, IT_LINEN, IT_WOOL, IT_HOOD, N_ITEMS };      /* (a ordem vale para os jogos salvos: item novo so no fim) */
+       IT_HUNTER, IT_LINEN, IT_WOOL, IT_HOOD,
+       IT_VESTIDO_AZUL, IT_VESTIDO_CAMPO,                    /* so da heroina (item_dela) */
+       N_ITEMS };      /* (a ordem vale para os jogos salvos: item novo so no fim; SaveData.owned2 ficou cheio) */
 
 static const Item items[N_ITEMS] = {
     { "ROUPAS DE VIAJANTE", EQ_ARMOR, HP_OF_P2, pal_travel, {0, 0, 0}, 0, 0, 12, "Túnica simples de estrada, cinto e botas" },
@@ -344,12 +349,22 @@ static const Item items[N_ITEMS] = {
     { "CAMISA DE LINHO", EQ_ARMOR, HP_OF_P2, pal_natural, {0, 0, 0}, 0, 0, 16, "Linho cru, braçadeiras de couro e cinto longo" },
     { "TÚNICA DE LÃ", EQ_ARMOR, HP_OF_P2, pal_natural, {0, 0, 0}, 0, 0, 28, "Lã grossa, gorro, bolsa no cinto e calça remendada" },
     { "CAPUZ DE COURO", EQ_HOOD, 0, 0, {0, 0, 0}, 0, 0, 4, "Manto curto e duas fivelas. Serve com qualquer traje" },
+    { "VESTIDO AZUL", EQ_ARMOR, HP_OF_P2, pal_natural, {0, 0, 0}, 0, 0, 14, "Corpete de cadarço sobre camisa de linho e saia franzida até o pé" },
+    { "VESTIDO DE CAMPONESA", EQ_ARMOR, HP_OF_P2, pal_natural, {0, 0, 0}, 0, 0, 18, "Corpete roxo, avental de bolso, duas saias e botas de couro" },
 };
-/* roupa (outfit.h) de cada item de vestir */
+static int item_dela(int it) { return it == IT_VESTIDO_AZUL || it == IT_VESTIDO_CAMPO; }
+/* roupa (outfit.h) de cada item de vestir; OUTFIT_COUNT = de baixo; dai em diante os vestidos */
 static int item_outfit(int it)
 {
+    if (item_dela(it)) return hero_sex ? OUTFIT_COUNT + 1 + (it - IT_VESTIDO_AZUL) : OUTFIT_LINEN;
     if (it >= IT_LEATHER && it <= IT_STEEL) return OUTFIT_LEATHER + (it - IT_LEATHER);
     return it >= IT_HUNTER && it <= IT_WOOL ? OUTFIT_HUNTER + (it - IT_HUNTER) : OUTFIT_WOOL;
+}
+
+static const OutfitDef *roupa_def(int sexo, int k)
+{
+    if (k > OUTFIT_COUNT) return sexo ? &vestido_def[k - OUTFIT_COUNT - 1] : &outfit_def[0][OUTFIT_LINEN];
+    return k == OUTFIT_COUNT ? &outfit_base[sexo] : &outfit_def[sexo][k];
 }
 
 static unsigned char owned[N_ITEMS];
@@ -410,6 +425,13 @@ static void equip_item(int it)
     if (t->cat == EQ_CAPE) { pl_cloth.color = t->cape; cloth_reset(&pl_cloth); }
 }
 
+/* os vestidos ja estao no bau da heroina */
+static void vestidos_dela(void)
+{
+    owned[IT_VESTIDO_AZUL] = owned[IT_VESTIDO_CAMPO] = (unsigned char)hero_sex;
+    if (!hero_sex && item_dela(equipped[EQ_ARMOR])) equip_item(IT_TRAVEL);
+}
+
 static void give_item(int it)
 {
     char buf[64];
@@ -462,9 +484,10 @@ static void equip_defaults(void)
     equip_item(IT_SWORD_IRON);
     equip_item(IT_SHIELD_WOOD);
     equip_item(IT_BOW_HUNT);
+    vestidos_dela();
 #ifdef HOST_BUILD
     if (getenv("ALLITEMS")) for (i = 0; i < N_ITEMS; i++) owned[i] = CAPES || items[i].cat != EQ_CAPE;   /* teste no simulador */
-    if (getenv("HEROSEX")) hero_sex = atoi(getenv("HEROSEX"));
+    if (getenv("HEROSEX")) { hero_sex = atoi(getenv("HEROSEX")); vestidos_dela(); }
     if (getenv("HEROHAIR")) hero_hair = atoi(getenv("HEROHAIR"));
     if (getenv("HEROSKIN")) hero_skin = atoi(getenv("HEROSKIN"));
     if (getenv("HEROBEARD")) hero_beard = atoi(getenv("HEROBEARD"));
@@ -552,6 +575,7 @@ static unsigned hero_parts(void)
     }
     m |= 1u << HP_HEAD;
     m = (m & ~1u) | (1u << HP_OF_P2);                     /* roupa inteira, ja com as maos; sem nada, a de baixo (hero_outfit_sync) */
+    if (hero_sex && item_dela(hero_traje())) m |= 1u << HP_SAIA;
 #ifdef HOST_BUILD
     if (getenv("HIDEBODY")) m &= ~1u;
 #endif
@@ -1543,6 +1567,7 @@ static int game_load(void)
         if (it >= 0 && it < N_ITEMS && owned[it] && items[it].cat == i) equip_item(it);
     }
     owned[IT_TRAVEL] = 1;
+    vestidos_dela();
     pl.arrows = d.arrows; pl.bow_mode = d.bow_mode && equipped[EQ_BOW] >= 0;
     atalho_padrao();
     if (d.version >= 3) for (i = 0; i < 4; i++) atalho[i] = d.atalho[i];
@@ -2701,25 +2726,20 @@ static void update_player(const Input *in, unsigned pressed, float dt)
         if (free_ && equipped[EQ_BOW] >= 0 && (in->buttons & BTN_R2) && !bow_hand()) {
             pl.bow_mode = 1; pl.ligeiro = 1;
             if (!pl.drawn) { pl.rearma = 0; start_bow(1); }
-        } else if (free_ && pl.bow_mode && !(in->buttons & BTN_R2) && (pressed & (BTN_R1 | BTN_L1))) {
-            int atk = pressed & BTN_R1 ? 2 : 1;
+        } else if (free_ && pl.bow_mode && !(in->buttons & BTN_R2) && (pressed & (BTN_R1 | BTN_L1))) {      /* so troca: o golpe e no proximo R1 */
             pl.bow_mode = 0; pl.ligeiro = 1;
-            if (pl.bow_in) { pl.rearma = atk; start_bow(0); }
-            else { pl.rearma = 0; start_draw(1); pl.draw_atk = atk == 2; }
+            if (pl.bow_in) { pl.rearma = 1; start_bow(0); }
+            else { pl.rearma = 0; start_draw(1); }
         }
-        if ((pressed & BTN_R1) && pl.bow_t > 0.0f && !pl.bow_to && !pl.bow_mode) pl.rearma = 2;
         if (!free_ || pl.draw_t > 0.0f || pl.bow_t > 0.0f) {}
         /* trocou entre a espada e o arco com a arma na mao: guarda uma e saca a outra */
         else if (pl.bow_mode ? pl.drawn : pl.bow_in) {
-            if (!pl.rearma) pl.rearma = 1;
-            pl.ligeiro = 1;
+            pl.rearma = pl.ligeiro = 1;
             if (pl.bow_mode) start_draw(0); else start_bow(0);
         } else if (pl.rearma) {
-            int atk = pl.rearma == 2;
             pl.rearma = 0;
-            if (pl.bow_mode) start_bow(1); else { start_draw(1); pl.draw_atk = atk; }
+            if (pl.bow_mode) start_bow(1); else start_draw(1);
             pl.ligeiro = 0;
-            if (atk && pl.drawn && pl.draw_t <= 0.0f) begin_attack(0, (in->buttons & BTN_R1) != 0);      /* so os punhos */
         } else {
             pl.ligeiro = 0;
             if (pressed & BTN_SQUARE) { if (pl.bow_mode) start_bow(!pl.bow_in); else start_draw(!pl.drawn); }      /* Quadrado: saca ou guarda a arma da vez */
@@ -4442,7 +4462,7 @@ static int guard_update(Villager *v, const SkinModel *m, float dt)
             }
         } else if (d > 1.6f) {
             move_body(&v->x, &v->z, dx / d * 4.6f * dt, dz / d * 4.6f * dt, 0.3f);
-            skin_play_sync(&v->sa, m, CLIP_RUN, 1.0f);
+            skin_play_sync(&v->sa, m, CLIP_RUN, 4.6f / passo_nat[2]);
         } else {
             const AtkData *a = &atk_data[AT_SW1 + v->atk_i++ % 3];
             skin_play(&v->sa, a->clip, 1, 1.0f);
@@ -5173,9 +5193,8 @@ static void animate(float dt)
            duas maos. O ritmo do clipe acompanha a velocidade, para os pes nao patinarem */
         static const unsigned char passo[3][4] = { { CLIP_WALK, CLIP_JOG, CLIP_RUN, CLIP_SPRINT }, { CLIP_BW_WALK, CLIP_BW_JOG, CLIP_BW_RUN, CLIP_BW_SPRINT },
                                                    { CLIP_TW_WALK, CLIP_TW_JOG, CLIP_TW_RUN, CLIP_TW_SPRINT } };
-        static const float nat[4] = { 1.25f, 3.2f, 5.6f, 7.4f };
         int era = pl_sa.clip;
-        skin_play_sync(&pl_sa, hero_model(), passo[bow_hand() ? 1 : nas_duas() ? 2 : 0][pl.marcha], clampf(pl.spd / nat[pl.marcha], 0.70f, 1.50f));
+        skin_play_sync(&pl_sa, hero_model(), passo[bow_hand() ? 1 : nas_duas() ? 2 : 0][pl.marcha], clampf(pl.spd / passo_nat[pl.marcha], 0.70f, 1.50f));
         if (pl_sa.clip != era) skin_fade(&pl_sa, 0.18f);
     } else if (bow_hand()) {                         /* parado com o arco: em guarda no perigo; passado ele, descansa com a mao na cintura */
         int c = calmo > 1.0f ? CLIP_BW_RELAX : CLIP_BW_IDLE, d = pl_sa.clip == CLIP_BW_RELAX || pl_sa.clip == CLIP_BW_IDLE;
@@ -5255,7 +5274,11 @@ static void animate(float dt)
         if (e->alive) {
             if (e->stun_t > 0.0f || e->atk || e->hop_t > 0.0f) {          /* clipe ja iniciado */
             } else if (e->type == EN_BANDIT) {
-                float dp = dist2d(pl.x, pl.z, e->x, e->z);
+                float dp = dist2d(pl.x, pl.z, e->x, e->z), vx = e->x - e->ox, vz = e->z - e->oz, v = dt > 1e-4f ? sqrtf(vx * vx + vz * vz) / dt : e->vel, ritmo;
+                int trota;
+                e->ox = e->x; e->oz = e->z;
+                if (v < 9.0f) e->vel += (v - e->vel) * clampf(8.0f * dt, 0.0f, 1.0f);
+                trota = e->vel < 4.5f; ritmo = clampf(e->vel / passo_nat[trota ? 1 : 2], 0.70f, 1.45f);      /* o passo acompanha a velocidade de verdade */
                 if (e->aim_t > 0.0f) {
                     if (e->sa.clip != CLIP_BOW_LOAD && e->sa.clip != CLIP_BOW_AIM) skin_play(&e->sa, CLIP_BOW_LOAD, 1, 1.0f);
                     else if (e->sa.clip == CLIP_BOW_LOAD && skin_finished(&e->sa, em)) skin_play(&e->sa, CLIP_BOW_AIM, 0, 1.0f);
@@ -5263,10 +5286,10 @@ static void animate(float dt)
                 else if (e->shot_t > 0.0f) { /* soltando a flecha */ }
                 else if (e->bow_t > 0.0f) { /* tirando o arco das costas */ }
                 else if (e->look == 1 && e->bow_k > 0.5f) {                        /* arco na mao */
-                    if (e->move > 0.5f) skin_play_sync(&e->sa, em, CLIP_BW_RUN, 1.0f);
+                    if (e->move > 0.5f) skin_play_sync(&e->sa, em, trota ? CLIP_BW_JOG : CLIP_BW_RUN, ritmo);
                     else skin_play(&e->sa, CLIP_BW_IDLE, 0, 1.0f);
                     if (e->move > 0.05f && e->move <= 0.5f) { legs = 1; skin_play_sync(&en_legs[i], em, CLIP_SBACK, 1.0f); }      /* recuando */
-                } else if (e->move > 0.5f) skin_play_sync(&e->sa, em, CLIP_RUN, 1.0f);
+                } else if (e->move > 0.5f) skin_play_sync(&e->sa, em, trota ? CLIP_JOG : CLIP_RUN, ritmo);
                 else if (e->aggro && dp < 7.0f && !(e->look == 1 && dp > 4.5f)) {      /* em guarda; rodeando, as pernas andam de lado */
                     skin_play(&e->sa, CLIP_DG_IDLE, 0, 1.0f);
                     if (e->move > 0.05f) { legs = 1; skin_play_sync(&en_legs[i], em, e->orbit > 0.0f ? CLIP_SRIGHT : CLIP_SLEFT, 0.65f); }
@@ -5850,7 +5873,7 @@ static void hero_arco(void)
     static int cur = -1;
     const SkinModel *m = hero_model();
     int longo = equipped[EQ_BOW] == IT_BOW_LONG, k = (hero_sex * 2 + longo) * 4 + aljava_nivel(pl.arrows);
-    int roupa = equipped[EQ_ARMOR] < 0 ? OUTFIT_HUNTER : item_outfit(equipped[EQ_ARMOR]);
+    int roupa = equipped[EQ_ARMOR] < 0 ? OUTFIT_HUNTER : item_dela(equipped[EQ_ARMOR]) ? OUTFIT_LINEN : item_outfit(equipped[EQ_ARMOR]);      /* (escudo_perto) */
     float some = 1.0f - sobe01(pl.bow_some), e = pl.bow_el;
     ArcoPose p;
     if (state == ST_CREATE) return;
@@ -5901,7 +5924,7 @@ static const TexImage *pele_musculos(int sexo, int m)
     const TexImage *a = outfit_base[sexo].tex;
     const unsigned char *pa = a->idx, *pb = outfit_base_forte[sexo], *lut = outfit_base_lut[sexo];
     const unsigned int *pal = a->pal;
-    float meio = sexo ? 0.34f : 0.46f;                     /* no ajuste 0 */
+    float meio = sexo ? 0.44f : 0.54f;                     /* no ajuste 0 */
     unsigned f = (unsigned)(256.0f * (m >= 0 ? meio + (1.0f - meio) * (float)m * 0.2f : meio * (1.0f + (float)m * 0.2f)) + 0.5f), g = 256 - f;
     int i;
     for (i = 0; i < 65536; i++) {
@@ -5928,14 +5951,15 @@ static void hero_outfit_sync(void)
     if (k * 4 + m != cur) {      /* a roupa de viajante e a tunica de la usam a mesma malha, com tintas diferentes */
         cur = k * 4 + m;
         for (s = 0; s < 2; s++) {
-            const OutfitDef *o = k == OUTFIT_COUNT ? &outfit_base[s] : &outfit_def[s][k];
+            const OutfitDef *o = roupa_def(s, k);
             skin_set_part(s ? &skin_hero_f : &skin_hero_m, HP_OF_P2, &o->mesh[m], &o->mesh[m]);
+            if (o->saia) skin_set_part(&skin_hero_f, HP_SAIA, o->saia, o->saia);
         }
     }
-    m = hero_sex * (OUTFIT_COUNT + 1) + k + (k == OUTFIT_COUNT ? (hero_corpo[CO_MUSCULO] + 6) * 100 : 0);
+    m = hero_sex * (OUTFIT_COUNT + 1 + N_VESTIDOS) + k + (k == OUTFIT_COUNT ? (hero_corpo[CO_MUSCULO] + 6) * 100 : 0);
     if (m != cur_tex) {      /* a textura da roupa vai para a memoria de video na troca */
         cur_tex = m;
-        plat_tex_set(TX_OUTFIT, k == OUTFIT_COUNT ? pele_musculos(hero_sex ? 1 : 0, hero_corpo[CO_MUSCULO]) : outfit_def[hero_sex ? 1 : 0][k].tex);
+        plat_tex_set(TX_OUTFIT, k == OUTFIT_COUNT ? pele_musculos(hero_sex ? 1 : 0, hero_corpo[CO_MUSCULO]) : roupa_def(hero_sex ? 1 : 0, k)->tex);
     }
 }
 
@@ -6210,7 +6234,7 @@ static void draw_effects(void)
             if (!r_project(v3(cp.x + sd[k][0] * 400.0f, cp.y + sd[k][1] * 400.0f, cp.z + sd[k][2] * 400.0f), &sx, &sy)) continue;
             if (sx < -4.0f || sy < -4.0f || sx > (float)plat_width() + 4.0f || sy > (float)plat_height() + 4.0f) continue;
             plat_sprite(sx, sy, 0.00002f, 1.8f + (float)(k % 3) * 0.6f, FX_GLOW, 230, 236, 255,
-                        (unsigned char)(nk * (96.0f + 32.0f * sinf(gtime * 2.0f + (float)k))), 1);
+                        (unsigned char)(nk * (1.0f - r_nuvem_em(sx, sy)) * (96.0f + 32.0f * sinf(gtime * 2.0f + (float)k))), 1);
         }
     }
     for (i = 0; i < MAX_FB; i++) {
@@ -6628,9 +6652,12 @@ void game_render(void)
     }
     if (mapa) carta_relevo();
     if (!previa) r_sky();
-    if (!previa) {   /* nuvens: douradas no nascer e no por do sol, apagadas a noite */
-        Col nuv = colmix(colmix(col(24, 30, 48), col(128, 128, 128), dia), col(142, 108, 88), ent * 0.75f);
-        r_clouds(gtime, nuv);
+    if (!previa) {   /* nuvens: brancas de dia, acesas de lado no nascer e no por do sol, azuladas de lua a noite */
+        float cinza = clima * 0.45f * dia, ph = fmodf(gtime * 0.01f, 6.2831853f);
+        Col sol = colmix(col(30, 36, 52), col(186, 180, 166), dia), ceu_ = colmix(col(15, 19, 32), col(120, 136, 160), dia), baixo = colscale(col(240, 128, 66), ent * clampf(1.0f + 2.5f * sun_sin(), 0.3f, 1.0f));      /* depois que o sol some elas vao apagando */
+        sol = colmix(sol, col(24, 18, 22), ent * 0.85f); ceu_ = colmix(ceu_, col(84, 74, 106), ent * 0.80f);
+        sol = colmix(sol, col(120, 120, 118), cinza); ceu_ = colmix(ceu_, col(112, 122, 136), cinza);
+        r_clouds(gtime, sol, baixo, ceu_, clima, clampf(night_k() * 1.5f - 0.2f, 0.0f, 1.0f), clampf((ph - 2.98f) / 3.46f, 0.0f, 1.0f));
     }
     PROF_MARK(0);
     plat_where_game = "DESENHO DO TERRENO";

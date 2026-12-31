@@ -19,6 +19,7 @@
 #include "tex.h"
 #include "ui_data.h"
 #include "chama_data.h"
+#include "nuvem.h"
 
 static GSGLOBAL *gs;
 static char pad_buf[256] __attribute__((aligned(64)));
@@ -525,6 +526,9 @@ static u64 lod_k(float density, float extra)
 #define HERO_PAL_BLOCK 28
 static u32 fit_hero, fit_npc;             /* enderecos em bytes; 0 = nao coube (roupa so com cor por vertice) */
 static u32 ui_vram;                       /* onde entram os atlas do HUD: a vaga dos moradores */
+#define NUV_PAGES 6                       /* folha das nuvens: 256 x 192, sem mipmap */
+static u32 nuv_vram, nuv_pal;             /* a paleta dela fica num canto livre da pagina de outra textura */
+static const unsigned char *nuv_img;
 static int npc_on;                        /* moradores com textura */
 
 static u32 fit_l1(void) { return fit_npc + 8 * 8192; }
@@ -634,7 +638,7 @@ int plat_tex_init(void)
     static u32 clut[256] __attribute__((aligned(64)));
     u32 need = 0, base, page, fits = FIT_PAGES * 8192, skew = (8192 - (gs->CurrentPointer & 8191)) & 8191;
     int i, k;
-    for (i = 1; i < TX_COUNT; i++) if (tex_images[i].w) need += (u32)tex_pages(tex_images[i].w) * 8192;
+    for (i = 1; i < TX_COUNT; i++) if (tex_images[i].w) need += (u32)(i == TX_CLOUDS ? NUV_PAGES : tex_pages(tex_images[i].w)) * 8192;
     base = gsKit_vram_alloc(gs, need + fits + skew, GSKIT_ALLOC_USERBUFFER);
     if (base == GSKIT_ALLOC_ERROR) {      /* sem as vagas de roupa */
         fits = 0;
@@ -654,6 +658,15 @@ int plat_tex_init(void)
         u32 a0 = page, shared, lv[4], vclut;
         int w = t->w, tbw[4], lw;
         if (!w) continue;                 /* vaga sem uso */
+        if (i == TX_CLOUDS) {
+            nuv_vram = page; nuv_img = t->idx;
+            FlushCache(0);
+            gsKit_texture_send((u32 *)t->idx, 256, NUVEM_ALTURA, page, GS_PSM_T8, 4, GS_CLUT_TEXTURE);
+            tex0v[i] = GS_SETREG_TEX0(page / 256, 4, GS_PSM_T8, 8, 8, 1, 0, nuv_pal / 256, GS_PSM_CT32, 0, 0, GS_CLUT_STOREMODE_LOAD);
+            tex1v[i] = GS_SETREG_TEX1(1, 0, 1, 1, 0, 0, 0);          /* bilinear, sem mipmap */
+            page += NUV_PAGES * 8192;
+            continue;
+        }
         lv[0] = a0;
         tbw[0] = w / 64;
         if (w == 64) shared = a0;         /* 64x64: o nivel 0 ocupa os blocos 0 a 15 da propria pagina compartilhada */
@@ -666,6 +679,7 @@ int plat_tex_init(void)
             tbw[k] = 2;     /* PSMT8 pede largura de buffer par */
         }
         vclut = shared + PAL_BLOCK * 256;
+        if (!nuv_pal) nuv_pal = shared + HERO_PAL_BLOCK * 256;
         /* CSM1: as entradas 8-15 e 16-23 de cada grupo de 32 trocam de lugar */
         for (k = 0; k < 256; k++) clut[(k & ~0x18) | ((k & 0x08) << 1) | ((k & 0x10) >> 1)] = t->pal[k];
         FlushCache(0);
@@ -777,43 +791,60 @@ static u64 fbits(float f)
     return c.u;
 }
 
-static u32 ceu_cor[3] = { 128, 128, 128 };
-void plat_ceu_cor(unsigned char r, unsigned char g, unsigned char b) { ceu_cor[0] = r; ceu_cor[1] = g; ceu_cor[2] = b; }
-
-/* nuvens: a folha (com a cor dela) misturada ao fundo, opacidade = textura * v->r / 128. Nao grava a profundidade: as serras do horizonte
-   vem depois e ficam na frente */
-void plat_tri_tex_blend(const SV *a, const SV *b, const SV *c, int tex)
+/* nuvens (r_clouds): uma tira ja na tela, com a folha TX_CLOUDS misturada ao fundo e a neblina do GS. Nao olha nem grava a profundidade: as serras
+   do horizonte vem depois e ficam na frente */
+void plat_ceu_tira(const CeuV *v, int n)
 {
-    const SV *v[3];
     u64 *p, *p0;
-    int k, nq;
-    float ou, ov;
-    if (tex <= 0 || tex >= TX_COUNT || !tex0v[tex] || !queue_room()) return;
-    v[0] = a; v[1] = b; v[2] = c;
-    ou = floorf(fminf(a->u, fminf(b->u, c->u))); ov = floorf(fminf(a->v, fminf(b->v, c->v)));
-    nq = 1 + 9 + 6;
+    int k, nq = 6 + n * 3 + 2;
+    if (!tex0v[TX_CLOUDS] || n < 3 || !queue_room()) return;
     p = p0 = gsKit_heap_alloc(gs, nq, nq * 16, GIF_AD);
     if (p0 == gs->CurQueue->last_tag) { *p++ = GIF_TAG_AD(nq); *p++ = GIF_AD; }
-    *p++ = tex0v[tex]; *p++ = GS_TEX0_1;
-    *p++ = tex1v[tex]; *p++ = GS_TEX1_1;
-    *p++ = mipv[tex]; *p++ = GS_MIPTBP1_1;
+    *p++ = tex0v[TX_CLOUDS]; *p++ = GS_TEX0_1;
+    *p++ = tex1v[TX_CLOUDS]; *p++ = GS_TEX1_1;
     *p++ = GS_SETREG_ALPHA(0, 1, 0, 1, 0); *p++ = GS_ALPHA_1;     /* (Cs - Cd) * As + Cd */
     *p++ = GS_SETREG_ZBUF(gs->ZBuffer / 8192, gs->PSMZ, 1); *p++ = GS_ZBUF_1;
-    cur_tex = tex;
-    *p++ = GS_SETREG_PRIM(GS_PRIM_PRIM_TRIANGLE, 1, 1, 0, 1, 0, 0, 0, 0);
-    *p++ = GS_PRIM;
-    for (k = 0; k < 3; k++) {
-        float q = v[k]->q > 1e-5f ? v[k]->q : 1e-5f;
-        *p++ = GS_SETREG_RGBAQ(ceu_cor[0], ceu_cor[1], ceu_cor[2], v[k]->r, 0) | (fbits(q) << 32);
+    *p++ = GS_SETREG_TEST(0, 0, 0, 0, 0, 0, 1, 1); *p++ = GS_TEST_1;      /* sem recorte: a beirada some aos poucos */
+    *p++ = GS_SETREG_PRIM(GS_PRIM_PRIM_TRISTRIP, 1, 1, 1, 1, 0, 0, 0, 0); *p++ = GS_PRIM;
+    for (k = 0; k < n; k++) {
+        float q = v[k].q > 1e-5f ? v[k].q : 1e-5f;
+        *p++ = GS_SETREG_RGBAQ(0x80, 0x80, 0x80, v[k].a, 0) | (fbits(q) << 32);
         *p++ = GS_RGBAQ;
-        *p++ = fbits((v[k]->u - ou) * q) | (fbits((v[k]->v - ov) * q) << 32);
+        *p++ = fbits(v[k].u * q) | (fbits(v[k].v * q) << 32);
         *p++ = GS_ST;
-        *p++ = GS_SETREG_XYZ2((int)(v[k]->x * 16.0f) + gs->OffsetX, (int)(v[k]->y * 16.0f) + gs->OffsetY, zq(v[k]->q));
-        *p++ = GS_XYZ2;
+        *p++ = GS_SETREG_XYZF2((int)(v[k].x * 16.0f) + gs->OffsetX, (int)(v[k].y * 16.0f) + gs->OffsetY, 0, v[k].f);
+        *p++ = GS_XYZF2;
     }
     *p++ = GS_SETREG_ZBUF(gs->ZBuffer / 8192, gs->PSMZ, 0); *p++ = GS_ZBUF_1;
+    *p++ = GS_SETREG_TEST(gs->Test->ATE, gs->Test->ATST, gs->Test->AREF, gs->Test->AFAIL, gs->Test->DATE, gs->Test->DATM, gs->Test->ZTE, gs->Test->ZTST);
+    *p++ = GS_TEST_1;
     ad_close(p0, p, nq);
+    cur_tex = -1;
     count_prim();
+}
+
+int plat_ceu_folha(const unsigned char *idx, int linhas)
+{
+    if (nuv_img == idx || !tex0v[TX_CLOUDS] || !queue_room()) return 0;
+    nuv_img = idx;
+    gsKit_texture_send_inline(gs, (u32 *)idx, 256, linhas, nuv_vram, GS_PSM_T8, 4, GS_CLUT_TEXTURE);
+    tex0v[TX_CLOUDS] = GS_SETREG_TEX0(nuv_vram / 256, 4, GS_PSM_T8, 8, linhas > 128 ? 8 : 7, 1, 0, nuv_pal / 256, GS_PSM_CT32, 0, 0, GS_CLUT_STOREMODE_LOAD);
+    cur_tex = -1;
+    return 1;
+}
+
+/* a paleta delas muda com a hora: 1 KB, na ordem da fila (vale para as tiras que vem depois) */
+void plat_ceu_paleta(const unsigned int *pal)
+{
+    static u32 clut[2][256] __attribute__((aligned(64)));
+    static int vez;
+    u32 *c = clut[vez ^= 1];
+    int k;
+    if (!nuv_pal || !queue_room()) return;
+    for (k = 0; k < 256; k++) c[(k & ~0x18) | ((k & 0x08) << 1) | ((k & 0x10) >> 1)] = pal[k];
+    FlushCache(0);
+    gsKit_texture_send_inline(gs, c, 16, 16, nuv_pal, GS_PSM_CT32, 1, GS_CLUT_PALLETE);
+    cur_tex = -1;
 }
 
 void plat_tri_tex(const SV *a, const SV *b, const SV *c, int tex)
@@ -1106,8 +1137,7 @@ void plat_refl_tri(const SV *a, const SV *b, const SV *c, int tex)
     for (k = 0; k < 3; k++) {
         RflV *d = &rfl[nrfl * 3 + k];
         d->x = v[k]->x; d->y = v[k]->y; d->q = v[k]->q; d->u = v[k]->u; d->v = v[k]->v;
-        if (tex) { d->r = (unsigned char)(ceu_cor[0] * v[k]->g >> 7); d->g = (unsigned char)(ceu_cor[1] * v[k]->g >> 7); d->b = (unsigned char)(ceu_cor[2] * v[k]->b >> 7); }
-        else { d->r = v[k]->g; d->g = v[k]->g; d->b = v[k]->b; }
+        d->r = d->g = v[k]->g; d->b = v[k]->b;
         d->a = v[k]->r;
     }
     rfl_tex[nrfl++] = (unsigned char)tex;

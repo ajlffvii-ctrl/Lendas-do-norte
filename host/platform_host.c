@@ -498,6 +498,15 @@ static unsigned char hfog[3] = { 160, 170, 180 };   /* (declarada antes, para as
 
 int plat_tex_init(void) { return 1; }
 static const TexImage *tex_outfit, *tex_npc;
+static TexImage tex_ceu;             /* TX_CLOUDS: a imagem e a paleta trocam durante o jogo */
+int plat_ceu_folha(const unsigned char *idx, int linhas)
+{
+    if (!tex_ceu.w) tex_ceu = tex_images[TX_CLOUDS];
+    if (tex_ceu.idx == idx) return 0;
+    tex_ceu.idx = idx; tex_ceu.h = linhas > 128 ? 256 : 128;
+    return 1;
+}
+void plat_ceu_paleta(const unsigned int *pal) { if (!tex_ceu.w) tex_ceu = tex_images[TX_CLOUDS]; tex_ceu.pal = pal; }
 static TexImage npc_lv[4];           /* niveis da roupa de morador (256, 128, 64, 32) */
 void plat_tex_set(int tex, const void *image) { if (tex == TX_OUTFIT) tex_outfit = (const TexImage *)image; }
 void plat_outfit_npc(const void *image, int far_)
@@ -656,11 +665,8 @@ void plat_shadow_tri(const SV *a, const SV *b, const SV *c, unsigned char alpha)
         }
 }
 
-static float ceu_cor[3] = { 128, 128, 128 };
-void plat_ceu_cor(unsigned char r, unsigned char g, unsigned char b) { ceu_cor[0] = r; ceu_cor[1] = g; ceu_cor[2] = b; }
-static float ceu_k = 0.0f;       /* > 0: reflexo (a cor do vertice escurece) */
-/* nuvens: mistura com o fundo (opacidade = alfa da textura * r / 128) */
-void plat_tri_tex_blend(const SV *a, const SV *b, const SV *c, int tex)
+/* reflexo na agua: mistura com o fundo (opacidade = alfa da textura * r / 128) */
+static void tri_tex_blend(const SV *a, const SV *b, const SV *c, int tex)
 {
     const TexImage *t;
     float area;
@@ -668,7 +674,7 @@ void plat_tri_tex_blend(const SV *a, const SV *b, const SV *c, int tex)
     if (tex < 0 || tex >= TX_COUNT) return;
     if (nodraw < 0) nodraw = getenv("NODRAW") != 0;
     if (nodraw) return;
-    t = tex ? &tex_images[tex] : 0;
+    t = tex == TX_CLOUDS ? &tex_ceu : tex ? &tex_images[tex] : 0;
     area = edge(a->x, a->y, b->x, b->y, c->x, c->y);
     if (area == 0.0f) return;
     minx = (int)fminf(a->x, fminf(b->x, c->x)); maxx = (int)fmaxf(a->x, fmaxf(b->x, c->x)) + 1;
@@ -694,8 +700,8 @@ void plat_tri_tex_blend(const SV *a, const SV *b, const SV *c, int tex)
             cr = (w0 * a->g + w1 * b->g + w2 * c->g); cg = cr;
             cb2 = (w0 * a->b + w1 * b->b + w2 * c->b);
             if (t) {
-                float kr = ceu_k > 0.0f ? cr / 128.0f : 1.0f, kb = ceu_k > 0.0f ? cb2 / 128.0f : 1.0f;
-                cr = fminf(tc[0] * ceu_cor[0] * kr / 128.0f, 255.0f); cg = fminf(tc[1] * ceu_cor[1] * kr / 128.0f, 255.0f); cb2 = fminf(tc[2] * ceu_cor[2] * kb / 128.0f, 255.0f);
+                float kr = cr / 128.0f, kb = cb2 / 128.0f;
+                cr = fminf(tc[0] * kr, 255.0f); cg = fminf(tc[1] * kr, 255.0f); cb2 = fminf(tc[2] * kb, 255.0f);
             }
             fb[y][x][0] = (unsigned char)(fb[y][x][0] * (1 - al) + cr * al);
             fb[y][x][1] = (unsigned char)(fb[y][x][1] * (1 - al) + cg * al);
@@ -704,7 +710,34 @@ void plat_tri_tex_blend(const SV *a, const SV *b, const SV *c, int tex)
 }
 
 /* no PC a ordem de desenho ja e a das chamadas (a "VU" desenha na hora) */
-void plat_refl_tri(const SV *a, const SV *b, const SV *c, int tex) { ceu_k = 1.0f; plat_tri_tex_blend(a, b, c, tex); ceu_k = 0.0f; }
+void plat_refl_tri(const SV *a, const SV *b, const SV *c, int tex) { tri_tex_blend(a, b, c, tex); }
+
+/* nuvens: tiras com a folha TX_CLOUDS (a paleta e a de nuvem_pal, que o jogo refaz), misturadas ao fundo, com neblina, sem olhar a profundidade */
+void plat_ceu_tira(const CeuV *v, int n)
+{
+    int i, x, y;
+    if (nodraw < 0) nodraw = getenv("NODRAW") != 0;
+    if (nodraw) return;
+    for (i = 0; i + 2 < n; i++) {
+        const CeuV *a = &v[i], *b = &v[i + 1], *c = &v[i + 2];
+        float area = edge(a->x, a->y, b->x, b->y, c->x, c->y);
+        int minx = (int)fmaxf(fminf(a->x, fminf(b->x, c->x)), 0.0f), maxx = (int)fminf(fmaxf(a->x, fmaxf(b->x, c->x)) + 1.0f, (float)W);
+        int miny = (int)fmaxf(fminf(a->y, fminf(b->y, c->y)), 0.0f), maxy = (int)fminf(fmaxf(a->y, fmaxf(b->y, c->y)) + 1.0f, (float)H);
+        if (area == 0.0f) continue;
+        for (y = miny; y < maxy; y++)
+            for (x = minx; x < maxx; x++) {
+                float px = x + 0.5f, py = y + 0.5f, w0 = edge(b->x, b->y, c->x, c->y, px, py) / area, w1 = edge(c->x, c->y, a->x, a->y, px, py) / area, w2 = 1.0f - w0 - w1, q, al, f, tc[3];
+                int k;
+                if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+                if ((i & 1) ? (w0 == 0 || w1 == 0 || w2 == 0) : 0) continue;
+                q = w0 * a->q + w1 * b->q + w2 * c->q;
+                al = tex_sample(&tex_ceu, (w0 * a->u * a->q + w1 * b->u * b->q + w2 * c->u * c->q) / q, (w0 * a->v * a->q + w1 * b->v * b->q + w2 * c->v * c->q) / q, tc);
+                al *= (w0 * a->a + w1 * b->a + w2 * c->a) / (128.0f * 128.0f);
+                f = (w0 * a->f + w1 * b->f + w2 * c->f) / 255.0f;
+                for (k = 0; k < 3; k++) { float o = tc[k] * f + hfog[k] * (1.0f - f); fb[y][x][k] = (unsigned char)(fb[y][x][k] * (1.0f - al) + o * al); }
+            }
+    }
+}
 
 /* diagnostico de travamento (so no PS2) */
 volatile int plat_where;

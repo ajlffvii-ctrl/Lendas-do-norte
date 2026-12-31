@@ -14,7 +14,6 @@ from scipy.spatial import ConvexHull
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "..", "src")
 TX_ROCK, TX_BARK, TX_TRIGO, TX_CONJ, TX_LEAVES, TX_PINEBR, TX_TUFT, TX_FLOWERS, TX_TREEIMP = 3, 6, 7, 9, 19, 20, 21, 22, 26
-TX_CLOUDS = 25
 SOMBRA = 92                                                       # cor do vertice (tex_imp_shade) com que as folhas de longe voltam ao normal
 SUN = np.array([-0.5206, 0.6608, 0.5407])              # SOL_* do render.h
 
@@ -441,42 +440,6 @@ def folha_flores():
     return reduz(np.array(im).astype(float), F)
 
 
-def nuvens():
-    """o ceu visto de lado, 128 x 128: 90 graus de volta (emenda dos lados) por 52 de altura, com o horizonte embaixo. Cumulos de base reta,
-    claros do lado do sol e azulados por baixo, cada vez menores para o horizonte, e uns fiapos no alto"""
-    from scipy import ndimage as ndi
-    N = 1024; rng = np.random.RandomState(12); C = np.zeros((N, N, 3)); A = np.zeros((N, N))
-    def ruido(escalas, sd):
-        r = np.random.RandomState(sd); o = np.zeros((N, N))
-        for s, w in escalas:
-            z = ndi.gaussian_filter(r.normal(size=(N, N)), s, mode="wrap"); o += w * z / z.std()
-        return o / sum(w for _, w in escalas)
-    nz, nz2 = ruido(((26, 1.0), (11, 0.7), (5, 0.4)), 1), ruido(((40, 1.0), (14, 0.6)), 2); L = np.array([-0.46, -0.70, 0.54])
-    def tufo_(cx, cy, r, base, alto, a, nev):
-        x0, y0, w = int(cx - r * 1.5), max(int(cy - r * 1.5), 0), int(r * 3); y1 = min(y0 + w, N); ix = np.arange(x0, x0 + w) % N; yy, xx = np.mgrid[y0:y1, x0:x0 + w]
-        if y1 <= y0: return
-        n_ = nz[y0:y1][:, ix]; dx, dy = (xx - cx) / r, (yy - cy) / r; q = np.hypot(dx, dy) + 0.26 * n_
-        al = np.clip((1.02 - q) / 0.46, 0, 1) ** 1.2 * a * np.clip((base + 24 + 16 * nz2[y0:y1][:, ix] - yy) / 52.0, 0, 1)
-        z = np.sqrt(np.clip(1 - np.minimum(q, 1) ** 2, 0, 1)); s = np.clip(dx * L[0] + dy * L[1] + z * L[2], 0, 1) * 0.70 + 0.50 * np.clip((base - yy) / alto, 0, 1) - 0.06 + 0.07 * nz2[y0:y1][:, ix]
-        s = np.clip(s, 0, 1)[..., None]; cor = np.array([132, 150, 180.]) * (1 - s) + np.array([255, 253, 247.]) * s; cor = cor * (1 - nev) + np.array([206, 219, 234.]) * nev
-        C[y0:y1, ix] = C[y0:y1, ix] * (1 - al[..., None]) + cor * al[..., None]; A[y0:y1, ix] = A[y0:y1, ix] + al * (1 - A[y0:y1, ix])
-    def cumulo(cx, base, larg, alto, a=0.95, nev=0.0):
-        n = int(34 + larg / 4.4); ps = []
-        for _ in range(n):
-            u = rng.uniform(-1, 1); u = np.sign(u) * abs(u) ** 1.15; env = max(1 - abs(u) ** 1.7, 0.04) * (0.62 + 0.38 * np.sin(u * 4.2 + cx) * 0.6 + 0.2); v = rng.uniform(0, 1) ** 0.85
-            r = alto * rng.uniform(0.12, 0.28) * (1.08 - 0.45 * v) * (0.72 + 0.5 * env); ps.append((cx + u * larg / 2, base - r * 0.35 - v * env * (alto - r), r))
-        for x, y, r in sorted(ps, key=lambda p: p[1]): tufo_(x, y, r, base, alto, a, nev)
-    for k in range(9):                                       # fiapos no alto
-        cx, cy = rng.uniform(0, N), rng.uniform(120, 330)
-        for _ in range(16): tufo_(cx + rng.uniform(-150, 150), cy + rng.uniform(-16, 16), rng.uniform(26, 58), 2000, 2000, 0.10, 0.2)
-    for x, b, l, h in ((90, 985, 170, 46), (260, 972, 240, 62), (470, 990, 150, 40), (610, 975, 210, 58), (800, 984, 180, 48), (955, 974, 200, 60)): cumulo(x, b, l, h, 0.72, 0.42)
-    for x, b, l, h in ((150, 905, 330, 122), (520, 918, 280, 104), (880, 902, 340, 128)): cumulo(x, b, l, h, 0.88, 0.16)
-    for x, b, l, h in ((330, 800, 520, 268), (830, 742, 430, 236)): cumulo(x, b, l, h)
-    cumulo(600, 560, 300, 128, 0.85); cumulo(60, 520, 260, 110, 0.8)
-    img = np.concatenate([C / np.maximum(A, 1e-6)[..., None], 255 * A[..., None]], -1); img[A < 1e-4, :3] = (235, 240, 246)
-    return reduz(img, 8)
-
-
 def paleta_alfa(img):
     """RGBA com alfa continuo -> indices e paleta de 256 (A ate 0x80), com os mipmaps na mesma paleta"""
     from scipy.cluster.vq import kmeans2
@@ -623,7 +586,7 @@ def main():
         troca_tex(TX_PINEBR, "pinebr", folha_pinho(), 90.0, "galho de pinheiro, com recorte", 2)
         troca_tex(TX_FLOWERS, "flowers", folha_flores(), 120.0, "capim alto e flores da serra, com recorte", 2)
         for v_, n_ in ((TX_TUFT, "tuft"), (23, "bushleaf"), (24, "ivy")): alisa_antiga(v_, n_, tx)
-        troca_tex(TX_CLOUDS, "clouds", nuvens(), 0.0, "o ceu visto de lado: 90 x 52 graus, com o horizonte embaixo", True); tx = Tex()
+        tx = Tex()
         F = 4
         def lado(m, larg, alt, W, H, giro=0.0, dx=0.0):
             c, s = np.cos(giro), np.sin(giro)
