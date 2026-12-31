@@ -116,24 +116,39 @@ calça de cintura alta com a barra virada, pés descalços, cruz no pescoço, pe
 Draugr** veste a armadura de aço escurecida, com faixa vermelha, cabelo e barba brancos. As malhas antigas deles saíram dos
 dados com `tools/patch_draugr.py`.
 
-**Memória**: a versão de perto (a pesada) das malhas de moradores, bandidos e mortos-vivos só aparece a menos de 5,5 m da câmera:
-ela é montada a 8,5 m e fica enquanto a memória sobra; com menos de 5 MB livres, sai a partir de 12 m (`var_stream` em `src/game.c`). De longe fica só a leve
-(`skin_variant_stream` em `src/skin.c`). Antes os sete moradores da praça de Pedrafria guardavam a pesada ao mesmo tempo (6,5 MB), e o chão não cabia. Toda malha da VU1 é guardada em blocos de
-até 32 KB ligados em corrente (`SEG_QW` em `src/vu1.c`) e montada em duas passadas, sem cópia intermediária: a roupa do herói
-tem ~1 MB e, com a memória picotada, às vezes não havia um pedaço livre desse tamanho; aí o EE desenhava o herói sozinho
-(26 ms) e o jogo caía para 20 FPS. Se mesmo assim faltar memória, a malha é tentada de novo a cada 128 quadros, e o chão de
-longe é o primeiro a ceder o lugar. O terreno que aparece na tela fica todo pronto para a VU1 (até 68 m; com a memória
-apertada esse raio encolhe aos poucos, até 30 m), e só os lotes que encostam na câmera passam pelo EE, que recorta. As filas
-de desenho do gsKit têm 384 KB cada: o padrão dele (1 MB, e mais uma fila que o jogo não usa) tirava 1,5 MB, e aí o chão de
-longe não cabia, era redesenhado pelo EE em todo quadro (13 a 34 ms) e o jogo caía para 20 FPS. Os pedaços pesados do chão
-(praças e bifurcação) são montados em dois quadros, para nenhum passar do tempo.
+**Memória**: os vértices dos personagens vão empacotados para a VU1 (`CSK` em `src/vu1_comp.h`): 24 bytes cada, 20 sem textura, em vez de 64. São
+posição e peso em 16 bits (até 2 m do osso, passos de 0,06 mm), normal e luz ambiente em 8, cor, coordenadas da textura e os dois ossos. O VIF desempacota
+e o microprograma aplica as escalas, no mesmo tempo de antes (155 a 161 ciclos por triângulo). Com isso as malhas da praça de Pedrafria, o pior lugar,
+caíram de 13,5 para 7,5 MB. Antes a memória acabava ali: as malhas dos rostos e das roupas não cabiam, o EE desenhava quatro personagens
+sozinho (8 ms cada) e o jogo caía para 20 FPS. `tools/vu_check_pers.py` compila o `src/vu1.c` de verdade, monta malhas sorteadas, passa os lotes por um
+VIF1 e uma VU1 simulados e confere cada vértice.
+
+A versão de perto (a pesada) das malhas de moradores, bandidos e mortos-vivos só aparece a menos de 5,5 m da câmera: ela é montada a 8,5 m e fica
+enquanto a memória sobra; com menos de 5 MB livres, sai a partir de 12 m (`var_stream` em `src/game.c`). De longe fica só a leve (`skin_variant_stream` em
+`src/skin.c`), que também é usada de perto se a pesada não couber. Toda malha da VU1 é guardada em blocos de até 32 KB ligados em corrente (`SEG_QW` em
+`src/vu1.c`) e montada direto no lugar final, sem cópia intermediária. Se mesmo assim faltar memória, a malha é tentada de novo a cada 128 quadros, e o
+chão de longe é o primeiro a ceder o lugar. O terreno que aparece na tela fica todo pronto para a VU1 (até 68 m; com a memória apertada esse raio encolhe
+aos poucos, até 30 m), e só os lotes que encostam na câmera passam pelo EE, que recorta. As filas de desenho do gsKit têm 384 KB cada: o padrão dele (1 MB,
+e mais uma fila que o jogo não usa) tirava 1,5 MB.
+
+**Trabalho de fundo**: montar malhas e gerar o terreno que vem pela frente não entra mais na conta do quadro. Depois que o quadro vai para a VU1, e
+enquanto ela desenha, `jogo_fundo` (`src/game.c`) faz tarefas pequenas até uns 27 ms desde o começo dele (`plat_sobra` em `src/platform_ps2.c`). Cada tipo de
+tarefa guarda quanto costuma levar e só começa se couber; o que espera demais, ou já está perto da câmera, vai de qualquer jeito. São elas:
+
+- personagens que estão chegando perto: uma peça por vez, com o rosto ajustado calculado uma vez só para a cabeça e as marcas;
+- pedaços do chão (`build_chunk` em `src/world.c`): contar o chão, contar as estradas, montar o chão, montar as estradas e o calçamento, um passo por tarefa;
+- a janela de alturas e plantas em volta do jogador, que anda de 64 em 64 m e recebe a faixa nova uns 200 m antes de ela aparecer;
+- os quadrados do terreno de longe (`longe_monta_uma` em `src/longe.c`).
+
+Num corte de câmera, numa viagem ou ao acordar na vila, o que está em volta fica pronto no mesmo quadro.
 
 **Quadro inteiro**: a tela só troca depois que a VU1 terminou e o GS avisou (FINISH) que desenhou tudo, e no vsync seguinte
 (`flip_screen` e `queue_wait` em `src/platform_ps2.c`). Antes, quando um quadro passava um pouco do tempo, ela trocava com o
 desenho pela metade e o herói, os moradores e o capim, que são os últimos, piscavam.
 
-**Medidor de desempenho**: `EE a/b P` diz quantas partes de personagem o EE está desenhando no lugar da VU1, e o `F` ao lado de
-`VU` conta as malhas que não couberam na memória. O normal é `F0`, `JOG` perto de 1 ms e `TER` de 2 a 7 ms.
+**Medidor de desempenho** (Triângulo na pausa): `EE a/b P` diz quantas partes de personagem o EE está desenhando no lugar da VU1, e o `F` ao lado de
+`VU` conta as malhas que não couberam na memória. O normal é `F0`, `EE 0/0`, `JOG` perto de 1 ms e `TER` de 2 a 4 ms. `FUN` é o trabalho de fundo. A linha
+`PIOR` mostra o quadro mais demorado dos últimos segundos, parte por parte, e `LENTOS` conta quantos passaram da hora: as médias escondem as quedas curtas.
 
 **Metal com reflexo**: lâminas, aros e rebites usam uma textura de reflexo (matcap) gerada por
 `tools/make_textures.py` (céu claro, horizonte, chão quente e brilhos). A VU1 tem um laço próprio para isso
@@ -581,7 +596,10 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
   absoluta. `PLPOS=30` escreve a posição do herói a cada 30 quadros, `OBJLISTA=1` lista os objetos do cenário e `NOSTAT=1` conta os quadrados do terreno de longe.
   `HEROSEX`, `HEROSKIN`, `HEROCORPO=3:-2:1`, `ROSTO=0=3,16=-2` e `HEROMARCA=0:2:0:1:5:3` montam o herói (sexo, pele, corpo, ajustes do rosto e marcas) e
   `HEROITENS=-1` tira o traje; `LUGARES=1` mostra todos os lugares do mapa e `CARTAVER=x,z,zoom` escolhe o que ele mostra.
-  Com `VUPROF=1` o simulador desconta as malhas da memória como o PS2 (`MEMMAX=1` mostra o pico, `MEMMB` muda o total)
+  O simulador monta e desenha os personagens pelo mesmo caminho do console, a partir dos lotes empacotados (`EEPERS=1` volta ao caminho do EE, para comparar),
+  e desconta as malhas da memória como o PS2 (`MEMMAX=1` mostra o pico, `MEMMB` muda o total). Para medir: `PERFILQ=1` escreve o tempo de cada parte em cada
+  quadro, `FUNDOSTAT=1` o de cada tarefa de fundo, `TERSTAT=1` o que falta do terreno, `SOBRA=0` tira o tempo livre dos quadros, `PERFHUD=1` mostra o medidor
+  inteiro e `PREFALTA=1` carrega tudo antes de começar a contar
 
 ## Telas
 

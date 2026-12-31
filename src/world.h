@@ -85,6 +85,7 @@ int   world_chest(int est, float x, float z, float yaw);    /* bau: 0 ferro, 1 n
 void  world_chest_open(int i, float t);                     /* 0 fechado ... 1 aberto */
 int   world_solid(float x, float y, float z);               /* o ponto esta dentro de uma parede, casa ou cerca? */
 void  world_draw_terrain(void);
+int  world_fundo(float livre, int n);     /* uma tarefa do trabalho de fundo (plat_fundo): malhas do chao e terreno que vai entrar na janela */
 /* reflexo do ceu e das nuvens no lago (depois do terreno e dos objetos) */
 void  world_draw_water_fx(float time);
 void  world_draw_objects(void);

@@ -38,5 +38,7 @@ void rosto_prepara(Rosto *r, int sexo, const RostoV *v);
 void rosto_plano(int sexo, const float *p, float *s, float *t);
 /* p e n (normal) no lugar da malha -> op e on no rosto ajustado */
 void rosto_ponto(const Rosto *r, const float *p, const float *n, float *op, float *on);
+/* o mesmo para q pontos de uma malha */
+void rosto_pontos(const Rosto *r, const float *p, const signed char *n, int q, float (*op)[3], float (*on)[3]);
 
 #endif

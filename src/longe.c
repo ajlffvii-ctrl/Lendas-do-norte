@@ -382,10 +382,12 @@ static void anda(int lv, int ix, int iz)
     if (vis && n->estado == PRONTO && n_des < MAX_DES) { des[n_des].no = (short)(n - nos); des[n_des++].d = d; }
 }
 
+static int n_feitos;                       /* pedidos ja atendidos desde o ultimo longe_escolhe */
 void longe_escolhe(V3 cam, int ativo)
 {
     int i, j, k;
     cp = cam; quadro++;
+    n_feitos = 0;
     for (k = 0; k < n_ped; k++) ped_on[ped_l[k][0]][ped_l[k][1] >> 2] = 0;
     n_ped = n_des = n_pedidos = n_faltam = tem_agua = 0;
     if (!ativo) return;
@@ -421,10 +423,15 @@ void longe_desenha(void)
     r_fog_at(0.0f);
 }
 
-void longe_monta(int m, int tudo)
+int longe_falta(void) { return n_pedidos - n_feitos; }
+int longe_monta_uma(void)
+{
+    while (n_feitos < n_pedidos) { int key = pedidos[n_feitos++].key; if (!acha(key)) return monta(key); }
+    return 0;
+}
+void longe_monta(void)
 {
     int k, volta;
-    if (!tudo) { for (k = 0; k < n_pedidos && k < m; k++) if (!monta(pedidos[k].key)) break; return; }
     for (volta = 0; volta < 200 && n_pedidos; volta++) {
         for (k = 0; k < n_pedidos; k++) if (!acha(pedidos[k].key) && !monta(pedidos[k].key)) return;
         longe_escolhe(cp, 1);

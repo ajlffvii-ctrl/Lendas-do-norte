@@ -22,9 +22,16 @@ int  vu1_mesh_begin(int max_verts);   /* montagem com copia: vertices e vu1_mesh
 /* montagem em duas passadas, sem copia: vu1_mesh_begin2, um vu1_mesh_tri por triangulo (0, vu1_tex_metal ou vu1_tex_fit),
    vu1_mesh_layout (0 = nao coube) e entao os vertices, na mesma ordem, e vu1_mesh_end */
 int  vu1_mesh_begin2(int max_tris);
+int  vu1_build_id(void);              /* numero da montagem em andamento: quem monta em varios quadros ve se outra malha tomou o lugar */
 /* logo depois de um dos dois: os lotes com textura vao em vertices compactos (18 bytes em vez de 64). Posicoes em unidades de esc
    metros a partir de (x, y, z), ate 32767 para cada lado; u e v de cada face entre -8 e 8. So para cenario */
 void vu1_mesh_compact(float x, float y, float z, float esc);
+/* logo depois de vu1_mesh_begin2: malha de personagem, com o vertice em 24 bytes (vu1_comp.h). Desenhada so depois de vu1_begin_char,
+   vu1_skin_prepare ou vu1_skin_again; posicoes ate 2 m da origem do modelo */
+void vu1_mesh_char(void);
+/* depois de vu1_mesh_layout, para escrever o proximo triangulo direto no lote: comeco do lote, tipo (CSK_*) e vertices dele; devolve o indice
+   do primeiro vertice do triangulo no lote, ou -1 */
+int  vu1_char_tri(unsigned char **blk, int *tipo, int *n);
 void vu1_mesh_density(float chao, float rocha);      /* texels por metro da textura do chao e da pedra nesta malha compacta (mipmap) */
 void vu1_mesh_tri(int kind);
 void vu1_mesh_quad(int kind);         /* quadrilatero de cenario: 4 vertices em volta em vez de 6; kind = vu1_tex_static(tex), nao 0 */
@@ -96,9 +103,11 @@ void vu1_imm_end(void);
 const float *vu1_skin_prepare(const float (*bone_view)[12], int nbones, float kd, float tint_r, float tint_g, float tint_b, float tint_amt, int *qw);
 const float *vu1_skin_block(int *qw);
 void vu1_skin_again(const float *blk, int qw);
-/* personagem: matrizes osso->camera (3x4 por linha) */
+/* matrizes osso->camera (3x4 por linha): begin_skinned para cenario e modelos rigidos, begin_char para as malhas de vu1_mesh_char */
 void vu1_begin_skinned(const float (*bone_view)[12], int nbones, float kd,
                        float tint_r, float tint_g, float tint_b, float tint_amt);
+void vu1_begin_char(const float (*bone_view)[12], int nbones, float kd,
+                    float tint_r, float tint_g, float tint_b, float tint_amt);
 void vu1_draw_skinned(int mesh);
 /* poe no pacote do quadro, neste ponto da ordem de desenho, um pacote GIF pronto (textura de roupa): a VU1 termina
    o que ja recebeu, o GS recebe a imagem e so depois vem o proximo desenho. gs alinhado a 16 bytes; 0 = nao coube */

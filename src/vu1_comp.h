@@ -17,7 +17,7 @@
 
 static inline int comp_i16(float v)
 {
-    int i = (int)floorf(v + 0.5f);
+    int i = (int)(v + 65536.5f) - 65536;                 /* arredonda sem chamar floorf */
     return i < -32768 ? -32768 : i > 32767 ? 32767 : i;
 }
 static inline int comp_u8(float v) { int i = (int)(v + 0.5f); return i < 0 ? 0 : i > 255 ? 255 : i; }
@@ -62,6 +62,79 @@ static inline void comp_get(const unsigned char *blk, int n, int i, float *v, co
     }
     v[3] = 1.0f; v[7] = comp_unlamp(l[3]); v[11] = 128.0f;
     v[12] = (float)t[0] * (1.0f / 4096.0f); v[13] = (float)t[1] * (1.0f / 4096.0f); v[14] = 1.0f; v[15] = 0.0f;
+}
+
+/* ---------- vertice de personagem: 24 bytes (20 sem u v) em vez de 64 ----------
+   Posicao (3 x 16 bits, ate CSK_ESC metros da origem do modelo) e peso do osso 0 (16 bits); normal (3 x 8) e luz ambiente (8 bits, em 1/16);
+   cor (4 x 8); u v (2 x 16, em 1/32768) e os dois ossos (2 x 16, o endereco da matriz na VU1). As matrizes dos ossos vao com o giro
+   multiplicado por CSK_ESC (vu1_begin_char), entao o microprograma so converte inteiro em float; o cabecalho do lote leva CSK_LUZ, que
+   desfaz a escala da normal na conta da luz */
+#define CSK_ESC 2.0f
+#define CSK_OSSO(b) (9 + 4 * (b))                      /* endereco da matriz do osso b na VU1 (CONST_QW em vu1.c) */
+#define CSK_LUZ (16.0f / 127.0f / CSK_ESC)
+enum { CSK_ROUPA = 7, CSK_COR = 8, CSK_METAL = 9 };    /* tipo do lote: com a textura dela, so a cor, com o reflexo */
+#define CSK_HQ(t) ((t) == CSK_ROUPA ? 6 : (t) == CSK_COR ? 2 : 7)      /* qwords antes dos vertices */
+#define CSK_P(t)    (8 + 16 * CSK_HQ(t) + 8)
+#define CSK_N(t, n) (CSK_P(t) + 8 * (n) + 4)
+#define CSK_C(t, n) (CSK_N(t, n) + 4 * (n) + 4)
+#define CSK_T(t, n) (CSK_C(t, n) + 4 * (n) + 4)
+#define CSK_F(t, n) (CSK_T(t, n) + ((t) == CSK_ROUPA ? 8 : 4) * (n))   /* FLUSH e MSCAL */
+#define CSK_QW(t, n) ((CSK_F(t, n) + 8 + 15) / 16)
+
+static inline int comp_s8(float v) { int i = (int)(v + 256.5f) - 256; return i < -127 ? -127 : i > 127 ? 127 : i; }
+
+/* v: posicao, peso, normal, ambiente e cor (11 floats, em metros e 0..255); b0, b1: enderecos das matrizes */
+static inline void csk_put(unsigned char *blk, int tipo, int n, int i, const float *v, float tu, float tv, int b0, int b1)
+{
+    short *p = (short *)(blk + CSK_P(tipo)) + i * 4;
+    signed char *m = (signed char *)blk + CSK_N(tipo, n) + i * 4;
+    unsigned char *c = blk + CSK_C(tipo, n) + i * 4;
+    unsigned short *t = (unsigned short *)(blk + CSK_T(tipo, n)) + i * (tipo == CSK_ROUPA ? 4 : 2);
+    int k;
+    for (k = 0; k < 3; k++) {
+        p[k] = (short)comp_i16(v[k] * (32768.0f / CSK_ESC));
+        m[k] = (signed char)comp_s8(v[4 + k] * 127.0f);
+        c[k] = (unsigned char)comp_u8(v[8 + k]);
+    }
+    p[3] = (short)comp_i16(v[3] * 32768.0f);
+    m[3] = (signed char)comp_s8(v[7] * 16.0f);
+    c[3] = 128;
+    if (tipo == CSK_ROUPA) {
+        int a = (int)(tu * 32768.0f + 0.5f), b = (int)(tv * 32768.0f + 0.5f);
+        t[0] = (unsigned short)(a < 0 ? 0 : a > 65535 ? 65535 : a); t[1] = (unsigned short)(b < 0 ? 0 : b > 65535 ? 65535 : b);
+        t += 2;
+    }
+    t[0] = (unsigned short)b0; t[1] = (unsigned short)b1;
+}
+/* vertice de personagem ja no formato da VU1: posicao e peso, normal e luz ambiente, cor, u v, ossos */
+typedef union { struct { short p[4]; signed char n[4]; unsigned char c[4]; unsigned short t[4]; } e; unsigned int w[6]; } PkV;
+/* poe os vertices empacotados a, b, c a partir do lugar i de um lote de n */
+static inline void csk_poe(unsigned char *blk, int tipo, int n, int i, const PkV *a, const PkV *b, const PkV *c)
+{
+    unsigned int *P = (unsigned int *)(blk + CSK_P(tipo)) + i * 2, *N = (unsigned int *)(blk + CSK_N(tipo, n)) + i;
+    unsigned int *C = (unsigned int *)(blk + CSK_C(tipo, n)) + i, *T = (unsigned int *)(blk + CSK_T(tipo, n));
+    P[0] = a->w[0]; P[1] = a->w[1]; P[2] = b->w[0]; P[3] = b->w[1]; P[4] = c->w[0]; P[5] = c->w[1];
+    N[0] = a->w[2]; N[1] = b->w[2]; N[2] = c->w[2];
+    C[0] = a->w[3]; C[1] = b->w[3]; C[2] = c->w[3];
+    if (tipo == CSK_ROUPA) { T += i * 2; T[0] = a->w[4]; T[1] = a->w[5]; T[2] = b->w[4]; T[3] = b->w[5]; T[4] = c->w[4]; T[5] = c->w[5]; }
+    else { T += i; T[0] = a->w[5]; T[1] = b->w[5]; T[2] = c->w[5]; }
+}
+static inline void csk_get(const unsigned char *blk, int tipo, int n, int i, float *v, float *tu, float *tv, int *b0, int *b1)
+{
+    const short *p = (const short *)(blk + CSK_P(tipo)) + i * 4;
+    const signed char *m = (const signed char *)blk + CSK_N(tipo, n) + i * 4;
+    const unsigned char *c = blk + CSK_C(tipo, n) + i * 4;
+    const unsigned short *t = (const unsigned short *)(blk + CSK_T(tipo, n)) + i * (tipo == CSK_ROUPA ? 4 : 2);
+    int k;
+    for (k = 0; k < 3; k++) {
+        v[k] = (float)p[k] * (CSK_ESC / 32768.0f);
+        v[4 + k] = (float)m[k] * (1.0f / 127.0f);
+        v[8 + k] = (float)c[k];
+    }
+    v[3] = (float)p[3] * (1.0f / 32768.0f); v[7] = (float)m[3] * (1.0f / 16.0f); v[11] = 128.0f;
+    *tu = *tv = 0.0f;
+    if (tipo == CSK_ROUPA) { *tu = (float)t[0] * (1.0f / 32768.0f); *tv = (float)t[1] * (1.0f / 32768.0f); t += 2; }
+    *b0 = t[0]; *b1 = t[1];
 }
 
 #endif

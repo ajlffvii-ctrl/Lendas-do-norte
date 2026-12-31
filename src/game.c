@@ -1,4 +1,7 @@
 /* Lendas do Norte - jogabilidade: jogador, inimigos, missao, HUD e menus */
+#ifdef HOST_BUILD
+#define _POSIX_C_SOURCE 199309L      /* clock_gettime, para medir no simulador */
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,16 +26,34 @@
 #include "vu1.h"
 #include "combat_data.h"
 #include "chama_data.h"
+/* tempo de cada parte do quadro: 0 terreno, 1 cenario, 3 HUD, 5 logica, 6 heroi, 7 moradores, 8 inimigos, 9 trabalho de fundo */
+static float prof_ms[10];                          /* a media, em ms */
 #ifdef HOST_BUILD
 #include <time.h>
-double prof_acc[10]; static double prof_t;
-#define PROF_MARK(i) do { double t_ = (double)clock() / CLOCKS_PER_SEC; if (i) prof_acc[i - 1] += t_ - prof_t; prof_t = t_; } while (0)
+double prof_acc[10], prof_q[10]; static double prof_t;         /* total e deste quadro (PERFILQ=1 mostra cada um), em segundos */
+static double prof_now(void) { struct timespec t_; clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t_); return (double)t_.tv_sec + (double)t_.tv_nsec * 1e-9; }
+#define PROF_Q(i) ((float)(prof_q[i] * 1e3))
+#define PROF_MARK(i) do { double t_ = prof_now(); if (i) { prof_acc[i - 1] += t_ - prof_t; prof_q[i - 1] += t_ - prof_t; prof_ms[i - 1] = prof_ms[i - 1] * 0.9f + 100.0f * (float)(t_ - prof_t); } prof_t = t_; } while (0)
 #else
-static float prof_ms[10];
+static float prof_q[10];                           /* a deste quadro */
 static unsigned int prof_t;
+#define PROF_Q(i) prof_q[i]
 #define PROF_MARK(i) do { unsigned int t_ = plat_cycles(); \
-    if (i) prof_ms[(i) - 1] = prof_ms[(i) - 1] * 0.9f + 0.1f * (float)(t_ - prof_t) / 294912.0f; prof_t = t_; } while (0)
+    if (i) { float q_ = (float)(t_ - prof_t) / 294912.0f; prof_ms[(i) - 1] = prof_ms[(i) - 1] * 0.9f + 0.1f * q_; prof_q[(i) - 1] += q_; } prof_t = t_; } while (0)
 #endif
+/* o quadro mais demorado dos ultimos 5 a 10 segundos, parte por parte, e quantos passaram da hora: as medias escondem as quedas curtas */
+static struct { float p[10], total; int lentos; } pior[2];           /* os 5 segundos de agora e os anteriores */
+static void pior_mede(float dt)
+{
+    static int n;
+    float t = 0.0f;
+    int i;
+    for (i = 0; i < 10; i++) t += PROF_Q(i);
+    if (dt > 0.042f) pior[0].lentos++;
+    if (t > pior[0].total) { pior[0].total = t; for (i = 0; i < 10; i++) pior[0].p[i] = PROF_Q(i); }
+    memset(prof_q, 0, sizeof prof_q);
+    if (++n >= 150) { n = 0; pior[1] = pior[0]; memset(&pior[0], 0, sizeof pior[0]); }
+}
 
 /* ------------------------------------------------------------------ */
 /* tipos                                                               */
@@ -613,7 +634,7 @@ static float npc_x, npc_z, npc_yaw;
 static const char *dlg_lines[6];
 static int dlg_n, dlg_i, dlg_after;
 static void villagers_init(void);
-static void villagers_stream(void);
+static int villagers_stream(int pode);
 static void npc_init(void);
 static void bandits_init(void);
 static void deads_init(void);
@@ -956,6 +977,7 @@ static void reset_player(void)
     cam_pitch = 0.08f;
 }
 
+static void jogo_fundo(void);
 void game_init(void)
 {
     world_init();
@@ -994,7 +1016,8 @@ void game_init(void)
     villagers_init();
     bandits_init();
     deads_init();
-    { int k; for (k = 0; k < 40; k++) villagers_stream(); }   /* moradores perto do inicio ja prontos */
+    { int k; for (k = 0; k < 400 && villagers_stream(1); k++) {} }   /* moradores perto do inicio ja prontos */
+    plat_fundo = jogo_fundo;
 
     n_en = 0;
     add_enemy(EN_WOLF, 514.0f, 510.0f, 0);
@@ -4405,17 +4428,18 @@ static void bandits_init(void)
     variant_cabeca(bandit_var[2], 1, CF_LONGO, 0, 1);
 }
 
-/* malhas de uma aparencia pela distancia de quem a usa. A versao de perto passa de 0,9 MB e so aparece a menos de 5,5 m da camera
-   (LOD_FAR em skin.c): ela e montada a 8,5 m da camera e fica enquanto a memoria sobra; apertou, sai a partir de 12 m. Antes todos os
-   moradores da praca ficavam com ela (6,5 MB), faltava lugar para o chao na VU1 e o EE o desenhava sozinho (TER 23 ms, 20 FPS).
-   dc: distancia ate a camera, ao quadrado; devolve 1 se montou algo agora */
+/* malhas de uma aparencia pela distancia de quem a usa. A versao de perto (uns 0,4 MB com rosto, cabelo e roupa) so aparece a menos de 5,5 m da
+   camera (LOD_FAR em skin.c): ela e montada a 8,5 m e fica enquanto a memoria sobra; apertou, sai a partir de 12 m, e com ela no fim nem e
+   montada: a de longe serve de perto (draw_common). dc: distancia ate a camera, ao quadrado; devolve 1 se montou algo agora */
 static float cam_d2(float x, float z) { V3 c = r_cam_pos(); return (x - c.x) * (x - c.x) + (z - c.z) * (z - c.z); }
+static int vil_falta;               /* malhas de personagem esperando a vez: 1 so versoes de perto (a de longe ja aparece), 2 alguem que ainda nem aparece */
+static float vil_perto = 999.0f;    /* a que distancia esta o mais perto dos que ainda nem aparecem */
 static int var_stream(int var, float d, float dc, float in, float out, int can_build)
 {
     int have = skin_variant_level(var);
     float mb = plat_free_mb(), sai = mb > 5.0f ? 40.0f : 12.0f;
-    int want = dc < 8.5f * 8.5f || (have == 2 && dc < sai * sai) ? 2 : d < in || (have && d < out) ? 1 : 0;
-    if (want > have && !can_build) return 0;
+    int want = (dc < 8.5f * 8.5f && (have == 2 || mb <= 0.0f || mb > 1.6f)) || (have == 2 && dc < sai * sai) ? 2 : d < in || (have && d < out) ? 1 : 0;
+    if (want > have && !can_build) { vil_falta |= have ? 1 : 2; if (!have && d < vil_perto) vil_perto = d; return 0; }
     return skin_variant_stream(var, want);
 }
 
@@ -4491,7 +4515,7 @@ static int deads_stream(int can_build)
    do terreno, que caia para o EE e derrubava o EE da praca. Monta a especie mais perto que falta
    (uma por quadro, a partir de 58 m: antes de entrar na vista, que acaba em 52 m) e solta a que
    ficou a mais de 70 m. A malha e a mesma, inteira; so muda onde ela mora. */
-static int beasts_stream(void)
+static int beasts_stream(int can_build)
 {
     static const struct { int type; const SkinModel *m; } beasts[] = {
         { EN_WOLF, &skin_wolf },
@@ -4515,7 +4539,8 @@ static int beasts_stream(void)
         if (best2[k] > 70.0f * 70.0f) { skin_vu_model_free(beasts[k].m); continue; }
         if (best2[k] < bd2 && !skin_vu_model_ready(beasts[k].m)) { bd2 = best2[k]; bk = k; }
     }
-    if (bk < 0) return 0;
+    if (bk >= 0 && !can_build) vil_falta |= 2;
+    if (bk < 0 || !can_build) return 0;
     skin_vu_model_build(beasts[bk].m);
     /* nao coube: nao trava o streaming dos moradores esperando; tenta de novo no ritmo do vu_need */
     return skin_vu_model_ready(beasts[bk].m) || (vu1_frame_id() & 127) == 0;
@@ -4523,9 +4548,10 @@ static int beasts_stream(void)
 
 /* malhas das aparencias dos moradores: montadas perto do jogador (um nivel por quadro), soltas longe.
    Assim cabem os moradores de todas as vilas sem gastar memoria com quem esta longe */
-static void villagers_stream(void)
+static int villagers_stream(int pode)       /* pode = 0: so solta o que passou. Devolve 1 se montou algo */
 {
-    int i, built = beasts_stream();
+    int i, built = !pode;
+    built |= beasts_stream(!built);
     built |= bandits_stream(!built);
     built |= deads_stream(!built);
     float nd = dist2d(pl.x, pl.z, npc_x, npc_z);
@@ -4538,6 +4564,7 @@ static void villagers_stream(void)
         built |= var_stream(v->variant, d, dc, 64.0f, 85.0f, !built);
         if (v->guard) built |= var_stream(v->variant_armed, d, v->armed || v->target >= 0 || v->swap_t > 0.0f ? dc : 1e9f, 64.0f, 85.0f, !built);
     }
+    return pode && built;
 }
 
 static void villagers_update(float dt)
@@ -5288,10 +5315,52 @@ static void cutscene_update(unsigned pressed, float dt)
 
 #include "telas.h"      /* HUD, menus e telas */
 
+/* trabalho de fundo (ver plat_fundo): malhas dos personagens que estao chegando perto e o terreno que falta. Cada tarefa so comeca se couber no
+   que sobra do quadro; depois de uns quadros esperando sem caber, uma vai assim mesmo */
+static void jogo_fundo(void)
+{
+    static float c_vil = 4.0f, antes_x, antes_z;
+    static int espera;                    /* ha quantos quadros tem personagem esperando */
+    int i, n = 0;
+#ifdef HOST_BUILD
+    double h0 = prof_now();
+#else
+    unsigned int h0 = plat_cycles();
+#endif
+    if (dist2d(pl.x, pl.z, antes_x, antes_z) > 40.0f) for (i = 0; i < 400 && villagers_stream(1); i++) {}      /* salto (viagem, acordar, carregar): todos de uma vez, como o chao */
+    antes_x = pl.x; antes_z = pl.z;
+    if (state != ST_MAPA) {
+        unsigned int t0 = plat_cycles();
+        int ja = vil_perto < 34.0f || espera > (vil_falta & 2 ? 8 : 45);      /* mesmo sem caber */
+        vil_falta = 0; vil_perto = 999.0f;
+        n = villagers_stream(plat_sobra() >= c_vil || ja);
+        espera = n || !vil_falta ? 0 : espera + 1;
+        if (n) {
+            float t = plat_custo(t0, 3.0f);
+#ifdef HOST_BUILD
+            if (getenv("FUNDOSTAT")) fprintf(stderr, "TAREFA c_vil %.4f\n", (prof_now() - h0) * 1e3);
+#endif
+            c_vil = t > c_vil ? t : c_vil + (t - c_vil) * 0.08f;
+        }
+    }
+    for (i = 0; i < 48 && world_fundo(plat_sobra(), i); i++) {}
+#ifdef HOST_BUILD
+    prof_q[9] = prof_now() - h0;
+    prof_ms[9] = prof_ms[9] * 0.9f + 100.0f * (float)prof_q[9];
+#else
+    prof_q[9] = plat_custo(h0, 0.0f);
+    prof_ms[9] = prof_ms[9] * 0.9f + 0.1f * prof_q[9];
+#endif
+}
+
 void game_update(const Input *in, float dt)
 {
     g_dt = dt;
     if (state != ST_PAUSE && state != ST_MAPA) anim_frame++;
+#ifdef HOST_BUILD
+    if (!getenv("PERFILQ"))
+#endif
+    pior_mede(dt);
     PROF_MARK(0);
     unsigned pressed = in->buttons & ~prev_buttons;
     int i;
@@ -5358,7 +5427,6 @@ void game_update(const Input *in, float dt)
     if (state != ST_END)   /* a tela de fim cobre os avisos: eles esperam o jogador voltar */
         for (i = 0; i < MAX_MSG; i++) if (msg_t[i] > 0.0f) msg_t[i] -= dt;
     if (notice_t > 0.0f) notice_t -= dt;
-    if (state != ST_MAPA) villagers_stream();
 
     switch (state) {
     case ST_TITLE:
@@ -6506,21 +6574,26 @@ void game_render(void)
                 (int)(plat_work_ms() + 0.5f), (int)(plat_wait_ms() + 0.5f), r_tri_count, vu1_tri_count(),
                 vu1_active() ? "" : " sem VU1", plat_free_mb());
         ui_texto(1240, 196, 20, pb, am, 2, 0.0f);
-#ifndef HOST_BUILD
-        /* onde vai o tempo do EE: logica, terreno, cenario, personagens, efeitos+HUD */
-        {   /* arvores: em 3D + de longe (impostores) e ate onde vai o 3D */
-            int am_, as_; float ad_;
+#ifdef HOST_BUILD
+        if (getenv("PERFHUD"))             /* os tempos do PC mudam a cada vez: so aparecem a pedido */
+#endif
+        {   /* onde vai o tempo do EE: logica, terreno, cenario, personagens, efeitos+HUD; arvores: em 3D + de longe (impostores) e ate onde vai o 3D */
+            int am_, as_, w = pior[0].total > pior[1].total ? 0 : 1;
+            float ad_;
+            const float *q = pior[w].p;
             world_plants_stats(&am_, &as_, &ad_);
             sprintf(pb, "LOG %.1f  TER %.1f  CEN %.1f  PER %.1f  HUD %.1f  ARV %d+%d %dm%s", prof_ms[5], prof_ms[0],
                     prof_ms[1], prof_ms[6] + prof_ms[7] + prof_ms[8], prof_ms[3], am_, as_, (int)ad_,
                     plat_tex_ok() ? "" : "  SEM VRAM");
+            ui_texto(1240, 220, 20, pb, am, 2, 0.0f);
+            /* personagens: moradores, NPC+inimigos, heroi; trabalho de fundo; partes desenhadas pelo EE e malhas da VU1 */
+            sprintf(pb, "MOR %.1f  OUT %.1f  JOG %.1f  FUN %.1f  EE %d/%d P%d  VU %d F%d", prof_ms[7], prof_ms[8], prof_ms[6],
+                    prof_ms[9], skin_stat_ee(), skin_stat_full(), skin_stat_part(), vu1_mesh_count(), vu1_fail_count);
+            ui_texto(1240, 244, 20, pb, am, 2, 0.0f);
+            sprintf(pb, "PIOR %.0f ms:  LOG %.0f  TER %.0f  CEN %.0f  PER %.0f  HUD %.0f  FUN %.0f   LENTOS %d", pior[w].total, q[5], q[0], q[1],
+                    q[6] + q[7] + q[8], q[3], q[9], pior[0].lentos + pior[1].lentos);
+            ui_texto(1240, 292, 20, pb, am, 2, 0.0f);
         }
-        ui_texto(1240, 220, 20, pb, am, 2, 0.0f);
-        /* personagens: moradores, NPC+inimigos, heroi; fila do GS; partes desenhadas pelo EE e malhas da VU1 */
-        sprintf(pb, "MOR %.1f  OUT %.1f  JOG %.1f  FILA %.1f  EE %d/%d P%d  VU %d F%d", prof_ms[7], prof_ms[8], prof_ms[6],
-                plat_queue_ms(), skin_stat_ee(), skin_stat_full(), skin_stat_part(), vu1_mesh_count(), vu1_fail_count);
-        ui_texto(1240, 244, 20, pb, am, 2, 0.0f);
-#endif
         audio_debug(pb, sizeof(pb));      /* musica tocando, memoria dela e vezes que faltou dado do disco */
         { int n_ = (int)strlen(pb); snprintf(pb + n_, sizeof(pb) - n_, "  VU REINICIOU %d GS %d", vu1_hang_count, plat_gpu_resets); }
         ui_texto(1240, 268, 20, pb, am, 2, 0.0f);
@@ -6529,6 +6602,13 @@ void game_render(void)
         float yy, passo_ = filtro == 1 ? 6.0f : 8.0f;
         for (yy = 0; yy < 896.0f; yy += passo_) ui_topo(0, yy, 1280, 2, cor(0, 0, 0, filtro == 1 ? 150 : 84));
     } else if (filtro == 3) ui_topo(0, 0, 1280, 896, cor(255, 150, 60, 22));
+#ifdef HOST_BUILD
+    if (getenv("PERFILQ")) {
+        extern int host_frame;
+        fprintf(stderr, "PQ %d %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f\n", host_frame, prof_q[5] * 1e3, prof_q[0] * 1e3, prof_q[1] * 1e3, prof_q[7] * 1e3, prof_q[8] * 1e3, prof_q[6] * 1e3, prof_q[3] * 1e3, prof_q[9] * 1e3);
+        memset(prof_q, 0, sizeof prof_q);
+    }
+#endif
     plat_end();
 }
 

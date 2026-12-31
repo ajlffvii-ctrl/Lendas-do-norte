@@ -1,4 +1,5 @@
 #define _DEFAULT_SOURCE
+#include <sys/mman.h>
 /* Plataforma de teste no PC: rasterizador por software + entradas por roteiro.
    Gera capturas PPM dos quadros pedidos. Nao vai para o PS2. */
 #include <stdio.h>
@@ -55,6 +56,7 @@ static unsigned parse_buttons(const char *s)
 
 int plat_init(void)
 {
+    if (getenv("PREFALTA")) mlockall(MCL_CURRENT | MCL_FUTURE);      /* medir tempo sem a primeira leitura de cada pagina no meio */
     const char *script = getenv("SCRIPT"), *snap = getenv("SNAP"), *o = getenv("OUT");
     char line[256];
     FILE *f;
@@ -453,9 +455,22 @@ static void ui_flush(void)
     nui = 0;
 }
 
+/* trabalho de fundo com um relogio de mentira: 8 ms por quadro (SOBRA=ms muda, para testar o jogo apertado) */
+void (*plat_fundo)(void);
+static float fundo_gasto;
+float plat_sobra(void)
+{
+    static float folga = -99.0f;
+    if (folga < -90.0f) folga = getenv("SOBRA") ? (float)atof(getenv("SOBRA")) : 8.0f;
+    return folga - fundo_gasto;
+}
+float plat_custo(unsigned int t0, float nominal) { (void)t0; fundo_gasto += nominal; return nominal; }
+
 void plat_end(void)
 {
     int i;
+    fundo_gasto = 0.0f;
+    if (plat_fundo) plat_fundo();
     tspr_flush();
     fx_flush();
     ui_flush();

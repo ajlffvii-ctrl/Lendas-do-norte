@@ -104,7 +104,37 @@ static float peso(float q, float q0, float *dw)
     return s * s * (3.0f - 2.0f * s);
 }
 
-void rosto_ponto(const Rosto *r, const float *p, const float *n, float *op, float *on)
+/* a cabeca cortada em fatias de altura: em cada uma, so as partes do rosto que passam por ela (a maioria fica de fora) */
+#define FATIAS 32
+#define FATIA_H 0.0125f
+static unsigned char fatia_b[FATIAS][ROSTO_NB], fatia_n[FATIAS];
+static float fatia_base;
+
+static void ponto(const Rosto *r, const float *p, const float *n, float *op, float *on, const unsigned char *quais, int nq);
+void rosto_ponto(const Rosto *r, const float *p, const float *n, float *op, float *on) { ponto(r, p, n, op, on, 0, r->n); }
+
+void rosto_pontos(const Rosto *r, const float *p, const signed char *n, int q, float (*op)[3], float (*on)[3])
+{
+    int i, k;
+    fatia_base = r->oc[1] - 0.20f;                             /* 20 cm para baixo e para cima dos olhos */
+    for (i = 0; i < FATIAS; i++) {
+        float y0 = i ? fatia_base + (float)i * FATIA_H : -9.0f, y1 = i < FATIAS - 1 ? fatia_base + (float)(i + 1) * FATIA_H : 9.0f;
+        fatia_n[i] = 0;
+        for (k = 0; k < r->n; k++) {
+            float raio = 1.0f / r->b[k].ir[1];
+            if (r->b[k].c[1] + raio > y0 && r->b[k].c[1] - raio < y1) fatia_b[i][fatia_n[i]++] = (unsigned char)k;
+        }
+    }
+    for (i = 0; i < q; i++, p += 3, n += 3) {
+        float m[3];
+        k = (int)((p[1] - fatia_base) * (1.0f / FATIA_H));
+        k = k < 0 ? 0 : k > FATIAS - 1 ? FATIAS - 1 : k;
+        m[0] = (float)n[0]; m[1] = (float)n[1]; m[2] = (float)n[2];
+        ponto(r, p, m, op[i], on[i], fatia_b[k], fatia_n[k]);
+    }
+}
+
+static void ponto(const Rosto *r, const float *p, const float *n, float *op, float *on, const unsigned char *quais, int nq)
 {
     float sx = p[0] < 0.0f ? -1.0f : 1.0f, x = p[0] * sx, y = p[1], z = p[2], nx = n[0] * sx, ny = n[1], nz = n[2];
     float ux = 0, uy = 0, uz = 0, om = 1.0f, l, a[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };      /* deslocamento; 1 = longe dos olhos; quanto o lugar novo muda com o velho */
@@ -117,8 +147,8 @@ void rosto_ponto(const Rosto *r, const float *p, const float *n, float *op, floa
         om = 1.0f - peso(oq, 0.40f, &dw);
         ogx = -dw * 2.0f * ox * r->oir[0]; ogy = -dw * 2.0f * oy * r->oir[1]; ogz = -dw * 2.0f * oz * r->oir[2];
     }
-    for (i = 0; i < r->n; i++) {
-        const RostoB *b = &r->b[i];
+    for (i = 0; i < nq; i++) {
+        const RostoB *b = &r->b[quais ? quais[i] : i];
         float dx, dy = y - b->c[1], dz, ax, ay = dy * b->ir[1], az, q, w, dw, vx, vy, vz, gx, gy, gz;
         if (ay >= 1.0f || ay <= -1.0f) continue;                 /* a maioria sai aqui: a parte fica em outra altura do rosto */
         dx = x - b->c[0]; dz = z - b->c[2]; ax = dx * b->ir[0]; az = dz * b->ir[2];

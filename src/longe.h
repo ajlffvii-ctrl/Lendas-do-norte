@@ -10,7 +10,9 @@ void longe_init(void);
    VU1 (so os pedacos) */
 void longe_escolhe(V3 cam, int ativo);
 void longe_desenha(void);                  /* os quadrados escolhidos, cada um com a neblina da sua distancia */
-void longe_monta(int n, int tudo);         /* monta ate n malhas pedidas (tudo: todas, depois de um salto) */
+void longe_monta(void);                    /* todas as malhas pedidas, na hora (depois de um salto) */
+int  longe_monta_uma(void);                /* a proxima malha pedida neste quadro; 0 = nao ha (ou nao coube) */
+int  longe_falta(void);                     /* quantos pedidos ainda nao foram vistos */
 int  longe_ped(int gi, int gj);            /* o pedaco (gi, gj) e desenhado neste quadro? 1 = sim, 2 = coberto por um quadrado de 32 m */
 int  longe_agua(void);                     /* ha agua em algum quadrado a vista? */
 /* conjuntos de arvores de longe: devolve quantos */

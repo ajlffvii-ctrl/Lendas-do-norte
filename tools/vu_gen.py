@@ -443,7 +443,15 @@ def comp_setup():
     return ops
 
 
-def skin_loop():
+def compacto_pers(U, P, N, C):
+    """abre um vertice de personagem compacto (vu1_comp.h): posicao e peso em 1/32768 (as matrizes dos ossos ja vem na escala certa), normal
+    e luz ambiente em 1/16 (a luz do lote foi multiplicada pelo que falta, CSK_LUZ no cabecalho) e a cor em 0..255"""
+    U("itof15.xyzw   %s,%s" % (P, P))
+    U("itof4.xyzw    %s,%s" % (N, N))
+    U("itof0.xyzw    %s,%s" % (C, C))
+
+
+def skin_loop(comp=False):
     ops = []
     regs = [("VF10", "VF11", "VF12", "VF13", "VF18", "VI07", "VI08"),
             ("VF19", "VF20", "VF21", "VF22", "VF23", "VI10", "VI11"),
@@ -454,6 +462,8 @@ def skin_loop():
         L("lq          %s,%d(VI04)" % (P, 4 * i))
         L("lq          %s,%d(VI04)" % (N, 4 * i + 1))
         L("lq          %s,%d(VI04)" % (C, 4 * i + 2))
+        if comp:
+            compacto_pers(U, P, N, C)
         L("ilw.x       %s,%d(VI04)" % (B0, 4 * i + 3))
         L("ilw.y       %s,%d(VI04)" % (B1, 4 * i + 3))
         for k in range(4):
@@ -520,11 +530,11 @@ def skin_loop():
     L("iaddiu      VI04,VI04,12")
     L("iaddiu      VI05,VI05,6")
     L("isubiu      VI03,VI03,3")
-    L("ibne        VI03,VI00,vertexLoop")
+    L("ibne        VI03,VI00,%s" % ("vertexLoopC" if comp else "vertexLoop"))
     return ops
 
 
-def skin_tex_loop(uv=False):
+def skin_tex_loop(uv=False, comp=False):
     """skinning + luz como o laco comum, mas com textura; a neblina e do GS (F no XYZF2), a cor do vertice
     fica sem neblina.
     uv=False: reflexo (matcap): s,t vem da normal ja girada para a camera; VF29 = (0.5, -0.5, 0.5, -) vem do
@@ -540,6 +550,8 @@ def skin_tex_loop(uv=False):
         L("lq          %s,%d(VI04)" % (P, 4 * i))
         L("lq          %s,%d(VI04)" % (N, 4 * i + 1))
         L("lq          %s,%d(VI04)" % (C, 4 * i + 2))
+        if comp:
+            compacto_pers(U, P, N, C)
         L("ilw.%s       %s,%d(VI04)" % ("z" if uv else "x", B0, 4 * i + 3))
         L("ilw.%s       %s,%d(VI04)" % ("w" if uv else "y", B1, 4 * i + 3))
         for k in range(4):
@@ -562,6 +574,8 @@ def skin_tex_loop(uv=False):
         U("add.xyz       %s,%s,%s" % (V0, V1, P))
         if uv:      # u, v do vertice, q = 1
             L("lq.xy       %s,%d(VI04)" % (P, 4 * i + 3))
+            if comp:
+                U("itof15.xy     %s,%s" % (P, P))
         else:       # reflexo: s = 0.5 + 0.5 nx, t = 0.5 - 0.5 ny, q = 1 (antes da luz mexer na normal)
             U("mul.xy        %s,%s,VF29" % (P, N))
             U("addz.xy       %s,%s,VF29z" % (P, P))
@@ -611,7 +625,7 @@ def skin_tex_loop(uv=False):
     L("iaddiu      VI04,VI04,12")
     L("iaddiu      VI05,VI05,9")
     L("isubiu      VI03,VI03,3")
-    L("ibne        VI03,VI00,%s" % ("skinUvLoop" if uv else "skinTexLoop"))
+    L("ibne        VI03,VI00,%s" % (("skinUvLoop" if uv else "skinTexLoop") + ("C" if comp else "")))
     return ops
 
 
@@ -649,6 +663,8 @@ HEADER = """; Lendas do Norte - microprograma da VU1 (gerado por tools/vu_gen.py
 ;     +7 vertices como os de skinning (4 qwords); saida como a do lote com textura
 ;   lote de skinning com textura propria (cabecalho y = 3): +1..+5 como o de textura, +6 vertices
 ;     (x y z peso0) (nx ny nz ambiente) (r g b 128) (u v osso0 osso1); saida como a do lote com textura
+;   personagem compacto (cabecalho y = 7: textura propria, 8: so a cor, 9: reflexo): igual aos de y = 3, 0 e 2, com os vertices em inteiros que
+;     o VIF espalha (vu1_comp.h), os ossos com o giro ja na escala das posicoes e, no w do cabecalho, o que multiplica a direcao da luz
 
         .vu
         .align 4
@@ -674,9 +690,13 @@ PROLOGUE = [
 
 TEXSETUP = [
     ("NOP", "iaddiu      VI09,VI00,2"), ("NOP", "iaddiu      VI10,VI00,3"),
-    ("NOP", "iaddiu      VI07,VI00,5"), ("NOP", "iaddiu      VI08,VI00,6"), ("NOP", "NOP"),
+    ("NOP", "iaddiu      VI07,VI00,5"), ("NOP", "iaddiu      VI08,VI00,6"),
+    ("NOP", "iaddiu      VI12,VI00,7"), ("NOP", "iaddiu      VI13,VI00,8"), ("NOP", "iaddiu      VI14,VI00,9"),
     ("NOP", "ibeq        VI11,VI07,compSetup"), ("NOP", "NOP"),
     ("NOP", "ibeq        VI11,VI08,compSetup"), ("NOP", "NOP"),
+    ("NOP", "ibeq        VI11,VI12,skinUvSetupC"), ("NOP", "NOP"),
+    ("NOP", "ibeq        VI11,VI13,plainSetupC"), ("NOP", "NOP"),
+    ("NOP", "ibeq        VI11,VI14,skinTexSetupC"), ("NOP", "NOP"),
     ("NOP", "ibeq        VI11,VI09,skinTexSetup"), ("NOP", "NOP"),
     ("NOP", "ibeq        VI11,VI10,skinUvSetup"), ("NOP", "NOP"),
     ("NOP", "lq          VF10,1(VI02)"), ("NOP", "lq          VF26,2(VI02)"),
@@ -720,6 +740,21 @@ SKINUVSETUP = [
     ("NOP", "sq          VF30,4(VI05)"), ("NOP", "iaddiu      VI05,VI05,5"),
     ("NOP", "iaddiu      VI13,VI00,0x7fff"), ("NOP", "iaddiu      VI14,VI13,1"),
     ("NOP", "NOP"), ("NOP", "NOP"), ("NOP", "NOP"),
+]
+
+def com_luz(setup):
+    """a mesma preparacao, com a direcao da luz na escala das normais compactas (w do cabecalho)"""
+    r = [("NOP", "lq          VF31,0(VI02)")] + list(setup)
+    k = next(i for i in range(5, len(r)) if r[i][0] == "NOP")
+    r[k] = ("mulw.xyz      VF01,VF01,VF31w", r[k][1])
+    return r
+
+
+PLAINSETUP = [
+    ("NOP", "lq          VF10,1(VI02)"), ("NOP", "iaddiu      VI04,VI02,2"),
+    ("NOP", "iadd        VI10,VI03,VI03"), ("NOP", "iadd        VI10,VI10,VI10"),
+    ("NOP", "iadd        VI05,VI04,VI10"), ("NOP", "iaddiu      VI06,VI05,0"),
+    ("NOP", "sq          VF10,0(VI05)"), ("NOP", "iaddiu      VI05,VI05,1"),
 ]
 
 TAIL = [("NOP", "NOP"), ("NOP", "xgkick      VI06"), ("NOP[E]", "NOP"), ("NOP", "NOP")]
@@ -790,6 +825,19 @@ def main():
     text.append("quadLoopC:")
     text += emit(qc, rows_qc)
     text += lines(TAIL)
+    ger = []
+    for nome, com, setup, laco, ops in (("com textura propria", "skinUvSetupC", SKINUVSETUP, "skinUvLoopC", skin_tex_loop(True, True)),
+                                        ("so com a cor", "plainSetupC", PLAINSETUP, "vertexLoopC", skin_loop(True)),
+                                        ("com reflexo", "skinTexSetupC", SKINTEXSETUP, "skinTexLoopC", skin_tex_loop(False, True))):
+        rows, _ = search(ops, 400)
+        text.append("")
+        text.append("; ---------- personagem compacto %s ----------" % nome)
+        text.append(com + ":")
+        text += lines(com_luz(setup))
+        text.append(laco + ":")
+        text += emit(ops, rows)
+        text += lines(TAIL)
+        ger.append(len(rows) + 1)
     text.append("        .align 4")
     text.append("VU1Lendas_CodeEnd:")
     open(out, "w").write("\n".join(text) + "\n")
@@ -798,6 +846,7 @@ def main():
     print("reflexo:  %d ciclos por triangulo" % (len(rows_st) + 1))
     print("roupa:    %d ciclos por triangulo" % (len(rows_su) + 1))
     n = sum(1 for ln in text if ln.startswith("         ") and not ln.strip().startswith((".", ";")))
+    print("personagem compacto: textura %d, cor %d, reflexo %d ciclos por triangulo" % tuple(ger))
     print("programa: %d de 2048 instrucoes" % n)
     print("textura:  %d ciclos por triangulo (%d de cima, %d de baixo)" %
           (len(rows_t) + 1, sum(1 for o in tx if o.pipe == "U"), sum(1 for o in tx if o.pipe == "L")))

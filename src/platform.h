@@ -110,6 +110,13 @@ extern int plat_gpu_resets;
 int plat_tex_ok(void);
 float plat_queue_ms(void);          /* espera da fila do GS no meio do quadro (triangulos do EE) */              /* 0 = faltou memoria de video para as texturas */  /* contador de ciclos do EE (294,912 MHz) */
 
+/* trabalho que pode esperar (malhas novas, terreno que vai entrar na janela): plat_end chama plat_fundo enquanto a VU1 desenha o quadro.
+   Dentro dele, plat_sobra = ms que ainda cabem antes da hora de trocar a tela, e plat_custo = ms gastos desde t0 (plat_cycles). No PC o
+   tempo e de mentira: cada tarefa gasta o seu custo nominal, para os testes darem sempre no mesmo */
+extern void (*plat_fundo)(void);
+float plat_sobra(void);
+float plat_custo(unsigned int t0, float nominal);
+
 /* quadro em serie (testado no PS2); -DLDN_PIPELINE liga o EE e a VU1 em paralelo */
 #ifndef LDN_PIPELINE
 #define LDN_SINGLEBUF

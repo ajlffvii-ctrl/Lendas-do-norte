@@ -1322,6 +1322,19 @@ void plat_rect(float x, float y, float w, float h, unsigned char r, unsigned cha
     count_prim();
 }
 
+/* ---------- trabalho de fundo ---------- */
+void (*plat_fundo)(void);
+#define FUNDO_RESTO 6.4f      /* ms antes do vsync da troca: os efeitos, o HUD, a fila do GS e a sobra para uma tarefa que demore mais que o costume */
+float plat_sobra(void)
+{
+    float t = (float)(read_count() - frame_start) / 294912.0f, vs = gs->Mode == GS_MODE_PAL ? 20.0f : 16.683f, fim = 2.0f * vs - FUNDO_RESTO;
+    while (t > fim + FUNDO_RESTO - 1.4f) fim += vs;                               /* este vsync ja era: a tela so troca no outro, e ate la ha tempo */
+    t = fim - t;
+    if (t < 1.5f && (*(volatile u32 *)0x10009000 & 0x100)) t = 1.5f;      /* a VU1 ainda desenha: esperar por ela ou trabalhar da no mesmo */
+    return t;
+}
+float plat_custo(unsigned int t0, float nominal) { (void)nominal; return (float)(read_count() - t0) / 294912.0f; }
+
 void plat_end(void)
 {
 #if defined(LDN_SERIAL) || defined(LDN_SINGLEBUF)
@@ -1337,6 +1350,7 @@ void plat_end(void)
     t0 = now;
     plat_where = 7;
     vu1_frame_kick();
+    if (plat_fundo) plat_fundo();
     plat_where = 8;
     vu1_frame_wait();
     plat_where = 9;
@@ -1377,6 +1391,7 @@ void plat_end(void)
     prims = 0;
     dma_wait();
     vu1_frame_kick();              /* cena 3D deste quadro (o Z-buffer ordena) */
+    if (plat_fundo) plat_fundo();
 #endif
     queue_ms = queue_ms * 0.9f + 0.1f * queue_acc;
     queue_acc = 0.0f;

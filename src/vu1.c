@@ -36,6 +36,7 @@ typedef struct {
     float *sph;            /* por lote: centro (x, y, z) e raio, no espaco do modelo */
     int *bdata;            /* por lote: inicio (qwords contados de data), qwords, textura, triangulos */
     int comp;              /* lotes com textura em vertices compactos (vu1_comp.h) */
+    int pers;              /* personagem: todos os lotes no vertice de 24 bytes (CSK, vu1_comp.h) */
     float org[3], esc;     /* deles: origem e tamanho da unidade das posicoes */
 } VuMesh;
 
@@ -58,6 +59,7 @@ static int build_ntri;             /* duas passadas: triangulos anunciados na pr
 static int build_t, build_k;       /* duas passadas: triangulo e vertice (dentro da face) que chega agora */
 static int build_slot = -1;
 static int build_comp;             /* malha compacta: origem, escala e o inverso dela */
+static int build_pers;             /* malha de personagem (vu1_mesh_char) */
 static float build_org[3], build_esc, build_inv;
 
 /* quadro */
@@ -163,13 +165,16 @@ static void build_drop(void)
     free(build_buf); free(build_tex); free(build_dst); free(build_ord);
     build_buf = 0; build_tex = 0; build_dst = 0; build_ord = 0;
     build_slot = -1;
-    build_comp = 0;
+    build_comp = build_pers = 0;
     lodk_chao = lodk_rocha = -1;
 }
 
+static int build_id;
+int vu1_build_id(void) { return build_id; }
 static int build_start(int max_verts, int copy)
 {
     build_drop();
+    build_id++;
     build_max = max_verts;
     build_n = 0;
     build_ntri = 0;
@@ -194,6 +199,14 @@ void vu1_mesh_compact(float x, float y, float z, float esc)
     (void)x; (void)y; (void)z; (void)esc;
 #endif
 }
+/* logo depois de vu1_mesh_begin2: malha de personagem, com os vertices no formato CSK (vu1_comp.h). So serve para vu1_begin_char */
+void vu1_mesh_char(void)
+{
+#ifndef LDN_OLDVU
+    build_pers = 1;
+#endif
+}
+static int csk_tipo(int kind) { return !kind ? CSK_COR : kind & 0x80 ? CSK_METAL : CSK_ROUPA; }
 /* texels por metro da textura do chao e da pedra nesta malha (o terreno estica a textura conforme a distancia): escolhe o mipmap certo.
    0 = o de cada textura */
 static int dens_k(float d) { return d > 0.0f ? (int)floorf(logf(d / 457.0f) * (16.0f / 0.6931472f) + 4.5f) & 0xfff : -1; }
@@ -224,7 +237,7 @@ static const unsigned char strip4[4] = { 1, 0, 2, 3 };
 /* vertice que ainda espera u e v para ser guardado compacto (build_flush, no fim de vu1_mesh_vertex_lamp) */
 static float build_v[16] __attribute__((aligned(16)));
 static const BDst *build_vd;
-static int build_vi;
+static int build_vi, build_vk;
 
 /* onde vai o proximo vertice */
 static float *build_next(void)
@@ -233,6 +246,7 @@ static float *build_next(void)
     if (build_dst && build_t < build_ntri) {
         const BDst *d = &build_dst[build_t];
         int quad = IS_QUAD(build_tex[build_t]), k = quad ? strip4[build_k] : build_k;
+        build_vk = build_tex[build_t];
         if (++build_k == 3 + quad) { build_k = 0; build_t += 1 + quad; }
         if (!d->n) return d->p + k * 16;
         build_vd = d; build_vi = d->i + k;
@@ -240,9 +254,21 @@ static float *build_next(void)
     }
     return 0;
 }
+int vu1_char_tri(unsigned char **blk, int *tipo, int *n)
+{
+    const BDst *d;
+    if (!build_dst || !build_pers || build_t >= build_ntri) return -1;
+    d = &build_dst[build_t];
+    *blk = (unsigned char *)d->p; *tipo = csk_tipo(build_tex[build_t]); *n = d->n;
+    build_t++;
+    return d->i;
+}
 static void build_flush(void)
 {
-    if (build_vd) comp_put((unsigned char *)build_vd->p, build_vd->n, build_vi, build_v, build_org, build_inv);
+    if (build_vd && build_pers) {
+        const int *b = (const int *)build_v + (build_vk && !(build_vk & 0x80) ? 14 : 12);      /* com textura propria: u v antes dos ossos */
+        csk_put((unsigned char *)build_vd->p, csk_tipo(build_vk), build_vd->n, build_vi, build_v, build_v[12], build_v[13], b[0], b[1]);
+    } else if (build_vd) comp_put((unsigned char *)build_vd->p, build_vd->n, build_vi, build_v, build_org, build_inv);
     build_vd = 0;
 }
 
@@ -266,6 +292,7 @@ void vu1_mesh_vertex(float x, float y, float z, float w0,
                      float r, float g, float b, int bone0, int bone1)
 {
     build_vertex(x, y, z, w0, nx, ny, nz, amb, r, g, b, bone0, bone1, 0);
+    build_flush();
 }
 
 /* vertice de skinning com reflexo (metal): igual ao comum, desenhado com a textura de reflexo tex */
@@ -274,6 +301,7 @@ void vu1_mesh_vertex_metal(float x, float y, float z, float w0,
                            float r, float g, float b, int bone0, int bone1, int tex)
 {
     build_vertex(x, y, z, w0, nx, ny, nz, amb, r, g, b, bone0, bone1, vu1_tex_metal(tex));
+    build_flush();
 }
 
 /* vertice de skinning com textura propria: 4o qword = (u, v, osso0, osso1); lote do tipo 3.
@@ -284,9 +312,9 @@ void vu1_mesh_vertex_skin_tex(float x, float y, float z, float w0, float nx, flo
     int kind = vu1_tex_fit(tex);
     float *d = build_vertex(x, y, z, w0, nx, ny, nz, amb, r, g, b, bone0, bone1, kind);
     int *id = (int *)d;
-    if (!d || !kind) return;                              /* sem a textura: fica no laco comum */
-    id[14] = id[12]; id[15] = id[13];
-    d[12] = u; d[13] = v;
+    if (!d) return;
+    if (kind) { id[14] = id[12]; id[15] = id[13]; d[12] = u; d[13] = v; }      /* sem a textura: fica no laco comum */
+    build_flush();
 }
 
 void vu1_mesh_vertex_tex(float x, float y, float z, float r, float g, float b, float u, float v, int tex)
@@ -417,6 +445,32 @@ static void comp_batch(float *blk, int n, int tex, int quad, const float *org, f
     w[0] = VIF(0x11, 0, 0);                                              /* FLUSH: a VU1 e o envio do lote anterior acabaram */
     w[1] = VIF(0x14, 0, 0);                                              /* MSCAL 0 */
 }
+/* o mesmo para um lote de personagem de n vertices (CSK) */
+static void csk_batch(float *blk, int n, int kind)
+{
+    unsigned char *b = (unsigned char *)blk;
+    u32 *w = (u32 *)b;
+    int *hdr = (int *)(b + 8), t = csk_tipo(kind);
+    memset(b, 0, (size_t)CSK_QW(t, n) * 16);
+    w[0] = VIF(0x01, 0, 0x0101);                                         /* STCYCL 1/1 */
+    w[1] = VIF(0x6c, CSK_HQ(t), 0x8000);                                 /* UNPACK V4-32 no buffer da vez */
+    hdr[0] = n; hdr[1] = t; ((float *)hdr)[3] = CSK_LUZ;
+    if (t == CSK_COR) gif_tag((u64 *)(b + 8 + 16), n);
+    else tex_tags((u64 *)(b + 8 + 16), n, kind & 0x3f, 0);
+    if (t == CSK_METAL) {                                                /* s, t do reflexo pela normal girada (que vem na escala compacta) */
+        float *c = (float *)(b + 8 + 16 * 6);
+        c[0] = 0.5f * CSK_LUZ; c[1] = -0.5f * CSK_LUZ; c[2] = 0.5f;
+    }
+    w = (u32 *)(b + CSK_P(t));
+    w[-2] = VIF(0x01, 0, 0x0104);                                        /* STCYCL: escreve 1 qword de cada 4 */
+    w[-1] = VIF(0x6d, n, 0x8000 | CSK_HQ(t));                            /* V4-16 com sinal: posicao e peso */
+    ((u32 *)(b + CSK_N(t, n)))[-1] = VIF(0x6e, n, 0x8000 | (CSK_HQ(t) + 1));      /* V4-8 com sinal: normal e luz ambiente */
+    ((u32 *)(b + CSK_C(t, n)))[-1] = VIF(0x6e, n, 0xc000 | (CSK_HQ(t) + 2));      /* V4-8 sem sinal: cor */
+    ((u32 *)(b + CSK_T(t, n)))[-1] = VIF(t == CSK_ROUPA ? 0x6d : 0x65, n, 0xc000 | (CSK_HQ(t) + 3));      /* V4-16 ou V2-16 sem sinal: u v e ossos */
+    w = (u32 *)(b + CSK_F(t, n));
+    w[0] = VIF(0x11, 0, 0);                                              /* FLUSH */
+    w[1] = VIF(0x14, 0, 0);                                              /* MSCAL 0 */
+}
 static void comp_ref(packet2_t *p, float *blk, int qw)
 {
     packet2_chain_ref(p, blk, (u32)qw, 0, 0, 0);
@@ -449,11 +503,11 @@ static int mesh_layout(int ntri)
         if (t && cnt[t]) m->textured = 1;
     }
     build_ord = (int *)malloc((size_t)ntri * sizeof(int));
-    m->sph = (float *)malloc((size_t)nb * 4 * sizeof(float));
+    if (!build_pers) m->sph = (float *)malloc((size_t)nb * 4 * sizeof(float));      /* personagem: o corpo inteiro ja foi testado contra a tela */
     m->bdata = (int *)malloc((size_t)nb * 4 * sizeof(int));
     m->chain = packet2_create(nb * 2 + 4, P2_TYPE_NORMAL, P2_MODE_CHAIN, 1);
     build_dst = (BDst *)malloc((size_t)ntri * sizeof(BDst));
-    if (!build_ord || !m->sph || !m->bdata || !m->chain || !build_dst) { mesh_drop(m); goto fail; }
+    if (!build_ord || (!m->sph && !build_pers) || !m->bdata || !m->chain || !build_dst) { mesh_drop(m); goto fail; }
     for (i = 0; i < ntri; i++) build_ord[first[build_tex[i]]++] = i;
     if (build_buf)
         for (t = 1; t < 256; t++) {
@@ -471,7 +525,7 @@ static int mesh_layout(int ntri)
         for (; left > 0; left -= per, b++) {
             int n = left < per ? left : per;
             m->bdata[b * 4] = t;                 /* por enquanto a textura; vira o inicio do lote logo abaixo */
-            m->bdata[b * 4 + 1] = KIND_COMP(t) ? COMP_QW(IS_QUAD(t) ? n * 2 : n * 3) : kind_head(t) + (IS_QUAD(t) ? 8 : 12) * n;
+            m->bdata[b * 4 + 1] = build_pers ? CSK_QW(csk_tipo(t), n * 3) : KIND_COMP(t) ? COMP_QW(IS_QUAD(t) ? n * 2 : n * 3) : kind_head(t) + (IS_QUAD(t) ? 8 : 12) * n;
             m->bdata[b * 4 + 2] = k; m->bdata[b * 4 + 3] = n;
             k += n;
         }
@@ -489,9 +543,10 @@ static int mesh_layout(int ntri)
         for (; b < e; b++) {
             int kind = m->bdata[b * 4], n = m->bdata[b * 4 + 3], hq = kind_head(kind), quad = IS_QUAD(kind);
             int *hdr = (int *)blk;
-            if (KIND_COMP(kind)) {
+            if (build_pers || KIND_COMP(kind)) {
                 BDst d;
-                comp_batch(blk, quad ? n * 2 : n * 3, kind & 0x3f, quad, build_org, build_esc);
+                if (build_pers) csk_batch(blk, n * 3, kind);
+                else comp_batch(blk, quad ? n * 2 : n * 3, kind & 0x3f, quad, build_org, build_esc);
                 d.p = blk; d.n = (unsigned short)(quad ? n * 2 : n * 3);
                 for (i = 0; i < n; i++) { d.i = (unsigned short)(quad ? i / 2 * 4 : i * 3); build_dst[build_ord[m->bdata[b * 4 + 2] + i]] = d; }
                 comp_ref(m->chain, blk, m->bdata[b * 4 + 1]);
@@ -525,7 +580,7 @@ static int mesh_layout(int ntri)
     packet2_vif_nop(m->chain, 0);
     packet2_chain_close_tag(m->chain);
     m->nb = nb;
-    m->comp = build_comp;
+    m->comp = build_comp; m->pers = build_pers;
     memcpy(m->org, build_org, sizeof(m->org)); m->esc = build_esc;
     m->nverts = ntri * 3;
     if (slot == nmeshes) nmeshes++;
@@ -615,7 +670,7 @@ int vu1_mesh_end(void)
     slot = build_slot;
     m = &meshes[slot];
     /* esfera de cada lote: centro da caixa e o vertice mais longe dele */
-    for (b = 0; b < m->nb; b++) {
+    for (b = 0; m->sph && b < m->nb; b++) {
         int n, q, j, qd, tx;
         const float *v = vu1_batch_verts(slot, b, &n, &qd, &tx);
         float lo[3], hi[3], r2 = 0.0f, *sp = m->sph + b * 4;
@@ -654,7 +709,7 @@ void vu1_mesh_head_tex(int mesh, int tex)
         float *blk;
         if (t == tex || (TX_IS_HAIR(tex) ? !TX_IS_HAIR(t) : t != TX_HEAD && t != TX_HEADFAR)) continue;
         blk = m->data + m->bdata[b * 4] * 4;
-        tex_tags((u64 *)(blk + 4), m->bdata[b * 4 + 3] * 3, tex, 0);
+        tex_tags((u64 *)(blk + (m->pers ? 6 : 4)), m->bdata[b * 4 + 3] * 3, tex, 0);
         m->bdata[b * 4 + 2] = tex;
     }
 }
@@ -666,6 +721,12 @@ void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b)
     if (mesh < 0 || mesh >= nmeshes) return;
     m = &meshes[mesh];
     if (m->textured || vertex < 0 || vertex >= m->nverts) return;
+    if (m->pers) {
+        const int *d = m->bdata + vertex / BATCH_VERTS * 4;
+        unsigned char *c = (unsigned char *)(m->data + d[0] * 4) + CSK_C(CSK_COR, d[3] * 3) + vertex % BATCH_VERTS * 4;
+        c[0] = (unsigned char)comp_u8(r); c[1] = (unsigned char)comp_u8(g); c[2] = (unsigned char)comp_u8(b);
+        return;
+    }
     v = plain_vertex(m, vertex);
     v[8] = r; v[9] = g; v[10] = b;
 }
@@ -1022,11 +1083,14 @@ void vu1_imm_vertex(float x, float y, float z, float r, float g, float b, float 
 }
 void vu1_imm_end(void) { if (imm_tex) imm_flush(); }
 
-/* bloco com as constantes e as matrizes dos ossos, pronto para vu1_skin_again; NULL se nao coube */
-const float *vu1_skin_prepare(const float (*bone_view)[12], int nbones, float kd, float tint_r, float tint_g, float tint_b, float tint_amt, int *qw)
+/* bloco com as constantes e as matrizes dos ossos; pers: com o giro na escala das malhas de vu1_mesh_char. NULL se nao coube */
+static const float *skin_block(const float (*bone_view)[12], int nbones, float kd, float tint_r, float tint_g, float tint_b, float tint_amt, int pers, int *qw)
 {
     float *blk;
-    int b;
+    int b, i;
+#ifdef LDN_OLDVU
+    pers = 0;                                            /* o microprograma antigo so tem o vertice inteiro */
+#endif
     if (!ready) return 0;
     if (nbones > VU1_MAX_BONES) nbones = VU1_MAX_BONES;
     blk = arena_alloc(CONST_QW + 4 * nbones + (nbones == 1));
@@ -1042,24 +1106,41 @@ const float *vu1_skin_prepare(const float (*bone_view)[12], int nbones, float kd
         tint_amt = 1.0f - (1.0f - a1) * (1.0f - a2);
     }
     blk[32] = tint_r; blk[33] = tint_g; blk[34] = tint_b; blk[35] = tint_amt;
-    for (b = 0; b < nbones; b++) put_columns(blk + (CONST_QW + 4 * b) * 4, bone_view[b]);
+    for (b = 0; b < nbones; b++) {
+        float *c = blk + (CONST_QW + 4 * b) * 4;
+        put_columns(c, bone_view[b]);
+        if (pers) for (i = 0; i < 12; i++) c[i] *= CSK_ESC;
+    }
     *qw = CONST_QW + 4 * nbones + (nbones == 1);
     return blk;
 }
 
-void vu1_begin_skinned(const float (*bone_view)[12], int nbones, float kd,
-                       float tint_r, float tint_g, float tint_b, float tint_amt)
+/* o de um personagem, pronto para vu1_skin_again */
+const float *vu1_skin_prepare(const float (*bone_view)[12], int nbones, float kd, float tint_r, float tint_g, float tint_b, float tint_amt, int *qw)
+{
+    return skin_block(bone_view, nbones, kd, tint_r, tint_g, tint_b, tint_amt, 1, qw);
+}
+
+static void begin_block(const float (*bone_view)[12], int nbones, float kd, float tint_r, float tint_g, float tint_b, float tint_amt, int pers)
 {
     int qw = 0;
     const float *blk;
     if (!ready) return;
     skin_ok = 0;
     static_set = 0;
-    blk = vu1_skin_prepare(bone_view, nbones, kd, tint_r, tint_g, tint_b, tint_amt, &qw);
+    blk = skin_block(bone_view, nbones, kd, tint_r, tint_g, tint_b, tint_amt, pers, &qw);
     if (!blk) return;
     upload(blk, qw);
     skin_ok = 1;
     skin_blk = blk; skin_qw = qw;
+}
+void vu1_begin_skinned(const float (*bone_view)[12], int nbones, float kd, float tint_r, float tint_g, float tint_b, float tint_amt)
+{
+    begin_block(bone_view, nbones, kd, tint_r, tint_g, tint_b, tint_amt, 0);
+}
+void vu1_begin_char(const float (*bone_view)[12], int nbones, float kd, float tint_r, float tint_g, float tint_b, float tint_amt)
+{
+    begin_block(bone_view, nbones, kd, tint_r, tint_g, tint_b, tint_amt, 1);
 }
 
 const float *vu1_skin_block(int *qw)
