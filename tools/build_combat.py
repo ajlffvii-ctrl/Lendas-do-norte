@@ -569,19 +569,19 @@ FASE_CORRE = {'anim_2': 2, 'anim_34': 2, 'anim_7': 2, 'anim_39': 2}      # quadr
 
 
 def _anda(vaga, como=None):
-    """andar (WALK), trotar (TROTE), correr (RUN) e disparar (SPRINT), gravados de gente de verdade (tools/gente.py): de maos livres, com a arma numa mao,
+    """andar (WALK), trotar (TROTE), correr (RUN) e disparar (SPRINT), com as animacoes de Quaternius (tools/passos.py): de maos livres, com a arma numa mao,
     com escudo, com o arco ou com duas adagas"""
     import clipc
-    import gente
-    S, dur = gente.levando(vaga, como)
+    import passos
+    S, dur = passos.levando(vaga, como)
     return _fecha(S, dur, None if como else np.repeat(clipc.dedos(quadros('anim_2'))[:1], len(S), 0))
 
 
 def _parado(como):
     """de pe com calma: o corpo de quem descansa com a arma no ombro (TD, em tools/duas.py), com ela baixa ao lado da perna"""
-    import gente
+    import passos
     _, T, S, _, _ = pronto('TD'); k = (len(T) - 1) // 32
-    return _fecha(gente.parado(S[:-1:k].copy(), como), T[-1])
+    return _fecha(passos.parado(S[:-1:k].copy(), como), T[-1])
 
 
 def _fecha(S, dur, F=None):
@@ -593,7 +593,7 @@ def _fecha(S, dur, F=None):
 
 
 _VAGA = ('WALK', 'TROTE', 'RUN', 'SPRINT')
-BIB = dict(RL=rolamento, KD=queda, TS=lambda: _parado('arma'), XS=lambda: _parado('escudo'), DR=lambda: _anda('RUN', 'adagas'),
+BIB = dict(RL=rolamento, KD=queda, TS=lambda: _parado('arma'), XS=lambda: _parado('escudo'), DR=lambda: _anda('BANDIDO', 'adagas'),
            **{a + str(i + 1): (lambda v=v, c=c: _anda(v, c)) for a, c in (('J', None), ('T', 'arma'), ('X', 'escudo'), ('W', 'arco')) for i, v in enumerate(_VAGA)})
 _pronto = {}
 

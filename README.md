@@ -63,7 +63,7 @@ Com o PS2SDK e o gsKit instalados (ou a imagem Docker `ps2dev/ps2dev`): `make`
 ## Personagens
 
 Corpos humanos realistas do **Universal Base Characters** e animações da **Universal Animation Library**,
-ambos de [Quaternius](https://quaternius.com), licença CC0 (domínio público). Andar e correr vêm de gravações de gente de verdade (ver **Andar e correr**, em Combate).
+ambos de [Quaternius](https://quaternius.com), licença CC0 (domínio público). Andar e correr são da Universal Animation Library dele (ver **Andar e correr**, em Combate).
 O cenário e as armas são gerados por código.
 
 **Roupas**: três conjuntos (camisa de caçador, camisa de linho e túnica de lã com gorro), cada um no corpo masculino e no
@@ -492,27 +492,24 @@ inteiro de uma vez, o giro das mãos, a abertura dos cotovelos e o quanto o cabo
 levada de novo ao cabo a cada quadro (`pose_duas` em `src/skin.c`), porque as misturas entre dois clipes a tirariam dele, e larga quando não alcança. O
 machado e a maça giram dentro das mãos quando o golpe volta pelo outro lado, para o fio ir na frente (`gira_th2` em `src/combat_data.h`).
 
-**Andar e correr** (`tools/gente.py`): os movimentos são de gente de verdade, medidos por `tools/mede_passos.py` em gravações do banco de captura de movimento da
-Carnegie Mellon, de uso livre. São cerca de 150 passos de três pessoas: cada um vira metade do ciclo, os do pé direito são espelhados, e a média tira o
-jeito de cada pessoa e o tremido (o resultado, com 38 KB, é `tools/passos_gente.npz`).
+**Andar e correr** (`tools/passos.py`): são as animações da **Universal Animation Library** de [Quaternius](https://quaternius.com) (CC0): `Walk_Loop`, `Jog_Fwd_Loop`
+e `Sprint_Loop`, com todos os quadros do original (30 por segundo), tirados do pacote por `tools/tira_passos.py` (`tools/passos_ual.npz`, 15 KB).
 
-- **Pés no chão**: o corpo do jogo tem outro tamanho e outra velocidade, então a ponta do pé é posta de volta no chão, andando para trás na velocidade do jogo
-  (não patina), e no ar volta aos poucos para o movimento gravado. Correndo mais depressa do que as pessoas gravadas, o apoio encurta e o voo cresce.
-- **O que vai nas mãos** muda só os braços; o tronco e as pernas são sempre os da gravação. Sem escudo, a arma vai numa mão só, baixa ao lado do corpo andando e
+- **Os quatro passos**: andar é a caminhada dele, com a passada 14% mais comprida, porque o herói anda mais depressa do que ela; correr e disparar são a corrida e a disparada sem
+  mudança; trotar, que o pacote não tem, é a mistura da caminhada com a corrida na mesma fase. Os bandidos com adagas correm numa mistura mais perto da corrida.
+- **Ritmo** (`passo_nat` em `src/game.c`): o clipe toca conforme a velocidade do corpo, para os pés não patinarem. A disparada do herói é de 7,8 m/s (`DISPARA`).
+- **O que vai nas mãos** muda só os braços e deixa o tronco torcer menos. Sem escudo, a arma vai numa mão só, baixa ao lado do corpo andando e
   na frente correndo, com o outro braço solto; com escudo, ele vai no antebraço; o arco vai na mão esquerda, ao lado do corpo; os bandidos correm com as adagas para a
-  frente. São as tabelas `ARMA`, `ESCUDO`, `ARCO` e `ADAGA`.
+  frente. São as tabelas `ARMA`, `ESCUDO`, `ARCO`, `ADAGA` e `CALMA`.
 - **De pé**: com perigo por perto, em guarda; passado ele, a arma desce para o lado da perna e, sem escudo, depois de 7 s parado, vai apoiada no ombro.
-- **O corpo acompanha** (`corpo_balanca` em `src/game.c`, `corpo_inclina` em `src/skin.c`): por cima do clipe, uma mola joga o tronco para a frente ao arrancar,
-  segura para trás ao parar e o deita um pouco para dentro nas curvas. Os pés não mudam de lugar.
-- Ao arrancar a passada cresce junto com a velocidade (trote, corrida, disparada), e o primeiro passo sai com a perna de trás já subindo. Nos quatro passos o pé
-  esquerdo está no chão na mesma hora do ciclo, então mudar de ritmo não troca de pé. O barulho do passo sai no quadro em que o pé encosta no chão (`som_dos_passos`).
-
-Crédito das gravações: *The data used in this project was obtained from [mocap.cs.cmu.edu](http://mocap.cs.cmu.edu). The database was created with funding from NSF
-EIA-0196217.* Foi usada a conversão para BVH de Bruce Hahne (cgspeed.com). Os arquivos originais não estão no repositório.
+- **O corpo acompanha** (`corpo_balanca` em `src/game.c`, `corpo_inclina` em `src/skin.c`): por cima do clipe, uma mola joga o tronco um pouco para a frente ao arrancar,
+  segura para trás ao parar e o deita para dentro nas curvas. Os pés não mudam de lugar.
+- Ao arrancar a passada cresce junto com a velocidade (trote, corrida, disparada). Nos quatro passos o pé esquerdo está no chão na mesma hora do ciclo, então mudar de ritmo
+  não troca de pé. O barulho do passo sai no quadro em que o pé encosta no chão (`som_dos_passos`).
 
 **Sacar e guardar**: a mão chega exatamente no cabo que está na bainha, fecha os dedos e só então a arma passa para ela (`_vira_mao`). Um clipe que
-interrompe a mistura de outro parte da pose que estava na tela (`tira_foto` em `src/skin.c`), sem pulo. O rolamento e a queda vêm da **Universal Animation Library** 1 e 2 de
-[Quaternius](https://quaternius.com) (CC0), com o rolamento mais baixo e rápido que o original. O cabo das armas passa pelo
+interrompe a mistura de outro parte da pose que estava na tela (`tira_foto` em `src/skin.c`), sem pulo. O rolamento e a queda também vêm da Universal
+Animation Library (1 e 2), com o rolamento mais baixo e rápido que o original. O cabo das armas passa pelo
 meio do punho fechado, medido em cada corpo (`skin_pega` em `src/skin.c`, `PEGA` em `tools/rig.py`), com o fio na direção dos nós dos dedos.
 
 ## Inimigos novos e níveis por região
