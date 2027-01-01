@@ -4,6 +4,7 @@
 #include "game.h"
 #include "ui.h"
 #include "audio.h"
+#include "abertura.h"
 
 int main(int argc, char **argv)
 {
@@ -11,7 +12,7 @@ int main(int argc, char **argv)
     (void)argc; (void)argv;
 
     if (!plat_init()) return 1;
-    audio_init();
+    abertura();                 /* logo da D20 Games */
     {   /* tela de carregamento simples */
         int i;
         for (i = 0; i < 3; i++) {
@@ -23,6 +24,7 @@ int main(int argc, char **argv)
             plat_end();
         }
     }
+    audio_init();
     game_init();
 #ifndef HOST_BUILD
     plat_watchdog_start();

@@ -628,6 +628,7 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
 - `src/game.c`: jogador, inimigos e missão
 - `src/telas.h`: HUD, pausa, equipamentos, criação de personagem, conversas, lojas e telas (incluído por `game.c`)
 - `src/ui.c`, `src/ui_data.c`: desenho 2D (letras, ícones, barras, linhas) e os atlas gerados por `tools/build_ui.py`
+- `src/abertura.c`, `src/abertura_data.c`: tela de abertura com a logo da D20 Games (gerada por `tools/build_abertura.py`)
 - `src/cabeca_data.c`: rostos e pescoços; `src/cabelo_data.c`: cabelos, barbas e a folha dos fios (gerados por `tools/build_cabecas.py`)
 - `src/rosto.c`: editor de rosto e rostos prontos; `src/marcas_data.c`: cicatrizes, pinturas e rugas (gerado por `tools/build_marcas.py`)
 - `src/base_data.c`: roupa de baixo e corpo (gerado por `tools/build_base.py`, com as mãos de `tools/build_maos.py`)
@@ -648,7 +649,7 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
   mostra uma tela com a etapa, os registradores do DMA/VIF/GIF/GS e o PC do EE (endereços do `lendas.elf`)
 - `host/`: versão de teste para PC, que gera capturas de tela. `ROBO=1 SCRIPT=host/roteiro_missao.txt host/lendas_host` joga a
   missão inteira sozinho (no fim deve mostrar `st=5 q=5 boss=1 amu=1`); `ROBO=7160` com `host/roteiro_cemiterio.txt` mata lobos
-  pelo mapa e depois fica parado no cemitério, para conferir que os mortos continuam atacando (a vida tem de cair). Para fotos: `SEMCUT=1` pula a cena da chegada, `SEMINIM=1` tira os inimigos,
+  pelo mapa e depois fica parado no cemitério, para conferir que os mortos continuam atacando (a vida tem de cair). Para fotos: `ABERTURA=1` mostra a tela de abertura (sem ele o teste começa direto no jogo), `SEMCUT=1` pula a cena da chegada, `SEMINIM=1` tira os inimigos,
   `HORA=22` escolhe a hora, `CAMVIL` e `CAMFOGO` põem a câmera num personagem ou numa fogueira, `FOGUEIRA=0` a `2` escolhe o modelo e
   `PELOFIXO=1` desliga o balanço do cabelo. `BICHO=5,1,6` põe um bicho (tipo, clipe, distância) na frente do herói e `CAMEN` põe a câmera nele.
   `CAMREL=x,altura,z,giro,inclinação` põe a câmera em qualquer ponto do mapa (altura acima do chão, ângulos em radianos) e `CAM` faz o mesmo com a altura
@@ -665,13 +666,19 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
 O HUD, a pausa, os equipamentos, as lojas, as conversas e a criação de personagem usam o mesmo estilo: letras finas, linhas claras e losangos sobre
 um escurecido leve.
 
+- **Abertura** (`src/abertura.c`): antes da tela de carregamento aparece a logo da **D20 Games**, com "Apoie o projeto", a chave e o QR Code do Pix embaixo e o
+  crédito no canto. Fica uns 6 segundos; X, Bola ou Start passam na frente. A logo é a da D20 Traduções, do autor do jogo, refeita em contornos com o nome novo
+  (`assets/logo/d20_games.svg`). `python3 tools/build_abertura.py` desenha a tela inteira em 1280x896 e 256 cores, comprimida em 64 KB; o jogo abre, corta em folhas de
+  256x192 e as manda para a vaga das nuvens, que nessa hora está livre, e devolve a memória no fim. O QR Code (`tools/qr_pix.py`) segue o manual do Pix do Banco Central, sem
+  valor definido, com cada quadradinho em exatamente 3x3 pixels; o script só grava a tela se conseguir lê-lo de volta dela.
 - **Durante o jogo**: a bússola em cima com a missão, os quatro atalhos do direcional com ícone e quantidade, e as barras de vida, vigor e magia. O
   chefe tem a barra grande embaixo da bússola; os outros inimigos mostram uma barrinha só quando travados ou feridos há pouco.
 - **Criação de personagem**: seis abas (L1/R1): corpo, rosto, olhos, nariz e boca, cabelo e marcas. Quadrado sorteia a aba, Triângulo volta ao padrão, Select
   troca a roupa (de baixo, de viajante e, na heroína, os dois vestidos), e o rosto vira sozinho nos ajustes que só aparecem de lado. A mesma tela abre em **APARÊNCIA**, na pausa.
 - **Letras**: [Jost](https://github.com/indestructible-type/Jost), de Owen Earl (indestructible type), licença SIL Open Font License 1.1
   (`assets/ui/Jost-OFL.txt`). `tools/build_ui.py` desenha três tamanhos num atlas de 4 bits, com o espaço entre pares de letras. Os ícones são os
-  modelos do próprio jogo fotografados em 48x48 (`assets/ui/icones/`; os das armas e escudos por `tools/icones_armas.py`).
+  modelos do próprio jogo fotografados em 48x48 (`assets/ui/icones/`; os das armas e escudos por `tools/icones_armas.py`). A tela de abertura usa a
+  [Cardo](https://fonts.google.com/specimen/Cardo) Bold, de David J. Perry, a mesma letra da logo original, também SIL Open Font License 1.1 (`assets/logo/Cardo-OFL.txt`).
 - **No PS2** (`ui_flush` em `src/platform_ps2.c`): tudo é medido em 1280x896 e desenhado no fim do quadro, em quatro grupos (formas, ícones, letras e o que
   vai por cima). Os dois atlas entram na vaga das roupas dos moradores só nessa hora, então não ocupam memória de vídeo a mais. As linhas
   horizontais ficam entre duas linhas da TV, para não tremerem no vídeo entrelaçado.
