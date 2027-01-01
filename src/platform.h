@@ -86,12 +86,17 @@ enum { UI_FORMA, UI_ICONE, UI_CINZA, UI_LETRA, UI_MASC, UI_TOPO };
 typedef struct { float x, y, u, v; unsigned char r, g, b, a; } UiV;
 void plat_ui_quad(int camada, const UiV *v);                      /* 4 vertices em tira: a cor varia entre eles */
 void plat_ui_rect(int camada, const UiV *a, const UiV *b);        /* cantos opostos; uma cor so (a do primeiro) */
+/* o que o EE desenhou ate aqui (o fundo da tela: cor, ceu, nuvens) ja pode ir para o GS, e dali em diante a VU1 desenha enquanto o EE ainda monta o
+   resto da cena. O que o EE desenhar depois fica para quando ela acabar */
+void plat_cena(void);
+int plat_gs_livre(void);             /* o fundo ja foi e o GS acabou: o GIF e da VU1 */
 void plat_end(void);
 /* tempo do ultimo quadro em segundos */
 float plat_dt(void);
 /* tempo de processamento do ultimo quadro, sem a espera do vsync (ms) */
 float plat_work_ms(void);
 float plat_wait_ms(void);
+float plat_total_ms(void);           /* do comeco do quadro ate o GS acabar: tem que caber em 33 ms */
 float plat_free_mb(void);
 unsigned int plat_cycles(void);
 /* diagnostico de travamento: etapa atual do quadro (plat_where) e do jogo (plat_where_game). Um vigia
@@ -118,10 +123,5 @@ float plat_queue_ms(void);          /* espera da fila do GS no meio do quadro (t
 extern void (*plat_fundo)(void);
 float plat_sobra(void);
 float plat_custo(unsigned int t0, float nominal);
-
-/* quadro em serie (testado no PS2); -DLDN_PIPELINE liga o EE e a VU1 em paralelo */
-#ifndef LDN_PIPELINE
-#define LDN_SINGLEBUF
-#endif     /* memoria livre (maior bloco), em MB */     /* tempo esperando a VU1/GS terminar o quadro anterior */
 
 #endif

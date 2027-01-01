@@ -64,6 +64,32 @@ static inline void comp_get(const unsigned char *blk, int n, int i, float *v, co
     v[12] = (float)t[0] * (1.0f / 4096.0f); v[13] = (float)t[1] * (1.0f / 4096.0f); v[14] = 1.0f; v[15] = 0.0f;
 }
 
+/* peso (0 a 1) do fogo L (x, y, z, raio) nos nv vertices de uma face de 16 floats por vertice (quadrilatero guardado 1 0 2 3): queda suave e
+   meia-Lambert com a normal da face, que no chao da para cima. 0 = nao chega em nenhum */
+static inline int luz_face(const float *v, int nv, const float *L, float *w)
+{
+    const float *a0 = nv == 4 ? v + 16 : v, *a1 = nv == 4 ? v + 32 : v + 16, *b0 = v, *b1 = nv == 4 ? v + 48 : v + 32;
+    float nx = 0.0f, ny = 0.0f, nz = 0.0f, r2 = L[3] * L[3];
+    int j, algum = 0;
+    for (j = 0; j < nv; j++) {
+        const float *q = v + j * 16;
+        float ex = L[0] - q[0], ey = L[1] - q[1], ez = L[2] - q[2], d2 = ex * ex + ey * ey + ez * ez, d;
+        w[j] = 0.0f;
+        if (d2 >= r2) continue;
+        if (!algum) {
+            float ax = a1[0] - a0[0], ay = a1[1] - a0[1], az = a1[2] - a0[2], bx = b1[0] - b0[0], by = b1[1] - b0[1], bz = b1[2] - b0[2], nl;
+            nx = ay * bz - az * by; ny = az * bx - ax * bz; nz = ax * by - ay * bx;
+            nl = sqrtf(nx * nx + ny * ny + nz * nz);
+            if (nl < 1e-8f) return 0;
+            nl = 1.0f / nl; nx *= nl; ny *= nl; nz *= nl;
+            algum = 1;
+        }
+        d = sqrtf(d2);
+        w[j] = 1.0f - d / L[3]; w[j] *= w[j] * (d > 1e-4f ? 0.5f + 0.5f * (nx * ex + ny * ey + nz * ez) / d : 1.0f);
+    }
+    return algum;
+}
+
 /* ---------- vertice de personagem: 24 bytes (20 sem u v) em vez de 64 ----------
    Posicao (3 x 16 bits, ate CSK_ESC metros da origem do modelo) e peso do osso 0 (16 bits); normal (3 x 8) e luz ambiente (8 bits, em 1/16);
    cor (4 x 8); u v (2 x 16, em 1/32768) e os dois ossos (2 x 16, o endereco da matriz na VU1). As matrizes dos ossos vao com o giro

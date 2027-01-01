@@ -1,6 +1,6 @@
 """Simulador simples da VU1 (semantica sequencial, float32) para conferir o microprograma.
 
-So cobre as instrucoes usadas em src/vu1_draw.vsm. Usado por tools/vu_check.py para comparar
+So cobre as instrucoes usadas em src/vu1_draw.vsm. Usado por tools/vu_check_cena.py e tools/vu_check_pers.py para comparar
 a saida do microprograma novo com a do antigo, lote por lote.
 """
 import re

@@ -1,9 +1,13 @@
 """Gera src/vu1_draw.vsm: o microprograma da VU1 com os lacos de vertices escalonados.
 
-Cada volta do laco processa um triangulo inteiro (3 vertices) com registradores proprios,
+Cada volta do laco processa um triangulo inteiro (3 vertices) ou um quadrilatero (4) com registradores proprios,
 e um escalonador de lista junta as instrucoes de cima (FMAC) e de baixo (load/store/inteiros)
 no mesmo ciclo, respeitando as latencias (FMAC e LQ 4, DIV 7+1, flags de recorte 4+1, ILW 4).
-O resultado e conferido contra o programa antigo por tools/vu_check.py.
+As primeiras instrucoes de cada volta (leituras e conversoes) entram ja no fim da volta anterior, onde so se espera o
+ultimo vertice sair: a unidade de cima fica cheia do comeco ao fim do laco.
+As matrizes ja levam direto ao espaco de recorte (projecao embutida, feita no EE) e a tinta da noite, a luz e a neblina vem
+multiplicadas de la: sobra para a VU1 so o que muda de vertice para vertice.
+O resultado e conferido contra a conta em numpy por tools/vu_check_pers.py e tools/vu_check_cena.py.
 
 uso: python3 tools/vu_gen.py [saida.vsm]
 """
@@ -174,6 +178,7 @@ def visible(op, res):
 
 
 def schedule(ops, noise=0.0, rnd=None):
+    """agenda de lista: devolve as linhas (uma instrucao de cima e uma de baixo por ciclo) e o ciclo de cada op"""
     n = len(ops)
     preds = [[] for _ in range(n)]     # (i, distancia minima)
     last_w, readers = {}, {}
@@ -246,17 +251,6 @@ def schedule(ops, noise=0.0, rnd=None):
     return rows, t
 
 
-def search(ops, tries=1500):
-    """varias ordens com um pouco de sorteio nas prioridades (sempre as mesmas); fica a mais curta"""
-    rnd = random.Random(1)
-    best = schedule(ops)
-    for _ in range(tries):
-        r = schedule(ops, rnd.choice([3.0, 8.0, 15.0, 30.0, 60.0]), rnd)
-        if len(r[0]) < len(best[0]):
-            best = r
-    return best
-
-
 def emit(ops, rows):
     out = []
     for r in rows:
@@ -267,404 +261,387 @@ def emit(ops, rows):
 
 
 # ---------------------------------------------------------------- lacos
-def compacto(U, P, C, T, K, L, i):
-    """abre um vertice compacto (inteiros que o VIF espalhou nos 4 qwords): a posicao fica em unidades da malha (a matriz do lote ja tem
-    a escala e a origem), a cor em 0..255 e u v em 1/4096"""
-    U("itof0.xyz     %s,%s" % (P, P))
-    U("itof0.xyzw    %s,%s" % (C, C))
-    U("itof12.xy     %s,%s" % (T, T))
+# registradores fixos (qwords 0 a 7 das constantes; ver HEADER)
+LUZ, LUZ_COR, TINTA_COR, ESC, TINTA, CENTRO, FUNDO, REFLEXO = ("VF%d" % k for k in (1, 2, 3, 4, 5, 6, 7, 8))
+LIVRES = [9, 10, 11, 12, 13] + list(range(18, 32))
 
 
-def tex_loop(comp=False):
-    ops = []
-    regs = [("VF10", "VF11", "VF12", "VF13", "VF18", "VF19"),
-            ("VF20", "VF21", "VF22", "VF23", "VF24", "VF25"),
-            ("VF26", "VF27", "VF28", "VF29", "VF30", "VF31")]
-    U = lambda s, **k: ops.append(Op("U", s, **k))
-    L = lambda s, **k: ops.append(Op("L", s, **k))
-    for i, (P, C, T, V, K, R) in enumerate(regs):
+class Laco:
+    """as instrucoes de uma volta, por vertice e por etapa; ordem() monta a sequencia do programa (as etapas usam o acumulador e as matrizes em comum,
+    entao a ordem entre elas muda o resultado do escalonador)"""
+
+    def __init__(self, nv):
+        self.v = [[] for _ in range(nv)]
+        self.fim = []
+
+    def etapa(self, i):
+        self.v[i].append([])
+        e = self.v[i][-1]
+        return (lambda s, **k: e.append(Op("U", s, **k))), (lambda s, **k: e.append(Op("L", s, **k)))
+
+    def ordens(self):
+        """vertice por vertice, etapa por etapa, e os meios-termos (cada vertice comeca k etapas depois do anterior)"""
+        ne = max(len(x) for x in self.v)
+        for passo in range(0, ne + 1):
+            vis = sorted(((e + passo * i, i, e) for i in range(len(self.v)) for e in range(len(self.v[i]))))
+            yield [o for _, i, e in vis for o in self.v[i][e]] + self.fim
+
+
+def projeta(U, L, V, R, nebl):
+    """divisao, tela e profundidade; nebl: 'z' por vertice (F = a * z + b), 'f' a do lote inteiro (w de FUNDO), '' sem"""
+    U("clipw.xyz     %sxyz,%sw" % (V, V))
+    L("div         Q,VF00w,%sw" % V)
+    U("mul.%s %s,%s,%s" % ("xyw      " if nebl == "z" else "xy       ", R, V, ESC))
+    U("add.%s %s,VF00,%s" % ("zw       " if nebl == "f" else "z        ", R, FUNDO))
+    U("mulq.xyz      %s,%s,Q" % (R, R))
+    U("add.%s %s,%s,%s" % ("xyw      " if nebl == "z" else "xy       ", R, R, CENTRO))
+    if nebl == "z":
+        U("maxx.w        %s,%s,VF00x" % (R, R))
+        U("miniw.w       %s,%s,%sw" % (R, R, TINTA_COR))
+    if nebl:
+        U("ftoi4.xyzw    %s,%s" % (R, R))
+    else:
+        U("ftoi4.xy      %s,%s" % (R, R))
+        U("ftoi0.z       %s,%s" % (R, R))
+
+
+def cena_loop(quad, comp):
+    """geometria parada com textura: triangulos, ou quadrilateros (4 vertices por volta em vez de 6, saindo como faixa 1 0 2 3: os dois
+    primeiros nunca disparam desenho (ADC), o 3o e o 4o levam o recorte do seu triangulo). comp: vertice compacto, inteiros que o VIF espalhou"""
+    nv = 4 if quad else 3
+    la = Laco(nv)
+    nr = 5 if quad else 6
+    regs = [["VF%d" % LIVRES_CENA[k * nr + j] for j in range(nr)] for k in range(nv)]
+    for i in range(nv):
+        P, C, T, V, K = regs[i][:5]
+        R = P if quad else regs[i][5]
+        U, L = la.etapa(i)
         L("lq          %s,%d(VI04)" % (P, 4 * i))
         L("lq          %s,%d(VI04)" % (C, 4 * i + 2))
         L("lq          %s,%d(VI04)" % (T, 4 * i + 3))
+        L("lq.xyz      %s,%d(VI04)" % (K, 4 * i + 1))
         if comp:
-            compacto(U, P, C, T, K, L, i)
+            U("itof0.xyz     %s,%s" % (P, P))
+            U("itof0.xyz     %s,%s" % (C, C))
+            U("itof12.xy     %s,%s" % (T, T))
+            U("itof0.xyz     %s,%s" % (K, K))
+        U, L = la.etapa(i)
         U("mulax         ACC,VF14,%sx" % P)
         U("madday        ACC,VF15,%sy" % P)
         U("maddaz        ACC,VF16,%sz" % P)
         U("maddw         %s,VF17,VF00w" % V)
-        U("mul.xyz       %s,%s,VF04" % (K, V))
-        U("add.xyz       %s,%s,VF05" % (K, K))
-        U("mulz.w        %s,VF00,%sz" % (K, V))
-        U("clipw.xyz     %sxyz,%sw" % (K, K))
-        # tinta (noite, inimigo irritado): C += (tinta - C) * quantidade; K ja serviu ao recorte
-        U("sub.xyz       %s,VF09,%s" % (K, C))
-        U("mulw.xyz      %s,%s,VF09w" % (K, K))
-        U("add.xyz       %s,%s,%s" % (C, C, K))
-        # luz das fogueiras (qword 1 do vertice, zero sem luz): somada depois da tinta, para a noite nao apagar;
-        # o EE ja limita a soma em 255
-        L("lq.xyz      %s,%d(VI04)" % (K, 4 * i + 1))
+        U, L = la.etapa(i)
+        # cor * (1 - noite) + tinta * noite + luz dos lampioes e das fogueiras, ate 255
+        U("adda.xyz      ACC,%s,%s" % (K, TINTA))
+        U("maddw.xyz     %s,%s,%sw" % (C, C, TINTA))
+        U("miniw.xyz     %s,%s,%sw" % (C, C, TINTA_COR))
+        U, L = la.etapa(i)
+        projeta(U, L, V, R, "z")
         if comp:
-            U("itof0.xyz     %s,%s" % (K, K))
-        U("add.xyz       %s,%s,%s" % (C, C, K))
-        L("div         Q,VF00w,%sz" % V)
-        U("mul.xy        %s,%s,VF06" % (R, V))
-        U("add.z         %s,VF00,VF07" % R)
-        U("mulz.w        %s,VF06,%sz" % (R, V))
-        U("addw.w        %s,%s,VF08w" % (R, R))
-        U("maxx.w        %s,%s,VF00x" % (R, R))
-        U("miniz.w       %s,%s,VF03z" % (R, R))
-        U("mulq.xyz      %s,%s,Q" % (R, R))
-        if comp:                                           # (u, v, 1) * q
             U("mulq.xy       %s,%s,Q" % (T, T))
             U("addq.z        %s,VF00,Q" % T)
         else:
             U("mulq.xyz      %s,%s,Q" % (T, T))
-        U("add.xy        %s,%s,VF08" % (R, R))
-        U("ftoi4.xyzw    %s,%s" % (R, R))
-        U("ftoi0.xyzw    %s,%s" % (C, C))
+        U("ftoi0.%s %s,%s" % ("xyz     " if comp else "xyzw    ", C, C))
         L("sq.xyz      %s,%d(VI05)" % (T, 3 * i))
         L("sq          %s,%d(VI05)" % (C, 3 * i + 1))
         L("sq          %s,%d(VI05)" % (R, 3 * i + 2), mem_w=("o%d" % i,))
-    Rc = regs[2][5]
-    L("fcand       VI01,262143")
-    L("iadd        VI01,VI01,VI13")
-    L("iand        VI01,VI01,VI14")
-    L("mtir        VI12,%sw" % Rc)
-    L("ior         VI12,VI12,VI01")
-    L("isw.w       VI12,8(VI05)", mem_w=("o2",))
-    L("iaddiu      VI04,VI04,12")
-    L("iaddiu      VI05,VI05,9")
-    L("isubiu      VI03,VI03,3")
-    L("ibne        VI03,VI00,%s" % ("texLoopC" if comp else "texLoop"))
-    return ops
-
-
-def quad_loop(comp=False):
-    """o mesmo laco para quadrilateros: 4 vertices por volta, em vez de 6, saindo como faixa de triangulos (1 0 2 3 do
-    quadrilatero = triangulos 0 1 2 e 0 2 3). Os dois primeiros vertices nunca disparam desenho (ADC), o 3o e o 4o levam o
-    recorte do seu triangulo. Cinco registradores por vertice (a posicao da o lugar ao resultado; luz e cor da neblina nao
-    sao usadas aqui, entao VF01 e VF02 ficam livres)"""
-    ops = []
-    regs = [("VF01", "VF02", "VF10", "VF11", "VF12"), ("VF13", "VF18", "VF19", "VF20", "VF21"),
-            ("VF22", "VF23", "VF24", "VF25", "VF26"), ("VF27", "VF28", "VF29", "VF30", "VF31")]
-    U = lambda s, **k: ops.append(Op("U", s, **k))
-    L = lambda s, **k: ops.append(Op("L", s, **k))
-    for i, (P, C, T, V, K) in enumerate(regs):
-        R = P
-        L("lq          %s,%d(VI04)" % (P, 4 * i))
-        L("lq          %s,%d(VI04)" % (C, 4 * i + 2))
-        L("lq          %s,%d(VI04)" % (T, 4 * i + 3))
-        if comp:
-            compacto(U, P, C, T, K, L, i)
-        U("mulax         ACC,VF14,%sx" % P)
-        U("madday        ACC,VF15,%sy" % P)
-        U("maddaz        ACC,VF16,%sz" % P)
-        U("maddw         %s,VF17,VF00w" % V)
-        U("mul.xyz       %s,%s,VF04" % (K, V))
-        U("add.xyz       %s,%s,VF05" % (K, K))
-        U("mulz.w        %s,VF00,%sz" % (K, V))
-        U("clipw.xyz     %sxyz,%sw" % (K, K))
-        U("sub.xyz       %s,VF09,%s" % (K, C))
-        U("mulw.xyz      %s,%s,VF09w" % (K, K))
-        U("add.xyz       %s,%s,%s" % (C, C, K))
-        L("lq.xyz      %s,%d(VI04)" % (K, 4 * i + 1))
-        if comp:
-            U("itof0.xyz     %s,%s" % (K, K))
-        U("add.xyz       %s,%s,%s" % (C, C, K))
-        L("div         Q,VF00w,%sz" % V)
-        U("mul.xy        %s,%s,VF06" % (R, V))
-        U("add.z         %s,VF00,VF07" % R)
-        U("mulz.w        %s,VF06,%sz" % (R, V))
-        U("addw.w        %s,%s,VF08w" % (R, R))
-        U("maxx.w        %s,%s,VF00x" % (R, R))
-        U("miniz.w       %s,%s,VF03z" % (R, R))
-        U("mulq.xyz      %s,%s,Q" % (R, R))
-        if comp:                                           # (u, v, 1) * q
-            U("mulq.xy       %s,%s,Q" % (T, T))
-            U("addq.z        %s,VF00,Q" % T)
-        else:
-            U("mulq.xyz      %s,%s,Q" % (T, T))
-        U("add.xy        %s,%s,VF08" % (R, R))
-        U("ftoi4.xyzw    %s,%s" % (R, R))
-        U("ftoi0.xyzw    %s,%s" % (C, C))
-        L("sq.xyz      %s,%d(VI05)" % (T, 3 * i))
-        L("sq          %s,%d(VI05)" % (C, 3 * i + 1))
-        L("sq          %s,%d(VI05)" % (R, 3 * i + 2), mem_w=("o%d" % i,))
-        if i < 2:                                          # ADC sempre
+        if quad and i < 2:
             v = ("VI07", "VI08")[i]
             L("mtir        %s,%sw" % (v, R))
             L("ior         %s,%s,VI14" % (v, v))
             L("isw.w       %s,%d(VI05)" % (v, 3 * i + 2), mem_w=("o%d" % i,))
-    for i, mask, v in ((2, 0xffffc0, "VI09"), (3, 0x03ffff, "VI10")):      # recorte dos 3 primeiros e dos 3 ultimos
-        L("fcand       VI01,%d" % mask)
+    L = lambda s, **k: la.fim.append(Op("L", s, **k))
+    if quad:
+        for i, mask, v in ((2, 0xffffc0, "VI09"), (3, 0x03ffff, "VI10")):      # recorte dos 3 primeiros e dos 3 ultimos
+            L("fcand       VI01,%d" % mask)
+            L("iadd        VI01,VI01,VI13")
+            L("iand        VI01,VI01,VI14")
+            L("mtir        %s,%sw" % (v, regs[i][0]))
+            L("ior         %s,%s,VI01" % (v, v))
+            L("isw.w       %s,%d(VI05)" % (v, 3 * i + 2), mem_w=("o%d" % i,))
+    else:
+        L("fcand       VI01,262143")
         L("iadd        VI01,VI01,VI13")
         L("iand        VI01,VI01,VI14")
-        L("mtir        %s,%sw" % (v, regs[i][0]))
-        L("ior         %s,%s,VI01" % (v, v))
-        L("isw.w       %s,%d(VI05)" % (v, 3 * i + 2), mem_w=("o%d" % i,))
-    L("iaddiu      VI04,VI04,16")
-    L("iaddiu      VI05,VI05,12")
-    L("isubiu      VI03,VI03,4")
-    L("ibne        VI03,VI00,%s" % ("quadLoopC" if comp else "quadLoop"))
+        L("mtir        VI12,%sw" % regs[2][5])
+        L("ior         VI12,VI12,VI01")
+        L("isw.w       VI12,8(VI05)", mem_w=("o2",))
+    L("iaddiu      VI04,VI04,%d" % (4 * nv))
+    L("iaddiu      VI05,VI05,%d" % (3 * nv))
+    L("isubiu      VI03,VI03,%d" % nv)
+    L("ibne        VI03,VI00,%s" % (("quadLoop" if quad else "texLoop") + ("C" if comp else "")))
+    return la
+
+
+LIVRES_CENA = [1, 2, 8, 9, 10, 11, 12, 13] + list(range(18, 32))
+
+
+def pessoa_loop(tipo, comp=True):
+    """skinning de 2 ossos e luz. tipo: 'roupa' (textura propria, u v no vertice), 'metal' (reflexo pela normal), 'cor' (sem textura, neblina na cor).
+    A neblina e uma so para a pessoa inteira (o EE mede no meio dela)"""
+    la = Laco(3)
+    tex = tipo != "cor"
+    luz, tinta = (LUZ, TINTA) if tex else (LUZ_COR, TINTA_COR)
+    bi = [("VI07", "VI08"), ("VI10", "VI11"), ("VI12", "VI15")]
+    for i in range(3):
+        r = ["VF%d" % LIVRES[i * 6 + j] for j in range(6)]
+        P, N, C, V, R, T = r
+        B0, B1 = bi[i]
+        U, L = la.etapa(i)
+        L("lq          %s,%d(VI04)" % (P, 4 * i))
+        L("lq          %s,%d(VI04)" % (N, 4 * i + 1))
+        L("lq          %s,%d(VI04)" % (C, 4 * i + 2))
+        if comp:       # posicao e peso em 1/32768 (as matrizes ja vem na escala), normal e luz ambiente em 1/16, cor em 0..255
+            U("itof15.xyzw   %s,%s" % (P, P))
+            U("itof4.xyzw    %s,%s" % (N, N))
+            U("itof0.xyz     %s,%s" % (C, C))
+        L("ilw.%s       %s,%d(VI04)" % ("z" if tipo == "roupa" else "x", B0, 4 * i + 3))
+        L("ilw.%s       %s,%d(VI04)" % ("w" if tipo == "roupa" else "y", B1, 4 * i + 3))
+        if tipo == "roupa":
+            L("lq.xy       %s,%d(VI04)" % (T, 4 * i + 3))
+            U("itof15.xy     %s,%s" % (T, T))
+        U, L = la.etapa(i)
+        for k in range(4):
+            L("lq          VF%d,%d(%s)" % (14 + k, k, B0))
+        U("mulax         ACC,VF14,%sx" % P)
+        U("madday        ACC,VF15,%sy" % P)
+        U("maddaz        ACC,VF16,%sz" % P)
+        U("maddw         %s,VF17,VF00w" % V)
+        U("mulax.xyz     ACC,VF14,%sx" % N)
+        U("madday.xyz    ACC,VF15,%sy" % N)
+        U("maddz.xyz     %s,VF16,%sz" % (N, N))
+        U, L = la.etapa(i)
+        for k in range(4):
+            L("lq          VF%d,%d(%s)" % (14 + k, k, B1))
+        U("mulax         ACC,VF14,%sx" % P)
+        U("madday        ACC,VF15,%sy" % P)
+        U("maddaz        ACC,VF16,%sz" % P)
+        U("maddw         %s,VF17,VF00w" % R)
+        U("sub.xyzw      %s,%s,%s" % (V, V, R))        # peso0 * osso0 + (1 - peso0) * osso1
+        U("mulw.xyzw     %s,%s,%sw" % (V, V, P))
+        U("add.xyzw      %s,%s,%s" % (V, V, R))
+        U, L = la.etapa(i)
+        if tipo == "metal":      # s = 0.5 + 0.5 nx, t = 0.5 - 0.5 ny
+            U("mul.xy        %s,%s,%s" % (T, N, REFLEXO))
+            U("addz.xy       %s,%s,%sz" % (T, T, REFLEXO))
+        # luz: cor * (ambiente + max(0, normal . luz)) + tinta
+        U("mul.xyzw      %s,%s,%s" % (N, N, luz))
+        U("addy.x        %s,%s,%sy" % (N, N, N))
+        U("addz.x        %s,%s,%sz" % (N, N, N))
+        U("maxx.x        %s,%s,VF00x" % (N, N))
+        U("mulaw.xyz     ACC,%s,VF00w" % tinta)
+        U("maddax.xyz    ACC,%s,%sx" % (C, N))
+        U("maddw.xyz     %s,%s,%sw" % (C, C, N))
+        U("miniw.xyz     %s,%s,%sw" % (C, C, TINTA_COR))
+        U, L = la.etapa(i)
+        projeta(U, L, V, R, "f" if tex else "")
+        U("ftoi0.%s %s,%s" % ("xyz     " if comp else "xyzw    ", C, C))
+        if tex:
+            U("mulq.xy       %s,%s,Q" % (T, T))
+            U("addq.z        %s,VF00,Q" % T)
+            L("sq.xyz      %s,%d(VI05)" % (T, 3 * i))
+            L("sq          %s,%d(VI05)" % (C, 3 * i + 1))
+            L("sq          %s,%d(VI05)" % (R, 3 * i + 2), mem_w=("o%d" % i,))
+        else:
+            L("sq          %s,%d(VI05)" % (C, 2 * i))
+            L("sq.xyz      %s,%d(VI05)" % (R, 2 * i + 1))
+            if i < 2:
+                L("isw.w       VI00,%d(VI05)" % (2 * i + 1))
+    L = lambda s, **k: la.fim.append(Op("L", s, **k))
+    L("fcand       VI01,262143")
+    if tex:
+        L("iadd        VI01,VI01,VI13")
+        L("iand        VI01,VI01,VI14")
+        L("mtir        VI09,%sw" % ("VF%d" % LIVRES[2 * 6 + 4]))
+        L("ior         VI09,VI09,VI01")
+        L("isw.w       VI09,8(VI05)", mem_w=("o2",))
+    else:
+        L("iaddiu      VI01,VI01,0x7fff")
+        L("isw.w       VI01,5(VI05)")
+    L("iaddiu      VI04,VI04,12")
+    L("iaddiu      VI05,VI05,%d" % (9 if tex else 6))
+    L("isubiu      VI03,VI03,3")
+    L("ibne        VI03,VI00,%s" % {"roupa": "roupaLoop", "metal": "metalLoop", "cor": "corLoop" if comp else "corLoopF"}[tipo])
+    return la
+
+
+# ---------------------------------------------------------------- laco girado
+def desloca(o, dv):
+    """a mesma instrucao para a volta seguinte: os enderecos contados de VI04 andam uma volta"""
+    return Op(o.pipe, re.sub(r"(\d+)\(VI04\)", lambda m: "%d(VI04)" % (int(m.group(1)) + dv), o.text))
+
+
+class Volta:
+    """uma volta do laco: corpo + contas do fim + as adiantadas da volta seguinte (cedo), com o desvio no penultimo ciclo"""
+
+    def __init__(self, corpo, cedo, fim, dv, ruido=0.0, rnd=None):
+        self.cedo = cedo
+        self.desvio = [o for o in fim if o.kind == "branch"][0]
+        resto = [o for o in fim if o.kind != "branch"]
+        k = [i for i, o in enumerate(resto) if o.text.startswith("iaddiu      VI04")][0]
+        prox = [desloca(o, dv) for o in cedo]
+        self.ops = ops = corpo + resto[:k] + prox + resto[k:]
+        self.rows, t = schedule(ops, ruido, rnd)
+        self.t = tm = {id(o): t[i] for i, o in enumerate(ops)}
+        L = L0 = len(self.rows)
+        # o que as adiantadas escrevem e lido na volta seguinte: a distancia conta atraves do desvio
+        escr, trocado = {}, set()
+        for o in prox:
+            for r in o.writes:
+                escr[r] = o
+        for o in corpo + resto:
+            for r in o.reads:
+                if r in escr and r not in trocado:
+                    L = max(L, tm[id(escr[r])] + latency(escr[r], r, o) - tm[id(o)])
+            trocado |= {r for r in o.writes if r in escr}
+        # uma escrita do fim da volta nao pode cair depois da primeira do mesmo registrador na volta seguinte
+        for o in ops:
+            for r in o.writes:
+                if r.startswith("M:"):
+                    continue
+                for p in corpo + resto:
+                    if r in p.writes and p is not o:
+                        L = max(L, tm[id(o)] + visible(o, r) - tm[id(p)] - visible(p, r) + 1)
+        conta = [o for o in resto if "VI3" in o.writes][0]
+        p = max(L - 2, tm[id(conta)] + 2)
+        while p < L0 and self.rows[p]["L"] is not None:
+            p += 1
+        self.L, self.p = max(L, p + 2), p
+
+    def _linha(self, r):
+        return (self.ops[r["U"]].text if r["U"] is not None else "NOP", self.ops[r["L"]].text if r["L"] is not None else "NOP")
+
+    def texto(self):
+        out = []
+        for c in range(self.L):
+            u, lo = self._linha(self.rows[c]) if c < len(self.rows) else ("NOP", "NOP")
+            if c == self.p:
+                assert lo == "NOP"
+                lo = self.desvio.text
+            out.append("         %-34s %s" % (u, lo))
+        return out
+
+    def entrada(self, setup, tentativas=200):
+        """a preparacao do lote e as adiantadas da primeira volta, ate a distancia que o laco espera"""
+        ops = setup + self.cedo
+        rnd, melhor = random.Random(7), None
+        for k in range(tentativas):
+            rows, t = schedule(ops) if not k else schedule(ops, rnd.choice([2.0, 5.0, 10.0, 20.0]), rnd)
+            n = len(rows)
+            esc, trocado = {}, set()
+            for i, o in enumerate(ops):
+                for r in o.writes:
+                    esc[r] = (o, t[i])
+            for o in self.ops:
+                for r in o.reads:
+                    if r in esc and r not in trocado:
+                        n = max(n, esc[r][1] + latency(esc[r][0], r, o) - self.t[id(o)])
+                trocado |= {r for r in o.writes if r in esc}
+            if melhor is None or n < melhor[0]:
+                melhor = (n, rows)
+        n, rows = melhor
+        out = []
+        for c in range(n):
+            r = rows[c] if c < len(rows) else {"U": None, "L": None}
+            out.append("         %-34s %s" % (ops[r["U"]].text if r["U"] is not None else "NOP", ops[r["L"]].text if r["L"] is not None else "NOP"))
+        return out
+
+
+def procura(la, dv, tentativas):
+    """as ordens das etapas x quanto adiantar; depois sorteia as prioridades das melhores (sempre os mesmos sorteios); fica a mais curta"""
+    rnd, notas = random.Random(1), []
+    for seq in la.ordens():
+        for cortes in ((), ((0, 0),), ((0, 0), (1, 0)), ((0, 0), (0, 1)), ((0, 0), (1, 0), (0, 1)), ((0, 0), (1, 0), (2, 0)), ((0, 0), (1, 0), (2, 0), (0, 1))):
+            cedo = [o for v, e in cortes for o in la.v[v][e]]
+            ids = set(map(id, cedo))
+            corpo = [o for o in seq[:len(seq) - len(la.fim)] if id(o) not in ids]
+            notas.append((Volta(corpo, cedo, la.fim, dv), corpo, cedo))
+    notas.sort(key=lambda x: (x[0].L, len(x[2])))
+    melhor = notas[0][0]
+    for k in range(tentativas):
+        _, corpo, cedo = notas[k % 12]
+        v = Volta(corpo, cedo, la.fim, dv, rnd.choice([2.0, 4.0, 8.0, 15.0, 30.0]), rnd)
+        if v.L < melhor.L:
+            melhor = v
+    return melhor
+
+
+# ---------------------------------------------------------------- preparacao de cada tipo de lote
+SAIDA = 215          # onde comeca a saida no buffer, igual para todos: depois do maior lote de entrada (7 + 4 x 52)
+
+
+def prepara(tags, ini, entrada_de=1, antes=()):
+    """copia as tags GIF do cabecalho para a saida e poe os ponteiros: VI04 vertices, VI05 saida, VI06 o que o XGKICK manda"""
+    ops = [Op("L", s) for s in antes]
+    L = lambda s, **k: ops.append(Op("L", s, **k))
+    regs = (10, 11, 12, 13, 18)[:tags]
+    for k, r in enumerate(regs):
+        L("lq          VF%d,%d(VI02)" % (r, entrada_de + k))
+    for k, r in enumerate(regs):
+        L("sq          VF%d,%d(VI02)" % (r, SAIDA + k))
+    L("iaddiu      VI04,VI02,%d" % ini)
+    L("iaddiu      VI06,VI02,%d" % SAIDA)
+    L("iaddiu      VI05,VI02,%d" % (SAIDA + tags))
+    if tags > 1:
+        L("iaddiu      VI13,VI00,0x7fff")
+        L("iaddiu      VI14,VI13,1")
     return ops
 
 
-def comp_setup():
-    """preparacao do lote compacto: tags da saida e a matriz do lote. O +6 traz (origem, escala) da malha e o qword 13 a posicao da
-    camera (zero quando a matriz ja e a do modelo): colunas * escala e deslocamento = M * (origem - camera) + coluna 3"""
-    ops = []
+def prepara_cena(comp):
+    """a matriz: a do mundo ou do modelo, ja de recorte. Compacto: o +6 traz (origem, escala) da malha e o qword 13 a posicao da camera (zero quando a
+    matriz e a do modelo): colunas * escala e deslocamento = M * (origem - camera) + coluna 3"""
+    ops = prepara(5, 7 if comp else 6)
     U = lambda s, **k: ops.append(Op("U", s, **k))
     L = lambda s, **k: ops.append(Op("L", s, **k))
-    for k, r in enumerate((10, 26, 27, 28, 29)):
-        L("lq          VF%d,%d(VI02)" % (r, 1 + k))
-    L("lq          VF18,6(VI02)")
-    L("lq          VF19,13(VI00)")
     for k in range(4):
         L("lq          VF%d,%d(VI00)" % (14 + k, 9 + k))
-    L("iaddiu      VI04,VI02,7")
-    L("iadd        VI10,VI03,VI03")
-    L("iadd        VI10,VI10,VI10")
-    L("iadd        VI05,VI04,VI10")
-    L("iaddiu      VI06,VI05,0")
-    for k, r in enumerate((10, 26, 27, 28, 29)):
-        L("sq          VF%d,%d(VI05)" % (r, k))
-    L("iaddiu      VI05,VI05,5")
-    L("iaddiu      VI13,VI00,0x7fff")
-    L("iaddiu      VI14,VI13,1")
-    L("iaddiu      VI12,VI00,6")
-    U("sub.xyz       VF19,VF18,VF19")
-    U("mulax         ACC,VF14,VF19x")
-    U("madday        ACC,VF15,VF19y")
-    U("maddaz        ACC,VF16,VF19z")
-    U("maddw         VF17,VF17,VF00w")
-    U("mulw          VF14,VF14,VF18w")
-    U("mulw          VF15,VF15,VF18w")
-    U("mulw          VF16,VF16,VF18w")
+    if comp:
+        L("lq          VF19,6(VI02)")
+        L("lq          VF20,13(VI00)")
+        U("sub.xyz       VF20,VF19,VF20")
+        U("mulax         ACC,VF14,VF20x")
+        U("madday        ACC,VF15,VF20y")
+        U("maddaz        ACC,VF16,VF20z")
+        U("maddw         VF17,VF17,VF00w")
+        U("mulw          VF14,VF14,VF19w")
+        U("mulw          VF15,VF15,VF19w")
+        U("mulw          VF16,VF16,VF19w")
     return ops
 
 
-def compacto_pers(U, P, N, C):
-    """abre um vertice de personagem compacto (vu1_comp.h): posicao e peso em 1/32768 (as matrizes dos ossos ja vem na escala certa), normal
-    e luz ambiente em 1/16 (a luz do lote foi multiplicada pelo que falta, CSK_LUZ no cabecalho) e a cor em 0..255"""
-    U("itof15.xyzw   %s,%s" % (P, P))
-    U("itof4.xyzw    %s,%s" % (N, N))
-    U("itof0.xyzw    %s,%s" % (C, C))
-
-
-def skin_loop(comp=False):
-    ops = []
-    regs = [("VF10", "VF11", "VF12", "VF13", "VF18", "VI07", "VI08"),
-            ("VF19", "VF20", "VF21", "VF22", "VF23", "VI10", "VI11"),
-            ("VF24", "VF25", "VF26", "VF27", "VF28", "VI12", "VI15")]
-    U = lambda s, **k: ops.append(Op("U", s, **k))
-    L = lambda s, **k: ops.append(Op("L", s, **k))
-    for i, (P, N, C, V0, V1, B0, B1) in enumerate(regs):
-        L("lq          %s,%d(VI04)" % (P, 4 * i))
-        L("lq          %s,%d(VI04)" % (N, 4 * i + 1))
-        L("lq          %s,%d(VI04)" % (C, 4 * i + 2))
-        if comp:
-            compacto_pers(U, P, N, C)
-        L("ilw.x       %s,%d(VI04)" % (B0, 4 * i + 3))
-        L("ilw.y       %s,%d(VI04)" % (B1, 4 * i + 3))
-        for k in range(4):
-            L("lq          VF%d,%d(%s)" % (14 + k, k, B0))
-        U("mulax         ACC,VF14,%sx" % P)
-        U("madday        ACC,VF15,%sy" % P)
-        U("maddaz        ACC,VF16,%sz" % P)
-        U("maddw         %s,VF17,VF00w" % V0)
-        U("mulax         ACC,VF14,%sx" % N)
-        U("madday        ACC,VF15,%sy" % N)
-        U("maddz.xyz     %s,VF16,%sz" % (N, N))
-        for k in range(4):
-            L("lq          VF%d,%d(%s)" % (14 + k, k, B1))
-        U("mulax         ACC,VF14,%sx" % P)
-        U("madday        ACC,VF15,%sy" % P)
-        U("maddaz        ACC,VF16,%sz" % P)
-        U("maddw         %s,VF17,VF00w" % V1)
-        U("sub.xyz       %s,%s,%s" % (P, V0, V1))      # peso0 * osso0 + (1 - peso0) * osso1
-        U("mulw.xyz      %s,%s,%sw" % (P, P, P))
-        U("add.xyz       %s,%s,%s" % (V0, V1, P))
-        # luz: k = ambiente + kd * max(0, dot(normal, luz))
-        U("mul.xyz       %s,%s,VF01" % (N, N))
-        U("mulax.w       ACC,VF00,%sx" % N)
-        U("madday.w      ACC,VF00,%sy" % N)
-        U("maddz.w       %s,VF00,%sz" % (P, N))
-        U("maxx.w        %s,%s,VF00x" % (P, P))
-        U("mulw.w        %s,%s,VF01w" % (P, P))
-        U("addw.w        %s,%s,%sw" % (P, P, N))
-        U("mulw.xyz      %s,%s,%sw" % (C, C, P))
-        # tinta
-        U("sub.xyz       %s,VF09,%s" % (N, C))
-        U("mulw.xyz      %s,%s,VF09w" % (N, N))
-        U("add.xyz       %s,%s,%s" % (C, C, N))
-        # neblina
-        U("subx.z        %s,%s,VF03x" % (P, V0))
-        U("muly.z        %s,%s,VF03y" % (P, P))
-        U("maxx.z        %s,%s,VF00x" % (P, P))
-        U("miniw.z       %s,%s,VF00w" % (P, P))
-        U("sub.xyz       %s,VF02,%s" % (N, C))
-        U("mulz.xyz      %s,%s,%sz" % (N, N, P))
-        U("add.xyz       %s,%s,%s" % (C, C, N))
-        U("maxx.xyz      %s,%s,VF00x" % (C, C))
-        U("miniz.xyz     %s,%s,VF03z" % (C, C))
-        # recorte e projecao
-        U("mul.xyz       %s,%s,VF04" % (V1, V0))
-        U("add.xyz       %s,%s,VF05" % (V1, V1))
-        U("mulz.w        %s,VF00,%sz" % (V1, V0))
-        U("clipw.xyz     %sxyz,%sw" % (V1, V1))
-        L("div         Q,VF00w,%sz" % V0)
-        U("mul.xy        %s,%s,VF06" % (V1, V0))
-        U("add.z         %s,VF00,VF07" % V1)
-        U("mulq.xyz      %s,%s,Q" % (V1, V1))
-        U("add.xy        %s,%s,VF08" % (V1, V1))
-        U("ftoi4.xy      %s,%s" % (V1, V1))
-        U("ftoi0.z       %s,%s" % (V1, V1))
-        U("ftoi0.xyzw    %s,%s" % (C, C))
-        L("sq          %s,%d(VI05)" % (C, 2 * i))
-        L("sq.xyz      %s,%d(VI05)" % (V1, 2 * i + 1))
-        if i < 2:
-            L("isw.w       VI00,%d(VI05)" % (2 * i + 1))
-    L("fcand       VI01,262143")
-    L("iaddiu      VI01,VI01,0x7fff")
-    L("isw.w       VI01,5(VI05)")
-    L("iaddiu      VI04,VI04,12")
-    L("iaddiu      VI05,VI05,6")
-    L("isubiu      VI03,VI03,3")
-    L("ibne        VI03,VI00,%s" % ("vertexLoopC" if comp else "vertexLoop"))
-    return ops
-
-
-def skin_tex_loop(uv=False, comp=False):
-    """skinning + luz como o laco comum, mas com textura; a neblina e do GS (F no XYZF2), a cor do vertice
-    fica sem neblina.
-    uv=False: reflexo (matcap): s,t vem da normal ja girada para a camera; VF29 = (0.5, -0.5, 0.5, -) vem do
-              cabecalho do lote.
-    uv=True:  textura propria (roupas): s,t gravados no vertice, 4o qword = (u, v, osso0, osso1)."""
-    ops = []
-    regs = [("VF10", "VF11", "VF12", "VF13", "VF18", "VI07", "VI08"),
-            ("VF19", "VF20", "VF21", "VF22", "VF23", "VI10", "VI11"),
-            ("VF24", "VF25", "VF26", "VF27", "VF28", "VI12", "VI15")]
-    U = lambda s, **k: ops.append(Op("U", s, **k))
-    L = lambda s, **k: ops.append(Op("L", s, **k))
-    for i, (P, N, C, V0, V1, B0, B1) in enumerate(regs):
-        L("lq          %s,%d(VI04)" % (P, 4 * i))
-        L("lq          %s,%d(VI04)" % (N, 4 * i + 1))
-        L("lq          %s,%d(VI04)" % (C, 4 * i + 2))
-        if comp:
-            compacto_pers(U, P, N, C)
-        L("ilw.%s       %s,%d(VI04)" % ("z" if uv else "x", B0, 4 * i + 3))
-        L("ilw.%s       %s,%d(VI04)" % ("w" if uv else "y", B1, 4 * i + 3))
-        for k in range(4):
-            L("lq          VF%d,%d(%s)" % (14 + k, k, B0))
-        U("mulax         ACC,VF14,%sx" % P)
-        U("madday        ACC,VF15,%sy" % P)
-        U("maddaz        ACC,VF16,%sz" % P)
-        U("maddw         %s,VF17,VF00w" % V0)
-        U("mulax         ACC,VF14,%sx" % N)
-        U("madday        ACC,VF15,%sy" % N)
-        U("maddz.xyz     %s,VF16,%sz" % (N, N))
-        for k in range(4):
-            L("lq          VF%d,%d(%s)" % (14 + k, k, B1))
-        U("mulax         ACC,VF14,%sx" % P)
-        U("madday        ACC,VF15,%sy" % P)
-        U("maddaz        ACC,VF16,%sz" % P)
-        U("maddw         %s,VF17,VF00w" % V1)
-        U("sub.xyz       %s,%s,%s" % (P, V0, V1))
-        U("mulw.xyz      %s,%s,%sw" % (P, P, P))
-        U("add.xyz       %s,%s,%s" % (V0, V1, P))
-        if uv:      # u, v do vertice, q = 1
-            L("lq.xy       %s,%d(VI04)" % (P, 4 * i + 3))
-            if comp:
-                U("itof15.xy     %s,%s" % (P, P))
-        else:       # reflexo: s = 0.5 + 0.5 nx, t = 0.5 - 0.5 ny, q = 1 (antes da luz mexer na normal)
-            U("mul.xy        %s,%s,VF29" % (P, N))
-            U("addz.xy       %s,%s,VF29z" % (P, P))
-        U("addw.z        %s,VF00,VF00w" % P)
-        # luz: k = ambiente + kd * max(0, dot(normal, luz))
-        U("mul.xyz       %s,%s,VF01" % (N, N))
-        U("mulax.w       ACC,VF00,%sx" % N)
-        U("madday.w      ACC,VF00,%sy" % N)
-        U("maddz.w       %s,VF00,%sz" % (P, N))
-        U("maxx.w        %s,%s,VF00x" % (P, P))
-        U("mulw.w        %s,%s,VF01w" % (P, P))
-        U("addw.w        %s,%s,%sw" % (P, P, N))
-        U("mulw.xyz      %s,%s,%sw" % (C, C, P))
-        # tinta
-        U("sub.xyz       %s,VF09,%s" % (N, C))
-        U("mulw.xyz      %s,%s,VF09w" % (N, N))
-        U("add.xyz       %s,%s,%s" % (C, C, N))
-        U("maxx.xyz      %s,%s,VF00x" % (C, C))
-        U("miniz.xyz     %s,%s,VF03z" % (C, C))
-        # recorte, projecao e neblina do GS
-        U("mul.xyz       %s,%s,VF04" % (V1, V0))
-        U("add.xyz       %s,%s,VF05" % (V1, V1))
-        U("mulz.w        %s,VF00,%sz" % (V1, V0))
-        U("clipw.xyz     %sxyz,%sw" % (V1, V1))
-        L("div         Q,VF00w,%sz" % V0)
-        U("mul.xy        %s,%s,VF06" % (V1, V0))
-        U("add.z         %s,VF00,VF07" % V1)
-        U("mulz.w        %s,VF06,%sz" % (V1, V0))
-        U("addw.w        %s,%s,VF08w" % (V1, V1))
-        U("maxx.w        %s,%s,VF00x" % (V1, V1))
-        U("miniz.w       %s,%s,VF03z" % (V1, V1))
-        U("mulq.xyz      %s,%s,Q" % (V1, V1))
-        U("mulq.xyz      %s,%s,Q" % (P, P))
-        U("add.xy        %s,%s,VF08" % (V1, V1))
-        U("ftoi4.xyzw    %s,%s" % (V1, V1))
-        U("ftoi0.xyzw    %s,%s" % (C, C))
-        L("sq.xyz      %s,%d(VI05)" % (P, 3 * i))
-        L("sq          %s,%d(VI05)" % (C, 3 * i + 1))
-        L("sq          %s,%d(VI05)" % (V1, 3 * i + 2), mem_w=("o%d" % i,))
-    Rc = regs[2][4]
-    L("fcand       VI01,262143")
-    L("iadd        VI01,VI01,VI13")
-    L("iand        VI01,VI01,VI14")
-    L("mtir        VI09,%sw" % Rc)
-    L("ior         VI09,VI09,VI01")
-    L("isw.w       VI09,8(VI05)", mem_w=("o2",))
-    L("iaddiu      VI04,VI04,12")
-    L("iaddiu      VI05,VI05,9")
-    L("isubiu      VI03,VI03,3")
-    L("ibne        VI03,VI00,%s" % (("skinUvLoop" if uv else "skinTexLoop") + ("C" if comp else "")))
-    return ops
+CONST = ["lq          VF%d,%d(VI00)" % (k, k - 1) for k in range(1, 9)]
 
 
 HEADER = """; Lendas do Norte - microprograma da VU1 (gerado por tools/vu_gen.py; nao edite a mao)
-; Para cada vertice: skinning com 2 ossos, luz, cor (tinta + neblina),
-; recorte (perto da camera e banda de guarda), projecao e envio ao GS (XGKICK).
-; Os lacos fazem um triangulo (3 vertices) por volta, com as instrucoes de cima e de baixo
-; emparelhadas pelo escalonador.
+; Para cada vertice: skinning com 2 ossos, luz, cor, recorte (perto da camera e banda de guarda), projecao e envio ao GS (XGKICK).
+; Os lacos fazem um triangulo (3 vertices) ou um quadrilatero (4) por volta, com as instrucoes de cima e de baixo emparelhadas pelo
+; escalonador, e as leituras de cada volta entram no fim da anterior.
 ;
 ; Memoria da VU1 (qwords):
-;   0  luz em espaco de camera (xyz), w = intensidade difusa
-;   1  cor da neblina (xyz)
-;   2  x = inicio da neblina, y = 1/(fim-inicio), z = 255
-;   3  escala de recorte (x, y, -1)
-;   4  deslocamento de recorte (0, 0, 2*near)
-;   5  projecao (fx, -fy, -, a), com a = -255/(fim-inicio) (neblina do GS)
-;   6  (0, 0, zmax*near)
-;   7  centro da tela em coordenadas do GS (2048+cx, 2048+cy, -, b), b = 255*(1+inicio/(fim-inicio))
-;   8  tinta (rgb, quantidade)
-;   9+ ossos: 4 colunas por osso
+;   0  direcao da luz na escala das normais giradas (xyz), ja vezes a forca dela e o que a noite deixa passar; w = o que a noite deixa passar
+;   1  o mesmo para os lotes sem textura, que levam tambem a neblina na cor
+;   2  o que se soma a cor dos lotes sem textura: tinta da noite e neblina (xyz); w = 255
+;   3  do recorte para a tela (G, -G, -, a), G = meia banda de guarda em pixels; a e b: neblina do GS, F = a * z + b
+;   4  tinta da noite vezes a quantidade dela (xyz); w = 1 - a quantidade
+;   5  centro da tela em coordenadas do GS (2048 + cx, 2048 + cy, -, b)
+;   6  (0, 0, zmax * perto, F - 1): F da neblina de uma pessoa inteira
+;   7  reflexo do metal: (kx, ky, 0.5, -)
+;   9+ ossos: 4 colunas por osso, que levam do modelo ao recorte: x * fx / G, y * fy / G, 2 * perto - z, z
 ;   buffers duplos a partir de 272 (xtop):
-;     +0 x = numero de vertices, +1 GIFtag, +2 vertices (4 qwords cada)
-;     depois dos vertices: saida (GIFtag + 2 qwords por vertice)
-;   vertice: (x y z peso0) (nx ny nz ambiente) (r g b 128) (osso0 osso1 - -)
-;   lote com textura (cabecalho y = 1): +1 GIFtag A+D, +2 TEX0, +3 TEX1, +4 MIPTBP1,
-;     +5 GIFtag dos triangulos, +6 vertices (x y z -) (-) (r g b 128) (u v 1 -); geometria estatica ja iluminada (so o osso 0),
-;     com a tinta (noite) aplicada na cor e depois somada a luz das fogueiras (xyz do 2o qword, 0 = sem luz);
-;     saida por vertice: ST (s t q) + RGBAQ + XYZF2 (neblina feita pelo GS: F = 255 sem neblina)
-;   lote de quadrilateros com textura (cabecalho y = 4): igual, com 4 vertices por quadrilatero na ordem 1 0 2 3 e PRIM =
-;     faixa de triangulos (o ADC dos dois primeiros vertices separa um quadrilatero do outro)
-;   lote compacto (cabecalho y = 5: triangulos, 6: quadrilateros): igual ao de textura, com +6 (origem xyz, escala) e +7 vertices em
-;     inteiros que o VIF espalha (posicao em 16 bits, luz e cor em 8, u v em 1/4096); o qword 13 (no lugar do osso 1) e a posicao da
-;     camera no mundo, ou zero quando a matriz e a do modelo
-;   lote de skinning com reflexo (cabecalho y = 2): +1..+5 como o de textura, +6 (0.5, -0.5, 0.5, -),
-;     +7 vertices como os de skinning (4 qwords); saida como a do lote com textura
-;   lote de skinning com textura propria (cabecalho y = 3): +1..+5 como o de textura, +6 vertices
-;     (x y z peso0) (nx ny nz ambiente) (r g b 128) (u v osso0 osso1); saida como a do lote com textura
-;   personagem compacto (cabecalho y = 7: textura propria, 8: so a cor, 9: reflexo): igual aos de y = 3, 0 e 2, com os vertices em inteiros que
-;     o VIF espalha (vu1_comp.h), os ossos com o giro ja na escala das posicoes e, no w do cabecalho, o que multiplica a direcao da luz
+;     +0 x = numero de vertices, y = tipo do lote; depois as tags GIF e os vertices (4 qwords cada); a saida comeca sempre em +215, entao o lote
+;     seguinte pode ser escrito no comeco do buffer enquanto o GS ainda le a saida deste (ninguem precisa esperar o XGKICK)
+;   lote comum, sem textura (y = 0): +1 GIFtag, +2 vertices: (x y z peso0) (nx ny nz ambiente) (r g b 128) (osso0 osso1 - -); saida RGBAQ + XYZ2
+;   lote com textura (y = 1): +1 GIFtag A+D, +2 TEX0, +3 TEX1, +4 MIPTBP1, +5 GIFtag dos triangulos, +6 vertices (x y z -) (luz das fogueiras -)
+;     (r g b 128) (u v 1 -); geometria parada ja iluminada, so o osso 0; saida ST (s t q) + RGBAQ + XYZF2 (neblina feita pelo GS: F = 255 sem)
+;   lote de quadrilateros com textura (y = 4): igual, com 4 vertices por quadrilatero na ordem 1 0 2 3 e PRIM = faixa de triangulos (o ADC dos
+;     dois primeiros vertices separa um quadrilatero do outro)
+;   lote compacto (y = 5: triangulos, 6: quadrilateros): igual ao de textura, com +6 (origem xyz, escala) e +7 vertices em inteiros que o VIF
+;     espalha (posicao em 16 bits, luz e cor em 8, u v em 1/4096); o qword 13 (no lugar do osso 1) e a posicao da camera no mundo, ou zero
+;     quando a matriz e a do modelo
+;   personagem compacto (y = 7: textura propria, 8: so a cor, 9: reflexo): tags como os de y = 1 e 0 e vertices em inteiros que o VIF espalha
+;     (vu1_comp.h): posicao e peso0, normal e ambiente, cor, (u v osso0 osso1) ou (osso0 osso1)
 
         .vu
         .align 4
@@ -673,89 +650,22 @@ HEADER = """; Lendas do Norte - microprograma da VU1 (gerado por tools/vu_gen.py
 VU1Lendas_CodeStart:
 """
 
-PROLOGUE = [
-    ("NOP", "lq          VF01,0(VI00)"), ("NOP", "lq          VF02,1(VI00)"),
-    ("NOP", "lq          VF03,2(VI00)"), ("NOP", "lq          VF04,3(VI00)"),
-    ("NOP", "lq          VF05,4(VI00)"), ("NOP", "lq          VF06,5(VI00)"),
-    ("NOP", "lq          VF07,6(VI00)"), ("NOP", "lq          VF08,7(VI00)"),
-    ("NOP", "lq          VF09,8(VI00)"), ("NOP", "xtop        VI02"),
-    ("NOP", "fcset       0"), ("NOP", "ilw.y       VI11,0(VI02)"),
-    ("NOP", "ilw.x       VI03,0(VI02)"), ("NOP", "NOP"), ("NOP", "NOP"), ("NOP", "NOP"),
-    ("NOP", "ibne        VI11,VI00,texSetup"), ("NOP", "NOP"),
-    ("NOP", "lq          VF10,1(VI02)"), ("NOP", "iaddiu      VI04,VI02,2"),
-    ("NOP", "iadd        VI10,VI03,VI03"), ("NOP", "iadd        VI10,VI10,VI10"),
-    ("NOP", "iadd        VI05,VI04,VI10"), ("NOP", "iaddiu      VI06,VI05,0"),
-    ("NOP", "sq          VF10,0(VI05)"), ("NOP", "iaddiu      VI05,VI05,1"),
+# qual laco: os mais comuns primeiro; as constantes que todos usam entram nos ciclos depois de cada desvio
+PROLOGO = [
+    "xtop        VI02", CONST[2], "ilw.y       VI11,0(VI02)", "ilw.x       VI03,0(VI02)",
+    "iaddiu      VI07,VI00,6", "iaddiu      VI08,VI00,7", "iaddiu      VI09,VI00,5", "iaddiu      VI10,VI00,8",
+    "ibeq        VI11,VI07,quadSetupC", CONST[3],
+    "ibeq        VI11,VI08,roupaSetup", CONST[4],
+    "ibeq        VI11,VI09,texSetupC", CONST[5],
+    "ibeq        VI11,VI10,corSetup", CONST[6],
+    "iaddiu      VI07,VI00,9", "iaddiu      VI08,VI00,1", "iaddiu      VI09,VI00,4",
+    "ibeq        VI11,VI07,metalSetup", "NOP",
+    "ibeq        VI11,VI08,texSetup", "NOP",
+    "ibeq        VI11,VI09,quadSetup", "NOP",
+    "b           corSetupF", "NOP",
 ]
-
-TEXSETUP = [
-    ("NOP", "iaddiu      VI09,VI00,2"), ("NOP", "iaddiu      VI10,VI00,3"),
-    ("NOP", "iaddiu      VI07,VI00,5"), ("NOP", "iaddiu      VI08,VI00,6"),
-    ("NOP", "iaddiu      VI12,VI00,7"), ("NOP", "iaddiu      VI13,VI00,8"), ("NOP", "iaddiu      VI14,VI00,9"),
-    ("NOP", "ibeq        VI11,VI07,compSetup"), ("NOP", "NOP"),
-    ("NOP", "ibeq        VI11,VI08,compSetup"), ("NOP", "NOP"),
-    ("NOP", "ibeq        VI11,VI12,skinUvSetupC"), ("NOP", "NOP"),
-    ("NOP", "ibeq        VI11,VI13,plainSetupC"), ("NOP", "NOP"),
-    ("NOP", "ibeq        VI11,VI14,skinTexSetupC"), ("NOP", "NOP"),
-    ("NOP", "ibeq        VI11,VI09,skinTexSetup"), ("NOP", "NOP"),
-    ("NOP", "ibeq        VI11,VI10,skinUvSetup"), ("NOP", "NOP"),
-    ("NOP", "lq          VF10,1(VI02)"), ("NOP", "lq          VF26,2(VI02)"),
-    ("NOP", "lq          VF27,3(VI02)"), ("NOP", "lq          VF28,4(VI02)"),
-    ("NOP", "lq          VF29,5(VI02)"), ("NOP", "iaddiu      VI04,VI02,6"),
-    ("NOP", "iadd        VI10,VI03,VI03"), ("NOP", "iadd        VI10,VI10,VI10"),
-    ("NOP", "iadd        VI05,VI04,VI10"), ("NOP", "iaddiu      VI06,VI05,0"),
-    ("NOP", "sq          VF10,0(VI05)"), ("NOP", "sq          VF26,1(VI05)"),
-    ("NOP", "sq          VF27,2(VI05)"), ("NOP", "sq          VF28,3(VI05)"),
-    ("NOP", "sq          VF29,4(VI05)"), ("NOP", "iaddiu      VI05,VI05,5"),
-    ("NOP", "iaddiu      VI13,VI00,0x7fff"), ("NOP", "iaddiu      VI14,VI13,1"),
-    ("NOP", "lq          VF14,9(VI00)"), ("NOP", "lq          VF15,10(VI00)"),
-    ("NOP", "lq          VF16,11(VI00)"), ("NOP", "lq          VF17,12(VI00)"),
-    ("NOP", "iaddiu      VI12,VI00,4"), ("NOP", "NOP"), ("NOP", "NOP"),
-    ("NOP", "ibeq        VI11,VI12,quadLoop"), ("NOP", "NOP"),
-]
-
-SKINTEXSETUP = [
-    ("NOP", "lq          VF10,1(VI02)"), ("NOP", "lq          VF26,2(VI02)"),
-    ("NOP", "lq          VF27,3(VI02)"), ("NOP", "lq          VF28,4(VI02)"),
-    ("NOP", "lq          VF30,5(VI02)"), ("NOP", "lq          VF29,6(VI02)"),
-    ("NOP", "iaddiu      VI04,VI02,7"),
-    ("NOP", "iadd        VI10,VI03,VI03"), ("NOP", "iadd        VI10,VI10,VI10"),
-    ("NOP", "iadd        VI05,VI04,VI10"), ("NOP", "iaddiu      VI06,VI05,0"),
-    ("NOP", "sq          VF10,0(VI05)"), ("NOP", "sq          VF26,1(VI05)"),
-    ("NOP", "sq          VF27,2(VI05)"), ("NOP", "sq          VF28,3(VI05)"),
-    ("NOP", "sq          VF30,4(VI05)"), ("NOP", "iaddiu      VI05,VI05,5"),
-    ("NOP", "iaddiu      VI13,VI00,0x7fff"), ("NOP", "iaddiu      VI14,VI13,1"),
-    ("NOP", "NOP"), ("NOP", "NOP"), ("NOP", "NOP"),
-]
-
-SKINUVSETUP = [
-    ("NOP", "lq          VF10,1(VI02)"), ("NOP", "lq          VF26,2(VI02)"),
-    ("NOP", "lq          VF27,3(VI02)"), ("NOP", "lq          VF28,4(VI02)"),
-    ("NOP", "lq          VF30,5(VI02)"),
-    ("NOP", "iaddiu      VI04,VI02,6"),
-    ("NOP", "iadd        VI10,VI03,VI03"), ("NOP", "iadd        VI10,VI10,VI10"),
-    ("NOP", "iadd        VI05,VI04,VI10"), ("NOP", "iaddiu      VI06,VI05,0"),
-    ("NOP", "sq          VF10,0(VI05)"), ("NOP", "sq          VF26,1(VI05)"),
-    ("NOP", "sq          VF27,2(VI05)"), ("NOP", "sq          VF28,3(VI05)"),
-    ("NOP", "sq          VF30,4(VI05)"), ("NOP", "iaddiu      VI05,VI05,5"),
-    ("NOP", "iaddiu      VI13,VI00,0x7fff"), ("NOP", "iaddiu      VI14,VI13,1"),
-    ("NOP", "NOP"), ("NOP", "NOP"), ("NOP", "NOP"),
-]
-
-def com_luz(setup):
-    """a mesma preparacao, com a direcao da luz na escala das normais compactas (w do cabecalho)"""
-    r = [("NOP", "lq          VF31,0(VI02)")] + list(setup)
-    k = next(i for i in range(5, len(r)) if r[i][0] == "NOP")
-    r[k] = ("mulw.xyz      VF01,VF01,VF31w", r[k][1])
-    return r
-
-
-PLAINSETUP = [
-    ("NOP", "lq          VF10,1(VI02)"), ("NOP", "iaddiu      VI04,VI02,2"),
-    ("NOP", "iadd        VI10,VI03,VI03"), ("NOP", "iadd        VI10,VI10,VI10"),
-    ("NOP", "iadd        VI05,VI04,VI10"), ("NOP", "iaddiu      VI06,VI05,0"),
-    ("NOP", "sq          VF10,0(VI05)"), ("NOP", "iaddiu      VI05,VI05,1"),
-]
+# constantes que cada desvio ainda nao leu quando sai do prologo
+FALTA = {"quadSetupC": (4, 5, 6), "roupaSetup": (5, 6, 0), "texSetupC": (6,), "corSetup": (1,), "metalSetup": (0, 7), "texSetup": (), "quadSetup": (), "corSetupF": (1,)}
 
 TAIL = [("NOP", "NOP"), ("NOP", "xgkick      VI06"), ("NOP[E]", "NOP"), ("NOP", "NOP")]
 
@@ -766,92 +676,26 @@ def lines(pairs):
 
 def main():
     out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "src", "vu1_draw.vsm")
-    sk = skin_loop()
-    rows_s, _ = schedule(sk)
-    tx = tex_loop()
-    rows_t, _ = schedule(tx)
-    text = [HEADER.rstrip("\n")]
-    text += lines(PROLOGUE)
-    text.append("vertexLoop:")
-    text += emit(sk, rows_s)
-    text += lines(TAIL)
-    text.append("")
-    text.append("; ---------- lote com textura ----------")
-    text.append("texSetup:")
-    text += lines(TEXSETUP)
-    text.append("texLoop:")
-    text += emit(tx, rows_t)
-    text += lines(TAIL)
-    qd = quad_loop()
-    rows_q, _ = search(qd)
-    text.append("")
-    text.append("; ---------- lote de quadrilateros com textura (mesma preparacao do lote com textura) ----------")
-    text.append("quadLoop:")
-    text += emit(qd, rows_q)
-    text += lines(TAIL)
-    st = skin_tex_loop()
-    rows_st, _ = schedule(st)
-    text.append("")
-    text.append("; ---------- lote de skinning com reflexo (metal) ----------")
-    text.append("skinTexSetup:")
-    text += lines(SKINTEXSETUP)
-    text.append("skinTexLoop:")
-    text += emit(st, rows_st)
-    text += lines(TAIL)
-    su = skin_tex_loop(uv=True)
-    rows_su, _ = schedule(su)
-    text.append("")
-    text.append("; ---------- lote de skinning com textura propria (roupas) ----------")
-    text.append("skinUvSetup:")
-    text += lines(SKINUVSETUP)
-    text.append("skinUvLoop:")
-    text += emit(su, rows_su)
-    text += lines(TAIL)
-    cs = comp_setup()
-    rows_c, _ = search(cs, 300)
-    text.append("")
-    text.append("; ---------- lote compacto (triangulos ou quadrilateros com textura, 18 bytes por vertice na memoria) ----------")
-    text.append("compSetup:")
-    text += emit(cs, rows_c)
-    # a ultima escrita das colunas so vale 4 ciclos depois: o desvio e o primeiro uso ficam longe dela
-    text += lines([("NOP", "NOP"), ("NOP", "NOP"), ("NOP", "ibeq        VI11,VI12,quadLoopC"), ("NOP", "NOP")])
-    tc = tex_loop(True)
-    rows_tc, _ = search(tc, 400)
-    text.append("texLoopC:")
-    text += emit(tc, rows_tc)
-    text += lines(TAIL)
-    qc = quad_loop(True)
-    rows_qc, _ = search(qc)
-    text.append("quadLoopC:")
-    text += emit(qc, rows_qc)
-    text += lines(TAIL)
-    ger = []
-    for nome, com, setup, laco, ops in (("com textura propria", "skinUvSetupC", SKINUVSETUP, "skinUvLoopC", skin_tex_loop(True, True)),
-                                        ("so com a cor", "plainSetupC", PLAINSETUP, "vertexLoopC", skin_loop(True)),
-                                        ("com reflexo", "skinTexSetupC", SKINTEXSETUP, "skinTexLoopC", skin_tex_loop(False, True))):
-        rows, _ = search(ops, 400)
-        text.append("")
-        text.append("; ---------- personagem compacto %s ----------" % nome)
-        text.append(com + ":")
-        text += lines(com_luz(setup))
-        text.append(laco + ":")
-        text += emit(ops, rows)
-        text += lines(TAIL)
-        ger.append(len(rows) + 1)
-    text.append("        .align 4")
-    text.append("VU1Lendas_CodeEnd:")
+    n = int(sys.argv[2]) if len(sys.argv) > 2 else 6000
+    text = [HEADER.rstrip("\n")] + lines([("NOP", s) for s in PROLOGO])
+    lacos = (("quadSetupC", "quadLoopC", "quadrilateros com textura, compactos", cena_loop(True, True), 16, lambda a: prepara_cena(True)),
+             ("texSetupC", "texLoopC", "triangulos com textura, compactos", cena_loop(False, True), 12, lambda a: prepara_cena(True)),
+             ("roupaSetup", "roupaLoop", "personagem com textura propria", pessoa_loop("roupa"), 12, lambda a: prepara(5, 6)),
+             ("corSetup", "corLoop", "personagem so com a cor", pessoa_loop("cor"), 12, lambda a: prepara(1, 2)),
+             ("metalSetup", "metalLoop", "personagem com reflexo (metal)", pessoa_loop("metal"), 12, lambda a: prepara(5, 7)),
+             ("quadSetup", "quadLoop", "quadrilateros com textura", cena_loop(True, False), 16, lambda a: prepara_cena(False)),
+             ("texSetup", "texLoop", "triangulos com textura", cena_loop(False, False), 12, lambda a: prepara_cena(False)),
+             ("corSetupF", "corLoopF", "so com a cor, vertices inteiros", pessoa_loop("cor", False), 12, lambda a: prepara(1, 2)))
+    for com, laco, nome, la, dv, setup in lacos:
+        v = procura(la, dv, n)
+        prep = [Op("L", CONST[k]) for k in FALTA[com]] + setup(0)
+        ent = v.entrada(prep)
+        text += ["", "; ---------- %s ----------" % nome, com + ":"] + ent + [laco + ":"] + v.texto() + lines(TAIL)
+        print("%-40s %3d ciclos por volta (%d de cima, %d de baixo), preparacao %d" %
+              (nome, v.L, sum(o.pipe == "U" for o in v.ops), sum(o.pipe == "L" for o in v.ops) + 1, len(ent)))
+    text += ["        .align 4", "VU1Lendas_CodeEnd:"]
     open(out, "w").write("\n".join(text) + "\n")
-    print("skinning: %d ciclos por triangulo (%d instrucoes de cima, %d de baixo)" %
-          (len(rows_s) + 1, sum(1 for o in sk if o.pipe == "U"), sum(1 for o in sk if o.pipe == "L")))
-    print("reflexo:  %d ciclos por triangulo" % (len(rows_st) + 1))
-    print("roupa:    %d ciclos por triangulo" % (len(rows_su) + 1))
-    n = sum(1 for ln in text if ln.startswith("         ") and not ln.strip().startswith((".", ";")))
-    print("personagem compacto: textura %d, cor %d, reflexo %d ciclos por triangulo" % tuple(ger))
-    print("programa: %d de 2048 instrucoes" % n)
-    print("textura:  %d ciclos por triangulo (%d de cima, %d de baixo)" %
-          (len(rows_t) + 1, sum(1 for o in tx if o.pipe == "U"), sum(1 for o in tx if o.pipe == "L")))
-    print("quadrilatero: %d ciclos (%.1f por triangulo)" % (len(rows_q) + 1, (len(rows_q) + 1) / 2.0))
-    print("compacto: %d ciclos por triangulo, quadrilatero %d, preparacao %d" % (len(rows_tc) + 1, len(rows_qc) + 1, len(rows_c)))
+    print("programa: %d de 2048 instrucoes" % sum(1 for ln in text if ln.startswith("         ")))
 
 
 if __name__ == "__main__":

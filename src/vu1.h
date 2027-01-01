@@ -63,11 +63,15 @@ extern int vu1_fail_count;            /* malhas que nao couberam na memoria (med
 void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b);
 /* lotes com a textura da cabeca passam a usar tex (TX_HEAD ou TX_HEADFAR) */
 void vu1_mesh_head_tex(int mesh, int tex);
-/* luz das fogueiras nos vertices com textura de uma malha estatica (posicoes no mundo): soma uma luz pontual
-   (L = x, y, z, raio, r, g, b) com queda suave e meia-Lambert. A VU soma isso depois da tinta da noite; aqui a soma e
-   limitada para a cor final nao passar de 255. vu1_mesh_lamps poe so a luz dos lampioes, com forca k (0 = nada) e glass nos vidros */
+/* luz fixa dos lampioes nos vertices com textura de uma malha estatica, com forca k (0 = nada) e glass nos vidros. Apaga a das fogueiras */
 void vu1_mesh_lamps(int mesh, float k, float glass);
-void vu1_mesh_light_add(int mesh, const float L[7]);
+/* luz das fogueiras nos vertices de uma malha compacta do mundo (posicoes no mundo). vu1_luz_lista mede os n fogos L (x, y, z, raio: queda
+   suave e meia-Lambert) e anota, para cada vertice alcancado, onde fica a luz dele, a que ja tinha e o peso do fogo; por quadro,
+   vu1_luz_poe so escreve base + tab[fogo][peso]. tab = 0 devolve a luz que havia. Um vertice com dois fogos sao duas entradas seguidas */
+typedef struct { void *p; unsigned char b[3], w, f; } LuzV;      /* f: o fogo; com 128, soma com a entrada de antes */
+int  vu1_luz_lista(int mesh, const float (*L)[7], int n, LuzV *out, int max);
+void vu1_luz_poe(const LuzV *v, int n, const unsigned char (*tab)[256][3]);
+int  vu1_mesh_ger(int mesh);          /* numero da montagem desta malha: muda quando a vaga passa a ser de outra; 0 = vaga livre */
 void vu1_static_dirty(void);   /* a proxima malha estatica reenvia as constantes (tinta mudou) */
 /* reescreve posicao e normal (malha sem textura, ja no espaco do osso 0) */
 void vu1_mesh_set_pos(int mesh, int vertex, float x, float y, float z, float nx, float ny, float nz);
@@ -117,8 +121,13 @@ void vu1_draw_skinned(int mesh);
 /* poe no pacote do quadro, neste ponto da ordem de desenho, um pacote GIF pronto (textura de roupa): a VU1 termina
    o que ja recebeu, o GS recebe a imagem e so depois vem o proximo desenho. gs alinhado a 16 bytes; 0 = nao coube */
 int  vu1_stream(const void *gs_packet, int qw);
-void vu1_frame_kick(void);           /* envia tudo para a VU1 */
+void vu1_frame_kick(void);           /* fecha o quadro e manda o que falta */
 void vu1_frame_wait(void);
+/* manda para a VU1 o que ja foi montado deste quadro, se ela estiver sem nada para receber e houver pelo menos min triangulos novos */
+void vu1_frame_push(int min);
+int  vu1_frame_busy(void);           /* a VU1 ainda recebe ou espera algum pedaco */
+void vu1_frame_drena(void);          /* para a VU1 no meio do quadro: o GIF fica livre */
+extern int vu1_junto;                /* 1 = a VU1 desenha enquanto o EE monta; 0 = em serie */
 int  vu1_tri_count(void);
 
 #endif

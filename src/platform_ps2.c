@@ -29,12 +29,10 @@ static float frame_dt = 1.0f / 60.0f;
 static int prims;
 static float work_ms;
 
-static float wait_ms;
+static float wait_ms, total_ms;
 static unsigned int frame_start;
-
-#ifndef LDN_SINGLEBUF
-static int flipped_early;
-#endif
+static int cena_foi;                 /* o fundo deste quadro ja foi para o GS: dali ate o fim da cena o GIF e da VU1 */
+static void tex_frame_state(void);
 
 static unsigned int read_count(void);
 static void queue_exec(void);
@@ -144,43 +142,35 @@ void plat_watchdog_start(void)
 static float queue_ms, queue_acc;
 float plat_queue_ms(void) { return queue_ms; }
 
-/* fila dos desenhos do EE. Em serie ela vai ao GS a cada 1200 desenhos (ate 250 KB), entao 384 KB por lado bastam: o gsKit separa
-   1 MB por lado e mais 256 KB para uma fila permanente que nao usamos, e esses 1,5 MB faltavam para o chao de longe caber na VU1 */
-#if defined(LDN_SERIAL) || defined(LDN_SINGLEBUF)
+/* fila dos desenhos do EE. O fundo da tela vai a cada 1200 desenhos (ate 250 KB) e o resto do quadro cabe de uma vez, entao 384 KB por lado
+   bastam: o gsKit separa 1 MB por lado e mais 256 KB para uma fila permanente que nao usamos, e esses 1,5 MB faltavam para o chao de longe
+   caber na VU1 */
 #define QUEUE_KB 384
-#else
-#define QUEUE_KB 1024
-#endif
 
+/* manda a fila antes da hora (ela encheu). No meio da cena a VU1 acaba primeiro o que ja recebeu: os dois no GIF ao mesmo tempo misturariam os
+   registradores um do outro */
+static void fila_cheia(void)
+{
+    unsigned int t0 = read_count();
+    int w = plat_where;
+    plat_where = 11;
+    if (cena_foi) vu1_frame_drena();
+    queue_exec();
+    if (cena_foi) tex_frame_state();
+    plat_where = w;
+    queue_acc += (float)(read_count() - t0) / 294912.0f;
+    prims = 0;
+}
+static int fila_perto(u32 bytes)
+{
+    GSQUEUE *q = gs->CurQueue;
+    return (u32)q->pool_cur + bytes >= (u32)q->pool_max[q->dbuf];
+}
+/* lugar na fila para mais estes bytes (os efeitos e o HUD vao inteiros): se faltar, o que ja esta nela vai agora */
+static void cabe(int qw) { if (fila_perto((u32)qw * 16 + 4096)) fila_cheia(); }
 static void count_prim(void)
 {
-#if defined(LDN_SERIAL) || defined(LDN_SINGLEBUF)
-    GSQUEUE *q = gs->CurQueue;
-    if (++prims >= 1200 || (u32)q->pool_cur + 98304 >= (u32)q->pool_max[q->dbuf]) {
-        unsigned int t0 = read_count();
-        int w = plat_where;
-        plat_where = 11;
-        queue_exec();
-        plat_where = w;
-        queue_acc += (float)(read_count() - t0) / 294912.0f;
-        prims = 0;
-    }
-#else
-    /* fila quase cheia (muito desenho pelo EE): mostra o quadro anterior agora e ja manda
-       o que este quadro tem; o resto vai no fim */
-    GSQUEUE *q = gs->CurQueue;
-    prims++;
-    if ((u32)q->pool_cur + 262144 >= (u32)q->pool_max[q->dbuf]) {
-        if (!flipped_early) {
-            vu1_frame_wait();
-            flip_screen(vs_count - 1);
-            flipped_early = 1;
-        }
-        queue_exec();
-        dma_wait();
-        prims = 0;
-    }
-#endif
+    if ((++prims >= 1200 && !cena_foi) || fila_perto(98304)) fila_cheia();
 }
 
 /* ---- esperas do GS/DMA com limite ----
@@ -211,13 +201,23 @@ static void sync_gs_packet(u64 *pk)
         if (read_count() - t0 > HALF_SEC / 25) break;  /* 20 ms */
 }
 
+/* um FINISH pelo GIF: volta quando o GS acabou tudo o que tinha recebido (ou em 20 ms) */
+static void gs_acaba(void)
+{
+    static u64 pk[4] __attribute__((aligned(64)));
+    pk[0] = GIF_TAG(1, 1, 0, 0, 0, 1);
+    pk[1] = GIF_AD;
+    pk[2] = 0;
+    pk[3] = GS_FINISH;
+    sync_gs_packet(pk);
+}
+
 /* roupa dos moradores: o que a vaga da memoria de video vai ter neste ponto do quadro (ver plat_outfit_npc) */
 static const TexImage *npc_img;
 static int npc_near;                 /* com o nivel de 256x256 (senao, so de 128x128 para baixo) */
 
 void plat_gpu_reset(void)
 {
-    static u64 pk[4] __attribute__((aligned(64)));
     plat_gpu_resets++;
     npc_img = 0;                                       /* o envio de uma textura pode ter ficado pela metade */
     /* para os DMAs do VIF1 (cena da VU1) e do GIF (fila do EE) */
@@ -230,12 +230,7 @@ void plat_gpu_reset(void)
     R32(0x10003000) = 1;                               /* GIF_CTRL: reinicia o GIF */
     GS_CSR_REG = 1;                                    /* GS parado num SIGNAL: libera */
     vu1_after_reset();                                 /* VIF1 de novo pronto (e o canal termina normal) */
-    /* um FINISH pelo GIF: o canal 2 termina normal e o GS avisa que esta livre */
-    pk[0] = GIF_TAG(1, 1, 0, 0, 0, 1);
-    pk[1] = GIF_AD;
-    pk[2] = 0;
-    pk[3] = GS_FINISH;
-    sync_gs_packet(pk);
+    gs_acaba();                                        /* o canal 2 termina normal e o GS avisa que esta livre */
     gs->FirstFrame = GS_SETTING_ON;
 }
 
@@ -257,7 +252,6 @@ static void queue_exec(void)
     gsKit_queue_exec(gs);
 }
 
-#if defined(LDN_SERIAL) || defined(LDN_SINGLEBUF)
 /* espera o GS desenhar tudo o que ja recebeu: a ultima fila termina com um FINISH */
 static void queue_wait(void)
 {
@@ -265,7 +259,17 @@ static void queue_wait(void)
     while (!(GS_CSR_REG & 2) || !dma_idle())
         if (read_count() - t0 > HALF_SEC) { plat_gpu_reset(); break; }
 }
-#endif
+
+/* ---- a cena: a VU1 desenha enquanto o EE monta (ver vu1.c) ---- */
+int plat_gs_livre(void) { return cena_foi && (GS_CSR_REG & 2) && !(R32(0x1000A000) & 0x100); }
+void plat_cena(void)
+{
+    if (cena_foi || !vu1_junto || !vu1_active()) return;
+    queue_exec();
+    prims = 0;
+    cena_foi = 1;
+    tex_frame_state();               /* a fila de agora em diante so vai depois da VU1: comeca com os registradores de novo */
+}
 
 /* fecha um pacote A+D: se escrevemos menos do que o GIFtag diz, completa com NOP (0x7F);
    um registrador a menos fazia o GS ler lixo como registrador (podia travar o GS) */
@@ -311,8 +315,7 @@ static void flip_screen(unsigned int done)
     }
 }
 
-/* a fila so vai ao GS no fim do quadro (enquanto isso a VU1 desenha o quadro anterior);
-   se ela estiver quase cheia, o resto do quadro fica sem esses triangulos em vez de estourar */
+/* se a fila estiver quase cheia, o resto do quadro fica sem esses triangulos em vez de estourar */
 static int queue_room(void)
 {
     GSQUEUE *q = gs->CurQueue;
@@ -449,10 +452,9 @@ void plat_input(Input *in)
     }
 }
 
-static void tex_frame_state(void);
-
 void plat_begin(unsigned char r, unsigned char g, unsigned char b)
 {
+    cena_foi = 0;
     gsKit_clear(gs, GS_SETREG_RGBAQ(r, g, b, 0x80, 0x00));
     tex_frame_state();
 }
@@ -540,12 +542,14 @@ void plat_tex_set(int tex, const void *image)
     const TexImage *t = (const TexImage *)image;
     int k;
     if (tex != TX_OUTFIT || !fit_hero || !t || t->w != 256) return;
-    vu1_frame_wait();                     /* nada desenhando com a imagem antiga */
+    vu1_frame_drena();                    /* nada desenhando com a imagem antiga, e o GIF livre */
     dma_wait();
     for (k = 0; k < 256; k++) clut[(k & ~0x18) | ((k & 0x08) << 1) | ((k & 0x10) >> 1)] = t->pal[k];
     FlushCache(0);
     gsKit_texture_send((u32 *)t->idx, 256, 256, fit_hero, GS_PSM_T8, 4, GS_CLUT_TEXTURE);
     gsKit_texture_send(clut, 16, 16, fit_shared() + HERO_PAL_BLOCK * 256, GS_PSM_CT32, 1, GS_CLUT_PALLETE);
+    dma_wait();
+    gs_acaba();                           /* a imagem chegou inteira: a VU1 pode voltar a usar o GIF */
     cur_tex = -1;                         /* o proximo TEX0 recarrega a paleta */
 }
 
@@ -697,7 +701,7 @@ int plat_tex_init(void)
         mipv[i] = GS_SETREG_MIPTBP1(lv[1] / 256, tbw[1], lv[2] / 256, tbw[2], lv[3] / 256, tbw[3]);
         /* +0,25 nivel no chao (visto de lado ele encolhe mais do que a distancia diz).
            MXL=3, MMAG=bilinear, MMIN=bilinear no mipmap mais proximo */
-#if defined(LDN_NOMIP) || defined(LDN_OLDVU)
+#ifdef LDN_NOMIP
         tex1v[i] = GS_SETREG_TEX1(0, 0, 1, 1, 0, 0, 0);
 #else
         tex1v[i] = GS_SETREG_TEX1(0, 3, 1, 4, 0, 0, lod_k(t->density, t->density < 60.0f ? 0.25f : 0.0f));
@@ -918,6 +922,7 @@ static void fx_flush(void)
     u64 *p, *p0;
     int i, nq, pass = -1;
     if (nspr == 0) return;
+    cabe(6 + 6 * nspr);
     if (!tex0v[TX_FX] || !queue_room()) { nspr = 0; return; }
     qsort(spr, (size_t)nspr, sizeof(Spr), spr_cmp);
     nq = 5 + 6 * nspr;            /* 5 de preparo; cada particula: ALPHA ou PRIM + cor + 2 x (UV, XYZ2) */
@@ -1057,6 +1062,7 @@ static void tspr_flush(void)
     u64 *p, *p0;
     int i, nq, band, nb = 0, cnt[4] = { 0, 0, 0, 0 };
     if (ntspr == 0) return;
+    cabe(19 + 5 * ntspr);
     if (!tex0v[TX_TREEIMP] || !tex0v[TX_CONJ] || !queue_room()) { ntspr = 0; return; }
     for (i = 0; i < ntspr; i++) cnt[tspr[i].mip]++;
     for (i = 0; i < 4; i++) nb += cnt[i] > 0;
@@ -1148,6 +1154,7 @@ static void rfl_flush(void)
     u64 *p, *p0;
     int i, k, nq;
     if (nrfl == 0) return;
+    cabe(7 + nrfl * 10);
     if (!tex0v[TX_CLOUDS] || !queue_room()) { nrfl = 0; return; }
     nq = 6 + nrfl * 10;          /* 6 de preparo (ZBUF, TEX0, TEX1, MIPTBP1, CLAMP, ALPHA); cada triangulo 10 */
     p = p0 = gsKit_heap_alloc(gs, nq, nq * 16, GIF_AD);
@@ -1191,6 +1198,7 @@ static void shd_flush(void)
     u64 *p, *p0;
     int i, k, nq;
     if (nshd == 0) return;
+    cabe(6 + nshd * 10);
     if (!tex0v[TX_FX] || !queue_room()) { nshd = 0; return; }
     nq = 5 + nshd * 10;
     p = p0 = gsKit_heap_alloc(gs, nq, nq * 16, GIF_AD);
@@ -1263,11 +1271,6 @@ void plat_ui_rect(int camada, const UiV *a, const UiV *b)
     uicam[nui++] = (unsigned char)(camada | 0x80);
 }
 
-#if defined(LDN_SERIAL) || defined(LDN_SINGLEBUF)
-#define UI_ZMSK 1
-#else
-#define UI_ZMSK 0        /* em paralelo a cena da VU1 vem depois: o Z maximo segura o lugar do HUD */
-#endif
 
 /* imagem (ate a linha usada) e paletas para a vaga; as paletas ficam no comeco da pagina compartilhada (os blocos 28 a 31 sao do heroi) */
 static void ui_send(int letras, int linhas)
@@ -1300,10 +1303,11 @@ static void ui_flush(void)
     GSQUEUE *q = gs->CurQueue;
     if (!nui) return;
     if (!ui_vram) { nui = 0; return; }
-    if ((u32)q->pool_cur + 98304 >= (u32)q->pool_max[q->dbuf]) { queue_exec(); q = gs->CurQueue; }
+    for (i = k = 0; i < nui; i++) k += (uicam[i] & 0x80) ? 7 : 14;
+    cabe(k < 18000 ? k + 400 : 18400);
     p = p0 = gsKit_heap_alloc(gs, 5, 5 * 16, GIF_AD);
     if (p0 == gs->CurQueue->last_tag) { *p++ = GIF_TAG_AD(5); *p++ = GIF_AD; }
-    *p++ = GS_SETREG_ZBUF(gs->ZBuffer / 8192, gs->PSMZ, UI_ZMSK); *p++ = GS_ZBUF_1;
+    *p++ = GS_SETREG_ZBUF(gs->ZBuffer / 8192, gs->PSMZ, 1); *p++ = GS_ZBUF_1;
     *p++ = GS_SETREG_TEST(0, 0, 0, 0, 0, 0, 1, 1); *p++ = GS_TEST_1;            /* sem teste de alfa; profundidade sempre passa */
     *p++ = GS_SETREG_ALPHA(0, 1, 0, 1, 0); *p++ = GS_ALPHA_1;                   /* (Cs - Cd) * As + Cd */
     *p++ = GS_SETREG_TEX1(1, 0, 1, 1, 0, 0, 0); *p++ = GS_TEX1_1;               /* bilinear, sem mipmap */
@@ -1363,75 +1367,58 @@ void plat_rect(float x, float y, float w, float h, unsigned char r, unsigned cha
 
 /* ---------- trabalho de fundo ---------- */
 void (*plat_fundo)(void);
-#define FUNDO_RESTO 6.4f      /* ms antes do vsync da troca: os efeitos, o HUD, a fila do GS e a sobra para uma tarefa que demore mais que o costume */
+#define FUNDO_RESTO 6.4f      /* ms antes do vsync da troca: a fila dos efeitos e do HUD no GS e a sobra para uma tarefa que demore mais que o costume */
 float plat_sobra(void)
 {
-    float t = (float)(read_count() - frame_start) / 294912.0f, vs = gs->Mode == GS_MODE_PAL ? 20.0f : 16.683f, fim = 2.0f * vs - FUNDO_RESTO;
+    float t, vs = gs->Mode == GS_MODE_PAL ? 20.0f : 16.683f, fim = 2.0f * vs - FUNDO_RESTO;
+    vu1_frame_push(0);                                                            /* o fim da cena segue assim que couber */
+    t = (float)(read_count() - frame_start) / 294912.0f;
     while (t > fim + FUNDO_RESTO - 1.4f) fim += vs;                               /* este vsync ja era: a tela so troca no outro, e ate la ha tempo */
     t = fim - t;
-    if (t < 1.5f && (*(volatile u32 *)0x10009000 & 0x100)) t = 1.5f;      /* a VU1 ainda desenha: esperar por ela ou trabalhar da no mesmo */
+    if (t < 1.5f && vu1_frame_busy()) t = 1.5f;          /* a VU1 ainda desenha: esperar por ela ou trabalhar da no mesmo */
     return t;
 }
 float plat_custo(unsigned int t0, float nominal) { (void)nominal; return (float)(read_count() - t0) / 294912.0f; }
 
 void plat_end(void)
 {
-#if defined(LDN_SERIAL) || defined(LDN_SINGLEBUF)
-    /* modo antigo (teste): tudo em serie */
     unsigned int now, t0;
+    int travas = vu1_hang_count + plat_gpu_resets;
     plat_where = 5;
-    queue_exec();
-    prims = 0;
-    plat_where = 6;
-    dma_wait();
-    now = read_count();
-    work_ms = work_ms * 0.9f + 0.1f * ((float)(now - frame_start) / 294912.0f);
-    t0 = now;
-    plat_where = 7;
+    if (!cena_foi) {                 /* em serie (ou sem cena): primeiro o fundo e os triangulos do EE, e so entao a VU1 */
+        queue_exec();
+        prims = 0;
+        cena_foi = 1;
+    }
     vu1_frame_kick();
-    if (plat_fundo) plat_fundo();
-    plat_where = 8;
-    vu1_frame_wait();
-    plat_where = 9;
-    /* reflexos, sombras, arvores de longe e particulas por cima da cena (a VU1 ja desenhou). Mesmo sem nenhum deles vai uma fila
-       curta: o FINISH dela diz que o GS acabou o quadro inteiro, e so entao ele pode aparecer */
+    /* reflexos, sombras, arvores de longe e particulas por cima da cena, e o HUD e os menus por cima de tudo: a fila fica pronta agora e vai
+       quando a VU1 acabar. Mesmo sem nenhum deles vai uma fila curta: o FINISH dela diz que o GS acabou o quadro inteiro, e so entao ele pode
+       aparecer */
+    plat_where = 6;
     rfl_flush();
     shd_flush();
     tspr_flush();
     flm_flush();
     fx_flush();
     fx_end();
-    ui_flush();                    /* HUD e menus por cima de tudo */
+    ui_flush();
+    vu1_frame_push(0);
+    now = t0 = read_count();
+    work_ms = work_ms * 0.9f + 0.1f * ((float)(now - frame_start) / 294912.0f);
+    plat_where = 7;
+    if (plat_fundo) plat_fundo();
+    plat_where = 8;
+    vu1_frame_wait();
+    plat_where = 9;
     queue_exec();
     queue_wait();
     now = read_count();
     wait_ms = wait_ms * 0.9f + 0.1f * ((float)(now - t0) / 294912.0f);
+    total_ms = total_ms * 0.9f + 0.1f * ((float)(now - frame_start) / 294912.0f);
+    if (vu1_hang_count + plat_gpu_resets != travas) vu1_junto = 0;      /* travou: dali em diante em serie, como era antes */
     plat_where = 10;
     flip_screen(vs_count);
     wd_frames++;
-#else
-
-    /* Quadro em paralelo: o EE ja montou este quadro inteiro; a VU1/GS pode ainda estar
-       desenhando o anterior. Espera ele acabar, mostra, e manda este para a VU1/GS
-       desenhar enquanto o EE ja calcula o proximo. */
-    unsigned int now = read_count(), t0;
-    work_ms = work_ms * 0.9f + 0.1f * ((float)(now - frame_start) / 294912.0f);
-    t0 = now;
-    if (!flipped_early) {
-        vu1_frame_wait();
-        now = read_count();
-        wait_ms = wait_ms * 0.9f + 0.1f * ((float)(now - t0) / 294912.0f);
-        flip_screen(now - t0 > 29491u ? vs_count : vs_count - 1);      /* se nao esperou, ja estava pronto antes */
-    }
-    flipped_early = 0;
-    if (nspr || nshd || nrfl || ntspr || nflm) { rfl_flush(); shd_flush(); tspr_flush(); flm_flush(); fx_flush(); fx_end(); }
-    ui_flush();
-    queue_exec();                  /* fundo, triangulos do EE e HUD deste quadro */
-    prims = 0;
-    dma_wait();
-    vu1_frame_kick();              /* cena 3D deste quadro (o Z-buffer ordena) */
-    if (plat_fundo) plat_fundo();
-#endif
     queue_ms = queue_ms * 0.9f + 0.1f * queue_acc;
     queue_acc = 0.0f;
     now = read_count();
@@ -1446,6 +1433,7 @@ void plat_end(void)
     frame_start = now;
 }
 
+float plat_total_ms(void) { return total_ms; }
 float plat_wait_ms(void) { return wait_ms; }
 unsigned int plat_cycles(void) { return read_count(); }
 

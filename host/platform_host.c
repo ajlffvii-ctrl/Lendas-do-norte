@@ -88,6 +88,9 @@ int plat_init(void)
     }
     if (total_frames == 0) total_frames = 120;
     step_left = nsteps ? steps[0].frames : 0;
+#ifdef VU1_EMU
+    vu1_init();
+#endif
     return 1;
 }
 
@@ -97,6 +100,16 @@ int plat_running(void) { return host_frame < total_frames; }
 float plat_dt(void) { return 1.0f / 60.0f; }
 float plat_work_ms(void) { return 0.0f; }
 float plat_wait_ms(void) { return 0.0f; }
+float plat_total_ms(void) { return 0.0f; }
+/* VU1_EMU: simulador com o src/vu1.c e o microprograma de verdade (host/vu1_emu.c): a VU1 desenha quando a cadeia DMA manda, e o que o EE poe por
+   cima da cena (sombras, reflexos) espera por ela, como no PS2 */
+#ifdef VU1_EMU
+void emu_comeca(void); void emu_cena(void); void emu_fim(void);
+void plat_cena(void) { emu_cena(); }
+#else
+void plat_cena(void) {}
+int plat_gs_livre(void) { return 1; }
+#endif
 long vu1_host_bytes(void);
 extern float host_mem_mb;
 float plat_free_mb(void)      /* 0 = sem medida (sem VUPROF nem VUDRAW, nada ocupa a memoria das malhas) */
@@ -106,7 +119,11 @@ float plat_free_mb(void)      /* 0 = sem medida (sem VUPROF nem VUDRAW, nada ocu
     return vu1_host_bytes() ? fmaxf(host_mem_mb - (float)vu1_host_bytes() / 1048576.0f, 0.01f) : 0.0f;
 }
 unsigned int plat_cycles(void) { return (unsigned int)(clock() * (294912000.0 / CLOCKS_PER_SEC)); }
+#ifdef VU1_EMU
+int plat_tex_regs(int tex, unsigned long long r[3]) { r[0] = plat_tex0(tex); r[1] = r[2] = 0; return tex > 0 && tex < TX_COUNT; }
+#else
 int plat_tex_regs(int tex, unsigned long long r[3]) { r[0] = r[1] = r[2] = 0; return tex > 0 && tex < TX_COUNT; }
+#endif
 
 void plat_input(Input *in)
 {
@@ -132,6 +149,9 @@ void plat_begin(unsigned char r, unsigned char g, unsigned char b)
             fb[y][x][0] = r; fb[y][x][1] = g; fb[y][x][2] = b;
             zb[y][x] = 0.0f;
         }
+#ifdef VU1_EMU
+    emu_comeca();
+#endif
 }
 
 static float edge(float ax, float ay, float bx, float by, float px, float py)
@@ -466,11 +486,19 @@ float plat_sobra(void)
 }
 float plat_custo(unsigned int t0, float nominal) { (void)t0; fundo_gasto += nominal; return nominal; }
 
+#ifdef VU1_EMU
+static void sobre_flush(void);
+#endif
 void plat_end(void)
 {
     int i;
     fundo_gasto = 0.0f;
+#ifdef VU1_EMU
+    emu_fim();                       /* manda o fim da cena, faz o trabalho de fundo e espera a VU1 */
+    sobre_flush();
+#else
     if (plat_fundo) plat_fundo();
+#endif
     tspr_flush();
     fx_flush();
     ui_flush();
@@ -509,6 +537,10 @@ int plat_ceu_folha(const unsigned char *idx, int linhas)
 void plat_ceu_paleta(const unsigned int *pal) { if (!tex_ceu.w) tex_ceu = tex_images[TX_CLOUDS]; tex_ceu.pal = pal; }
 static TexImage npc_lv[4];           /* niveis da roupa de morador (256, 128, 64, 32) */
 void plat_tex_set(int tex, const void *image) { if (tex == TX_OUTFIT) tex_outfit = (const TexImage *)image; }
+#ifdef VU1_EMU
+#define plat_outfit_npc roupa_npc      /* chega pelo VIF1, no meio da cena (emu_imagem) */
+#define plat_carta_tex carta_npc
+#endif
 void plat_outfit_npc(const void *image, int far_)
 {
     const TexImage *t = (const TexImage *)image;
@@ -523,6 +555,11 @@ void plat_outfit_npc(const void *image, int far_)
     }
 }
 void plat_carta_tex(const void *image) { tex_npc = (const TexImage *)image; npc_lv[0] = *tex_npc; }
+#ifdef VU1_EMU
+#undef plat_outfit_npc
+#undef plat_carta_tex
+void emu_imagem(int op, const void *p, int a) { if (op == 1) roupa_npc(p, a); else if (op == 2) carta_npc(p); }
+#endif
 /* nivel do mipmap pela distancia, como o GS (LOD = log2(z) + log2(densidade / foco)), para as roupas de morador */
 static const TexImage *npc_level(int tex, float q)
 {
@@ -533,7 +570,13 @@ static const TexImage *npc_level(int tex, float q)
 }
 static const TexImage *tex_get(int tex) { return tex == TX_OUTFIT ? tex_outfit : tex >= TX_NPC && tex <= TX_CARTA ? &npc_lv[0] : &tex_images[tex]; }
 int plat_tex_ok(void) { return 1; }
-unsigned long long plat_tex0(int tex) { return (tex > 0 && tex < TX_COUNT && (tex != TX_OUTFIT || tex_outfit)) ? 1ull : 0ull; }
+unsigned long long plat_tex0(int tex) { return (tex > 0 && tex < TX_COUNT && (tex != TX_OUTFIT || tex_outfit)) ? (
+#ifdef VU1_EMU
+    0x4500ull + (unsigned)tex
+#else
+    1ull
+#endif
+    ) : 0ull; }
 int plat_tex_queue(int tex) { return plat_tex0(tex) != 0; }
 void plat_set_fog(unsigned char r, unsigned char g, unsigned char b) { hfog[0] = r; hfog[1] = g; hfog[2] = b; }
 
@@ -623,11 +666,37 @@ void plat_tri_tex(const SV *a, const SV *b, const SV *c, int tex)
             }
         }
 }
+#ifndef VU1_EMU
 void plat_hair_state(int on) { (void)on; }
+#endif
 
 float plat_queue_ms(void) { return 0.0f; }
 
 /* sombra: escurece o que ja esta desenhado (testa a profundidade, nao grava) */
+#ifdef VU1_EMU
+static void sombra_tri(const SV *a, const SV *b, const SV *c, unsigned char alpha);
+static void reflexo_tri(const SV *a, const SV *b, const SV *c, int tex);
+static struct { SV v[3]; int k, reflexo; } sobre[4000]; static int nsobre;
+static void sobre_poe(const SV *a, const SV *b, const SV *c, int k, int reflexo)
+{
+    if (nsobre == 4000) return;
+    sobre[nsobre].v[0] = *a; sobre[nsobre].v[1] = *b; sobre[nsobre].v[2] = *c; sobre[nsobre].k = k; sobre[nsobre++].reflexo = reflexo;
+}
+void plat_shadow_tri(const SV *a, const SV *b, const SV *c, unsigned char alpha) { sobre_poe(a, b, c, alpha, 0); }
+void plat_refl_tri(const SV *a, const SV *b, const SV *c, int tex) { sobre_poe(a, b, c, tex, 1); }
+static void sobre_flush(void)
+{
+    int i, r;
+    for (r = 1; r >= 0; r--)
+        for (i = 0; i < nsobre; i++) if (sobre[i].reflexo == r) {
+            const SV *v = sobre[i].v;
+            if (r) reflexo_tri(v, v + 1, v + 2, sobre[i].k); else sombra_tri(v, v + 1, v + 2, (unsigned char)sobre[i].k);
+        }
+    nsobre = 0;
+}
+#define plat_shadow_tri static sombra_tri
+#define plat_refl_tri static reflexo_tri
+#endif
 void plat_shadow_tri(const SV *a, const SV *b, const SV *c, unsigned char alpha)
 {
     const TexImage *t = &tex_images[TX_FX];

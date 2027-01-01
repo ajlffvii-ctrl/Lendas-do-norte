@@ -34,7 +34,12 @@ static float prof_ms[10];                          /* a media, em ms */
 double prof_acc[10], prof_q[10]; static double prof_t;         /* total e deste quadro (PERFILQ=1 mostra cada um), em segundos */
 static double prof_now(void) { struct timespec t_; clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t_); return (double)t_.tv_sec + (double)t_.tv_nsec * 1e-9; }
 #define PROF_Q(i) ((float)(prof_q[i] * 1e3))
-#define PROF_MARK(i) do { double t_ = prof_now(); if (i) { prof_acc[i - 1] += t_ - prof_t; prof_q[i - 1] += t_ - prof_t; prof_ms[i - 1] = prof_ms[i - 1] * 0.9f + 100.0f * (float)(t_ - prof_t); } prof_t = t_; } while (0)
+#ifdef VU1_EMU
+void emu_marca(int i);                             /* host/vu1_emu.c: a etapa que comeca, para estimar o tempo dela no PS2 */
+#else
+#define emu_marca(i) ((void)0)
+#endif
+#define PROF_MARK(i) do { double t_ = prof_now(); emu_marca(i); if (i) { prof_acc[i - 1] += t_ - prof_t; prof_q[i - 1] += t_ - prof_t; prof_ms[i - 1] = prof_ms[i - 1] * 0.9f + 100.0f * (float)(t_ - prof_t); } prof_t = t_; } while (0)
 #else
 static float prof_q[10];                           /* a deste quadro */
 static unsigned int prof_t;
@@ -6726,9 +6731,11 @@ void game_render(void)
         sol = colmix(sol, col(120, 120, 118), cinza); ceu_ = colmix(ceu_, col(112, 122, 136), cinza);
         r_clouds(gtime, sol, baixo, ceu_, clima, clampf(night_k() * 1.5f - 0.2f, 0.0f, 1.0f), clampf((ph - 2.98f) / 3.46f, 0.0f, 1.0f));
     }
+    plat_cena();                        /* o fundo vai para o GS: dali em diante a VU1 desenha enquanto o EE monta o resto */
     PROF_MARK(0);
     plat_where_game = "DESENHO DO TERRENO";
     if (!previa) world_draw_terrain();
+    vu1_frame_push(100);
     PROF_MARK(1);
     plat_where_game = "DESENHO DOS OBJETOS";
     if (!previa) world_draw_objects();
@@ -6736,8 +6743,10 @@ void game_render(void)
     if (!previa) world_draw_plants();
     plat_where_game = "DESENHO DA AGUA";
     if (!previa) world_draw_water_fx(gtime);
+    vu1_frame_push(200);
     plat_where_game = "DESENHO DOS TUFOS E PEDRAS";
     if (!previa) world_draw_clutter();
+    vu1_frame_push(200);
     plat_where_game = "DESENHO DOS BAUS";
     chests_lids();
     if (!previa && sq_state[SQ_MACHADO] == 1) {
@@ -6756,6 +6765,7 @@ void game_render(void)
     skin_stat_reset();
     plat_where_game = "DESENHO DOS MORADORES";
     if (!previa) draw_villagers();
+    vu1_frame_push(200);
     PROF_MARK(8);                       /* moradores */
     plat_where_game = "DESENHO DOS INIMIGOS";
     if (!previa) { draw_enemies(); draw_arrows(); }
@@ -6763,11 +6773,14 @@ void game_render(void)
     plat_where_game = "DESENHO DO HEROI";
     if (state != ST_TITLE && !mapa && dlg_blend < 0.6f) draw_player();
     skin_heads_flush();
+    vu1_frame_push(0);
     if (state == ST_PLAY) draw_combat_fx();
     if (!previa) draw_shadows();
+    vu1_frame_push(0);
     PROF_MARK(7);                       /* heroi (e telas de criacao/equipamento) */
     plat_where_game = "DESENHO DOS EFEITOS";
     if (!previa) { draw_flames(); draw_effects(); }
+    vu1_frame_push(0);
 
 #ifdef HOST_BUILD
     if (!getenv("NOHUD"))
@@ -6792,10 +6805,10 @@ void game_render(void)
     if (show_perf) {     /* embaixo da barra do chefe, a direita */
         char pb[112];
         const Cor am = cor(255, 246, 150, 255);
-        /* EE = calculo do quadro; GS = espera pelo desenho do quadro anterior (VU1 + GS) */
-        sprintf(pb, "%d FPS   EE %d ms   GS %d ms   %d+%d tri%s   %.1f MB", (int)(fps_avg + 0.5f),
-                (int)(plat_work_ms() + 0.5f), (int)(plat_wait_ms() + 0.5f), r_tri_count, vu1_tri_count(),
-                vu1_active() ? "" : " sem VU1", plat_free_mb());
+        /* EE = calculo do quadro; GS = quanto a VU1 e o GS ainda levam depois dele; QUADRO = tudo, do comeco ao fim (ate 33 ms sao 30 FPS) */
+        sprintf(pb, "%d FPS   EE %d ms   GS %d ms   QUADRO %d ms%s   %d+%d tri%s   %.1f MB", (int)(fps_avg + 0.5f),
+                (int)(plat_work_ms() + 0.5f), (int)(plat_wait_ms() + 0.5f), (int)(plat_total_ms() + 0.5f), vu1_junto ? "" : " EM SERIE", r_tri_count,
+                vu1_tri_count(), vu1_active() ? "" : " sem VU1", plat_free_mb());
         ui_texto(1240, 196, 20, pb, am, 2, 0.0f);
 #ifdef HOST_BUILD
         if (getenv("PERFHUD"))             /* os tempos do PC mudam a cada vez: so aparecem a pedido */

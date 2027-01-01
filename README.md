@@ -142,10 +142,9 @@ dados com `tools/patch_draugr.py`.
 
 **Memória**: os vértices dos personagens vão empacotados para a VU1 (`CSK` em `src/vu1_comp.h`): 24 bytes cada, 20 sem textura, em vez de 64. São
 posição e peso em 16 bits (até 2 m do osso, passos de 0,06 mm), normal e luz ambiente em 8, cor, coordenadas da textura e os dois ossos. O VIF desempacota
-e o microprograma aplica as escalas, no mesmo tempo de antes (155 a 161 ciclos por triângulo). Com isso as malhas da praça de Pedrafria, o pior lugar,
+e o microprograma aplica as escalas. Com isso as malhas da praça de Pedrafria, o pior lugar,
 caíram de 13,5 para 7,5 MB. Antes a memória acabava ali: as malhas dos rostos e das roupas não cabiam, o EE desenhava quatro personagens
-sozinho (8 ms cada) e o jogo caía para 20 FPS. `tools/vu_check_pers.py` compila o `src/vu1.c` de verdade, monta malhas sorteadas, passa os lotes por um
-VIF1 e uma VU1 simulados e confere cada vértice.
+sozinho (8 ms cada) e o jogo caía para 20 FPS.
 
 A versão de perto (a pesada) das malhas de moradores, bandidos e mortos-vivos só aparece a menos de 5,5 m da câmera: ela é montada a 8,5 m e fica
 enquanto a memória sobra; com menos de 5 MB livres, sai a partir de 12 m (`var_stream` em `src/game.c`). De longe fica só a leve (`skin_variant_stream` em
@@ -170,15 +169,34 @@ Num corte de câmera, numa viagem ou ao acordar na vila, o que está em volta fi
 (`flip_screen` e `queue_wait` em `src/platform_ps2.c`). Antes, quando um quadro passava um pouco do tempo, ela trocava com o
 desenho pela metade e o herói, os moradores e o capim, que são os últimos, piscavam.
 
-**Medidor de desempenho** (Triângulo na pausa): `EE a/b P` diz quantas partes de personagem o EE está desenhando no lugar da VU1, e o `F` ao lado de
+**EE e VU1 ao mesmo tempo**: antes o EE montava o quadro inteiro e só então a VU1 começava a desenhar. Na entrada de Pedrafria, no fim da tarde, eram 21 ms
+de um mais 23 ms da outra: 44 ms, 20 FPS no PS2 (no emulador o vídeo é muito mais rápido e dava 30). Agora o quadro leva o maior dos dois tempos, e não a
+soma:
+
+- o fundo (cor, céu e nuvens) vai primeiro para o GS (`plat_cena` em `src/platform_ps2.c`). Dali até o fim da cena o GIF é só da VU1;
+- a cadeia DMA da cena vai em pedaços, conforme o EE monta (`vu1_frame_push` em `src/vu1.c`): quando a VIF1 fica sem nada para receber, segue o que já estiver
+  pronto, com pelo menos 500 triângulos. Nada do que já foi mandado pode mudar até o fim do quadro (o simulador confere isso com `VUCONFERE=1`), e uma
+  malha solta no meio dele só sai da memória no quadro seguinte;
+- enquanto a VU1 acaba, o EE deixa pronta a fila das sombras, dos reflexos, das partículas e do HUD, que vai ao GS logo depois dela;
+- dentro da VU1 também: o VIF descarrega um lote enquanto o microprograma faz a conta do anterior e o GS lê a saída do outro. Para isso a entrada de um
+  lote ocupa no máximo 215 qwords do buffer e a saída começa sempre ali.
+
+Se a VU1 ou o GS travarem uma vez, o jogo volta sozinho para o modo em série (`vu1_junto = 0`; o medidor mostra `EM SERIE`).
+
+**Microprograma**: `src/vu1_draw.vsm` é gerado por `tools/vu_gen.py`, que escreve cada laço como uma lista de contas e acha a ordem mais curta que respeita
+os atrasos da VU1 (as leituras do próximo triângulo já começam no fim deste). Por volta do laço: 88 ciclos num quadrilátero do cenário, 66 num triângulo,
+102 a 110 num triângulo de personagem; antes eram 126, 95 e 158 a 164. O EE manda as matrizes já com a projeção e a luz, a tinta da noite e a neblina já
+multiplicadas. `tools/vu_check_cena.py` e `tools/vu_check_pers.py` compilam o `src/vu1.c` de verdade, montam malhas sorteadas, passam os lotes por um VIF1
+e uma VU1 simulados e conferem cada vértice, e `host/vu1_emu.c` roda o jogo inteiro assim (ver **Simulador com a VU1 de verdade**, no fim).
+
+**Medidor de desempenho** (Triângulo na pausa): `EE` é o tempo até o EE acabar de montar o quadro, `GS` o que ainda faltou esperar depois dele e `QUADRO` o
+total, que tem de ficar abaixo de 33 ms para dar 30 FPS. `EE a/b P` diz quantas partes de personagem o EE está desenhando no lugar da VU1, e o `F` ao lado de
 `VU` conta as malhas que não couberam na memória. O normal é `F0`, `EE 0/0`, `JOG` perto de 1 ms e `TER` de 2 a 4 ms. `FUN` é o trabalho de fundo. A linha
 `PIOR` mostra o quadro mais demorado dos últimos segundos, parte por parte, e `LENTOS` conta quantos passaram da hora: as médias escondem as quedas curtas.
 
 **Metal com reflexo**: lâminas, aros e rebites usam uma textura de reflexo (matcap) gerada por
 `tools/make_textures.py` (céu claro, horizonte, chão quente e brilhos). A VU1 tem um laço próprio para isso
-(lote `y = 2` em `src/vu1_draw.vsm`): faz o skinning e a luz como o laço comum e tira s,t da normal já girada
-para a câmera, com a neblina feita pelo GS. O laço foi conferido no simulador da VU
-(`python3 tools/vu_check_reflexo.py src/vu1_draw.vsm`).
+(`CSK_METAL`): faz o skinning e a luz como o das roupas e tira s,t da normal já girada para a câmera, com a neblina feita pelo GS.
 
 **Efeitos** (bola de fogo, fumaça, faíscas, brilho e sangue): texturas do **Particle Pack** de
 [Kenney](https://kenney.nl) (CC0), juntas num atlas de 128x128 com transparência (`assets/fx/`). As partículas
@@ -290,9 +308,8 @@ cor dos vértices. A banca, a forja, a mesa e os caixotes ainda usam peças do *
 - **Luz dos lampiões e das janelas**: cada vértice das casas e do chão guarda quanto recebe dos lampiões por perto; à noite essa
   luz é somada em 16 passos, conforme escurece, e os vidros das janelas acendem.
 - **Quadriláteros na VU1**: paredes, tábuas e tabuinhas são quase todas de quatro lados. O microprograma ganhou um laço que
-  desenha cada uma como uma tira de 4 vértices (lote tipo 4 em `src/vu1_draw.vsm`, gerado por `tools/vu_gen.py` e conferido por
-  `tools/vu_check_quads.py`): 52 ciclos por triângulo em vez de 80 e um terço a menos de memória. Por isso as casas novas têm
-  muito mais detalhe e a vila continua com quase o mesmo tempo de desenho de antes.
+  desenha cada uma como uma tira de 4 vértices: 88 ciclos por dois triângulos em vez de 132 e um terço a menos de memória. Por isso as casas
+  novas têm muito mais detalhe e a vila continua com quase o mesmo tempo de desenho de antes.
 
 **Castelo, fazenda, cabana e casas das outras vilas** também são modelados por código, em `python3 tools/build_lugares.py` (`src/lugar_data.c`): o
 castelo em peças (torres, muros, portão com grade, torreão com bandeira, salão, torrinhas, mureta da subida) e inteiro numa malha só para ver de longe,
@@ -396,9 +413,10 @@ emenda; cada fogo junta três ou quatro camadas deles em tempos diferentes (`dra
 
 **Luz das fogueiras**: à noite cada fogo aceso perto do herói (fogueiras, forja) vira uma luz quente que treme com a
 chama (raio de 10 m; 7 m na forja). O chão em volta recebe a luz por vértice, mais forte perto do fogo e
-virada para ele (meia-Lambert com a normal de cada triângulo): na VU1 a luz fica no 2º qword dos vértices com textura
-(que não era usado) e o microprograma a soma depois da tinta da noite, para ela não ser apagada; o EE limita a soma
-para a cor não passar de 255. Personagens (herói, moradores, inimigos), casas, a forja, caixas e árvores perto do
+virada para ele (meia-Lambert com a normal de cada triângulo): na VU1 a luz fica em três bytes de cada vértice com textura
+e o microprograma a soma depois da tinta da noite, para ela não ser apagada, sem deixar a cor passar de 255. Quanto cada vértice recebe de cada fogo é
+medido uma vez só, quando o fogo acende ou a malha do chão fica pronta (`vu1_luz_lista` em `src/vu1.c`, `terrain_lights` em `src/world.c`); a cada quadro
+o EE só multiplica pela força da chama, com uma tabela. Personagens (herói, moradores, inimigos), casas, a forja, caixas e árvores perto do
 fogo recebem uma luz só, no meio deles: menos "noite" e um tom laranja. Não há mais disco de brilho em volta da
 chama: só a chama, as faíscas, a fumaça e a luz que ela joga em volta. A pausa mostra a hora
 e o jogo salvo guarda a hora.
@@ -659,7 +677,12 @@ Músicas e efeitos, todos **CC0** (domínio público), vindos do [OpenGameArt](h
   O simulador monta e desenha os personagens pelo mesmo caminho do console, a partir dos lotes empacotados (`EEPERS=1` volta ao caminho do EE, para comparar),
   e desconta as malhas da memória como o PS2 (`MEMMAX=1` mostra o pico, `MEMMB` muda o total). Para medir: `PERFILQ=1` escreve o tempo de cada parte em cada
   quadro, `FUNDOSTAT=1` o de cada tarefa de fundo, `TERSTAT=1` o que falta do terreno, `SOBRA=0` tira o tempo livre dos quadros, `PERFHUD=1` mostra o medidor
-  inteiro e `PREFALTA=1` carrega tudo antes de começar a contar
+  inteiro e `PREFALTA=1` carrega tudo antes de começar a contar. `VUCONFERE=1` confere que nenhuma malha muda depois de entrar na fila do quadro
+- **Simulador com a VU1 de verdade** (`bash host/monta_emu.sh PASTA_DO_PS2SDK SAIDA`, `host/vu1_emu.c`): em vez da imitação de `host/vu1_host.c`, usa o
+  `src/vu1.c` do PS2. A cadeia DMA que ele monta passa por um DMAC, um VIF1, o microprograma (`src/vu1_draw.vsm`, traduzido para C por `tools/vu_c.py`) e um
+  GIF, e a imagem sai dos pacotes que iriam para o GS. Com `EMU_TARDE=1` cada coisa acontece no momento mais tarde que o console permite, com `EMU_ACASO=3` a
+  VIF1 e o GS demoram tempos sorteados e com `EMU_SERIE=1` o quadro vai em série: a imagem tem de sair idêntica nos quatro. `EMU_TEMPO=1` estima os tempos do
+  PS2, com o custo de cada etapa medido no console
 
 ## Telas
 

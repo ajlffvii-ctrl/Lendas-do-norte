@@ -34,7 +34,7 @@ static int build_pers;                      /* personagem: 24 bytes por vertice 
 static float build_org[3], build_esc;
 static unsigned char vm_k[65536];           /* textura de cada triangulo da malha em montagem */
 static int vm_kn, vm_kv, vm_dois;
-static int kind_per(int kind) { return !kind ? 20 : (kind & (KIND_QUAD | 0x80)) == KIND_QUAD ? 26 : 17; }      /* triangulos por lote */
+static int kind_per(int kind) { return !kind ? 17 : (kind & (KIND_QUAD | 0x80)) == KIND_QUAD ? 26 : 17; }      /* triangulos por lote */
 static int csk_tipo(int kind) { return !kind ? CSK_COR : kind & 0x80 ? CSK_METAL : CSK_ROUPA; }
 static long vm_bytes(void)
 {
@@ -79,7 +79,7 @@ typedef struct { int start, nverts, quad, tex, metal; float sph[4]; unsigned cha
 typedef struct {
     float *verts;          /* 16 floats por vertice, na ordem dos lotes (quad: 1 0 2 3) */
     HBatch *batches;
-    int nb, nverts, textured, used, pers;
+    int nb, nverts, textured, used, pers, ger;
     float dens[2];         /* texels por metro do chao e da pedra (vu1_mesh_density); 0 = os de cada textura */
 } HMesh;
 static float build_dens[2];
@@ -225,7 +225,7 @@ int vu1_char_tri(unsigned char **blk, int *tipo, int *n)
     static unsigned char lixo[CSK_QW(CSK_ROUPA, 60) * 16];
     if (!vdraw()) {
         if (!vprof() || build_t >= vm_kn) return -1;
-        *blk = lixo; *tipo = csk_tipo(vm_k[build_t]); *n = *tipo == CSK_COR ? 60 : 51;
+        *blk = lixo; *tipo = csk_tipo(vm_k[build_t]); *n = 51;
         return build_t++ % (*n / 3) * 3;
     }
     if (!build_dst || build_slot < 0 || build_t >= build_ntri) return -1;
@@ -369,6 +369,7 @@ int vu1_mesh_end(void)
         }
         hb->sph[3] = sqrtf(r2);
     }
+    { static int geradas; m->ger = ++geradas; }
     if (slot >= VM_MAX || !vm_put(slot)) { build_drop(); return -1; }
     build_slot = -1;                       /* a malha fica; so o estado de construcao sai */
     build_drop();
@@ -479,11 +480,54 @@ static const HMesh *mesh_of(int mesh)
 {
     return vdraw() && mesh >= 0 && mesh < nmeshes && meshes[mesh].used ? &meshes[mesh] : 0;
 }
+/* VUCONFERE=1: no PS2 a VU1 desenha enquanto o EE monta o resto do quadro, entao uma malha (ou as matrizes de alguem) nao pode mudar depois de entrar
+   na fila. Aqui cada uma leva um resumo na hora do desenho, conferido no comeco do quadro seguinte (depois do trabalho de fundo) */
+static struct { int mesh, ger; unsigned h; const char *onde; } conf[8192];
+static int n_conf = -1, conf_ruins, conf_soltas; static long conf_vistas;
+static unsigned resumo(const void *p, size_t n)
+{
+    const unsigned *w = (const unsigned *)p;
+    unsigned h = 2166136261u;
+    for (n /= 4; n; n--) { h ^= *w++; h *= 16777619u; h ^= h >> 13; }
+    return h;
+}
+extern const char *volatile plat_where_game;
+static unsigned conf_malha(const HMesh *m)
+{
+    unsigned h = resumo(m->verts, (size_t)m->nverts * 64);
+    int b;
+    for (b = 0; b < m->nb; b++) h = h * 31u + (unsigned)m->batches[b].tex;
+    return h;
+}
+static void confere_poe(int mesh)
+{
+    const HMesh *m = mesh_of(mesh);
+    int i;
+    if (n_conf < 0) n_conf = getenv("VUCONFERE") ? 0 : 1 << 20;
+    if (!m || n_conf >= 8192) return;
+    for (i = 0; i < n_conf; i++) if (conf[i].mesh == mesh) return;
+    conf[n_conf].mesh = mesh; conf[n_conf].ger = m->ger; conf[n_conf].onde = plat_where_game; conf[n_conf++].h = conf_malha(m);
+}
+static void confere(void)
+{
+    int i;
+    if (n_conf < 0 || n_conf > 8192) return;
+    for (i = 0; i < n_conf; i++) {
+        const HMesh *m = mesh_of(conf[i].mesh);
+        conf_vistas++;
+        if (!m || m->ger != conf[i].ger) { conf_soltas++; continue; }
+        if (conf_malha(m) != conf[i].h && conf_ruins++ < 20) fprintf(stderr, "VUCONFERE: a malha %d mudou depois de desenhada (%s)\n", conf[i].mesh, conf[i].onde);
+    }
+    n_conf = 0;
+}
+static void confere_fim(void) __attribute__((destructor));
+static void confere_fim(void) { if (getenv("VUCONFERE")) fprintf(stderr, "VUCONFERE: %ld conferidas, %d mudancas, %d malhas soltas no quadro em que foram desenhadas\n", conf_vistas, conf_ruins, conf_soltas); }
 long vu1_host_batches, vu1_host_tris;
 void vu1_draw_static(int mesh)
 {
     const HMesh *m = mesh_of(mesh);
     int b;
+    confere_poe(mesh);
     if (m) for (b = 0; b < m->nb; b++) draw_batch(m, b, cam_view);
 }
 void vu1_mesh_density(float chao, float rocha) { build_dens[0] = chao; build_dens[1] = rocha; }
@@ -509,6 +553,7 @@ void vu1_set_fog(float a, float b) { (void)a; (void)b; }
 void vu1_draw_batch(int mesh, int b)
 {
     const HMesh *m = mesh_of(mesh);
+    confere_poe(mesh);
     if (m && begin_ok && b >= 0 && b < m->nb) draw_batch(m, b, begin_mat);
 }
 /* bloco com a luz, a tinta e os ossos de um personagem (vale ate o fim do quadro) */
@@ -580,6 +625,7 @@ void vu1_draw_skinned(int mesh)
     const HMesh *m = mesh_of(mesh);
     int b;
     if (!m || !begin_ok) return;
+    confere_poe(mesh);
     if (m->pers || !m->textured) { if (bloco) for (b = 0; b < m->nb; b++) draw_pers(m, b, bloco); }      /* personagem, ou modelo so com cores */
     else for (b = 0; b < m->nb; b++) draw_batch(m, b, begin_mat);        /* cenario com textura e uma matriz so (arvore, casa, capim) */
 }
@@ -590,7 +636,7 @@ void vu1_begin_skinned(const float (*bone_view)[12], int nbones, float kd, float
     bloco = bloco_novo(bone_view, nbones, kd, tr, tg, tb, ta);
 }
 void vu1_begin_char(const float (*bone_view)[12], int nbones, float kd, float tr, float tg, float tb, float ta) { vu1_begin_skinned(bone_view, nbones, kd, tr, tg, tb, ta); }
-void vu1_frame_begin(void) { vp_fid++; begin_ok = 0; n_blocos = bloco_qw = 0; bloco = 0; }
+void vu1_frame_begin(void) { confere(); vp_fid++; begin_ok = 0; n_blocos = bloco_qw = 0; bloco = 0; }
 void vu1_set_camera(const float view[12], float fx, float fy, float cx, float cy, float near_,
                     float fog_near, float fog_far, const float fog_rgb[3], const float light_view[3])
 {
@@ -617,35 +663,58 @@ void vu1_mesh_lamps(int mesh, float k, float glass)
         }
     }
 }
-void vu1_mesh_light_add(int mesh, const float L[7])
+int vu1_mesh_ger(int mesh)
+{
+    const HMesh *m = mesh_of(mesh);
+    return m ? m->ger : 0;
+}
+int vu1_luz_lista(int mesh, const float (*L)[7], int n, LuzV *out, int max)
 {
     HMesh *m = (HMesh *)mesh_of(mesh);
-    int b, k, j, c;
-    if (!m || !m->textured) return;
+    int b, k, j, i, m0 = 0;
+    if (!m || !m->textured) return 0;
     for (b = 0; b < m->nb; b++) {
         HBatch *hb = &m->batches[b];
-        const float *sp = hb->sph;
-        float dx = sp[0] - L[0], dy = sp[1] - L[1], dz = sp[2] - L[2], rr = L[3] + sp[3], *v = m->verts + hb->start * 16;
+        float *v = m->verts + hb->start * 16;
         int nv = 3 + hb->quad;
-        if (!hb->tex || dx * dx + dy * dy + dz * dz > rr * rr) continue;
+        if (!hb->tex) continue;
         for (k = 0; k + nv <= hb->nverts; k += nv, v += nv * 16) {
-            const float *a0 = nv == 4 ? v + 16 : v, *a1 = nv == 4 ? v + 32 : v + 16, *b0 = v, *b1 = nv == 4 ? v + 48 : v + 32;
-            float ax = a1[0] - a0[0], ay = a1[1] - a0[1], az = a1[2] - a0[2], bx = b1[0] - b0[0], by = b1[1] - b0[1], bz = b1[2] - b0[2];
-            float nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx, nl = sqrtf(nx * nx + ny * ny + nz * nz);
-            if (nl < 1e-8f) continue;
-            nx /= nl; ny /= nl; nz /= nl;
+            float w[8][4];
+            int al[8];
+            for (i = 0; i < n && i < 8; i++) al[i] = luz_face(v, nv, L[i], w[i]);
             for (j = 0; j < nv; j++) {
-                float *q = v + j * 16, ex = L[0] - q[0], ey = L[1] - q[1], ez = L[2] - q[2], d = sqrtf(ex * ex + ey * ey + ez * ez), w;
-                if (d >= L[3]) continue;
-                w = 1.0f - d / L[3]; w *= w * (d > 1e-4f ? 0.5f + 0.5f * (nx * ex + ny * ey + nz * ez) / d : 1.0f);
-                for (c = 0; c < 3; c++) q[4 + c] = fminf(q[4 + c] + w * L[4 + c], 255.0f);
+                int seg = 0;
+                for (i = 0; i < n && i < 8; i++) {
+                    int p = al[i] ? (int)(w[i][j] * 255.0f + 0.5f) : 0, c;
+                    LuzV *o;
+                    if (p <= 0) continue;
+                    if (m0 >= max) return m0;
+                    o = &out[m0++];
+                    o->p = v + j * 16 + 4; o->w = (unsigned char)(p > 255 ? 255 : p); o->f = (unsigned char)(i | seg); seg = 128;
+                    for (c = 0; c < 3; c++) o->b[c] = (unsigned char)(v[j * 16 + 4 + c] + 0.5f);
+                }
             }
         }
     }
+    return m0;
+}
+void vu1_luz_poe(const LuzV *v, int n, const unsigned char (*tab)[256][3])
+{
+    int i, c, s[3] = { 0, 0, 0 };
+    for (i = 0; i < n; i++, v++)
+        for (c = 0; c < 3; c++) {
+            if (!(v->f & 128)) s[c] = v->b[c];
+            if (tab) s[c] += tab[v->f & 127][v->w][c];
+            ((float *)v->p)[c] = (float)(s[c] < 255 ? s[c] : 255);
+        }
 }
 void vu1_static_dirty(void) {}
 void vu1_frame_kick(void) {}
 void vu1_frame_wait(void) {}
+int vu1_junto = 1;
+void vu1_frame_push(int min) { (void)min; }
+int vu1_frame_busy(void) { return 0; }
+void vu1_frame_drena(void) {}
 int vu1_tri_count(void) { return 0; }
 void vu1_mesh_set_color(int mesh, int vertex, float r, float g, float b)
 {

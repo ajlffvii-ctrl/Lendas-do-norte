@@ -3453,34 +3453,62 @@ int world_collide(float *x, float *z, float r)
 
 /* ---------- desenho ---------- */
 
-/* luz no chao: os pedacos da VU1 perto das fogueiras recebem a luz delas por vertice (somada na VU depois da tinta da noite); os do
-   quadro anterior voltam antes a ter so a luz fixa dos lampioes */
-static struct { int ci, cj, mesh; } lit_ch[64];
-static int nlit_ch;
+/* luz no chao: os pedacos da VU1 perto das fogueiras recebem a luz delas por vertice (somada na VU depois da tinta da noite), por cima da
+   luz fixa dos lampioes. A distancia e a inclinacao de cada vertice so sao medidas quando alguma coisa muda: os fogos por perto, um pedaco que
+   chegou ou saiu, a hora da noite. Nos outros quadros a chama so muda de brilho, e basta escrever peso x brilho nos vertices alcancados
+   (medir tudo por quadro levava 5 ms no PS2) */
+#define MAX_LUZV 6000
+#define LUZ_MALHAS 32
+static LuzV luzv[MAX_LUZV];
+static struct { int mesh, ger, n0, n; } luzm[LUZ_MALHAS];
+static int n_luzm;
 static void terrain_lights(void)
 {
-    int k, i, ci, cj, n = r_light_count();
-    for (k = 0; k < nlit_ch; k++)
-        if (win_vu[lit_ch[k].ci][lit_ch[k].cj] == lit_ch[k].mesh) vu1_mesh_lamps(lit_ch[k].mesh, world_lamp_k(), LAMP_K);
-    nlit_ch = 0;
-    if (!vu1_active()) return;
-    for (i = 0; i < n; i++) {
-        const float *L = r_light(i);
-        int ci0 = (int)floorf((L[0] - L[3] - win_ox) / (CHUNK * W_CELL)), ci1 = (int)floorf((L[0] + L[3] - win_ox) / (CHUNK * W_CELL));
-        int cj0 = (int)floorf((L[2] - L[3] - win_oz) / (CHUNK * W_CELL)), cj1 = (int)floorf((L[2] + L[3] - win_oz) / (CHUNK * W_CELL));
-        for (ci = ci0 < 0 ? 0 : ci0; ci <= ci1 && ci < WIN_CHUNKS; ci++)
-            for (cj = cj0 < 0 ? 0 : cj0; cj <= cj1 && cj < WIN_CHUNKS; cj++) {
-                int mesh = win_vu[ci][cj], seen = 0;
-                if (mesh < 0) continue;
-                if (win_ch_lamp[ci][cj] == 1) { vu1_mesh_lamps(mesh, world_lamp_k(), LAMP_K); win_ch_lamp[ci][cj] = 2; }
-                for (k = 0; k < nlit_ch; k++) if (lit_ch[k].mesh == mesh) seen = 1;
-                if (!seen) {
-                    if (nlit_ch >= 64) continue;
-                    lit_ch[nlit_ch].ci = ci; lit_ch[nlit_ch].cj = cj; lit_ch[nlit_ch].mesh = mesh; nlit_ch++;
+    static float onde[8][4];
+    static unsigned char tab[8][256][3];
+    static int n_onde, chave = -1;
+    const float (*L)[7] = (const float (*)[7])r_light(0);
+    int n = vu1_active() ? r_light_count() : 0, i, k, c, ci, cj, m = 0, volta, muda, ids[LUZ_MALHAS];
+    if (n > 8) n = 8;
+    muda = n != n_onde || chave != lamp_key;
+    for (i = 0; i < n; i++) for (k = 0; k < 4; k++) if (L[i][k] != onde[i][k]) muda = 1;
+    for (volta = 0; volta < 2; volta++) {                    /* 0: as malhas que os fogos alcancam; 1 (se algo mudou): a luz dos lampioes em dia nelas */
+        for (i = 0; i < n; i++) {
+            int ci0 = (int)floorf((L[i][0] - L[i][3] - win_ox) / (CHUNK * W_CELL)), ci1 = (int)floorf((L[i][0] + L[i][3] - win_ox) / (CHUNK * W_CELL));
+            int cj0 = (int)floorf((L[i][2] - L[i][3] - win_oz) / (CHUNK * W_CELL)), cj1 = (int)floorf((L[i][2] + L[i][3] - win_oz) / (CHUNK * W_CELL));
+            for (ci = ci0 < 0 ? 0 : ci0; ci <= ci1 && ci < WIN_CHUNKS; ci++)
+                for (cj = cj0 < 0 ? 0 : cj0; cj <= cj1 && cj < WIN_CHUNKS; cj++) {
+                    int mesh = win_vu[ci][cj];
+                    if (mesh < 0) continue;
+                    if (win_ch_lamp[ci][cj] == 1) { muda = 1; if (volta) { vu1_mesh_lamps(mesh, world_lamp_k(), LAMP_K); win_ch_lamp[ci][cj] = 2; } }
+                    for (k = 0; k < m && ids[k] != mesh; k++) {}
+                    if (k == m && !volta && m < LUZ_MALHAS) ids[m++] = mesh;
                 }
-                vu1_mesh_light_add(mesh, L);
-            }
+        }
+        if (volta) break;
+        if (m != n_luzm) muda = 1;
+        for (k = 0; k < m && !muda; k++) if (luzm[k].mesh != ids[k] || luzm[k].ger != vu1_mesh_ger(ids[k])) muda = 1;
+        if (!muda) break;
+        for (k = 0; k < n_luzm; k++) if (vu1_mesh_ger(luzm[k].mesh) == luzm[k].ger) vu1_luz_poe(luzv + luzm[k].n0, luzm[k].n, 0);      /* sai a luz antiga */
     }
+    if (muda) {
+        for (k = c = 0; k < m; c += luzm[k++].n) {
+            luzm[k].mesh = ids[k]; luzm[k].ger = vu1_mesh_ger(ids[k]); luzm[k].n0 = c;
+            luzm[k].n = vu1_luz_lista(ids[k], L, n, luzv + c, MAX_LUZV - c);
+        }
+        n_luzm = m; n_onde = n; chave = lamp_key;
+        for (i = 0; i < n; i++) for (k = 0; k < 4; k++) onde[i][k] = L[i][k];
+#ifdef HOST_BUILD
+        if (getenv("LUZSTAT")) fprintf(stderr, "LUZ %d fogos, %d malhas, %d vertices\n", n, m, c);
+#endif
+    }
+    if (!n_luzm) return;
+    for (i = 0; i < n; i++)
+        for (c = 0; c < 3; c++) {
+            unsigned x = 0x8000, passo = (unsigned)(L[i][4 + c] * (65536.0f / 255.0f));
+            for (k = 0; k < 256; k++, x += passo) tab[i][k][c] = (unsigned char)(x > 0xffffffu ? 255 : x >> 16);
+        }
+    for (k = 0; k < n_luzm; k++) vu1_luz_poe(luzv + luzm[k].n0, luzm[k].n, (const unsigned char (*)[256][3])tab);
 }
 
 /* ---------- desenho pelo EE do que a VU1 nao pode levar ----------

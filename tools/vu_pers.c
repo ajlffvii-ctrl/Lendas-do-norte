@@ -1,5 +1,6 @@
-/* Usado por tools/vu_check_pers.py: compila o src/vu1.c de verdade no PC (com cabecalhos do PS2SDK de mentira), monta malhas de personagem ao acaso e
-   grava o que vai para a VU1 (o bloco com os ossos e os lotes, byte por byte), junto com os vertices originais */
+/* Usado por tools/vu_check_pers.py e tools/vu_check_cena.py: compila o src/vu1.c de verdade no PC (com cabecalhos do PS2SDK de mentira), monta malhas
+   ao acaso (de personagem, ou com "cena" de cenario) e grava o que vai para a VU1 (o bloco com as constantes e as matrizes e os lotes, byte por byte),
+   junto com os vertices originais e os numeros da camera */
 #include <stdio.h>
 #include <stdlib.h>
 #include "vu1.c"
@@ -15,16 +16,77 @@ void packet2_reset(packet2_t *p, int c) { (void)c; p->n = 0; }
 int packet2_get_qw_count(packet2_t *p) { return (int)p->n; }
 void packet2_chain_ref(packet2_t *p, const void *d, u32 qw, int a, int b, int c) { (void)a; (void)b; (void)c; p->ch[p->n].p = d; p->ch[p->n++].qw = (int)qw; }
 void packet2_chain_call(packet2_t *p, const void *d, int a, int b, int c) { (void)p; (void)d; (void)a; (void)b; (void)c; }
-void packet2_utils_vu_add_unpack_data(packet2_t *p, u32 dest, void *d, u32 qw, int tops) { (void)p; if (!tops) { memcpy(bloco + dest * 4, d, qw * 16); if ((int)(dest + qw) > bloco_qw) bloco_qw = (int)(dest + qw); } else { fprintf(stderr, "lote no formato antigo\n"); exit(2); } }
+void packet2_utils_vu_add_unpack_data(packet2_t *p, u32 dest, void *d, u32 qw, int tops) { (void)p; if (!tops) { memcpy(bloco + dest * 4, d, qw * 16); if ((int)(dest + qw) > bloco_qw) bloco_qw = (int)(dest + qw); } else { p->ch[p->n].p = d; p->ch[p->n++].qw = -(int)qw; } }      /* negativo: qwords soltos, no buffer da vez */
 unsigned long long plat_tex0(int tex) { return 0x1234500000ull + (unsigned long long)tex; }
 int plat_tex_regs(int tex, unsigned long long r[3]) { r[0] = 0xaaaa0000ull + tex; r[1] = 0xbbbb0000ull + tex; r[2] = 0xcccc0000ull + tex; return 1; }
 void plat_gpu_reset(void) {}
 void SyncDCache(void *a, void *b) { (void)a; (void)b; }
+void FlushCache(int a) { (void)a; }
+int dma_channel_send_chain(int c, void *d, int q, int f, int s) { (void)c; (void)d; (void)q; (void)f; (void)s; return 0; }
+int plat_gs_livre(void) { return 0; }
 int plat_gpu_resets;
 
 static unsigned sd = 1;
 static float rf(float a, float b) { sd = sd * 1103515245u + 12345u; return a + (b - a) * (float)((sd >> 8) & 0xffff) / 65535.0f; }
 static void wi(int v) { fwrite(&v, 4, 1, saida); }
+static void wf(float v) { fwrite(&v, 4, 1, saida); }
+static void poe_lotes(int mesh)
+{
+    packet2_t *c = meshes[mesh].chain;
+    int i;
+    wi(bloco_qw); fwrite(bloco, 16, (size_t)bloco_qw, saida);
+    wi((int)c->n);
+    for (i = 0; i < (int)c->n; i++) { int q = c->ch[i].qw; wi(q); fwrite(c->ch[i].p, 16, (size_t)(q < 0 ? -q : q), saida); }
+}
+
+/* cenario: malhas paradas no mundo ou de um modelo, compactas ou nao, com triangulos e quadrilateros, a noite e com lampioes */
+static int cena(void)
+{
+    int teste, i, k, q;
+    for (teste = 0; teste < 48; teste++) {
+        int comp = teste % 3 != 2, modelo = teste >> 1 & 1, nf = teste < 6 ? 26 : 1 + (int)rf(0, 60), mesh, quad[128], tex[128], nt = 0;
+        float a, b, view[12], cam[3], fog[3] = { 150, 160, 170 }, luz[3] = { 0.3f, 0.8f, -0.5f }, V[512][9], ox = modelo ? 0.0f : 1700.0f + rf(-50, 50), oz = modelo ? 0.0f : 300.0f + rf(-50, 50), fa, fb, am = teste % 4 == 3 ? rf(0.1f, 0.8f) : 0.0f;
+        sd = 5000u + (unsigned)teste * 91u; rf(0, 1);
+        a = rf(-3, 3); b = rf(-0.6f, 0.6f);
+        cam[0] = ox + rf(-20, 20); cam[1] = rf(2, 12); cam[2] = oz + rf(-20, 20);
+        {   /* camera: giro em y e inclinacao; linhas direita, cima, frente */
+            float R[9] = { cosf(a), 0, -sinf(a), -sinf(a) * sinf(b), cosf(b), -cosf(a) * sinf(b), sinf(a) * cosf(b), sinf(b), cosf(a) * cosf(b) };
+            for (i = 0; i < 3; i++) { for (k = 0; k < 3; k++) view[i * 4 + k] = R[i * 3 + k]; view[i * 4 + 3] = -(R[i * 3] * cam[0] + R[i * 3 + 1] * cam[1] + R[i * 3 + 2] * cam[2]); }
+        }
+        vu1_frame_begin();
+        vu1_set_camera(view, 457, 427, 320, 224, 0.25f, 40, 90, fog, luz);
+        vu1_set_cam_pos(cam[0], cam[1], cam[2]);
+        fa = rf(-0.5f, 0.1f); fb = rf(0.0005f, 0.02f);
+        vu1_set_fog(fa, fb);
+        vu1_set_ambient_tint(20, 30, 70, am);
+        for (i = 0; i < nf; i++) { quad[i] = teste % 2 ? 1 : rf(0, 1) < 0.5f; tex[i] = teste % 5 == 4 && !comp ? 0 : rf(0, 1) < 0.5f ? 3 : 5; if (!tex[i]) quad[i] = 0; nt += 1 + quad[i]; }
+        if (!vu1_mesh_begin2(nt)) return 3;
+        if (comp) vu1_mesh_compact(ox, 0.0f, oz, modelo ? 1.0f / 2048.0f : 1.0f / 256.0f);
+        for (i = 0; i < nf; i++) if (quad[i]) vu1_mesh_quad(vu1_tex_static(tex[i])); else vu1_mesh_tri(vu1_tex_static(tex[i]));
+        if (!vu1_mesh_layout()) return 4;
+        for (i = q = 0; i < nf; i++) {
+            float cx = ox + rf(-12, 12), cz = oz + rf(-12, 12), cy = rf(-3, 3);
+            for (k = 0; k < 3 + quad[i]; k++, q++) {
+                float *v = V[q];
+                v[0] = cx + rf(-3, 3); v[1] = cy + rf(-3, 3); v[2] = cz + rf(-3, 3);
+                v[3] = floorf(rf(0, 255)); v[4] = floorf(rf(0, 255)); v[5] = floorf(rf(0, 255)); v[6] = rf(-4, 4); v[7] = rf(-4, 4); v[8] = tex[i] && rf(0, 1) < 0.4f ? rf(1, 200) : 0.0f;
+                vu1_mesh_vertex_lamp(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], tex[i], v[8]);
+            }
+        }
+        mesh = vu1_mesh_end();
+        if (mesh < 0) return 5;
+        vu1_mesh_lamps(mesh, 0.9f, 1.0f);
+        bloco_qw = 0;
+        if (modelo) { float MV[12]; memcpy(MV, view, sizeof MV); vu1_begin_skinned((const float (*)[12])MV, 1, 0.0f, 120, 60, 20, teste % 8 == 3 ? 0.25f : 0.0f); } else vu1_draw_static(mesh);
+        wi(nf); wi(comp); wi(modelo); for (i = 0; i < nf; i++) { wi(quad[i]); wi(tex[i]); }
+        fwrite(V, sizeof V[0], (size_t)q, saida); fwrite(view, 4, 12, saida);
+        wf(fa); wf(fb); wf(am); wf(modelo && teste % 8 == 3 ? 0.25f : 0.0f); wf(modelo ? 1.0f / 2048.0f : 1.0f / 256.0f);
+        poe_lotes(mesh);
+        vu1_mesh_free(mesh);
+    }
+    wi(0);
+    return 0;
+}
 
 int main(int argc, char **argv)
 {
@@ -32,6 +94,7 @@ int main(int argc, char **argv)
     saida = fopen(argv[1], "wb");
     vu1_init();
     ready = 1;
+    if (argc > 2) { i = cena(); fclose(saida); return i; }
     for (teste = 0; teste < 60; teste++) {
         int nt = teste < 3 ? 17 : 1 + (int)rf(0, 90), nb = 2 + (int)rf(0, 62), mesh, b, kinds[128];
         float view[12] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 }, fog[3] = { 150, 160, 170 }, luz[3] = { 0.3f, 0.8f, -0.5f }, M[65][12], V[128 * 3][16], l;
@@ -85,12 +148,11 @@ int main(int argc, char **argv)
         vu1_begin_char((const float (*)[12])M, nb, 0.62f, 200, 40, 40, teste % 3 ? 0.0f : 0.3f);
         wi(nt); wi(nb); for (i = 0; i < nt; i++) wi(kinds[i]);
         fwrite(V, 64, (size_t)nt * 3, saida); fwrite(M, 48, (size_t)nb, saida);
-        wi(bloco_qw); fwrite(bloco, 16, (size_t)bloco_qw, saida);
-        { packet2_t *c = meshes[mesh].chain; wi((int)c->n); for (i = 0; i < (int)c->n; i++) { wi(c->ch[i].qw); fwrite(c->ch[i].p, 16, (size_t)c->ch[i].qw, saida); } }
+        wf(teste % 4 ? 0.0f : 0.5f); wf(teste % 3 ? 0.0f : 0.3f);      /* quanto de noite (20 30 70) e da tinta dele (200 40 40) */
+        poe_lotes(mesh);
         vu1_mesh_free(mesh);
     }
     wi(0);
     fclose(saida);
-    (void)argc;
     return 0;
 }
