@@ -13,7 +13,12 @@ VSM        ?= src/vu1_draw.vsm
 
 .PHONY: all clean host
 
-all: $(EE_BIN)
+all: $(EE_BIN) diag
+
+# diagnostico: a vizinhanca de umas variaveis na memoria do PS2, em avisos do Actions
+.PHONY: diag
+diag: $(EE_BIN)
+	sh tools/diag.sh $(EE_BIN)
 
 # microprograma da VU1
 src/vu1_draw.o: $(VSM)
